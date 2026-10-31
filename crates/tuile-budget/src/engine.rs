@@ -53,7 +53,6 @@ use super::need::{LayerReach, Membership};
 use super::need_state::{NeedState, TileNeed, WantedImagery};
 use super::origin::Origin;
 use super::priority::{score, PriorityKey, Quantised, Urgency};
-use super::score::{Reason, ScoreEvent, Side, Terms};
 use super::sorted::SortedMap;
 use super::state::{Arena, CpuCopy, EvictKey, Gpu, Held, Load, Mark, Rank, Slot, Transit};
 use super::stats::{
@@ -3397,9 +3396,9 @@ impl Budget {
         eff: &Eff,
         key: &dyn Fn(&Budget, ResourceId) -> Option<PriorityKey>,
         tiles: &SortedMap<TileId, TileNeed>,
-        plan: &mut UploadPlan,
-    ) {
-        plan.clear();
+    ) -> UploadPlan {
+        // Group: the blockers of one parent (meshes and drapes), else a
+        // tile's mesh and its drape.
         let group_of = |r: ResourceId| -> (u8, TileId) {
             let t = r.tile();
             match tiles.get(&t) {

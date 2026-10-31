@@ -21,7 +21,7 @@ use std::cmp::Reverse;
 use super::imagery::TexelFootprint;
 use super::need::{DeltaOp, ImageryNeed, LayerReach, Membership, Need, NeedDelta, NeedSet};
 use super::priority::Quantised;
-use super::sorted::{Cursor, SortedMap};
+use super::sorted::SortedMap;
 use super::types::{sat_u32, Class, TileId};
 use super::TileInfo;
 
@@ -337,8 +337,6 @@ struct Scratch {
     gone: Vec<TileId>,
     /// The tiles a whole need no longer lists, between two it lists.
     left: Vec<TileId>,
-    /// A whole need's entries grouped by tile.
-    grouped: Vec<(TileId, u32)>,
 }
 
 impl NeedState {
@@ -420,11 +418,8 @@ impl NeedState {
     }
 
     /// Applies `ops`, one per tile, in tile order. With `whole`, the tiles
-    /// `ops` does not name leave, and the kept need and the positions are
-    /// read with a cursor each — one pass over the map, as the tiles come in
-    /// order — rather than looked up tile by tile. Each tile is found,
-    /// changed, added or removed by its key: what a change costs is its own
-    /// place.
+    /// `ops` does not name leave. Each tile is found, changed, added or
+    /// removed by its key: what a change costs is its own place.
     fn apply(
         &mut self,
         ops: impl Iterator<Item = (TileId, DeltaOp)>,
@@ -438,23 +433,19 @@ impl NeedState {
         let mut gone = std::mem::take(&mut self.scratch.gone);
         gone.clear();
         let mut left = std::mem::take(&mut self.scratch.left);
-        // The whole need's cursors over the kept need and the positions.
-        let (mut cur, mut pos) = (Cursor::default(), Cursor::default());
+        let mut after: Option<TileId> = None;
         for (t, op) in ops {
-            let place = if whole {
+            if whole {
                 // The tiles between the last named and this one leave.
-                left.clear();
-                let place = self.tiles.advance(&mut cur, &t, |g| left.push(*g));
+                self.tiles.keys_between(after, Some(t), &mut left);
                 for &g in &left {
-                    self.uncount_tile(g);
+                    self.uncount(g);
                     gone.push(g);
                     Self::name_left(g, positions, &mut named);
                 }
-                place.ok()
-            } else {
-                self.tiles.locate(&t)
-            };
-            let found = place.is_some();
+            }
+            after = Some(t);
+            let found = self.tiles.contains_key(&t);
             let mut r = Resolve::default();
             match (op, src) {
                 (DeltaOp::Leave, _) => {}
@@ -473,8 +464,7 @@ impl NeedState {
                 }
             }
             let mut shaped = true;
-            let info = if let Some(at) = place {
-                let old = self.tiles.at(at);
+            let info = if let Some(old) = self.tiles.get(&t) {
                 let (m, level, class) = (old.membership, old.need.level, old.need.class);
                 let had = old.need.imagery.is_some();
                 old_layers.clear();
@@ -484,10 +474,14 @@ impl NeedState {
                         .iter()
                         .flat_map(|i| i.layers().iter().map(|x| x.layer)),
                 );
-                let rec = self.tiles.at_mut(at);
-                let counts = Self::uncount(rec);
+                self.uncount(t);
+                let Some(rec) = self.tiles.get_mut(&t) else {
+                    unreachable!("a tile found is kept")
+                };
                 let info = r.finish(rec);
-                let new = &*rec;
+                let Some(new) = self.tiles.get(&t) else {
+                    unreachable!("a tile found is kept")
+                };
                 shaped = info.is_none()
                     || new.membership != m
                     || new.need.level != level
@@ -499,14 +493,10 @@ impl NeedState {
                         .iter()
                         .flat_map(|i| i.layers().iter().map(|x| x.layer))
                         .eq(old_layers.iter().copied());
-                let added = match info {
-                    Some(_) => Self::counts(new),
-                    None => {
-                        gone.push(t);
-                        (0, 0, 0)
-                    }
-                };
-                self.recount(counts, added);
+                match info {
+                    Some(_) => self.count(t),
+                    None => gone.push(t),
+                }
                 info
             } else {
                 let mut rec = TileNeed::default();
@@ -517,19 +507,10 @@ impl NeedState {
                     self.rejected += n(rec.rejected);
                     self.blockers += n(rec.blockers);
                     self.tiles.insert(t, rec);
-                    if whole {
-                        // The map changed under the cursor: placed again.
-                        self.tiles.resume_after(&mut cur, &t);
-                    }
                 }
                 info
             };
-            let at = if whole {
-                positions.advance(&mut pos, &t, |_| {}).ok()
-            } else {
-                positions.locate(&t)
-            };
-            let before = at.map(|p| *positions.at(p));
+            let before = positions.get(&t).copied();
             let place = |x: &TileInfo| (x.parent(), x.level, x.rect());
             let moved = match (&before, &info) {
                 (Some(b), Some(n)) => place(b) != place(n),
@@ -538,28 +519,23 @@ impl NeedState {
             };
             named.push(Named::new(t, before, found, shaped, moved));
             if let Some(info) = info {
-                match at {
+                match positions.get_mut(&t) {
                     // What the prune counts of the tile is not the need's.
-                    Some(at) => {
-                        let p = positions.at_mut(at);
+                    Some(p) => {
                         let slots = p.slots;
                         *p = info;
                         p.slots = slots;
                     }
                     None => {
                         positions.insert(t, info);
-                        if whole {
-                            positions.resume_after(&mut pos, &t);
-                        }
                     }
                 }
             }
         }
         if whole {
-            left.clear();
-            self.tiles.finish(&mut cur, |g| left.push(*g));
+            self.tiles.keys_between(after, None, &mut left);
             for &g in &left {
-                self.uncount_tile(g);
+                self.uncount(g);
                 gone.push(g);
                 Self::name_left(g, positions, &mut named);
             }
@@ -579,33 +555,27 @@ impl NeedState {
         named.push(Named::new(t, positions.get(&t).copied(), true, true, false));
     }
 
-    /// A record's entries as counted: listed, rejected, blockers.
-    fn counts(rec: &TileNeed) -> (usize, usize, usize) {
+    /// Takes a record's entries off the counts.
+    fn uncount(&mut self, t: TileId) {
+        let Some(rec) = self.tiles.get_mut(&t) else {
+            return;
+        };
         let n = |x: u32| usize::try_from(x).unwrap_or(usize::MAX);
-        (n(rec.listed), n(rec.rejected), n(rec.blockers))
-    }
-
-    /// Takes a record's entries off it (its counts returned, for
-    /// [`NeedState::recount`]).
-    fn uncount(rec: &mut TileNeed) -> (usize, usize, usize) {
-        let c = Self::counts(rec);
+        let (l, r, b) = (n(rec.listed), n(rec.rejected), n(rec.blockers));
         rec.listed = 0;
         c
     }
 
-    /// The counts, a record's old entries off them, its new ones on.
-    fn recount(&mut self, off: (usize, usize, usize), on: (usize, usize, usize)) {
-        self.listed = self.listed - off.0 + on.0;
-        self.rejected = self.rejected - off.1 + on.1;
-        self.blockers = self.blockers - off.2 + on.2;
-    }
-
-    /// Takes the entries of tile `t`'s record off the counts.
-    fn uncount_tile(&mut self, t: TileId) {
-        if let Some(at) = self.tiles.locate(&t) {
-            let off = Self::uncount(self.tiles.at_mut(at));
-            self.recount(off, (0, 0, 0));
-        }
+    /// Counts a record's entries.
+    fn count(&mut self, t: TileId) {
+        let Some(rec) = self.tiles.get(&t) else {
+            return;
+        };
+        let n = |x: u32| usize::try_from(x).unwrap_or(usize::MAX);
+        let (l, r, b) = (n(rec.listed), n(rec.rejected), n(rec.blockers));
+        self.listed += l;
+        self.rejected += r;
+        self.blockers += b;
     }
 
     /// The state against a recomputation from the whole need it stands

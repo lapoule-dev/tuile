@@ -60,7 +60,7 @@ use super::need::Membership;
 use super::need_state::{Named, TileNeed};
 use super::priority::Urgency;
 use super::sorted::SortedMap;
-use super::state::{Advance, Arena, Change, Mark, Slot, SHRINK_AFTER};
+use super::state::{Advance, Change, Mark, Slot};
 use super::stats::{BudgetStats, GAP_BUCKETS};
 use super::tier::PresenceOracle;
 use super::types::{sat_u32, LayerId, Micros, Pressure, ResourceId, TileId};
@@ -759,8 +759,7 @@ impl Downstream {
             .saturating_add(self.wants.take_upkeep())
             .saturating_add(self.refresh.take_upkeep())
             .saturating_add(self.waiting.take_upkeep())
-            .saturating_add(self.held_regular.take_upkeep())
-            .saturating_add(self.held_irregular.take_upkeep())
+            .saturating_add(self.ancestry.take_upkeep())
             .saturating_add(self.kept_empty.take_upkeep())
             .saturating_add(self.support.kids.take_upkeep())
     }
@@ -1721,16 +1720,9 @@ impl Budget {
     }
 
     /// The wants of the tiles whose need, levels, mesh or mesh's item
-    /// changed (every tile's when `all`, those that read the pressure when
-    /// `pressure` moved to or from `Normal`); the resources whose want
-    /// changed, into `l.wants`.
-    fn wants_pass(
-        &mut self,
-        tiles: &SortedMap<TileId, TileNeed>,
-        all: bool,
-        pressure: bool,
-        l: &mut StepLists,
-    ) {
+    /// changed (every tile's when `all`); the resources whose want changed,
+    /// into `l.wants`.
+    fn wants_pass(&mut self, tiles: &SortedMap<TileId, TileNeed>, all: bool, l: &mut StepLists) {
         l.wants.clear();
         let meshes_in = self.meshes_in(tiles);
         let mut dirty = std::mem::take(&mut l.wants_dirty);
@@ -1923,9 +1915,7 @@ impl Budget {
                 l.wants.push(*r);
             }
         }
-        self.down
-            .refresh
-            .rebuild(fresh.iter().map(|(r, w)| (ByTile(*r), *w)));
+        self.down.refresh.rebuild(fresh.iter().copied());
         l.refresh = fresh;
     }
 
@@ -1936,7 +1926,17 @@ impl Budget {
     /// not kept.
     fn ancestry_follow(&mut self, named: &[Named], full: bool, l: &mut StepLists) {
         if full || !self.down.ancestry_ready {
-            self.held_rebuild();
+            let mut a = std::mem::take(&mut self.down.ancestry);
+            a.clear();
+            for (h, _) in self.held_last.iter() {
+                Self::chain_of(*h, |t| self.tiles.get(&t).copied(), &mut l.chain);
+                self.walk(1 + l.chain.len());
+                for &(p, passed) in &l.chain {
+                    a.insert((p, *h), passed);
+                }
+            }
+            self.down.ancestry = a;
+            self.down.ancestry_ready = true;
             return;
         }
         if named.is_empty() {
@@ -1962,18 +1962,32 @@ impl Budget {
         self.irregular_reaching(&l.named, before, &mut l.held);
         l.held.sort_unstable();
         l.held.dedup();
-        #[cfg(debug_assertions)]
-        {
-            let mut all: Vec<TileId> = Vec::new();
-            for &Named { tile: x, .. } in named {
-                if self.held_last.contains_key(&x) {
-                    all.push(x);
+        if 4 * l.held.len() > self.held_last.len() {
+            // Most held tiles walk again: the ancestry rebuilt whole, every
+            // tile above a held one, before or after, read again.
+            let mut a = std::mem::take(&mut self.down.ancestry);
+            add(&mut l.pairs, a.keys().map(|k| k.0));
+            a.clear();
+            for (h, _) in self.held_last.iter() {
+                Self::chain_of(*h, |t| self.tiles.get(&t).copied(), &mut l.chain);
+                self.walk(1 + l.chain.len());
+                for &(p, passed) in &l.chain {
+                    a.insert((p, *h), passed);
                 }
-                all.extend(self.held_under(x, before).map(|(h, _)| h));
             }
-            all.sort_unstable();
-            all.dedup();
-            assert_eq!(all, l.held, "the held tiles to walk again, one walk each");
+            add(&mut l.pairs, a.keys().map(|k| k.0));
+            self.down.ancestry = a;
+            return;
+        }
+        let before = |t: TileId| match named.binary_search_by_key(&t, |x| x.tile) {
+            Ok(i) => named[i].before(),
+            Err(_) => self.tiles.get(&t).copied(),
+        };
+        for &h in &l.held {
+            Self::chain_of(h, before, &mut l.chain);
+            self.walk(1 + l.chain.len());
+            l.c_ancestry
+                .extend(l.chain.iter().map(|&(p, _)| ((p, h), None)));
         }
         for i in 0..l.held.len() {
             let h = l.held[i];
@@ -2650,6 +2664,21 @@ impl Budget {
             if self.down.support.ready {
                 self.support_moved(t, before, tiles, &[]);
             }
+        }
+        self.apply_ancestry(&mut l, false);
+        if rebuild {
+            let mut a = std::mem::take(&mut self.down.ancestry);
+            a.clear();
+            for (h, _) in self.held_last.iter() {
+                Self::chain_of(*h, |t| self.tiles.get(&t).copied(), &mut l.chain);
+                self.walk(1 + l.chain.len());
+                for &(p, passed) in &l.chain {
+                    a.insert((p, *h), passed);
+                }
+            }
+            add(&mut self.down.next_sels, a.keys().map(|k| k.0));
+            self.down.ancestry = a;
+            self.down.ancestry_ready = true;
         }
         self.down.held_changes = changes;
         self.down.held_changes.clear();
