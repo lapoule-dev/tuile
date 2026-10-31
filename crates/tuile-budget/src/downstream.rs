@@ -759,8 +759,7 @@ impl Downstream {
             .saturating_add(self.wants.take_upkeep())
             .saturating_add(self.refresh.take_upkeep())
             .saturating_add(self.waiting.take_upkeep())
-            .saturating_add(self.held_regular.take_upkeep())
-            .saturating_add(self.held_irregular.take_upkeep())
+            .saturating_add(self.ancestry.take_upkeep())
             .saturating_add(self.kept_empty.take_upkeep())
             .saturating_add(self.support.kids.take_upkeep())
     }
