@@ -53,7 +53,6 @@ use super::need::{LayerReach, Membership};
 use super::need_state::{NeedState, TileNeed, WantedImagery};
 use super::origin::Origin;
 use super::priority::{score, PriorityKey, Quantised, Urgency};
-use super::score::{Reason, ScoreEvent, Side, Terms};
 use super::sorted::SortedMap;
 use super::state::{Arena, CpuCopy, EvictKey, Gpu, Held, Load, Mark, Rank, Slot, Transit};
 use super::stats::{
@@ -513,16 +512,10 @@ fn latency_bucket(d: Micros) -> usize {
 }
 
 impl Budget {
-    /// Counts what the kept maps spent keeping their order since the last
-    /// step took it.
-    pub(super) fn walk_upkeep(&mut self) {
-        let n = self
-            .tiles
-            .take_upkeep()
-            .saturating_add(self.held_last.take_upkeep())
-            .saturating_add(self.arena.take_upkeep())
-            .saturating_add(self.need.take_upkeep())
-            .saturating_add(self.down.take_upkeep());
+    /// Counts what the sorted maps spent keeping their order since
+    /// [`sorted::upkeep`](super::sorted::upkeep) read `since`.
+    pub(super) fn walk_upkeep(&self, since: u64) {
+        let n = super::sorted::upkeep().saturating_sub(since);
         self.walk(usize::try_from(n).unwrap_or(usize::MAX));
     }
 
@@ -2067,8 +2060,9 @@ impl Budget {
         }
     }
 
-    /// The step, into `d` (emptied by the caller, its buffers kept).
-    pub(super) fn step(&mut self, input: FrameInput<'_>, d: &mut Decisions) {
+    /// The step.
+    pub(super) fn step(&mut self, input: FrameInput<'_>) -> Decisions {
+        let upkeep = super::sorted::upkeep();
         let now = input.now;
         self.take_inputs(now);
         let mut st = std::mem::take(&mut self.pending);
@@ -2373,9 +2367,8 @@ impl Budget {
             }
         }
         st.protected = protected;
-        // What keeping the kept maps in order cost, this step and the
-        // events applied since the last.
-        self.walk_upkeep();
+        // What keeping the maps in order cost.
+        self.walk_upkeep(upkeep);
         st.work = st.work.saturating_add(self.scratch.walked.swap(0, Relaxed));
         self.score_stats(&d.scores, &mut st);
         d.stats = st;
@@ -3397,9 +3390,9 @@ impl Budget {
         eff: &Eff,
         key: &dyn Fn(&Budget, ResourceId) -> Option<PriorityKey>,
         tiles: &SortedMap<TileId, TileNeed>,
-        plan: &mut UploadPlan,
-    ) {
-        plan.clear();
+    ) -> UploadPlan {
+        // Group: the blockers of one parent (meshes and drapes), else a
+        // tile's mesh and its drape.
         let group_of = |r: ResourceId| -> (u8, TileId) {
             let t = r.tile();
             match tiles.get(&t) {

@@ -752,37 +752,12 @@ fn need_delta(before: &NeedSet, after: &NeedSet) -> u64 {
 /// W_k ≤ a · (#ΔN_k + #E_k) · log2(tracked + 2) + b, on every step of a
 /// converged still view (nothing changes: W_k ≤ b) and of the soak's tour.
 /// #E_k counts the events the step applies and the decisions the step
-/// before took — loads started, cancelled, deliveries, evictions, releases
-/// of decoded copies. A
-/// decision changes a resource's state (a load in flight, a copy in
-/// transit, a copy gone) after the passes of its step have read the arena,
-/// so its effect on the jobs, the marks and the work is read by the next
-/// step, from the arena's changes, exactly as an event's is: it is a change
-/// of that step's input, one step late. Counting only the events left those
-/// steps' work unexplained (2 still steps over the bound once the maps'
-/// upkeep was counted). Three more inputs are counted, each deliberately
-/// (O1.5, part 4, on the flight below):
+/// before took — loads started, cancelled, deliveries, evictions: each
+/// changes a resource's state, which this step reads back as an event's
+/// change is read.
 ///
-/// - a release changes the arena as an eviction does: it is a decision
-///   too (left out before; a change of pressure that released 600 decoded
-///   copies read 1 755 units again the step after, against 256);
-/// - a change of pressure is one input whose effect is a set: the copies
-///   its limits no longer hold are evicted and released on that step, each
-///   a decision of the step's output that no algorithm takes in less than
-///   a unit (the app sent to the background evicts 2 804 at once);
-/// - the prune runs every eighth step and frees the slots the steps since
-///   the last emptied: its step's #E is theirs (the events and decisions
-///   since the last prune), and the slots it frees are changes the next
-///   step reads, as a decision's (counted as the fall of the tracked set).
-///
-/// A time falling due is not an input: what waits on one is paced instead
-/// (the thrash window's expiries, `RECENT_DRAIN` a step).
-///
-/// `work` includes what keeping the kept maps in order costs, as the
-/// sorted blocks count it (`sorted.rs`): the entries a change shifts in its
-/// block, those a split, a redistribution or a merge moves, the index's
-/// entries shifted when a block comes or goes, and every entry of a pass
-/// over a whole map. Nothing an ordered map does is left out of it.
+/// `work` includes what keeping the kept maps in order costs (a change's
+/// path in a tree, a whole pass): no upkeep is left outside it.
 ///
 /// `work` counts every element a step walks, the passes after the need
 /// included (drape levels, selection, draw set, wants, ranking, marks,
@@ -798,7 +773,13 @@ fn need_delta(before: &NeedSet, after: &NeedSet) -> u64 {
 fn decide_work_grows_with_changes_not_with_the_view() {
     let mut sim = Sim::new(Profile::desktop(), 7);
     sim.run(5.0, &approach);
-    let mut p64 = P64::new(&sim);
+    let mut meter = BudgetMeter::new(sim.budget.config());
+    let mut prev: Option<NeedSet> = None;
+    let mut decided = 0u64;
+    // (phase, step, W, #ΔN, #E, tracked, bound)
+    let mut over: Vec<(&str, u64, u64, u64, u64, u64, u64)> = Vec::new();
+    let mut steps = 0u64;
+    let mut worst = (0.0f64, 0u64, 0u64);
     let tour_from = sim.now.plus(Micros::from_secs(25));
     let end = tour_from.plus(Micros::from_secs(60));
     while sim.now < end {
@@ -946,48 +927,9 @@ impl P64 {
         let dn = self
             .prev
             .as_ref()
-            .map_or_else(|| listed(need).len() as u64, |p| need_delta(p, need));
-        // The levels that moved last step are read again this one (the
-        // hysteresis reads the last level): a change the need did not name
-        // — the footprint, the scale, a local tier — counted as the
-        // decisions of the step before are.
-        // A deficit want falling due is a time-driven event of its step,
-        // as a deadline is (eviction/prefetch spec §5.3).
-        let mut e = sim.step_events + self.decided + self.levels_moved + u64::from(d.stats.rewants);
-        self.levels_moved = u64::from(d.stats.levels_moved);
-        // The draw items that changed — an arrival re-dresses every item
-        // that falls back on it, at rest as in motion (the deficit want
-        // brings such arrivals at rest): output, so changes.
-        let changed = d
-            .draw
-            .items
-            .iter()
-            .filter(|i| {
-                self.drawn
-                    .binary_search_by(|o| o.mesh.cmp(&i.mesh))
-                    .map_or(true, |k| self.drawn[k] != **i)
-            })
-            .count();
-        e += changed as u64;
-        self.drawn.clone_from(&d.draw.items);
-        // A delivery and a release of decoded copies are chosen by walking
-        // the held order on the step that makes them (`deliver`,
-        // `release_decoded`, whose sort of the recently needed holders O1
-        // left whole): counted on that step too. The load side on the
-        // value (PR 4b) brought one onto a still step of the flight
-        // (W 687 for one delivery and one release). Debt, listed: the
-        // exchange's held index covering the grouped holders.
-        e += (d.deliver.len() + d.release.len()) as u64;
-        if sim.pressure_set != self.pressure {
-            // A change of pressure is one input whose effect is a set: the
-            // copies the new limits no longer hold are evicted and
-            // released on that step, each a decision of its output that no
-            // algorithm takes in less than a unit. They count with the
-            // events of their step.
-            e += (d.evict.len() + d.release.len()) as u64;
-            self.pressure = sim.pressure_set;
-        }
-        self.since_prune += e;
+            .map_or_else(|| listed(&need).len() as u64, |p| need_delta(p, &need));
+        let e = sim.step_events + decided;
+        decided = (d.start.len() + d.cancel.len() + d.deliver.len() + d.evict.len()) as u64;
         let tracked = u64::from(d.stats.tracked);
         self.decided =
             (d.start.len() + d.cancel.len() + d.deliver.len() + d.evict.len() + d.release.len())
