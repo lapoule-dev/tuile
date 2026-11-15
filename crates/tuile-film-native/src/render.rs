@@ -1507,6 +1507,9 @@ pub async fn render(
                 None => None,
             };
             let drawn_keys = with_covering(&diff.selection, covered.as_ref());
+            // The mist the frame is seen through, the host's statement:
+            // marched from each eye's own camera when the picture is drawn.
+            gpu.set_mist(overlays.mist(diff.frame));
             let camera = FrameCamera::of(&diff.view, aspect);
             let camera = match covered.as_ref().and_then(|(_, f)| f.clearance) {
                 Some(clearance) => camera.nearer_for(clearance),

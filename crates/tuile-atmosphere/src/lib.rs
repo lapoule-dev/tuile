@@ -17,6 +17,7 @@ pub mod horizon;
 pub mod illumination;
 pub mod limb;
 pub mod look;
+pub mod mist;
 pub mod moon;
 pub mod moon_light;
 pub mod moon_surface;
