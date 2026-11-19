@@ -61,7 +61,8 @@ while let Some(frame) = tape.next_frame() {
 A tape can carry a whole interactive session ([`session`]): beside each
 frame's camera, the wall and scene clocks it was drawn at, its viewport and
 render origin (`/viewer/frame`), what the atmosphere lit it with
-(`/viewer/sky`), the input before it (`/viewer/input`) — and the picture the
+(`/viewer/sky`), the input before it (`/viewer/input`), what the host and
+the viewer did, in a few words each (`/viewer/notes`) — and the picture the
 viewer drew, as it was on the screen (`/frame`, `foxglove.CompressedImage`,
 JPEG or PNG), carrying the index of the frame it shows. The viewer writes
 one with `--record <file.mcap>`; `session::read` and
@@ -69,6 +70,16 @@ one with `--record <file.mcap>`; `session::read` and
 camera and the clocks are what a replay needs to put the renderer back at any
 frame; the pictures are what was seen. `tuile-record` makes a film, a
 Parquet sidecar and a diagnosis of one.
+
+A session is opened with `Tape::session` rather than `Tape::recording`: the
+same file, its chunks **not compressed**, so that a reader built without
+zstd — a page's wasm module has no C to link it against — opens it. A
+trajectory tape keeps `Tape::recording` and its compression: a bake names its
+pack after a digest of it, and its bytes must not move. A host with no file
+to record into, a page, records with `Tape::in_memory` and gets the bytes
+back from `Tape::finish_in_memory`; every reader has a form that takes bytes
+(`Tape::replaying_bytes`, `session::read_bytes`, `messages_in`, …), so a
+tape handed to a page is read where it is.
 
 [`scan::picture_stats`] measures a picture against the camera that drew it:
 the sky's and the ground's mean luma, the star-like points, the black pixels.
