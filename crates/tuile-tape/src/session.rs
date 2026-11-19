@@ -138,6 +138,30 @@ pub struct UploadFrame {
     pub upload_wall_us: u64,
 }
 
+/// Where a session's [`Note`]s go: what the host and the viewer did, in a
+/// few words each, on the frame they were said at — a film loaded, a seek,
+/// a pause, a window hidden. What a reader lines a picture up against.
+pub const NOTES_TOPIC: &str = "/viewer/notes";
+const NOTE_SCHEMA: &str = "tuile.ViewerNote";
+const NOTE_JSON_SCHEMA: &str = r#"{
+  "type": "object",
+  "description": "something the host or the viewer did: see tuile_tape::session::Note",
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "wall":    {"type": "number", "description": "the wall instant it was said at, Unix seconds"},
+    "text":    {"type": "string"}
+  },
+  "required": ["version", "wall", "text"]
+}"#;
+
+/// Something the host or the viewer did, in a few words, and when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    /// The wall instant it was said at, Unix seconds.
+    pub wall: f64,
+    pub text: String,
+}
+
 /// What a frame was drawn under, beside its camera.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FrameContext {
@@ -206,6 +230,8 @@ pub struct Recorded {
     pub sky: Option<SkyState>,
     pub input: Vec<String>,
     pub uploads: Option<UploadFrame>,
+    /// What was said on this frame ([`NOTES_TOPIC`]), in order.
+    pub notes: Vec<Note>,
 }
 
 /// A record as it is written: the record and its version, flat.
@@ -253,6 +279,16 @@ impl Tape {
             UPLOAD_JSON_SCHEMA,
             &json(uploads),
         );
+    }
+
+    /// Appends a [`Note`] said at `wall`, on the frame whose camera was
+    /// pushed last: what the host or the viewer did there.
+    pub fn push_note(&mut self, wall: f64, text: &str) {
+        let record = Note {
+            wall,
+            text: text.to_owned(),
+        };
+        self.push_json(NOTES_TOPIC, NOTE_SCHEMA, NOTE_JSON_SCHEMA, &json(&record));
     }
 }
 
@@ -320,11 +356,19 @@ struct CompressedImage {
 /// order. Returns how many there were.
 pub fn for_each_picture(
     path: impl AsRef<Path>,
-    mut each: impl FnMut(Picture) -> Result<(), TapeError>,
+    each: impl FnMut(Picture) -> Result<(), TapeError>,
 ) -> Result<u64, TapeError> {
     let bytes = std::fs::read(path.as_ref())?;
+    for_each_picture_in(&bytes, each)
+}
+
+/// [`for_each_picture`], of a recording already in memory.
+pub fn for_each_picture_in(
+    bytes: &[u8],
+    mut each: impl FnMut(Picture) -> Result<(), TapeError>,
+) -> Result<u64, TapeError> {
     let mut stamps = Vec::new();
-    for message in mcap::MessageStream::new(&bytes)? {
+    for message in mcap::MessageStream::new(bytes)? {
         let message = message?;
         if message.channel.topic == IMAGE_TOPIC {
             stamps.push((message.log_time, message.data.into_owned()));
@@ -350,8 +394,13 @@ pub fn for_each_picture(
 /// without decoding a picture.
 pub fn pictured_frames(path: impl AsRef<Path>) -> Result<Vec<u64>, TapeError> {
     let bytes = std::fs::read(path.as_ref())?;
+    pictured_frames_in(&bytes)
+}
+
+/// [`pictured_frames`], of a recording already in memory.
+pub fn pictured_frames_in(bytes: &[u8]) -> Result<Vec<u64>, TapeError> {
     let mut frames = Vec::new();
-    for message in mcap::MessageStream::new(&bytes)? {
+    for message in mcap::MessageStream::new(bytes)? {
         let message = message?;
         if message.channel.topic == IMAGE_TOPIC {
             frames.push(message.log_time / NANOS_PER_FRAME);
@@ -402,7 +451,18 @@ fn parse<T: for<'de> Deserialize<'de>>(topic: &str, data: &[u8]) -> Result<T, Ta
 /// Every frame of the session at `path`, its camera and what was recorded
 /// beside it, in order.
 pub fn read(path: impl AsRef<Path>) -> Result<Vec<Recorded>, TapeError> {
-    let mut tape = Tape::replaying(path.as_ref())?;
+    let bytes = std::fs::read(path.as_ref())?;
+    read_bytes(&bytes).map_err(|e| match e {
+        TapeError::NotAPath(why) => {
+            TapeError::NotAPath(format!("{}: {why}", path.as_ref().display()))
+        }
+        other => other,
+    })
+}
+
+/// [`read`], of a session already in memory: one a page was handed, say.
+pub fn read_bytes(bytes: &[u8]) -> Result<Vec<Recorded>, TapeError> {
+    let mut tape = Tape::replaying_bytes(bytes)?;
     let mut frames = Vec::new();
     while let Some(camera) = tape.next_frame() {
         frames.push(Recorded {
@@ -412,13 +472,21 @@ pub fn read(path: impl AsRef<Path>) -> Result<Vec<Recorded>, TapeError> {
             sky: None,
             input: Vec::new(),
             uploads: None,
+            notes: Vec::new(),
         });
     }
-    let bytes = std::fs::read(path.as_ref())?;
-    for message in mcap::MessageStream::new(&bytes)? {
+    for message in mcap::MessageStream::new(bytes)? {
         let message = message?;
         let topic = message.channel.topic.as_str();
-        if ![FRAME_TOPIC, SKY_TOPIC, INPUT_TOPIC, UPLOAD_TOPIC].contains(&topic) {
+        if ![
+            FRAME_TOPIC,
+            SKY_TOPIC,
+            INPUT_TOPIC,
+            UPLOAD_TOPIC,
+            NOTES_TOPIC,
+        ]
+        .contains(&topic)
+        {
             continue;
         }
         let index = (message.log_time / NANOS_PER_FRAME) as usize;
@@ -432,6 +500,7 @@ pub fn read(path: impl AsRef<Path>) -> Result<Vec<Recorded>, TapeError> {
             FRAME_TOPIC => frame.context = Some(parse(topic, &message.data)?),
             SKY_TOPIC => frame.sky = Some(parse(topic, &message.data)?),
             UPLOAD_TOPIC => frame.uploads = Some(parse(topic, &message.data)?),
+            NOTES_TOPIC => frame.notes.push(parse::<Note>(topic, &message.data)?),
             _ => frame
                 .input
                 .extend(parse::<InputEvents>(topic, &message.data)?.events),
@@ -541,6 +610,71 @@ mod tests {
             assert_eq!(c.wall.to_bits(), context.wall.to_bits());
             assert_eq!(c.instant.to_bits(), context.instant.to_bits());
         }
+    }
+
+    /// A session recorded in memory — a page's — comes back as bytes that
+    /// read as a session file does: every camera, context, note and
+    /// picture on its frame, and its chunks uncompressed, so a reader built
+    /// without zstd (a page's) opens it.
+    #[test]
+    fn a_session_in_memory_reads_back_from_its_bytes_anywhere() {
+        let mut tape = Tape::in_memory().expect("opens");
+        assert!(tape.is_in_memory());
+        let mut written = Vec::new();
+        for n in 0..40u64 {
+            let (camera, context, _) = awkward(if (10..20).contains(&n) { 10 } else { n });
+            tape.push(camera);
+            tape.push_context(&context);
+            if n.is_multiple_of(9) {
+                tape.push_note(context.wall + 0.5, &format!("note {n}"));
+            }
+            written.push((camera, context));
+        }
+        tape.push_picture(3, "jpeg", b"not really a jpeg");
+        let (frames, bytes) = tape.finish_in_memory().expect("closes");
+        assert_eq!(frames, 40);
+        assert!(bytes.starts_with(b"\x89MCAP0\r\n"), "an MCAP file");
+
+        let read = read_bytes(&bytes).expect("reads");
+        assert_eq!(read.len(), 40);
+        for (frame, (camera, context)) in read.iter().zip(&written) {
+            assert_eq!(frame.camera, *camera, "frame {}", frame.index);
+            assert_eq!(frame.context, Some(*context), "frame {}", frame.index);
+            let notes: Vec<&str> = frame.notes.iter().map(|n| n.text.as_str()).collect();
+            if frame.index.is_multiple_of(9) {
+                assert_eq!(notes, [format!("note {}", frame.index)]);
+                assert_eq!(frame.notes[0].wall, context.wall + 0.5);
+            } else {
+                assert!(notes.is_empty(), "frame {}", frame.index);
+            }
+        }
+        assert_eq!(pictured_frames_in(&bytes).expect("pictures"), [3]);
+        let mut pictures = Vec::new();
+        for_each_picture_in(&bytes, |p| {
+            pictures.push((p.index, p.format, p.data));
+            Ok(())
+        })
+        .expect("pictures");
+        assert_eq!(
+            pictures,
+            [(3, "jpeg".to_owned(), b"not really a jpeg".to_vec())]
+        );
+
+        // Nothing compressed: every chunk the summary lists says so.
+        let summary = mcap::Summary::read(&bytes)
+            .expect("summary")
+            .expect("a summary section");
+        assert!(!summary.chunk_indexes.is_empty());
+        assert!(summary
+            .chunk_indexes
+            .iter()
+            .all(|c| c.compression.is_empty()));
+
+        // A tape on disk is not finished this way.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let on_disk = Tape::session(dir.path().join("s.mcap")).expect("opens");
+        assert!(!on_disk.is_in_memory());
+        assert!(on_disk.finish_in_memory().is_err());
     }
 
     /// A picture read back frames after its camera was pushed, and written
