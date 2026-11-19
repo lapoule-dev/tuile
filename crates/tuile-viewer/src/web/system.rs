@@ -229,6 +229,28 @@ pub(crate) fn loading(shown: bool, progress: Option<f32>) {
     });
 }
 
+/// The picture's progress: `progress`, once a second, with the counts the
+/// status line prints — a page draws the bar a log line cannot.
+pub(crate) fn progress(p: &crate::desktop::Progress<'_>) {
+    emit("progress", |o| {
+        set(o, "tiles", p.tiles);
+        set(o, "bare", p.bare);
+        set(o, "loading", p.loading);
+        set(o, "inFlight", p.in_flight);
+        set(o, "coverage", p.coverage);
+        set(o, "sharpness", p.sharpness);
+        set(
+            o,
+            "converged",
+            p.converged.map_or(JsValue::NULL, JsValue::from_bool),
+        );
+        set(o, "mib", f64::from(p.mib));
+        set(o, "scale", f64::from(p.scale_milli) / 1000.0);
+        set(o, "heldMib", f64::from(p.held_mib));
+        set(o, "targetMib", f64::from(p.target_mib));
+    });
+}
+
 /// The view: `viewChanged`, `attributionChanged` when the layer's owner
 /// changes — and the view kept for the next viewer, as it moves.
 ///

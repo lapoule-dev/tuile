@@ -1092,6 +1092,25 @@ impl App {
                 (false, true) => " | offline: imagery",
                 (true, true) => " | offline: terrain, imagery",
             };
+            let mib = (active.pump.gpu_bytes as f32 + imagery_bytes as f32) / (1024.0 * 1024.0);
+            crate::desktop::progress(&crate::desktop::Progress {
+                tiles: u32::try_from(rendered).unwrap_or(u32::MAX),
+                bare: u32::try_from(resolution.bare).unwrap_or(u32::MAX),
+                loading: u32::try_from(s.requested).unwrap_or(u32::MAX),
+                in_flight: budget
+                    .0
+                    .as_ref()
+                    .map_or(0, |b| b.in_flight.iter().map(|(_, n)| n).sum()),
+                coverage: &complete.to_string(),
+                sharpness: &sharpness.to_string(),
+                converged: budget.0.as_ref().map(|b| b.converged),
+                mib,
+                scale_milli: budget.0.as_ref().map_or(1_000, |b| b.sse_scale_milli),
+                held_mib: budget.0.as_ref().map_or(0.0, |b| {
+                    b.bytes.iter().map(|(_, [d, t])| d + t).sum::<u64>() as f32 / (1024.0 * 1024.0)
+                }),
+                target_mib: budget.1 as f32 / (1024.0 * 1024.0),
+            });
             tracing::info!(
                 "alt {:.0} km | ground {:.0} m | {} tiles, {complete}, {sharpness} | \
                  {} bare | {} loading | {:.0} MiB | {budget} | {levels} | \
@@ -1101,7 +1120,7 @@ impl App {
                 rendered,
                 resolution.bare,
                 s.requested,
-                (active.pump.gpu_bytes as f32 + imagery_bytes as f32) / (1024.0 * 1024.0),
+                mib,
                 near,
                 far / 1000.0,
             );
