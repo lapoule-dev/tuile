@@ -251,6 +251,17 @@ pub(crate) fn progress(p: &crate::desktop::Progress<'_>) {
     });
 }
 
+/// A recording closed: `recording`, with the finished MCAP file's bytes as
+/// a `Uint8Array` and the frames it holds. The page is where the file goes
+/// from here — a download, a message to a server — because a page has no
+/// disk of its own to leave it on.
+pub(crate) fn recording_finished(frames: u64, bytes: &[u8]) {
+    emit("recording", |o| {
+        set(o, "frames", frames as f64);
+        set(o, "bytes", js_sys::Uint8Array::from(bytes));
+    });
+}
+
 /// The view: `viewChanged`, `attributionChanged` when the layer's owner
 /// changes — and the view kept for the next viewer, as it moves.
 ///

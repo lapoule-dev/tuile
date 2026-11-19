@@ -98,6 +98,10 @@ use web as shell;
 /// and the shell around it is the viewer's own business.
 #[cfg(target_arch = "wasm32")]
 pub use web::page::start_with_host;
+/// The handle [`start_with_host`] gives a Rust host back: the viewer's own
+/// JS methods — the view, a recording, a note on it — in a Rust host's hands.
+#[cfg(target_arch = "wasm32")]
+pub use web::page::WebViewer;
 
 /// The worker entries a host's own module must re-export.
 ///

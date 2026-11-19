@@ -12,9 +12,18 @@
 //! the tape, on the frame it shows. The render thread copies and hands
 //! over; it never waits. When every slot is still in flight the frame goes
 //! without a picture, and is counted.
+//!
+//! A page has one thread, so there the mapped frame is averaged down and
+//! encoded on the frame's own turn, once the GPU has finished with it —
+//! still without waiting for the GPU. Its pictures are few and small
+//! ([`PictureSettings::for_a_page`]) so that the encode stays within a
+//! few milliseconds.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{channel, Receiver, Sender};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
 use crate::recording::{PictureCodec, PictureSettings};
@@ -22,14 +31,17 @@ use crate::recording::{PictureCodec, PictureSettings};
 /// Frames that may be in flight between the copy and the encoder.
 const SLOTS: usize = 6;
 /// Threads encoding.
+#[cfg(not(target_arch = "wasm32"))]
 const WORKERS: usize = 3;
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Job {
     frame: tuile_wgpu::MappedFrame,
     step: u32,
     codec: PictureCodec,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Encoded {
     index: u64,
     format: &'static str,
@@ -43,8 +55,11 @@ pub(crate) struct Pictures {
     settings: PictureSettings,
     /// The wall instant of the last picture taken.
     last: Option<f64>,
+    #[cfg(not(target_arch = "wasm32"))]
     jobs: Option<Sender<Job>>,
+    #[cfg(not(target_arch = "wasm32"))]
     done: Receiver<Encoded>,
+    #[cfg(not(target_arch = "wasm32"))]
     workers: Vec<JoinHandle<()>>,
     /// Pictures taken, and written to the tape.
     taken: u64,
@@ -59,6 +74,7 @@ pub(crate) struct Pictures {
 }
 
 impl Pictures {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(settings: PictureSettings) -> Self {
         let (jobs, queue) = channel::<Job>();
         let queue = Arc::new(Mutex::new(queue));
@@ -88,6 +104,21 @@ impl Pictures {
         }
     }
 
+    /// A page's: no encoders of its own, the frame's turn does the work.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn new(settings: PictureSettings) -> Self {
+        Self {
+            ring: tuile_wgpu::ReadbackRing::new(SLOTS),
+            settings,
+            last: None,
+            taken: 0,
+            written: 0,
+            bytes: 0,
+            encoding: 0.0,
+            on_the_frame: 0.0,
+        }
+    }
+
     /// Whether the frame drawn at `wall` is due a picture; if it is, it is
     /// counted as taken.
     pub(crate) fn due(&mut self, wall: f64) -> bool {
@@ -105,6 +136,7 @@ impl Pictures {
     /// Hands what the GPU has finished to the workers, and writes what
     /// they have finished to `tape`. With `wait`, waits for every frame in
     /// flight and every encoder: at the end of the recording.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn pump(
         &mut self,
         gpu: &tuile_wgpu::GpuContext,
@@ -142,6 +174,43 @@ impl Pictures {
         }
     }
 
+    /// A page's: what the GPU has finished is read, averaged down, encoded
+    /// and written here and now, on the frame's own turn. `wait` cannot
+    /// wait — a page's device is polled by the browser, between turns — so
+    /// a picture still in flight when the recording closes is left behind,
+    /// and counted with the dropped.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn pump(
+        &mut self,
+        gpu: &tuile_wgpu::GpuContext,
+        tape: &mut tuile_tape::Tape,
+        wait: bool,
+    ) {
+        let began = web_time::Instant::now();
+        let (step, codec) = (self.settings.step(), self.settings.codec);
+        for frame in self.ring.ready(gpu, false) {
+            let index = frame.tag;
+            let (width, height) = frame.size;
+            let Some(rgba) = frame.read(step) else {
+                tracing::warn!(index, "a recorded frame could not be read back");
+                continue;
+            };
+            let encoding = web_time::Instant::now();
+            match encode(&rgba, (width / step, height / step), codec) {
+                Ok((format, data)) => {
+                    tape.push_picture(index, format, &data);
+                    self.written += 1;
+                    self.bytes += data.len() as u64;
+                }
+                Err(e) => tracing::warn!(index, "a recorded frame could not be encoded: {e}"),
+            }
+            self.encoding += encoding.elapsed().as_secs_f64();
+        }
+        if !wait {
+            self.on_the_frame += began.elapsed().as_secs_f64();
+        }
+    }
+
     /// What the recording of pictures came to, for the log.
     pub(crate) fn report(&self, frames: u64, seconds: f64) {
         let minutes = (seconds / 60.0).max(1e-9);
@@ -158,6 +227,7 @@ impl Pictures {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn work(queue: &Mutex<Receiver<Job>>, finished: &Sender<Encoded>) {
     loop {
         let job = {

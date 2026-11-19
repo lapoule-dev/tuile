@@ -214,8 +214,13 @@ fn start_viewer_with(
         imagery_compression: compression,
         imagery_encode_level: options.imagery_encode_level,
         lighting,
-        // A page has no file to record into.
-        record: Default::default(),
+        // A page has no file to record into from the start: a recording is
+        // asked for ([`WebViewer::record`]), made in memory, and handed back
+        // as bytes. Its pictures are a page's: few and small.
+        record: crate::recording::RecordSettings {
+            path: None,
+            pictures: crate::recording::PictureSettings::for_a_page(),
+        },
         tilesets: offered,
         tilesets_on,
         tileset_detail: Vec::new(),
@@ -353,6 +358,22 @@ impl WebViewer {
         self.wake(Wake::Poke(self.id))
     }
 
+    /// Records the session, or closes the recording.
+    ///
+    /// A recording is a session's tape (`tuile_tape::session`), made in
+    /// memory: every frame's camera and context, the atmosphere's state, the
+    /// input, a few pictures a second read back from the GPU, the notes
+    /// ([`WebViewer::note`]) and, once a second, the picture's progress.
+    /// Closed, it reaches the page as a `recording` event with the MCAP
+    /// file's bytes; the page saves them where it likes. It is closed too
+    /// when the viewer is destroyed.
+    pub fn record(&self, on: bool) -> Result<(), JsError> {
+        if self.current() {
+            crate::desktop::queue(Request::Do(Command::Record(on)));
+        }
+        self.wake(Wake::Poke(self.id))
+    }
+
     /// Lights the ground (`on`) or draws the imagery as sampled (`off`),
     /// from now on and for the next session — as the menu's View >
     /// Lighting does. An unknown word is an error that says so.
@@ -381,6 +402,15 @@ impl WebViewer {
             for command in commands {
                 crate::desktop::queue(Request::Do(command));
             }
+        }
+        self.wake(Wake::Poke(self.id))
+    }
+
+    /// Puts a few words of the page's onto the recording, on the frame being
+    /// drawn: what the page did. Nothing without a recording.
+    pub fn note(&self, text: &str) -> Result<(), JsError> {
+        if self.current() {
+            crate::desktop::queue(Request::Note(text.to_owned()));
         }
         self.wake(Wake::Poke(self.id))
     }

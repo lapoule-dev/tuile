@@ -1012,16 +1012,8 @@ impl App {
                         clear,
                         trace: trace.then_some(&mut active.readback),
                         record: {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            {
-                                let ring = self.recording.pictures.as_mut().map(|p| &mut p.ring);
-                                ring.zip(snap)
-                            }
-                            #[cfg(target_arch = "wasm32")]
-                            {
-                                let _ = snap;
-                                None
-                            }
+                            let ring = self.recording.pictures.as_mut().map(|p| &mut p.ring);
+                            ring.zip(snap)
                         },
                     },
                     || super::setup::configure(surface, &active.gpu, active.format, active.size),
@@ -1190,7 +1182,7 @@ impl App {
                 (true, true) => " | offline: terrain, imagery",
             };
             let mib = (active.pump.gpu_bytes as f32 + imagery_bytes as f32) / (1024.0 * 1024.0);
-            crate::desktop::progress(&crate::desktop::Progress {
+            let progress = crate::desktop::Progress {
                 tiles: u32::try_from(rendered).unwrap_or(u32::MAX),
                 bare: u32::try_from(resolution.bare).unwrap_or(u32::MAX),
                 loading: s.requested,
@@ -1207,7 +1199,9 @@ impl App {
                     b.bytes.iter().map(|(_, [d, t])| d + t).sum::<u64>() as f32 / (1024.0 * 1024.0)
                 }),
                 target_mib: budget.1 as f32 / (1024.0 * 1024.0),
-            });
+            };
+            crate::desktop::progress(&progress);
+            self.recording.record_the_progress(&progress);
             tracing::info!(
                 "alt {:.0} km | ground {:.0} m | {} tiles, {complete}, {sharpness} | \
                  {} bare | {} loading | {:.0} MiB | {budget} | {levels} | \

@@ -385,6 +385,12 @@ pub(crate) fn layer_named(
 pub(crate) enum Request {
     Url(String),
     Do(Command),
+    /// A few words from the host onto the recording, on the frame being
+    /// drawn: what it did (`tuile_tape::session::NOTES_TOPIC`). Nothing
+    /// without a recording. A request of its own, not a [`Command`]: a
+    /// command is `Copy`, and these are words.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Note(String),
     /// A script's `set imagery to "…"`: a layer by key or name, still to be
     /// looked up in the host's list.
     Imagery(String),
