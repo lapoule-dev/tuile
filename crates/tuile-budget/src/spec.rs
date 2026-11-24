@@ -337,6 +337,9 @@ pub const RELEASE_VISITS: u16 = 16;
 pub const FINER_GAP: u16 = 500;
 /// The screen's edge weighs a quarter of its centre (`Params::centre_permille`).
 pub const CENTRE: u16 = 750;
+/// The centre region: within a quarter of the half-diagonal of the
+/// screen's centre (`Params::centre_region_permille`).
+pub const CENTRE_REGION: u16 = 750;
 /// The margin between levels, ‰: 15 %, the traversal's deadband before it
 /// was specified, measured wider than the frame-to-frame jitter of a
 /// tile's error (the flicker it cures, `refine_hysteresis`).
@@ -417,6 +420,10 @@ pub struct Params {
     /// (keeping) and a delivery's admission probability; never the
     /// absolute laws (`Precedence`, the protected set).
     pub centre_permille: u16,
+    /// The screen's centre, as a screen centrality, ‰ (`Need::centrality`):
+    /// a drawn tile at least this central whose drape is two levels or more
+    /// under its need has it loaded as urgently as a missing mesh.
+    pub centre_region_permille: u16,
     /// When a texture held RGBA8 is compressed in place (CB9).
     pub compress: Compress,
     /// The margin between levels, ‰ of the screen-space error threshold
@@ -535,6 +542,7 @@ impl Specification {
                 reach_gap_levels: REACH_GAP,
                 finer_gap_permille: FINER_GAP,
                 centre_permille: CENTRE,
+                centre_region_permille: CENTRE_REGION,
                 compress: COMPRESS,
                 level_margin_permille: LEVEL_MARGIN,
                 envelope: super::regulator::ENVELOPE,
@@ -593,6 +601,7 @@ impl Specification {
                 reach_gap_levels: REACH_GAP,
                 finer_gap_permille: FINER_GAP,
                 centre_permille: CENTRE,
+                centre_region_permille: CENTRE_REGION,
                 compress: COMPRESS,
                 level_margin_permille: LEVEL_MARGIN,
                 envelope: super::regulator::ENVELOPE,
@@ -655,6 +664,7 @@ impl Specification {
                 reach_gap_levels: REACH_GAP,
                 finer_gap_permille: FINER_GAP,
                 centre_permille: CENTRE,
+                centre_region_permille: CENTRE_REGION,
                 compress: COMPRESS,
                 level_margin_permille: LEVEL_MARGIN,
                 envelope: super::regulator::ENVELOPE,
@@ -765,6 +775,7 @@ impl Specification {
             ("reach_gap", u64::from(p.reach_gap_levels), 8),
             ("finer_gap", u64::from(p.finer_gap_permille), 1_000),
             ("centre", u64::from(p.centre_permille), 1_000),
+            ("centre_region", u64::from(p.centre_region_permille), 1_000),
             (
                 "compress_p",
                 u64::from(p.compress.probability_permille),
@@ -857,7 +868,7 @@ impl Specification {
              &restore_http_cache_ms={}&restore_remote_ms={}&headroom={}&floor_value={}\
              &release_visits={}&reach_gap={}&finer_gap={}\
              &compress_p={}&compress_decisions={}&compress_still_poses={}&compress_visits={}\
-             &compress_flight_tiles={}&level_margin={}&envelope_fall={}&centre={}",
+             &compress_flight_tiles={}&level_margin={}&envelope_fall={}&centre={}&centre_region={}",
             self.kind.label(),
             p.margin_permille,
             ms(p.min_dwell),
@@ -884,6 +895,7 @@ impl Specification {
             p.level_margin_permille,
             p.envelope.fall_permille,
             p.centre_permille,
+            p.centre_region_permille,
         );
         // A class's loads in flight only when asked: the profile's otherwise.
         for (c, n) in p.max_in_flight.iter() {
@@ -952,6 +964,7 @@ impl Specification {
                 "reach_gap" => p.reach_gap_levels = n16,
                 "finer_gap" => p.finer_gap_permille = n16,
                 "centre" => p.centre_permille = n16,
+                "centre_region" => p.centre_region_permille = n16,
                 "compress_p" => p.compress.probability_permille = n16,
                 "compress_decisions" => p.compress.decisions = n16,
                 "compress_still_poses" => p.compress.still_poses = n32,
