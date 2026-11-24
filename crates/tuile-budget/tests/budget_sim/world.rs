@@ -440,7 +440,8 @@ pub struct Sight {
     pub depth: f64,
     /// Whether it is in view.
     pub visible: bool,
-    /// `1 − off-axis`, `[0, 1]`.
+    /// The screen centrality, `[0, 1]`: 1 where the footprint covers the
+    /// screen's centre, 0 at the half-diagonal and beyond.
     pub centrality: f64,
     /// Cosine of the view ray against the ground normal at the closest point.
     pub cos_obliquity: f64,
@@ -512,8 +513,20 @@ pub fn sight(view: &View, id: TileId, margin: f64) -> Sight {
         && side([0.0, -1.0, u])
         && fz >= -radius;
     let far = (60.0 * cam.h + 30_000.0).min(800_000.0);
-    let centre = dot(v, v).sqrt().max(1e-6);
-    let cos_off = (fz / centre).clamp(-1.0, 1.0);
+    // The screen centrality (`ViewState::screen_centrality`): the
+    // footprint's distance to the screen's centre, in tangents, over the
+    // half-diagonal.
+    let lateral = (fx * fx + fy * fy).sqrt();
+    let h = lens.tan_left.abs().max(lens.tan_right.abs());
+    let vv = lens.tan_up.abs().max(lens.tan_down.abs());
+    let half_diagonal = (h * h + vv * vv).sqrt();
+    let centrality = if dot(v, v).sqrt() <= radius {
+        1.0
+    } else if fz <= 0.0 {
+        0.0
+    } else {
+        (1.0 - (lateral - radius).max(0.0) / fz / half_diagonal).clamp(0.0, 1.0)
+    };
     // The square's corners' depths along the view axis: the nearest and
     // the farthest.
     let (mut near, mut deepest) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -531,7 +544,7 @@ pub fn sight(view: &View, id: TileId, margin: f64) -> Sight {
         distance,
         depth,
         visible: distance <= far && inside,
-        centrality: (1.0 + cos_off) / 2.0,
+        centrality,
         cos_obliquity: (cam.h / distance).clamp(0.05, 1.0),
     }
 }
