@@ -424,15 +424,16 @@ mod tests {
     }
 
     /// Law 9 made a number: with the interactive defaults (network 150 ms,
-    /// margin 25 %, deficit ×1), an edge tile one level short is wanted
-    /// 375 ms after its need settled, a centre one sooner, two levels short
-    /// sooner still; a specification without the deficit never wants it.
+    /// margin 25 %, deficit ×1, the edge a quarter of the centre), an edge
+    /// tile one level short is wanted 750 ms after its need settled, a
+    /// centre one at 187.5 ms, two levels short sooner still; a
+    /// specification without the deficit never wants it.
     #[test]
     fn the_deficit_falls_due_sooner_for_more_quality() {
         let s = Specification::interactive();
         let at = |gap, c| deficit_due(&s, &input(gap, c)).map(|t| t.since(Micros::from_secs(10)));
         // TileId(0) spreads by nothing.
-        assert_eq!(at(1, 0), Some(Micros::from_millis(375)));
+        assert_eq!(at(1, 0), Some(Micros::from_millis(750)));
         assert_eq!(
             at(1, 1_000),
             Some(Micros::from_millis(187).plus(Micros(500)))
@@ -456,7 +457,7 @@ mod tests {
             };
             deficit_due(&s, &d).map(|t| t.since(Micros::from_secs(10)))
         };
-        assert_eq!(at(1, true), Some(Micros::from_millis(750)));
+        assert_eq!(at(1, true), Some(Micros::from_millis(1_500)));
         assert!(at(1, false) < at(1, true));
         assert!(at(2, false) < at(2, true));
         assert_eq!(at(2, true), at(1, false));
