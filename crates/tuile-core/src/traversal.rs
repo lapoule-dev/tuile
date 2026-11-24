@@ -327,6 +327,37 @@ impl ViewState {
         self.direction
     }
 
+    /// How central a sphere (`center`, `radius`) is on the screen, in
+    /// `[0, 1]`: 1 when its projected footprint covers the screen's centre,
+    /// falling linearly with the distance from the centre to the nearest
+    /// point of its footprint, normalised by the screen's half-diagonal,
+    /// to 0 at the corners and beyond (and behind the eye). Measured in
+    /// tangents of the view's axis, the pinhole's screen plane: a
+    /// footprint's distance is its centre's lateral offset less its radius,
+    /// over its depth.
+    pub fn screen_centrality(&self, center: DVec3, radius: f64) -> f64 {
+        let to = center - self.position;
+        let depth = to.dot(self.direction);
+        if to.length() <= radius {
+            return 1.0;
+        }
+        if depth <= 0.0 {
+            return 0.0;
+        }
+        let lateral = (to - self.direction * depth).length();
+        let off = (lateral - radius).max(0.0) / depth;
+        let fov = self
+            .fov
+            .unwrap_or_else(|| Fov::symmetric(self.fovy_rad, self.viewport_px.x / self.viewport_px.y));
+        let h = libm::tan(fov.left.abs().max(fov.right.abs()));
+        let v = libm::tan(fov.up.abs().max(fov.down.abs()));
+        let half_diagonal = (h * h + v * v).sqrt();
+        if half_diagonal <= 0.0 || !half_diagonal.is_finite() {
+            return 1.0;
+        }
+        (1.0 - off / half_diagonal).clamp(0.0, 1.0)
+    }
+
     pub fn frustum(&self) -> &Frustum {
         &self.frustum
     }
@@ -2882,6 +2913,29 @@ pub(crate) mod tests {
         let cut = run(1);
         assert_eq!(cut.stats.visited, 1, "one tile, then it stops");
         assert!(cut.truncated);
+    }
+
+    /// The screen's centre first: 1 under the axis and wherever a footprint
+    /// covers it, 0 at the corners and behind the eye, half way at half the
+    /// half-diagonal.
+    #[test]
+    fn screen_centrality_runs_from_the_centre_to_the_corners() {
+        use glam::{DVec2, DVec3};
+        let v = ViewState::perspective(
+            DVec3::ZERO,
+            DVec3::NEG_Z,
+            DVec3::Y,
+            DVec2::new(1000.0, 1000.0),
+            std::f64::consts::FRAC_PI_2,
+        );
+        // A square 90° lens: tangents of 1, a half-diagonal of √2.
+        let at = |x: f64, y: f64, r: f64| v.screen_centrality(DVec3::new(x, y, -10.0), r);
+        assert_eq!(at(0.0, 0.0, 0.1), 1.0);
+        assert_eq!(at(3.0, 0.0, 4.0), 1.0, "a footprint over the centre");
+        let half = at(10.0 * std::f64::consts::SQRT_2 / 2.0, 0.0, 0.0);
+        assert!((half - 0.5).abs() < 1e-9, "{half}");
+        assert_eq!(at(10.0, 10.0, 0.0), 0.0, "a corner");
+        assert_eq!(v.screen_centrality(DVec3::new(0.0, 0.0, 10.0), 1.0), 0.0, "behind");
     }
 
     /// Ground behind the planet is not selected, and the traversal has to be

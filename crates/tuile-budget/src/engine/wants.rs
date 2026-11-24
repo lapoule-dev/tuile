@@ -599,7 +599,8 @@ impl Budget {
                 gain
             }
         } else {
-            let mut sc = score(w.q, waited, self.cfg.age_full, cover);
+            let centre = u32::from(self.spec.params.centre_permille);
+            let mut sc = score(w.q, waited, self.cfg.age_full, cover, centre);
             if urgency == Urgency::Hole && coarsening(r.tile()) {
                 // At the ceiling a coarser covering tile frees bytes: first.
                 sc += 1_000_000;

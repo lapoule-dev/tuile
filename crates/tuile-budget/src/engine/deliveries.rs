@@ -253,6 +253,12 @@ impl Budget {
             }
             let mut strain = false;
             let prob = crate::value::probability(&self.spec, w.urgency, &w.q);
+            // Weighed by its place on screen, as what it would displace is
+            // (`downstream`'s places).
+            let screen = crate::value::screen_weight(&self.spec, w.q.centrality);
+            let prob = u32::try_from(u64::from(prob) * screen / 1_000)
+                .unwrap_or(prob)
+                .max(1);
             // Within the camera's reach, its level: coverage before detail
             // there (`claim`).
             let within = wants.reaches(&r).then(|| self.arena.level(s));

@@ -2660,6 +2660,11 @@ impl Budget {
         // by — the want's probability of use, its poses' uses fused — and
         // why it is wanted.
         let p = super::value::probability(&self.spec, w.urgency, &w.q);
+        // Kept by its place on screen too: the centre's last.
+        let screen = super::value::screen_weight(&self.spec, w.q.centrality);
+        let p = u32::try_from(u64::from(p) * screen / 1_000)
+            .unwrap_or(p)
+            .max(1);
         let why = super::score::WantReason::of(w.urgency, w.q.use_kind);
         a.set_place(s, why, p, super::score::due_band(w.q.due));
         self.places = self.places.saturating_add(1);

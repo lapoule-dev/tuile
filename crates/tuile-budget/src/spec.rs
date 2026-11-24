@@ -335,6 +335,8 @@ pub const FLOOR_VALUE: u16 = 10;
 pub const RELEASE_VISITS: u16 = 16;
 /// An over-need gap weighs half an under-need one.
 pub const FINER_GAP: u16 = 500;
+/// The screen's edge weighs a quarter of its centre (`Params::centre_permille`).
+pub const CENTRE: u16 = 750;
 /// The margin between levels, ‰: 15 %, the traversal's deadband before it
 /// was specified, measured wider than the frame-to-frame jitter of a
 /// tile's error (the flicker it cures, `refine_hysteresis`).
@@ -405,6 +407,16 @@ pub struct Params {
     /// What a drape worn finer than its need weighs against one worn as
     /// much coarser, ‰ (#277's over-need deficit).
     pub finer_gap_permille: u16,
+    /// The screen's centre first (Laurent, 2026-11-24), ‰: what a tile at
+    /// the edge of the screen loses of its screen weight against one at
+    /// the centre. The weight is `1000 − centre × (1000 − c) / 1000` ‰, `c`
+    /// the tile's screen centrality (`Need::centrality`: 1000 where its
+    /// footprint covers the centre, 0 at the half-diagonal and beyond). It
+    /// weighs the load order of the present need (the priority score), a
+    /// load's gain, a deficit's due time, the release key's credit
+    /// (keeping) and a delivery's admission probability; never the
+    /// absolute laws (`Precedence`, the protected set).
+    pub centre_permille: u16,
     /// When a texture held RGBA8 is compressed in place (CB9).
     pub compress: Compress,
     /// The margin between levels, ‰ of the screen-space error threshold
@@ -522,6 +534,7 @@ impl Specification {
                 release_visits: RELEASE_VISITS,
                 reach_gap_levels: REACH_GAP,
                 finer_gap_permille: FINER_GAP,
+                centre_permille: CENTRE,
                 compress: COMPRESS,
                 level_margin_permille: LEVEL_MARGIN,
                 envelope: super::regulator::ENVELOPE,
@@ -579,6 +592,7 @@ impl Specification {
                 release_visits: RELEASE_VISITS,
                 reach_gap_levels: REACH_GAP,
                 finer_gap_permille: FINER_GAP,
+                centre_permille: CENTRE,
                 compress: COMPRESS,
                 level_margin_permille: LEVEL_MARGIN,
                 envelope: super::regulator::ENVELOPE,
@@ -640,6 +654,7 @@ impl Specification {
                 release_visits: RELEASE_VISITS,
                 reach_gap_levels: REACH_GAP,
                 finer_gap_permille: FINER_GAP,
+                centre_permille: CENTRE,
                 compress: COMPRESS,
                 level_margin_permille: LEVEL_MARGIN,
                 envelope: super::regulator::ENVELOPE,
@@ -749,6 +764,7 @@ impl Specification {
             ("release_visits", u64::from(p.release_visits), 4_096),
             ("reach_gap", u64::from(p.reach_gap_levels), 8),
             ("finer_gap", u64::from(p.finer_gap_permille), 1_000),
+            ("centre", u64::from(p.centre_permille), 1_000),
             (
                 "compress_p",
                 u64::from(p.compress.probability_permille),
@@ -841,7 +857,7 @@ impl Specification {
              &restore_http_cache_ms={}&restore_remote_ms={}&headroom={}&floor_value={}\
              &release_visits={}&reach_gap={}&finer_gap={}\
              &compress_p={}&compress_decisions={}&compress_still_poses={}&compress_visits={}\
-             &compress_flight_tiles={}&level_margin={}&envelope_fall={}",
+             &compress_flight_tiles={}&level_margin={}&envelope_fall={}&centre={}",
             self.kind.label(),
             p.margin_permille,
             ms(p.min_dwell),
@@ -867,6 +883,7 @@ impl Specification {
             p.compress.flight_tiles,
             p.level_margin_permille,
             p.envelope.fall_permille,
+            p.centre_permille,
         );
         // A class's loads in flight only when asked: the profile's otherwise.
         for (c, n) in p.max_in_flight.iter() {
@@ -934,6 +951,7 @@ impl Specification {
                 "release_visits" => p.release_visits = n16,
                 "reach_gap" => p.reach_gap_levels = n16,
                 "finer_gap" => p.finer_gap_permille = n16,
+                "centre" => p.centre_permille = n16,
                 "compress_p" => p.compress.probability_permille = n16,
                 "compress_decisions" => p.compress.decisions = n16,
                 "compress_still_poses" => p.compress.still_poses = n32,

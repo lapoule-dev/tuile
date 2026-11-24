@@ -265,7 +265,7 @@ pub fn load_gain(
     due: Micros,
 ) -> Flouz {
     let p = &spec.params;
-    let screen = 500 + u64::try_from(centrality.clamp(0, 1_000)).unwrap_or(0) / 2;
+    let screen = screen_weight(spec, centrality);
     let share = u64::from(served(spec, p.restore.of(tier), due));
     Flouz(
         u64::from(probability)
@@ -275,6 +275,21 @@ pub fn load_gain(
             * share
             / u64::from(CERTAIN),
     )
+}
+
+/// The screen weight of a place of screen centrality `centrality`
+/// (thousandths, `Quantised::centrality`), ‰: 1000 at the centre, `1000 −
+/// centre_permille` at the half-diagonal and beyond
+/// ([`super::spec::Params::centre_permille`]).
+pub fn screen_weight(spec: &Specification, centrality: i32) -> u64 {
+    centre_weight(u32::from(spec.params.centre_permille), centrality)
+}
+
+/// [`screen_weight`] for an edge loss of `centre_permille` ‰.
+pub fn centre_weight(centre_permille: u32, centrality: i32) -> u64 {
+    let c = u64::try_from(centrality.clamp(0, 1_000)).unwrap_or(0);
+    let loss = u64::from(centre_permille.min(1_000));
+    1_000 - loss * (1_000 - c) / 1_000
 }
 
 /// What [`deficit_due`] reads of a drawn tile.
@@ -310,9 +325,8 @@ pub struct DeficitInput {
 /// `None` when the specification gives the deficit no weight.
 pub fn deficit_due(spec: &Specification, d: &DeficitInput) -> Option<Micros> {
     let weight = u64::from(spec.weight(Term::Deficit, &d.facts));
-    // The screen weight, ‰: half for a tile at the edge, all at the centre
-    // (the priority's own weighting).
-    let screen = 500 + u64::try_from(d.centrality.clamp(0, 1_000)).unwrap_or(0) / 2;
+    // The screen weight, ‰ (the priority's own weighting).
+    let screen = screen_weight(spec, d.centrality);
     let mut per_us = weight * screen * u64::from(d.gap.max(1)) / 1_000;
     if d.finer {
         per_us = per_us * u64::from(spec.params.finer_gap_permille) / 1_000;
