@@ -1,0 +1,24 @@
+name: sccache probe
+on:
+  push:
+    branches: [probe/sccache-gha-key]
+jobs:
+  probe:
+    runs-on: tuile-linux
+    steps:
+      - uses: actions/checkout@v4
+      - name: key fingerprint (sha256 of the key id, 12 chars)
+        shell: bash
+        run: printf '%s' "${TUILE_SCCACHE_KEY_ID}" | sha256sum | cut -c1-12
+      - uses: ./.github/actions/linux-host
+      - name: build through sccache (prefix gha-<arch>-gnu)
+        shell: bash
+        run: cargo build -p tuile-core
+      - uses: ./.github/actions/sccache-stats
+      - name: the same key outside its prefix
+        shell: bash
+        run: |
+          sccache --stop-server || true
+          SCCACHE_S3_KEY_PREFIX="$(uname -m)-gnu" SCCACHE_LOG=warn sccache --start-server || true
+          sccache --show-stats 2>&1 | grep -i -E "cache location|mode|error" || true
+          sccache --stop-server || true
