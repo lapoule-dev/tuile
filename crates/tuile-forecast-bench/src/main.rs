@@ -22,7 +22,9 @@
 //!   alone, at each horizon, only while the camera moves, weighing the
 //!   model's survival `e^(−τ/λ)`;
 //! - **after** — the fan ([`tuile_camera::forecast`]): every pose of the
-//!   predictive distribution, a still camera's included.
+//!   predictive distribution, a still camera's included, as views ahead
+//!   of the present one in its own pass: a pose's tiles are those its bit
+//!   marks.
 //!
 //! Measured, per trajectory, horizon and predictor:
 //!
@@ -37,8 +39,9 @@
 //!   **coverage** (predicted at all);
 //! - **unused**: the share of the predicted tiles the view never selects
 //!   then, plain and weighted;
-//! - the **time** one predictor frame takes, and the traversals the
-//!   forecast ran (with its conflation).
+//! - the **time** one predictor frame takes, and what a whole step costs
+//!   in milliseconds: the present pass alone against the one pass that
+//!   carries the views ahead (`traverse_ahead`), with the tiles each visits.
 //!
 //! The globe is a full quadtree of terrain to level 18, everything resident
 //! (the selection is the geometry's, not the network's). Writes
@@ -59,11 +62,11 @@ use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray, UInt64Array}
 use arrow_schema::{DataType, Field, Schema};
 use tuile_camera::predict::{offset, Future, Pose, PredictConfig, Predictor};
 use tuile_core::budget::Micros;
-use tuile_core::forecast::{ForecastPasses, ForecastPose};
 use tuile_core::geo::Geodetic;
 use tuile_core::source::TileId;
 use tuile_core::traversal::{
-    traverse_with, Config, NearestContent, Residency, TraversalOutput, ViewState,
+    traverse_ahead, traverse_with, AheadNeeds, Config, NearestContent, Residency, TraversalOutput,
+    ViewState,
 };
 use tuile_terrain::{LayerJson, TerrainTree};
 
@@ -442,10 +445,6 @@ fn main() {
     eprintln!("after: {}", after_config.to_query());
     let tree = globe();
     let config = Config::interactive_globe();
-    let bounded = Config {
-        max_visits: config.max_visits / 4,
-        ..config.clone()
-    };
     let file = std::fs::File::create(out.join("forecast.mcap")).expect("forecast.mcap");
     let mut mcap = mcap::Writer::new(BufWriter::new(file)).expect("an mcap writer");
     let schema = mcap
@@ -462,7 +461,7 @@ fn main() {
     let mut evals: Vec<Eval> = Vec::new();
     let mut timings: BTreeMap<String, (Vec<f64>, u64, u64, u64)> = BTreeMap::new();
     let mut clock_ns: u64 = 0;
-    let mut costs: Vec<(String, Vec<f64>, Vec<f64>)> = Vec::new();
+    let mut costs: Vec<Cost> = Vec::new();
     for traj in &trajectories {
         let c = after_config.clone();
         let horizons = c.horizons_s.clone();
@@ -470,13 +469,15 @@ fn main() {
         let mut predictor = Predictor::new(c);
         // #282's numbers, the filter's noise included, for the mean alone.
         let mut before_p = Predictor::new(before_config());
-        let mut passes = ForecastPasses::new();
         let mut truth_cache: HashMap<usize, HashSet<TileId>> = HashMap::new();
         let mut micros = Vec::new();
         let (mut walked, mut conflated, mut visited) = (0u64, 0u64, 0u64);
         // Milliseconds, per evaluated frame: the present pass alone, and the
-        // whole step (predictor, present pass, the forecast's traversals).
+        // whole step (predictor, and the one pass with the views ahead).
         let (mut present_ms, mut step_ms) = (Vec::new(), Vec::new());
+        // Tiles the present pass visits alone, those the views ahead visit
+        // past its frontier, and the views ahead's tests.
+        let (mut present_visits, mut ahead_visits, mut tests) = (0u64, 0u64, 0u64);
         let n = traj.poses.len();
         for i in 0..n {
             let t = i as f64 * traj.dt;
@@ -489,11 +490,11 @@ fn main() {
             if i % traj.every != 0 {
                 continue;
             }
-            // The forecast's traversals, conflated across evaluations as in
-            // a session.
+            // The present pass alone (the reference), then the one pass
+            // with the views ahead: what it draws must be the same.
             let present = [camera.view_state(VIEWPORT)];
-            let mut present_out = TraversalOutput::default();
-            let step_started = Instant::now();
+            let mut alone = TraversalOutput::default();
+            let present_started = Instant::now();
             traverse_with(
                 &tree,
                 &Everything,
@@ -503,37 +504,56 @@ fn main() {
                 &HashSet::new(),
                 &HashSet::new(),
                 &mut NearestContent::default(),
-                &mut present_out,
+                &mut alone,
             );
-            let present_s = step_started.elapsed().as_secs_f64();
-            let fposes: Vec<ForecastPose> = predicted
+            present_ms.push(present_started.elapsed().as_secs_f64() * 1e3);
+            let ahead: Vec<ViewState> = predicted
                 .iter()
-                .map(|p| ForecastPose {
-                    view: p.camera.view_state(VIEWPORT),
-                    due: p.at,
-                })
+                .map(|p| p.camera.view_state(VIEWPORT))
                 .collect();
-            let s = passes.walk(
+            let (mut present_out, mut needs) = (TraversalOutput::default(), AheadNeeds::default());
+            let step_started = Instant::now();
+            traverse_ahead(
                 &tree,
                 &Everything,
                 &present,
-                &present_out,
-                &fposes,
-                &bounded,
+                &ahead,
+                &config,
                 0,
                 &HashSet::new(),
                 &HashSet::new(),
-                usize::MAX,
-                i as u64,
+                &mut NearestContent::default(),
+                &mut present_out,
+                &mut needs,
             );
-            present_ms.push(present_s * 1e3);
             step_ms.push(step_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
-            walked += s.walked as u64;
-            conflated += s.conflated as u64;
-            visited += s.visited;
-            let results: Vec<(Micros, Vec<TileId>, bool)> = passes
-                .results()
-                .map(|r| (r.due, r.tiles.to_vec(), r.truncated))
+            assert_eq!(
+                present_out.selected, alone.selected,
+                "the views ahead changed what is drawn"
+            );
+            walked += 1;
+            conflated += needs.tests;
+            visited += u64::from(present_out.stats.visited) + u64::from(needs.visited);
+            present_visits += u64::from(alone.stats.visited);
+            ahead_visits += u64::from(needs.visited);
+            tests += needs.tests;
+            // Each pose's tiles: those whose mask holds its bit.
+            let results: Vec<(Micros, Vec<TileId>, bool)> = predicted
+                .iter()
+                .enumerate()
+                .map(|(k, p)| {
+                    let tiles = if k < 64 {
+                        needs
+                            .tiles
+                            .iter()
+                            .filter(|(_, m)| m & (1 << k) != 0)
+                            .map(|(t, _)| *t)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (p.at, tiles, needs.truncated)
+                })
                 .collect();
             let model = predictor.model();
             let model_282 = before_p.model();
@@ -658,7 +678,14 @@ fn main() {
             }
         }
         timings.insert(traj.name.clone(), (micros, walked, conflated, visited));
-        costs.push((traj.name.clone(), present_ms, step_ms));
+        costs.push(Cost {
+            name: traj.name.clone(),
+            present_ms,
+            step_ms,
+            present_visits,
+            ahead_visits,
+            tests,
+        });
     }
     w.mcap.finish().expect("the mcap closed");
     write_parquet(&out.join("evaluations.parquet"), &evals);
@@ -668,60 +695,106 @@ fn main() {
     print_costs(&out.join("cost.parquet"), &costs);
 }
 
+/// What a trajectory's steps cost.
+struct Cost {
+    name: String,
+    /// The present pass alone, ms, per evaluated frame.
+    present_ms: Vec<f64>,
+    /// The whole step: the predictor and the one pass with the views
+    /// ahead, ms.
+    step_ms: Vec<f64>,
+    present_visits: u64,
+    /// Tiles the views ahead visit past the present frontier.
+    ahead_visits: u64,
+    /// The views ahead's view tests.
+    tests: u64,
+}
+
 /// What a step costs, in milliseconds: the present pass alone, and the
-/// whole step with the forecast. Printed and written as Parquet.
-fn print_costs(path: &Path, costs: &[(String, Vec<f64>, Vec<f64>)]) {
-    let mut rows: Vec<(String, f64, f64, f64, f64)> = Vec::new();
-    let mut all = (Vec::new(), Vec::new());
-    let mut recorded = (Vec::new(), Vec::new());
-    for (name, p, s) in costs {
-        all.0.extend_from_slice(p);
-        all.1.extend_from_slice(s);
-        if name.starts_with("recorded") {
-            recorded.0.extend_from_slice(p);
-            recorded.1.extend_from_slice(s);
+/// whole step with the views ahead in the same pass; the tiles each
+/// visits and the views ahead's tests. Printed and written as Parquet.
+fn print_costs(path: &Path, costs: &[Cost]) {
+    struct Row {
+        name: String,
+        q: [f64; 4],
+        present_visits: u64,
+        ahead_visits: u64,
+        tests: u64,
+        n: u64,
+    }
+    let row = |name: &str, group: &[&Cost]| {
+        let mut p: Vec<f64> = group
+            .iter()
+            .flat_map(|c| c.present_ms.iter().copied())
+            .collect();
+        let mut s: Vec<f64> = group
+            .iter()
+            .flat_map(|c| c.step_ms.iter().copied())
+            .collect();
+        Row {
+            name: name.to_owned(),
+            q: [
+                quantile(&mut p, 0.5),
+                quantile(&mut p, 0.99),
+                quantile(&mut s, 0.5),
+                quantile(&mut s, 0.99),
+            ],
+            present_visits: group.iter().map(|c| c.present_visits).sum(),
+            ahead_visits: group.iter().map(|c| c.ahead_visits).sum(),
+            tests: group.iter().map(|c| c.tests).sum(),
+            n: group.iter().map(|c| c.present_ms.len() as u64).sum(),
         }
-        let (mut p, mut s) = (p.clone(), s.clone());
-        rows.push((
-            name.clone(),
-            quantile(&mut p, 0.5),
-            quantile(&mut p, 0.99),
-            quantile(&mut s, 0.5),
-            quantile(&mut s, 0.99),
-        ));
-    }
-    for (name, (mut p, mut s)) in [("recorded (all six)", recorded), ("all", all)] {
-        rows.push((
-            name.to_owned(),
-            quantile(&mut p, 0.5),
-            quantile(&mut p, 0.99),
-            quantile(&mut s, 0.5),
-            quantile(&mut s, 0.99),
-        ));
-    }
+    };
+    let mut rows: Vec<Row> = costs.iter().map(|c| row(&c.name, &[c])).collect();
+    let recorded: Vec<&Cost> = costs
+        .iter()
+        .filter(|c| c.name.starts_with("recorded"))
+        .collect();
+    rows.push(row("recorded (all six)", &recorded));
+    rows.push(row("all", &costs.iter().collect::<Vec<_>>()));
     println!();
-    println!("| trajectory | present pass ms p50 | p99 | step ms p50 | p99 |");
-    println!("|---|---|---|---|---|");
+    println!(
+        "| trajectory | present alone ms p50 | p99 | present + ahead ms p50 | p99 | p50 overhead | p99 overhead | visits / pass, present | + ahead past its frontier | ahead tests / tile visited |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|");
     for r in &rows {
+        let n = r.n.max(1) as f64;
+        let union = (r.present_visits + r.ahead_visits) as f64;
         println!(
-            "| {} | {:.2} | {:.2} | {:.2} | {:.2} |",
-            r.0, r.1, r.2, r.3, r.4
+            "| {} | {:.2} | {:.2} | {:.2} | {:.2} | {:+.0} % | {:+.0} % | {:.0} | {:.0} | {:.1} |",
+            r.name,
+            r.q[0],
+            r.q[1],
+            r.q[2],
+            r.q[3],
+            100.0 * (r.q[2] / r.q[0] - 1.0),
+            100.0 * (r.q[3] / r.q[1] - 1.0),
+            r.present_visits as f64 / n,
+            r.ahead_visits as f64 / n,
+            r.tests as f64 / union.max(1.0),
         );
     }
-    let x = |f: &dyn Fn(&(String, f64, f64, f64, f64)) -> f64| -> ArrayRef {
+    let x = |f: &dyn Fn(&Row) -> f64| -> ArrayRef {
         Arc::new(Float64Array::from(rows.iter().map(f).collect::<Vec<_>>()))
+    };
+    let u = |f: &dyn Fn(&Row) -> u64| -> ArrayRef {
+        Arc::new(UInt64Array::from(rows.iter().map(f).collect::<Vec<_>>()))
     };
     let (schema, b) = batch(vec![
         (
             "trajectory",
             Arc::new(StringArray::from(
-                rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(),
+                rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
             )) as ArrayRef,
         ),
-        ("present_ms_p50", x(&|r| r.1)),
-        ("present_ms_p99", x(&|r| r.2)),
-        ("step_ms_p50", x(&|r| r.3)),
-        ("step_ms_p99", x(&|r| r.4)),
+        ("present_ms_p50", x(&|r| r.q[0])),
+        ("present_ms_p99", x(&|r| r.q[1])),
+        ("step_ms_p50", x(&|r| r.q[2])),
+        ("step_ms_p99", x(&|r| r.q[3])),
+        ("present_visits", u(&|r| r.present_visits)),
+        ("ahead_visits", u(&|r| r.ahead_visits)),
+        ("ahead_tests", u(&|r| r.tests)),
+        ("passes", u(&|r| r.n)),
     ]);
     write(path, schema, &b);
 }
@@ -1002,7 +1075,7 @@ fn write_summary(path: &Path, rows: &[Row]) {
 
 fn print_summary(rows: &[Row]) {
     println!(
-        "| trajectory | predictor | τ ms | n | NIS mean | NIS median | log-lik | recall (P-weighted) | coverage | unused | unused (P-weighted) | poses | frame µs p50/p99 | walked/conflated | visited |"
+        "| trajectory | predictor | τ ms | n | NIS mean | NIS median | log-lik | recall (P-weighted) | coverage | unused | unused (P-weighted) | poses | frame µs p50/p99 | passes/ahead tests | visited |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for r in rows {
