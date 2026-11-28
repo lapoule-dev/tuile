@@ -838,17 +838,230 @@ pub fn traverse_with(
     residency: &dyn Residency,
     views: &[ViewState],
     config: &Config,
-    _frame: FrameNumber,
+    frame: FrameNumber,
     rendered_last: &HashSet<TileId>,
     chosen_before: &HashSet<TileId>,
     near: &mut NearestContent,
     out: &mut TraversalOutput,
 ) {
+    traverse_ahead(
+        tree,
+        residency,
+        views,
+        &[],
+        config,
+        frame,
+        rendered_last,
+        chosen_before,
+        near,
+        out,
+        &mut AheadNeeds::default(),
+    );
+}
+
+/// At most this many views ahead in one pass: a tile's views are a mask
+/// in one machine word.
+pub const MAX_AHEAD_VIEWS: usize = 64;
+
+/// How many levels past the present views' frontier the views ahead may
+/// refine: they only preload, and a guess is not worth a deep descent.
+pub const AHEAD_EXTRA_LEVELS: u32 = 2;
+
+/// The tiles past the present views' frontier the views ahead may visit,
+/// as a fraction of [`Config::max_visits`].
+pub const AHEAD_VISITS_DIVISOR: u32 = 4;
+
+/// What the views ahead of a pass want ([`traverse_ahead`]): per tile, the
+/// views ahead that would choose it, as a mask (bit `j`: the `j`-th view
+/// ahead). Their own preload, never what is drawn.
+#[derive(Debug, Default, Clone)]
+pub struct AheadNeeds {
+    /// Each tile some view ahead would choose (fine enough for it, with
+    /// content), with the mask of those views, sorted by tile.
+    pub tiles: Vec<(TileId, u64)>,
+    /// Tiles visited for the views ahead alone, past the present views'
+    /// frontier.
+    pub visited: u32,
+    /// View tests the views ahead cost (one per view per tile they reach).
+    pub tests: u64,
+    /// The pass, or its part past the present frontier, was cut at its
+    /// bound: these needs are partial, and must not replace complete ones.
+    pub truncated: bool,
+}
+
+impl AheadNeeds {
+    /// Empty, keeping the buffer.
+    pub fn clear(&mut self) {
+        self.tiles.clear();
+        self.visited = 0;
+        self.tests = 0;
+        self.truncated = false;
+    }
+}
+
+/// The views ahead, carried through one pass.
+struct Ahead<'a> {
+    views: &'a [ViewState],
+    max_visits: u32,
+    needs: &'a mut AheadNeeds,
+}
+
+/// What the views ahead share with the present pass at each tile.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    tree: &'a dyn TileTree,
+    config: &'a Config,
+    uniform_distance: Option<f64>,
+    occluder: Option<&'a Occluder>,
+}
+
+impl Ahead<'_> {
+    /// Which of the views ahead in `mask` see the tile and want it finer,
+    /// and which would choose it: `(finer, chosen)`. One test per view
+    /// still descending, none for a view a tile above already settled.
+    fn eval(
+        &mut self,
+        scene: Scene<'_>,
+        id: TileId,
+        props: &crate::source::TileProperties,
+        mask: u64,
+    ) -> (u64, u64) {
+        let config = scene.config;
+        let tau = config.maximum_screen_space_error * scene.tree.sse_factor(id);
+        let (mut finer, mut chosen) = (0u64, 0u64);
+        let mut bits = mask;
+        while bits != 0 {
+            let j = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let v = &self.views[j];
+            self.needs.tests += 1;
+            let seen = (!config.cull || props.bounding_volume.intersects_frustum(v.frustum()))
+                && !scene
+                    .occluder
+                    .is_some_and(|o| o.hides(&props.bounding_volume, v.position()));
+            if !seen {
+                continue;
+            }
+            let d = match scene.uniform_distance {
+                Some(near) => {
+                    let d = props.bounding_volume.distance_to_point(v.position());
+                    near.max(d - (config.uniform_detail_radius - 1.0).max(0.0) * near)
+                }
+                None => v.sse_depth(&props.bounding_volume),
+            };
+            let sse = v.screen_space_error(props.geometric_error, d);
+            if props.has_content && sse <= tau {
+                chosen |= 1 << j;
+            } else {
+                finer |= 1 << j;
+            }
+        }
+        (finer, chosen)
+    }
+
+    /// Records the views that choose `id` (those of `finer` that cannot
+    /// refine past it included), and returns those that descend.
+    fn settle(
+        &mut self,
+        tree: &dyn TileTree,
+        id: TileId,
+        has_content: bool,
+        has_children: bool,
+        (finer, chosen): (u64, u64),
+    ) -> u64 {
+        let refinable = finer != 0 && has_children && (!has_content || tree.can_refine(id));
+        let (finer, chosen) = if refinable {
+            (finer, chosen)
+        } else if has_content {
+            (0, chosen | finer)
+        } else {
+            (0, chosen)
+        };
+        if chosen != 0 {
+            self.needs.tiles.push((id, chosen));
+        }
+        finer
+    }
+
+    /// Past the present views' frontier, for the views ahead alone: each
+    /// child, with the `mask` of views still descending, down to `limit`.
+    fn below(&mut self, scene: Scene<'_>, children: &[TileId], mask: u64, depth: u32, limit: u32) {
+        if mask == 0 {
+            return;
+        }
+        for &child in children {
+            if self.needs.visited >= self.max_visits {
+                self.needs.truncated = true;
+                return;
+            }
+            self.needs.visited += 1;
+            let props = scene.tree.properties(child);
+            let (finer, chosen) = self.eval(scene, child, &props, mask);
+            if finer | chosen == 0 {
+                continue;
+            }
+            let grandchildren = if finer != 0 && depth < limit {
+                scene.tree.children(child)
+            } else {
+                Vec::new()
+            };
+            let finer = self.settle(
+                scene.tree,
+                child,
+                props.has_content,
+                !grandchildren.is_empty(),
+                (finer, chosen),
+            );
+            self.below(scene, &grandchildren, finer, depth + 1, limit);
+        }
+    }
+}
+
+/// [`traverse_with`], with views ahead: the same one pass over the tree,
+/// which also lists what each of `ahead` (at most [`MAX_AHEAD_VIEWS`])
+/// would choose, into `needs`.
+///
+/// **What is drawn is the present views' alone.** `out` is exactly what
+/// [`traverse_with`] writes for `views`, bit for bit: the views ahead are
+/// tested at each tile the present views visit, and descend on their own
+/// only past the present frontier (at most [`AHEAD_EXTRA_LEVELS`] levels,
+/// at most `max_visits / AHEAD_VISITS_DIVISOR` tiles); they never cull,
+/// refine, hold, request or count anything of `out`. A tile is visited
+/// once whatever the number of views.
+///
+/// A pass cut at its bound marks `needs` truncated with `out`: both are
+/// partial.
+#[allow(clippy::too_many_arguments)]
+pub fn traverse_ahead(
+    tree: &dyn TileTree,
+    residency: &dyn Residency,
+    views: &[ViewState],
+    ahead: &[ViewState],
+    config: &Config,
+    _frame: FrameNumber,
+    rendered_last: &HashSet<TileId>,
+    chosen_before: &HashSet<TileId>,
+    near: &mut NearestContent,
+    out: &mut TraversalOutput,
+    needs: &mut AheadNeeds,
+) {
     out.clear();
+    needs.clear();
     let roots = tree.roots();
     if views.is_empty() || roots.is_empty() {
         return;
     }
+    let ahead = &ahead[..ahead.len().min(MAX_AHEAD_VIEWS)];
+    let all = if ahead.len() == MAX_AHEAD_VIEWS {
+        u64::MAX
+    } else {
+        (1u64 << ahead.len()) - 1
+    };
+    let mut ahead = Ahead {
+        views: ahead,
+        max_visits: config.max_visits / AHEAD_VISITS_DIVISOR,
+        needs,
+    };
 
     let uniform_distance = config
         .uniform_detail
@@ -886,8 +1099,12 @@ pub fn traverse_with(
             0,
             out,
             &mut requested,
+            &mut ahead,
+            all,
         );
     }
+    ahead.needs.truncated |= out.truncated;
+    ahead.needs.tiles.sort_unstable_by_key(|(t, _)| *t);
 
     // Group first (Urgent before Normal before Preload), then nearest first;
     // tile id as the deterministic tie-break.
@@ -1200,6 +1417,8 @@ fn visit(
     depth: u32,
     out: &mut TraversalOutput,
     requested: &mut HashMap<TileId, usize>,
+    ahead: &mut Ahead<'_>,
+    mask: u64,
 ) -> Visit {
     // The bound on the work, before any of it: a tile past it is not looked at.
     // Reported as ready so that no ancestor holds on it; the pass is flagged
@@ -1211,6 +1430,18 @@ fn visit(
     let props = tree.properties(id);
     out.stats.visited += 1;
     out.stats.max_depth = out.stats.max_depth.max(depth);
+    // The views ahead at this tile: those still descending from above.
+    let scene = Scene {
+        tree,
+        config,
+        uniform_distance,
+        occluder,
+    };
+    let ahead_here = if mask == 0 {
+        (0, 0)
+    } else {
+        ahead.eval(scene, id, &props, mask)
+    };
 
     // Culling: a tile invisible in every view contributes nothing and never
     // blocks an ancestor's REPLACE.
@@ -1254,6 +1485,27 @@ fn visit(
                 .map(|v| props.bounding_volume.distance_to_point(v.position()))
                 .fold(f64::INFINITY, f64::min);
             request(out, requested, id, PriorityGroup::Preload, distance);
+        }
+        if ahead_here.0 | ahead_here.1 != 0 {
+            let children = if ahead_here.0 != 0 {
+                tree.children(id)
+            } else {
+                Vec::new()
+            };
+            let finer = ahead.settle(
+                tree,
+                id,
+                props.has_content,
+                !children.is_empty(),
+                ahead_here,
+            );
+            ahead.below(
+                scene,
+                &children,
+                finer,
+                depth + 1,
+                depth + AHEAD_EXTRA_LEVELS,
+            );
         }
         return Visit::READY;
     }
@@ -1367,6 +1619,22 @@ fn visit(
     if config.preload_ancestors && refines && has_content && !residency.is_resident(id) {
         request(out, requested, id, PriorityGroup::Preload, priority);
     }
+    // The views ahead that descend: with the present pass where it refines,
+    // on their own past its frontier.
+    let ahead_mask = if ahead_here.0 | ahead_here.1 == 0 {
+        0
+    } else {
+        ahead.settle(tree, id, has_content, has_children, ahead_here)
+    };
+    if !refines && ahead_mask != 0 {
+        ahead.below(
+            scene,
+            &children,
+            ahead_mask,
+            depth + 1,
+            depth + AHEAD_EXTRA_LEVELS,
+        );
+    }
 
     if !refines {
         if !has_content {
@@ -1442,6 +1710,8 @@ fn visit(
                     depth + 1,
                     out,
                     requested,
+                    ahead,
+                    ahead_mask,
                 );
                 waiting += below.not_yet_renderable;
                 drawn_below |= below.any_were_rendered_last_frame;
@@ -1479,6 +1749,8 @@ fn visit(
                     depth + 1,
                     out,
                     requested,
+                    ahead,
+                    ahead_mask,
                 );
                 all_ready &= child_visit.ready;
                 waiting += child_visit.not_yet_renderable;
@@ -3991,5 +4263,218 @@ pub(crate) mod tests {
              culling it punches a hole nothing downstream reports"
             );
         }
+    }
+}
+
+/// The views ahead in the one pass ([`traverse_ahead`]).
+#[cfg(test)]
+mod ahead_tests {
+    use super::tests::{Node, TestTree};
+    use super::*;
+    use glam::{dvec2, dvec3};
+
+    /// A quadtree over the plane `z = 0`, `depth` levels under its root of
+    /// side `size`, centred on `(x, y)`.
+    fn quad(x: f64, y: f64, size: f64, depth: u32) -> Node {
+        let error = if depth == 0 { 0.0 } else { size / 4.0 };
+        let node = Node::sphere(x, y, 0.0, size * 0.75, error);
+        if depth == 0 {
+            return node;
+        }
+        let h = size / 4.0;
+        node.with(vec![
+            quad(x - h, y - h, size / 2.0, depth - 1),
+            quad(x + h, y - h, size / 2.0, depth - 1),
+            quad(x - h, y + h, size / 2.0, depth - 1),
+            quad(x + h, y + h, size / 2.0, depth - 1),
+        ])
+    }
+
+    fn tree() -> TestTree {
+        TestTree::new(quad(0.0, 0.0, 1600.0, 6))
+    }
+
+    /// Looking straight down from `(x, 0, z)`.
+    fn down(x: f64, z: f64) -> ViewState {
+        ViewState::perspective(
+            dvec3(x, 0.0, z),
+            dvec3(0.0, 0.0, -1.0),
+            dvec3(0.0, 1.0, 0.0),
+            dvec2(1920.0, 1080.0),
+            60f64.to_radians(),
+        )
+    }
+
+    /// Every other tile resident, by id: holds, requests and stand-ins.
+    fn half_resident(tree: &TestTree) -> ResidentSet {
+        let mut r = ResidentSet::default();
+        let mut stack = tree.roots();
+        while let Some(t) = stack.pop() {
+            if t.0 % 2 == 0 || tree.parent(t).is_none() {
+                r.insert(t);
+            }
+            stack.extend(tree.children(t));
+        }
+        r
+    }
+
+    fn pass(
+        tree: &TestTree,
+        residency: &ResidentSet,
+        present: &[ViewState],
+        ahead: &[ViewState],
+        config: &Config,
+    ) -> (TraversalOutput, AheadNeeds) {
+        let (mut out, mut needs) = (TraversalOutput::default(), AheadNeeds::default());
+        let drawn: HashSet<TileId> = [TileId(0), TileId(2)].into_iter().collect();
+        traverse_ahead(
+            tree,
+            residency,
+            present,
+            ahead,
+            config,
+            0,
+            &drawn,
+            &drawn,
+            &mut NearestContent::default(),
+            &mut out,
+            &mut needs,
+        );
+        (out, needs)
+    }
+
+    fn same(a: &TraversalOutput, b: &TraversalOutput) {
+        assert_eq!(a.selected, b.selected);
+        assert_eq!(a.requests, b.requests);
+        assert_eq!(a.awaiting, b.awaiting);
+        assert_eq!(a.blockers, b.blockers);
+        assert_eq!(a.chosen, b.chosen);
+        assert_eq!(a.stats, b.stats);
+        assert_eq!(a.truncated, b.truncated);
+    }
+
+    /// What is drawn is the present view's alone: views ahead that zoom in,
+    /// zoom out, pan away off the present footprint and look elsewhere
+    /// leave the present pass's output the same, bit for bit, as the pass
+    /// without them — and they do list needs of their own.
+    #[test]
+    fn the_views_ahead_never_change_what_is_drawn() {
+        let tree = tree();
+        let residency = half_resident(&tree);
+        let present = [down(0.0, 900.0)];
+        let ahead = [
+            down(0.0, 300.0),
+            down(0.0, 3000.0),
+            down(1200.0, 900.0),
+            down(-700.0, 500.0),
+        ];
+        for config in [
+            Config::default(),
+            Config {
+                max_visits: 40,
+                ..Config::default()
+            },
+        ] {
+            let (alone, none) = pass(&tree, &residency, &present, &[], &config);
+            let (with, needs) = pass(&tree, &residency, &present, &ahead, &config);
+            same(&alone, &with);
+            assert!(none.tiles.is_empty());
+            if !with.truncated {
+                assert!(!needs.tiles.is_empty(), "the views ahead want nothing");
+            }
+        }
+    }
+
+    /// A view ahead on the present view chooses what the present view
+    /// chooses, tile for tile (no hysteresis, everything resident).
+    #[test]
+    fn a_view_ahead_on_the_present_one_chooses_the_same_tiles() {
+        let tree = tree();
+        let mut residency = ResidentSet::default();
+        let mut stack = tree.roots();
+        while let Some(t) = stack.pop() {
+            residency.insert(t);
+            stack.extend(tree.children(t));
+        }
+        let present = [down(200.0, 700.0)];
+        let (mut out, mut needs) = (TraversalOutput::default(), AheadNeeds::default());
+        traverse_ahead(
+            &tree,
+            &residency,
+            &present,
+            &present,
+            &Config::default(),
+            0,
+            &HashSet::new(),
+            &HashSet::new(),
+            &mut NearestContent::default(),
+            &mut out,
+            &mut needs,
+        );
+        let mut chosen = out.chosen.clone();
+        chosen.sort_unstable();
+        let wanted: Vec<TileId> = needs
+            .tiles
+            .iter()
+            .filter(|(_, m)| m & 1 != 0)
+            .map(|(t, _)| *t)
+            .collect();
+        assert!(chosen.len() > 4, "{chosen:?}");
+        assert_eq!(wanted, chosen);
+    }
+
+    /// A view ahead that zooms out wants coarser tiles than the present
+    /// one, one that zooms in finer ones, but never more than
+    /// [`AHEAD_EXTRA_LEVELS`] past the present frontier.
+    #[test]
+    fn the_views_ahead_refine_their_own_way_a_few_levels_past_the_present() {
+        let tree = tree();
+        let residency = half_resident(&tree);
+        let present = [down(0.0, 2000.0)];
+        let ahead = [down(0.0, 6000.0), down(0.0, 20.0)];
+        let (out, needs) = pass(&tree, &residency, &present, &ahead, &Config::default());
+        let level = |t: TileId| tree.level(t);
+        let present_deepest = out.chosen.iter().map(|t| level(*t)).max().unwrap_or(0);
+        let present_coarsest = out.chosen.iter().map(|t| level(*t)).min().unwrap_or(0);
+        let of = |bit: u64| -> Vec<u32> {
+            needs
+                .tiles
+                .iter()
+                .filter(|(_, m)| m & bit != 0)
+                .map(|(t, _)| level(*t))
+                .collect()
+        };
+        let (out_levels, in_levels) = (of(1), of(2));
+        assert!(
+            out_levels.iter().copied().max().unwrap_or(99) < present_coarsest.max(1),
+            "zooming out: {out_levels:?} against {present_coarsest}"
+        );
+        let deepest_in = in_levels.iter().copied().max().unwrap_or(0);
+        assert!(
+            deepest_in > present_deepest,
+            "{deepest_in} {present_deepest}"
+        );
+        assert!(
+            deepest_in <= present_deepest + AHEAD_EXTRA_LEVELS,
+            "{deepest_in} past {present_deepest} + {AHEAD_EXTRA_LEVELS}"
+        );
+    }
+
+    /// The views ahead past the present frontier have their own bound: cut
+    /// there, their needs are marked partial; the present pass is not cut.
+    #[test]
+    fn the_views_ahead_have_their_own_bound() {
+        let tree = tree();
+        let residency = half_resident(&tree);
+        let present = [down(0.0, 6000.0)];
+        let ahead = [down(0.0, 15.0), down(500.0, 15.0), down(-500.0, 15.0)];
+        let config = Config {
+            max_visits: 60,
+            ..Config::default()
+        };
+        let (out, needs) = pass(&tree, &residency, &present, &ahead, &config);
+        assert!(!out.truncated, "{:?}", out.stats);
+        assert!(needs.visited <= config.max_visits / AHEAD_VISITS_DIVISOR);
+        assert!(needs.truncated, "{needs:?}");
     }
 }

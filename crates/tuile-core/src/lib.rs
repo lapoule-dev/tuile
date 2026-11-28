@@ -10,7 +10,6 @@ pub mod determinism;
 pub mod drive;
 pub mod empty_imagery;
 pub mod fetch;
-pub mod forecast;
 pub mod geo;
 pub mod ground;
 pub mod implicit;
