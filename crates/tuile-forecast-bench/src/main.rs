@@ -21,27 +21,29 @@
 //! - **before** — the forecast as #282 sent it: the motion model's mean
 //!   alone, at each horizon, only while the camera moves, weighing the
 //!   model's survival `e^(−τ/λ)`;
-//! - **after** — the fan ([`tuile_camera::forecast`]): every pose of the
-//!   predictive distribution, a still camera's included, as views ahead
-//!   of the present one in its own pass: a pose's tiles are those its bit
-//!   marks.
+//! - **after** — one envelope a horizon ([`tuile_camera::predict`]): the
+//!   predictive distribution as one pose and its spread, a still camera's
+//!   included, in the present view's own pass (`traverse_ahead`); each
+//!   tile it lists weighs the pose's weight times the chance its field
+//!   holds it ([`tuile_core::pose::p_in_view`]).
 //!
 //! Measured, per trajectory, horizon and predictor:
 //!
 //! - **log-likelihood** of the real pose under the predicted distribution
-//!   (a Gaussian per pose, diagonal over the five channels, a mixture over
-//!   the fan), and **NIS** (`Σ (e/σ)²`; 5 for a calibrated Gaussian over
-//!   five channels) of the real pose against the mean (before) or the
-//!   likeliest pose (after);
+//!   (a Gaussian, diagonal over the five channels), and **NIS**
+//!   (`Σ (e/σ)²`; 5 for a calibrated Gaussian over five channels) of the
+//!   real pose against the mean;
 //! - **weighted recall**: of the tiles the view really selects at `t + τ`,
-//!   the share predicted, each counted by its predicted probability (the
-//!   sum of the weights of the poses that select it, at most 1); and plain
-//!   **coverage** (predicted at all);
+//!   the share predicted, each counted by its predicted probability (at
+//!   most 1); and plain **coverage** (predicted at all) — of the
+//!   prediction alone, and with the tiles the present view selects (held:
+//!   counted 1), which the envelope does not list again;
 //! - **unused**: the share of the predicted tiles the view never selects
-//!   then, plain and weighted;
+//!   then, plain and weighted (the weight wasted);
 //! - the **time** one predictor frame takes, and what a whole step costs
-//!   in milliseconds: the present pass alone against the one pass that
-//!   carries the views ahead (`traverse_ahead`), with the tiles each visits.
+//!   in milliseconds: the present pass alone, against the predictor, the
+//!   one pass carrying the envelopes and each tile's chance — with the
+//!   union of the envelopes alone, and with each of them.
 //!
 //! The globe is a full quadtree of terrain to level 18, everything resident
 //! (the selection is the geometry's, not the network's). Writes
@@ -60,13 +62,14 @@ use std::time::Instant;
 
 use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray, UInt64Array};
 use arrow_schema::{DataType, Field, Schema};
-use tuile_camera::predict::{offset, Future, Pose, PredictConfig, Predictor};
-use tuile_core::budget::Micros;
+use tuile_camera::predict::{offset, Future, Pose, PosePrediction, PredictConfig, Predictor};
+use tuile_core::budget::{Micros, CERTAIN};
 use tuile_core::geo::Geodetic;
+use tuile_core::pose::Spread;
 use tuile_core::source::TileId;
 use tuile_core::traversal::{
-    traverse_ahead, traverse_with, AheadNeeds, Config, NearestContent, Residency, TraversalOutput,
-    ViewState,
+    traverse_ahead, traverse_with, AheadNeeds, Config, Envelope, NearestContent, Residency,
+    TraversalOutput, ViewState,
 };
 use tuile_terrain::{LayerJson, TerrainTree};
 
@@ -345,22 +348,119 @@ struct Eval {
     ll: f64,
     recall_w: f64,
     coverage: f64,
+    /// The same with the tiles the present view selects, counted 1.
+    recall_wp: f64,
+    coverage_p: f64,
     unused: f64,
     unused_w: f64,
     selected: u64,
     predicted: u64,
 }
 
+/// A pose's spread, as the core reads it.
+fn spread_of(p: &PosePrediction) -> Spread {
+    let [east_m, north_m, log_height, heading_rad, pitch_rad] = p.sigma.map(|s| s as f32);
+    Spread {
+        east_m,
+        north_m,
+        log_height,
+        heading_rad,
+        pitch_rad,
+    }
+}
+
+fn height_of(v: &ViewState) -> f64 {
+    tuile_core::geo::ecef_to_geodetic(v.position()).height
+}
+
+/// The tiles each pose lists in `needs` (bit `k`: `poses[k]`), each with
+/// its quantised chance: what the session hands the budget
+/// ([`tuile_core::pose::predicted_wants`]).
+fn chances(poses: &[(ViewState, Spread, u16)], needs: &AheadNeeds) -> Vec<Vec<(TileId, u16)>> {
+    poses
+        .iter()
+        .enumerate()
+        .map(|(k, (view, spread, weight))| {
+            tuile_core::pose::predicted_wants(needs, k, view, spread, *weight, Micros::ZERO)
+                .into_iter()
+                .map(|(t, q, _)| (t, q))
+                .collect()
+        })
+        .collect()
+}
+
+/// The union of the envelopes as one: round the farthest horizon's pose,
+/// its field widened to hold the others'.
+fn union_of(envelopes: &[Envelope]) -> Option<Envelope> {
+    let last = envelopes.last()?;
+    let mut widen = 0.0f64;
+    for e in envelopes {
+        let off = e
+            .view
+            .direction()
+            .dot(last.view.direction())
+            .clamp(-1.0, 1.0)
+            .acos();
+        widen = widen.max(e.widen_rad + off);
+    }
+    Some(Envelope {
+        view: last.view,
+        widen_rad: widen,
+    })
+}
+
+/// How a step's ahead part went: tiles visited past the present
+/// frontier, exact tests, the envelopes' checks, tiles listed, chances
+/// priced.
+#[derive(Clone, Copy, Default)]
+struct Work {
+    visited: u64,
+    tests: u64,
+    checks: u64,
+    listed: u64,
+    priced: u64,
+}
+
+impl Work {
+    fn add(&mut self, needs: &AheadNeeds, priced: usize) {
+        self.visited += u64::from(needs.visited);
+        self.tests += needs.tests;
+        self.checks += needs.checks;
+        self.listed += needs.tiles.len() as u64;
+        self.priced += priced as u64;
+    }
+}
+
 /// How a prediction's tiles meet the tiles selected: weighted recall,
 /// coverage, unused, weighted unused.
 fn meet(p: &BTreeMap<TileId, f64>, selected: &HashSet<TileId>) -> (f64, f64, f64, f64) {
+    meet_with(p, selected, &HashSet::new())
+}
+
+/// [`meet`], with the tiles of `held` counted 1 in the recall and the
+/// coverage (the prediction's unused shares are its own).
+fn meet_with(
+    p: &BTreeMap<TileId, f64>,
+    selected: &HashSet<TileId>,
+    held: &HashSet<TileId>,
+) -> (f64, f64, f64, f64) {
     let n = selected.len().max(1) as f64;
     let recall_w: f64 = selected
         .iter()
-        .map(|t| p.get(t).copied().unwrap_or(0.0))
+        .map(|t| {
+            if held.contains(t) {
+                1.0
+            } else {
+                p.get(t).copied().unwrap_or(0.0)
+            }
+        })
         .sum::<f64>()
         / n;
-    let coverage = selected.iter().filter(|t| p.contains_key(t)).count() as f64 / n;
+    let coverage = selected
+        .iter()
+        .filter(|t| held.contains(t) || p.contains_key(t))
+        .count() as f64
+        / n;
     let unused = p.keys().filter(|t| !selected.contains(t)).count() as f64 / p.len().max(1) as f64;
     let total: f64 = p.values().sum();
     let unused_w = if total > 0.0 {
@@ -473,14 +573,11 @@ fn main() {
         let mut micros = Vec::new();
         let (mut walked, mut conflated, mut visited) = (0u64, 0u64, 0u64);
         // Milliseconds, per evaluated frame: the present pass alone, and the
-        // whole step (predictor, and the one pass with the views ahead).
-        let (mut present_ms, mut step_ms) = (Vec::new(), Vec::new());
-        // Tiles the present pass visits alone, those the views ahead visit
-        // past its frontier, and the views ahead's tests.
-        let (mut present_visits, mut ahead_visits, mut tests) = (0u64, 0u64, 0u64);
-        // The same with three views ahead: the likeliest pose of each
-        // horizon (what the cost is with a few views, not the whole fan).
-        let (mut few_ms, mut few_visits, mut few_tests) = (Vec::new(), 0u64, 0u64);
+        // whole step (predictor, the one pass, the chances) with the union
+        // of the envelopes alone and with each of them.
+        let (mut present_ms, mut union_ms, mut step_ms) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut present_visits, mut union_work, mut work) =
+            (0u64, Work::default(), Work::default());
         let n = traj.poses.len();
         for i in 0..n {
             let t = i as f64 * traj.dt;
@@ -510,18 +607,33 @@ fn main() {
                 &mut alone,
             );
             present_ms.push(present_started.elapsed().as_secs_f64() * 1e3);
-            let ahead: Vec<ViewState> = predicted
+            // The step: the envelopes in the present pass, then each pose's
+            // chance of holding each tile it lists.
+            let step_started = Instant::now();
+            let envelopes: Vec<Envelope> = predicted
                 .iter()
-                .map(|p| p.camera.view_state(VIEWPORT))
+                .map(|p| {
+                    let v = p.camera.view_state(VIEWPORT);
+                    tuile_core::pose::envelope(&v, &spread_of(p), height_of(&v))
+                })
+                .collect();
+            let poses: Vec<(ViewState, Spread, u16)> = predicted
+                .iter()
+                .map(|p| {
+                    (
+                        p.camera.view_state(VIEWPORT),
+                        spread_of(p),
+                        p.weight_permille,
+                    )
+                })
                 .collect();
             let (mut present_out, mut needs) = (TraversalOutput::default(), AheadNeeds::default());
-            let step_started = Instant::now();
             traverse_ahead(
                 &tree,
                 &Everything,
                 &present,
-                &ahead,
-                0,
+                &[],
+                &envelopes,
                 &config,
                 0,
                 &HashSet::new(),
@@ -530,64 +642,60 @@ fn main() {
                 &mut present_out,
                 &mut needs,
             );
+            let wants = chances(&poses, &needs);
             step_ms.push(step_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
             assert_eq!(
                 present_out.selected, alone.selected,
                 "the views ahead changed what is drawn"
             );
-            let mut likeliest: Vec<(Micros, u16, ViewState)> = Vec::new();
-            for (p, v) in predicted.iter().zip(&ahead) {
-                match likeliest.iter_mut().find(|(at, _, _)| *at == p.at) {
-                    Some(l) if l.1 < p.weight_permille => *l = (p.at, p.weight_permille, *v),
-                    Some(_) => {}
-                    None => likeliest.push((p.at, p.weight_permille, *v)),
-                }
-            }
-            let few: Vec<ViewState> = likeliest.iter().map(|l| l.2).collect();
-            let (mut few_out, mut few_needs) = (TraversalOutput::default(), AheadNeeds::default());
-            let few_started = Instant::now();
+            work.add(&needs, wants.iter().map(Vec::len).sum());
+            // The union of the envelopes alone, priced as the farthest
+            // horizon's pose.
+            let union_started = Instant::now();
+            let union: Vec<Envelope> = union_of(&envelopes).into_iter().collect();
+            let (mut union_out, mut union_needs) =
+                (TraversalOutput::default(), AheadNeeds::default());
             traverse_ahead(
                 &tree,
                 &Everything,
                 &present,
-                &few,
-                0,
+                &[],
+                &union,
                 &config,
                 0,
                 &HashSet::new(),
                 &HashSet::new(),
                 &mut NearestContent::default(),
-                &mut few_out,
-                &mut few_needs,
+                &mut union_out,
+                &mut union_needs,
             );
-            few_ms.push(few_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
-            few_visits += u64::from(few_needs.visited);
-            few_tests += few_needs.tests;
+            let union_wants = chances(&poses[poses.len().saturating_sub(1)..], &union_needs);
+            union_ms.push(union_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
+            assert_eq!(union_out.selected, alone.selected);
+            union_work.add(&union_needs, union_wants.iter().map(Vec::len).sum());
+            // The present pass alone again, after the others: the reference
+            // is the faster of its two runs, so that a warm cache never
+            // counts for the views ahead.
+            let mut again = TraversalOutput::default();
+            let again_started = Instant::now();
+            traverse_with(
+                &tree,
+                &Everything,
+                &present,
+                &config,
+                0,
+                &HashSet::new(),
+                &HashSet::new(),
+                &mut NearestContent::default(),
+                &mut again,
+            );
+            let last = present_ms.len() - 1;
+            present_ms[last] = present_ms[last].min(again_started.elapsed().as_secs_f64() * 1e3);
             walked += 1;
-            conflated += needs.tests;
+            conflated += needs.tests + needs.checks;
             visited += u64::from(present_out.stats.visited) + u64::from(needs.visited);
             present_visits += u64::from(alone.stats.visited);
-            ahead_visits += u64::from(needs.visited);
-            tests += needs.tests;
-            // Each pose's tiles: those whose mask holds its bit.
-            let results: Vec<(Micros, Vec<TileId>, bool)> = predicted
-                .iter()
-                .enumerate()
-                .map(|(k, p)| {
-                    let tiles = if k < 64 {
-                        needs
-                            .tiles
-                            .iter()
-                            .filter(|(_, m)| m & (1 << k) != 0)
-                            .map(|(t, _)| *t)
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    (p.at, tiles, needs.truncated)
-                })
-                .collect();
-            let model = predictor.model();
+            let held: HashSet<TileId> = alone.selected.iter().map(|(t, _)| *t).collect();
             let model_282 = before_p.model();
             for tau in &horizons {
                 let k = (tau / traj.dt).round() as usize;
@@ -628,6 +736,13 @@ fn main() {
                     before.unused = c2;
                     before.unused_w = d;
                     before.predicted = p.len() as u64;
+                    let (a, b, _, _) = meet_with(&p, &selected, &held);
+                    before.recall_wp = a;
+                    before.coverage_p = b;
+                } else {
+                    let (a, b, _, _) = meet_with(&BTreeMap::new(), &selected, &held);
+                    before.recall_wp = a;
+                    before.coverage_p = b;
                 }
                 // After: the fan.
                 let mut after = Eval {
@@ -638,33 +753,22 @@ fn main() {
                     selected: selected.len() as u64,
                     ..Eval::default()
                 };
-                let fan = model.fan(*tau).unwrap_or_default();
-                let (mut mix, mut best) = (0.0f64, (f64::NEG_INFINITY, 0.0));
-                for (fp, at_pose) in &fan {
-                    let (nis, ll) =
-                        gaussian(error(&truth, at_pose), floored(fp.sigma, at_pose.height));
-                    if fp.weight > 0.0 {
-                        let l = fp.weight.ln() + ll;
-                        mix += l.exp();
-                        if l > best.0 {
-                            best = (l, nis);
-                        }
-                    }
-                }
-                after.ll = if mix > 0.0 { mix.ln() } else { best.0 };
-                after.nis = best.1;
                 let mut p: BTreeMap<TileId, f64> = BTreeMap::new();
                 let mut json_poses = Vec::new();
-                for (pp, (due, tiles, truncated)) in predicted.iter().zip(&results) {
-                    if *due != at {
+                for (pp, tiles) in predicted.iter().zip(&wants) {
+                    if pp.at != at {
                         continue;
                     }
                     after.poses += 1;
-                    let w = f64::from(pp.weight_permille) / 1000.0;
-                    if !truncated {
-                        for t in tiles {
+                    let (nis, ll) =
+                        gaussian(error(&truth, &pp.pose), floored(pp.sigma, pp.pose.height));
+                    after.nis = nis;
+                    after.ll = ll;
+                    if !needs.truncated {
+                        for (t, q) in tiles {
+                            // Fused as the budget does: 1 − Π(1 − p).
                             let e = p.entry(*t).or_insert(0.0);
-                            *e = (*e + w).min(1.0);
+                            *e = 1.0 - (1.0 - *e) * (1.0 - f64::from(*q) / f64::from(CERTAIN));
                         }
                     }
                     json_poses.push(serde_json::json!({
@@ -672,7 +776,7 @@ fn main() {
                         "weight_permille": pp.weight_permille,
                         "lat": pp.pose.lat, "lon": pp.pose.lon, "height": pp.pose.height,
                         "heading": pp.pose.heading, "pitch": pp.pose.pitch,
-                        "sigma": pp.sigma, "tiles": tiles.len(), "truncated": truncated,
+                        "sigma": pp.sigma, "tiles": tiles.len(), "truncated": needs.truncated,
                     }));
                 }
                 let (a, b, c2, d) = meet(&p, &selected);
@@ -681,15 +785,21 @@ fn main() {
                 after.unused = c2;
                 after.unused_w = d;
                 after.predicted = p.len() as u64;
+                let (a, b, _, _) = meet_with(&p, &selected, &held);
+                after.recall_wp = a;
+                after.coverage_p = b;
                 let msg = serde_json::json!({
                     "trajectory": traj.name, "t": t, "horizon_ms": ms,
                     "truth": {"lat": truth.lat, "lon": truth.lon, "height": truth.height,
                               "heading": truth.heading, "pitch": truth.pitch},
                     "selected": selected.len(),
                     "before": {"nis": before.nis, "ll": before.ll, "recall_w": before.recall_w,
-                               "coverage": before.coverage, "unused": before.unused},
+                               "coverage": before.coverage, "recall_wp": before.recall_wp,
+                               "coverage_p": before.coverage_p, "unused": before.unused},
                     "after": {"nis": after.nis, "ll": after.ll, "recall_w": after.recall_w,
-                              "coverage": after.coverage, "unused": after.unused},
+                              "coverage": after.coverage, "recall_wp": after.recall_wp,
+                              "coverage_p": after.coverage_p, "unused": after.unused,
+                              "unused_w": after.unused_w},
                     "poses": json_poses,
                 });
                 clock_ns += 1_000_000;
@@ -713,13 +823,11 @@ fn main() {
         costs.push(Cost {
             name: traj.name.clone(),
             present_ms,
+            union_ms,
             step_ms,
             present_visits,
-            ahead_visits,
-            tests,
-            few_ms,
-            few_visits,
-            few_tests,
+            union: union_work,
+            work,
         });
     }
     w.mcap.finish().expect("the mcap closed");
@@ -735,62 +843,56 @@ struct Cost {
     name: String,
     /// The present pass alone, ms, per evaluated frame.
     present_ms: Vec<f64>,
-    /// The whole step: the predictor and the one pass with the views
-    /// ahead, ms.
+    /// The whole step, the union of the envelopes alone: the predictor,
+    /// the one pass, the chances, ms.
+    union_ms: Vec<f64>,
+    /// The whole step with each envelope.
     step_ms: Vec<f64>,
     present_visits: u64,
-    /// Tiles the views ahead visit past the present frontier.
-    ahead_visits: u64,
-    /// The views ahead's view tests.
-    tests: u64,
-    /// The step with three views ahead (the likeliest of each horizon).
-    few_ms: Vec<f64>,
-    few_visits: u64,
-    few_tests: u64,
+    union: Work,
+    work: Work,
 }
 
 /// What a step costs, in milliseconds: the present pass alone, and the
-/// whole step with the views ahead in the same pass; the tiles each
-/// visits and the views ahead's tests. Printed and written as Parquet.
+/// whole step with the union of the envelopes alone and with each of
+/// them; the tiles each visits, the tests and checks per tile, the tiles
+/// listed and priced. Printed and written as Parquet.
 fn print_costs(path: &Path, costs: &[Cost]) {
     struct Row {
         name: String,
-        q: [f64; 4],
-        few: [f64; 2],
-        few_visits: u64,
-        few_tests: u64,
+        /// present, union, step: p50 and p99 each.
+        q: [[f64; 2]; 3],
         present_visits: u64,
-        ahead_visits: u64,
-        tests: u64,
+        union: Work,
+        work: Work,
         n: u64,
     }
     let row = |name: &str, group: &[&Cost]| {
-        let mut p: Vec<f64> = group
-            .iter()
-            .flat_map(|c| c.present_ms.iter().copied())
-            .collect();
-        let mut s: Vec<f64> = group
-            .iter()
-            .flat_map(|c| c.step_ms.iter().copied())
-            .collect();
-        let mut f: Vec<f64> = group
-            .iter()
-            .flat_map(|c| c.few_ms.iter().copied())
-            .collect();
+        let quantiles = |f: &dyn Fn(&Cost) -> &Vec<f64>| {
+            let mut v: Vec<f64> = group.iter().flat_map(|c| f(c).iter().copied()).collect();
+            [quantile(&mut v, 0.5), quantile(&mut v, 0.99)]
+        };
+        let sum = |f: &dyn Fn(&Cost) -> Work| {
+            group.iter().fold(Work::default(), |mut a, c| {
+                let w = f(c);
+                a.visited += w.visited;
+                a.tests += w.tests;
+                a.checks += w.checks;
+                a.listed += w.listed;
+                a.priced += w.priced;
+                a
+            })
+        };
         Row {
             name: name.to_owned(),
             q: [
-                quantile(&mut p, 0.5),
-                quantile(&mut p, 0.99),
-                quantile(&mut s, 0.5),
-                quantile(&mut s, 0.99),
+                quantiles(&|c| &c.present_ms),
+                quantiles(&|c| &c.union_ms),
+                quantiles(&|c| &c.step_ms),
             ],
-            few: [quantile(&mut f, 0.5), quantile(&mut f, 0.99)],
-            few_visits: group.iter().map(|c| c.few_visits).sum(),
-            few_tests: group.iter().map(|c| c.few_tests).sum(),
             present_visits: group.iter().map(|c| c.present_visits).sum(),
-            ahead_visits: group.iter().map(|c| c.ahead_visits).sum(),
-            tests: group.iter().map(|c| c.tests).sum(),
+            union: sum(&|c| c.union),
+            work: sum(&|c| c.work),
             n: group.iter().map(|c| c.present_ms.len() as u64).sum(),
         }
     };
@@ -801,48 +903,50 @@ fn print_costs(path: &Path, costs: &[Cost]) {
         .collect();
     rows.push(row("recorded (all six)", &recorded));
     rows.push(row("all", &costs.iter().collect::<Vec<_>>()));
+    let pct = |a: f64, b: f64| 100.0 * (a / b - 1.0);
     println!();
     println!(
-        "| trajectory | present alone ms p50 | p99 | present + ahead ms p50 | p99 | p50 overhead | p99 overhead | visits / pass, present | + ahead past its frontier | ahead tests / tile visited |"
+        "| trajectory | present alone ms p50 | p99 | union alone ms p50 | p99 | overhead p50 | p99 | (a)+(b) ms p50 | p99 | overhead p50 | p99 |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|");
-    let mut few_table = Vec::new();
+    println!("|---|---|---|---|---|---|---|---|---|---|---|");
     for r in &rows {
-        let n = r.n.max(1) as f64;
-        let union = (r.present_visits + r.ahead_visits) as f64;
+        let [p, u, s] = r.q;
         println!(
-            "| {} | {:.2} | {:.2} | {:.2} | {:.2} | {:+.0} % | {:+.0} % | {:.0} | {:.0} | {:.1} |",
+            "| {} | {:.3} | {:.3} | {:.3} | {:.3} | {:+.1} % | {:+.1} % | {:.3} | {:.3} | {:+.1} % | {:+.1} % |",
             r.name,
-            r.q[0],
-            r.q[1],
-            r.q[2],
-            r.q[3],
-            100.0 * (r.q[2] / r.q[0] - 1.0),
-            100.0 * (r.q[3] / r.q[1] - 1.0),
-            r.present_visits as f64 / n,
-            r.ahead_visits as f64 / n,
-            r.tests as f64 / union.max(1.0),
+            p[0],
+            p[1],
+            u[0],
+            u[1],
+            pct(u[0], p[0]),
+            pct(u[1], p[1]),
+            s[0],
+            s[1],
+            pct(s[0], p[0]),
+            pct(s[1], p[1]),
         );
-        few_table.push(format!(
-            "| {} | {:.2} | {:.2} | {:.2} | {:.2} | {:+.0} % | {:+.0} % | {:.0} | {:.1} |",
-            r.name,
-            r.q[0],
-            r.q[1],
-            r.few[0],
-            r.few[1],
-            100.0 * (r.few[0] / r.q[0] - 1.0),
-            100.0 * (r.few[1] / r.q[1] - 1.0),
-            r.few_visits as f64 / n,
-            r.few_tests as f64 / (r.present_visits + r.few_visits).max(1) as f64,
-        ));
     }
     println!();
     println!(
-        "| trajectory (3 views ahead) | present alone ms p50 | p99 | present + 3 ms p50 | p99 | p50 overhead | p99 overhead | + ahead past its frontier | ahead tests / tile visited |"
+        "| trajectory | present visits / pass | variant | visits past the frontier / pass | exact tests / tile | checks / tile | tiles listed / pass | chances priced / pass |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|");
-    for l in &few_table {
-        println!("{l}");
+    println!("|---|---|---|---|---|---|---|---|");
+    for r in &rows {
+        let n = r.n.max(1) as f64;
+        for (label, w) in [("union alone", r.union), ("(a)+(b)", r.work)] {
+            let tiles = (r.present_visits + w.visited).max(1) as f64;
+            println!(
+                "| {} | {:.0} | {} | {:.0} | {:.3} | {:.3} | {:.0} | {:.0} |",
+                r.name,
+                r.present_visits as f64 / n,
+                label,
+                w.visited as f64 / n,
+                w.tests as f64 / tiles,
+                w.checks as f64 / tiles,
+                w.listed as f64 / n,
+                w.priced as f64 / n,
+            );
+        }
     }
     let x = |f: &dyn Fn(&Row) -> f64| -> ArrayRef {
         Arc::new(Float64Array::from(rows.iter().map(f).collect::<Vec<_>>()))
@@ -857,18 +961,24 @@ fn print_costs(path: &Path, costs: &[Cost]) {
                 rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
             )) as ArrayRef,
         ),
-        ("present_ms_p50", x(&|r| r.q[0])),
-        ("present_ms_p99", x(&|r| r.q[1])),
-        ("step_ms_p50", x(&|r| r.q[2])),
-        ("step_ms_p99", x(&|r| r.q[3])),
+        ("present_ms_p50", x(&|r| r.q[0][0])),
+        ("present_ms_p99", x(&|r| r.q[0][1])),
+        ("union_ms_p50", x(&|r| r.q[1][0])),
+        ("union_ms_p99", x(&|r| r.q[1][1])),
+        ("step_ms_p50", x(&|r| r.q[2][0])),
+        ("step_ms_p99", x(&|r| r.q[2][1])),
         ("present_visits", u(&|r| r.present_visits)),
-        ("ahead_visits", u(&|r| r.ahead_visits)),
-        ("ahead_tests", u(&|r| r.tests)),
+        ("union_visits", u(&|r| r.union.visited)),
+        ("union_tests", u(&|r| r.union.tests)),
+        ("union_checks", u(&|r| r.union.checks)),
+        ("union_listed", u(&|r| r.union.listed)),
+        ("union_priced", u(&|r| r.union.priced)),
+        ("visits", u(&|r| r.work.visited)),
+        ("tests", u(&|r| r.work.tests)),
+        ("checks", u(&|r| r.work.checks)),
+        ("listed", u(&|r| r.work.listed)),
+        ("priced", u(&|r| r.work.priced)),
         ("passes", u(&|r| r.n)),
-        ("few_ms_p50", x(&|r| r.few[0])),
-        ("few_ms_p99", x(&|r| r.few[1])),
-        ("few_visits", u(&|r| r.few_visits)),
-        ("few_tests", u(&|r| r.few_tests)),
     ]);
     write(path, schema, &b);
 }
@@ -982,6 +1092,8 @@ struct Row {
     ll_mean: f64,
     recall_w: f64,
     coverage: f64,
+    recall_wp: f64,
+    coverage_p: f64,
     unused: f64,
     unused_w: f64,
     poses: f64,
@@ -1044,6 +1156,8 @@ fn summarise(evals: &[Eval], timings: &BTreeMap<String, (Vec<f64>, u64, u64, u64
                 ll_mean: mean(&|e| e.ll),
                 recall_w: mean(&|e| e.recall_w),
                 coverage: mean(&|e| e.coverage),
+                recall_wp: mean(&|e| e.recall_wp),
+                coverage_p: mean(&|e| e.coverage_p),
                 unused: mean(&|e| e.unused),
                 unused_w: mean(&|e| e.unused_w),
                 poses: mean(&|e| e.poses as f64),
@@ -1107,6 +1221,8 @@ fn write_parquet(path: &Path, evals: &[Eval]) {
         ("ll", x(&|e| e.ll)),
         ("recall_w", x(&|e| e.recall_w)),
         ("coverage", x(&|e| e.coverage)),
+        ("recall_wp", x(&|e| e.recall_wp)),
+        ("coverage_p", x(&|e| e.coverage_p)),
         ("unused", x(&|e| e.unused)),
         ("unused_w", x(&|e| e.unused_w)),
         ("selected", u(&|e| e.selected)),
@@ -1135,6 +1251,8 @@ fn write_summary(path: &Path, rows: &[Row]) {
         ("ll_mean", x(&|r| r.ll_mean)),
         ("recall_w", x(&|r| r.recall_w)),
         ("coverage", x(&|r| r.coverage)),
+        ("recall_wp", x(&|r| r.recall_wp)),
+        ("coverage_p", x(&|r| r.coverage_p)),
         ("unused", x(&|r| r.unused)),
         ("unused_w", x(&|r| r.unused_w)),
         ("poses", x(&|r| r.poses)),
@@ -1149,12 +1267,12 @@ fn write_summary(path: &Path, rows: &[Row]) {
 
 fn print_summary(rows: &[Row]) {
     println!(
-        "| trajectory | predictor | τ ms | n | NIS mean | NIS median | log-lik | recall (P-weighted) | coverage | unused | unused (P-weighted) | poses | frame µs p50/p99 | passes/ahead tests | visited |"
+        "| trajectory | predictor | τ ms | n | NIS mean | NIS median | log-lik | recall (P-weighted) | coverage | recall with the present's | coverage with the present's | unused | unused (P-weighted) | poses | frame µs p50/p99 | passes/ahead tests+checks | visited |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for r in rows {
         println!(
-            "| {} | {} | {} | {} | {:.1} | {:.1} | {:.1} | {:.3} | {:.3} | {:.3} | {:.3} | {:.1} | {:.1}/{:.1} | {}/{} | {} |",
+            "| {} | {} | {} | {} | {:.1} | {:.1} | {:.1} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.1} | {:.1}/{:.1} | {}/{} | {} |",
             r.trajectory,
             r.predictor,
             r.horizon_ms,
@@ -1164,6 +1282,8 @@ fn print_summary(rows: &[Row]) {
             r.ll_mean,
             r.recall_w,
             r.coverage,
+            r.recall_wp,
+            r.coverage_p,
             r.unused,
             r.unused_w,
             r.poses,

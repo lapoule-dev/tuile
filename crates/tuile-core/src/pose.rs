@@ -196,6 +196,22 @@ pub enum Source {
 /// (a tile under it would be let go as soon as it landed, law 7).
 pub const SPREAD_Z: f64 = 2.326;
 
+/// A predicted pose as the present view's one pass carries it
+/// ([`crate::traversal::traverse_ahead`]): its mean `view`, its field
+/// widened by [`SPREAD_Z`] deviations of its angular spread, `height`
+/// above the ground.
+pub fn envelope(view: &ViewState, spread: &Spread, height: f64) -> crate::traversal::Envelope {
+    let widen = SPREAD_Z * spread.angular(height.max(1.0));
+    crate::traversal::Envelope {
+        view: *view,
+        widen_rad: if widen.is_finite() {
+            widen.max(0.0)
+        } else {
+            0.0
+        },
+    }
+}
+
 /// The standard normal's distribution function.
 fn phi(x: f64) -> f64 {
     0.5 * libm::erfc(-x / std::f64::consts::SQRT_2)
@@ -254,6 +270,35 @@ pub fn quantised(p: f64) -> u16 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let q = (p * f64::from(CERTAIN)).round() as u16;
     q
+}
+
+/// A predicted pose's wants, from what the present pass listed for the
+/// envelopes ([`crate::traversal::AheadNeeds`]): each tile envelope `k`
+/// lists, due `due`, with the pose's weight times the chance its field
+/// holds the tile ([`p_in_view`], on the volume the pass priced it on),
+/// quantised; a tile of no chance is not listed.
+pub fn predicted_wants(
+    needs: &crate::traversal::AheadNeeds,
+    k: usize,
+    view: &ViewState,
+    spread: &Spread,
+    weight_permille: u16,
+    due: Micros,
+) -> Vec<(TileId, u16, Micros)> {
+    if k >= crate::traversal::MAX_AHEAD_VIEWS {
+        return Vec::new();
+    }
+    let height = crate::geo::ecef_to_geodetic(view.position()).height;
+    let weight = f64::from(weight_permille.min(1_000)) / 1_000.0;
+    needs
+        .tiles
+        .iter()
+        .filter(|t| t.envelopes & (1 << k) != 0)
+        .filter_map(|t| {
+            let q = quantised(weight * p_in_view(view, spread, &t.volume, height));
+            (q > 0).then_some((t.tile, q, due))
+        })
+        .collect()
 }
 
 /// What the reachable floor is listed for
@@ -451,6 +496,46 @@ mod tests {
             "a larger gap listed a tile the smaller did not"
         );
         assert_eq!(walk(6_000.0, 1, 10), (Vec::new(), true));
+    }
+
+    /// A pose's wants are the tiles its own bit marks, each at its weight
+    /// times the chance its field holds it: a tile out of an exact pose's
+    /// field is not listed, one of another pose's bit neither.
+    #[test]
+    fn a_pose_wants_the_tiles_of_its_own_bit_at_their_chance() {
+        use crate::traversal::{AheadNeeds, AheadTile};
+        let tile = |id: u64, envelopes: u64, at: DVec3| AheadTile {
+            tile: TileId(id),
+            frames: 0,
+            envelopes,
+            volume: ball(at, 10.0),
+        };
+        let ahead = DVec3::new(0.0, 0.0, -1_000.0);
+        let behind = DVec3::new(0.0, 0.0, 1_000.0);
+        let needs = AheadNeeds {
+            tiles: vec![
+                tile(1, 0b01, ahead),
+                tile(2, 0b10, ahead),
+                tile(3, 0b11, ahead),
+                tile(4, 0b01, behind),
+            ],
+            ..AheadNeeds::default()
+        };
+        let exact = Spread::default();
+        let due = Micros(500_000);
+        let wants = |k: usize, w: u16| predicted_wants(&needs, k, &view(), &exact, w, due);
+        let half = quantised(0.5);
+        assert_eq!(
+            wants(0, 500),
+            vec![(TileId(1), half, due), (TileId(3), half, due)]
+        );
+        assert_eq!(
+            wants(1, 1000),
+            vec![
+                (TileId(2), quantised(1.0), due),
+                (TileId(3), quantised(1.0), due)
+            ]
+        );
     }
 
     /// Exact, the probability is the field's indicator; a spread makes the
