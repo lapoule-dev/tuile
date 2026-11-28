@@ -306,44 +306,80 @@ impl Occluder {
     /// selected, fetched, draped and drawn behind the planet (2026-11-24: the
     /// level views wrote `T5 · I4` all over the foreground).
     pub fn hides(&self, volume: &BoundingVolume, eye: DVec3) -> bool {
+        let h = self.horizon(eye);
         if let BoundingVolume::Obb(b) = volume {
-            if b.corners().iter().all(|c| self.hides_point(*c, eye)) {
+            if h.hides_corners(&b.corners()) {
                 return true;
             }
         }
-        let (center, radius) = volume.bounding_sphere();
+        self.hides_sphere(&h, volume.bounding_sphere())
+    }
+
+    /// What [`Self::hides`] reads of an eye, for many volumes from one eye.
+    pub fn horizon(&self, eye: DVec3) -> Horizon {
+        let to_eye = eye - self.center;
+        let to_eye_sq = to_eye.length_squared();
+        Horizon {
+            eye,
+            to_eye,
+            to_eye_sq,
+            horizon_sq: to_eye_sq - self.radius * self.radius,
+        }
+    }
+
+    /// The second half of [`Self::hides`], from an eye's [`Horizon`]:
+    /// whether the sphere of `center` and `radius` (a volume's bounding
+    /// sphere) is behind this one.
+    pub fn hides_sphere(&self, h: &Horizon, (center, radius): (DVec3, f64)) -> bool {
         let shrunk = self.radius - radius;
         if shrunk <= 0.0 {
             return false;
         }
         // Eye to planet centre, and the squared length of the tangent from the
         // eye to the shrunken sphere — the "horizon distance", squared.
-        let to_eye = eye - self.center;
-        let horizon_sq = to_eye.length_squared() - shrunk * shrunk;
+        let horizon_sq = h.to_eye_sq - shrunk * shrunk;
         if horizon_sq <= 0.0 {
             // Inside the sphere: there is no horizon and nothing is behind it.
             return false;
         }
         // Eye to the occludee, and how far along the eye→centre axis it sits.
-        let to_volume = center - eye;
-        let depth = -to_volume.dot(to_eye);
+        let to_volume = center - h.eye;
+        let depth = -to_volume.dot(h.to_eye);
         // Beyond the horizon plane, and inside the shadow cone. Both, or the
         // test would hide ground that is merely far away off to one side.
         depth > horizon_sq && depth * depth > horizon_sq * to_volume.length_squared()
     }
+}
 
-    /// Whether the point `p` is behind this sphere, seen from `eye`: beyond
-    /// the plane of the horizon and inside the cone of the tangents — the
-    /// convex set [`Self::hides`] tests a box's corners against.
-    fn hides_point(&self, p: DVec3, eye: DVec3) -> bool {
-        let to_eye = eye - self.center;
-        let horizon_sq = to_eye.length_squared() - self.radius * self.radius;
-        if horizon_sq <= 0.0 {
+/// An eye seen against an [`Occluder`]: what its tests read of the eye,
+/// computed once ([`Occluder::horizon`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Horizon {
+    eye: DVec3,
+    /// The eye from the sphere's centre, and its length squared.
+    to_eye: DVec3,
+    to_eye_sq: f64,
+    /// The squared length of the tangent from the eye to the sphere.
+    horizon_sq: f64,
+}
+
+impl Horizon {
+    /// The first half of [`Occluder::hides`]: whether a box's eight
+    /// `corners` are all behind the sphere.
+    pub fn hides_corners(&self, corners: &[DVec3; 8]) -> bool {
+        corners.iter().all(|c| self.hides_point(*c))
+    }
+
+    /// Whether the point `p` is behind the sphere, seen from the eye:
+    /// beyond the plane of the horizon and inside the cone of the tangents
+    /// — the convex set [`Occluder::hides`] tests a box's corners against.
+    fn hides_point(&self, p: DVec3) -> bool {
+        if self.horizon_sq <= 0.0 {
             return false;
         }
-        let to_point = p - eye;
-        let depth = -to_point.dot(to_eye);
-        depth > horizon_sq && depth * depth > horizon_sq * to_point.length_squared()
+        let to_point = p - self.eye;
+        let depth = -to_point.dot(self.to_eye);
+        depth > self.horizon_sq && depth * depth > self.horizon_sq * to_point.length_squared()
     }
 }
 
