@@ -865,7 +865,7 @@ pub const MAX_AHEAD_VIEWS: usize = 64;
 
 /// How many levels past the present views' frontier the views ahead may
 /// refine: they only preload, and a guess is not worth a deep descent.
-pub const AHEAD_EXTRA_LEVELS: u32 = 2;
+pub const AHEAD_EXTRA_LEVELS: u32 = 1;
 
 /// The tiles past the present views' frontier the views ahead may visit,
 /// as a fraction of [`Config::max_visits`].
@@ -899,6 +899,51 @@ impl AheadNeeds {
     }
 }
 
+/// A view's footprint, quantised: two views ahead with the same key choose
+/// the same tiles but for what a fraction of their quantum moves, and the
+/// pass tests them as one. Integers, the same on every target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FootprintKey {
+    /// The position's quantum, sixteenths of an octave of metres.
+    quantum: i32,
+    position: [i64; 3],
+    /// The frustum's plane normals, to 1/512.
+    planes: [[i32; 3]; 6],
+    /// The focal, sixteenths of an octave of pixels.
+    focal: i32,
+}
+
+impl FootprintKey {
+    fn of(tree: &dyn TileTree, roots: &[TileId], view: &ViewState) -> FootprintKey {
+        let p = view.position();
+        // How far the eye is from the content: its distance to the roots,
+        // or over the Earth its height (a root's volume may hold the eye).
+        let away = roots
+            .iter()
+            .map(|r| tree.properties(*r).bounding_volume.distance_to_point(p))
+            .fold(f64::INFINITY, f64::min);
+        let away = if away.is_finite() { away.max(0.0) } else { 0.0 };
+        let height = crate::geo::ecef_to_geodetic(p).height;
+        let away = if (-1.0e4..1.0e8).contains(&height) {
+            away.max(height)
+        } else {
+            away
+        };
+        // A hundredth of that, at least a quarter of a metre, on a
+        // logarithmic grid so that nearby distances share their quantum.
+        let quantum = (16.0 * (0.01 * away).max(0.25).log2()).round();
+        let q = (quantum / 16.0).exp2();
+        let cell = |v: f64| (v / q).round() as i64;
+        let normal = |n: DVec3| [n.x, n.y, n.z].map(|c| (c * 512.0).round() as i32);
+        FootprintKey {
+            quantum: quantum as i32,
+            position: [cell(p.x), cell(p.y), cell(p.z)],
+            planes: view.frustum().planes.map(|pl| normal(pl.normal)),
+            focal: (16.0 * view.focal_px().max(1e-9).log2()).round() as i32,
+        }
+    }
+}
+
 /// The views ahead, carried through one pass.
 struct Ahead<'a> {
     views: &'a [ViewState],
@@ -928,6 +973,12 @@ impl Ahead<'_> {
     ) -> (u64, u64) {
         let config = scene.config;
         let tau = config.maximum_screen_space_error * scene.tree.sse_factor(id);
+        // The tile's bounding sphere, once: a view ahead only preloads, and
+        // a sphere's tests cost a few products where a box's cost its
+        // eight corners (the present pass keeps the exact volume).
+        let (center, radius) = props.bounding_volume.bounding_sphere();
+        let sphere = crate::math::Sphere { center, radius };
+        let volume = crate::math::BoundingVolume::Sphere(sphere);
         let (mut finer, mut chosen) = (0u64, 0u64);
         let mut bits = mask;
         while bits != 0 {
@@ -935,19 +986,19 @@ impl Ahead<'_> {
             bits &= bits - 1;
             let v = &self.views[j];
             self.needs.tests += 1;
-            let seen = (!config.cull || props.bounding_volume.intersects_frustum(v.frustum()))
+            let seen = (!config.cull || v.frustum().intersects_sphere(&sphere))
                 && !scene
                     .occluder
-                    .is_some_and(|o| o.hides(&props.bounding_volume, v.position()));
+                    .is_some_and(|o| o.hides(&volume, v.position()));
             if !seen {
                 continue;
             }
             let d = match scene.uniform_distance {
                 Some(near) => {
-                    let d = props.bounding_volume.distance_to_point(v.position());
+                    let d = sphere.distance_to_point(v.position());
                     near.max(d - (config.uniform_detail_radius - 1.0).max(0.0) * near)
                 }
-                None => v.sse_depth(&props.bounding_volume),
+                None => v.sse_depth(&volume),
             };
             let sse = v.screen_space_error(props.geometric_error, d);
             if props.has_content && sse <= tau {
@@ -1051,14 +1102,30 @@ pub fn traverse_ahead(
     if views.is_empty() || roots.is_empty() {
         return;
     }
+    // The views ahead whose footprints are the same to a fraction of their
+    // quantum are one view in the pass: `groups[k]`, the original views
+    // its bit stands for.
     let ahead = &ahead[..ahead.len().min(MAX_AHEAD_VIEWS)];
-    let all = if ahead.len() == MAX_AHEAD_VIEWS {
+    let (mut unique, mut keys, mut groups): (Vec<ViewState>, Vec<FootprintKey>, Vec<u64>) =
+        (Vec::new(), Vec::new(), Vec::new());
+    for (j, v) in ahead.iter().enumerate() {
+        let key = FootprintKey::of(tree, &roots, v);
+        match keys.iter().position(|k| *k == key) {
+            Some(k) => groups[k] |= 1 << j,
+            None => {
+                keys.push(key);
+                unique.push(*v);
+                groups.push(1 << j);
+            }
+        }
+    }
+    let all = if unique.len() == MAX_AHEAD_VIEWS {
         u64::MAX
     } else {
-        (1u64 << ahead.len()) - 1
+        (1u64 << unique.len()) - 1
     };
     let mut ahead = Ahead {
-        views: ahead,
+        views: &unique,
         max_visits: config.max_visits / AHEAD_VISITS_DIVISOR,
         needs,
     };
@@ -1105,6 +1172,14 @@ pub fn traverse_ahead(
     }
     ahead.needs.truncated |= out.truncated;
     ahead.needs.tiles.sort_unstable_by_key(|(t, _)| *t);
+    for (_, mask) in &mut ahead.needs.tiles {
+        let (mut bits, mut original) = (*mask, 0u64);
+        while bits != 0 {
+            original |= groups[bits.trailing_zeros() as usize];
+            bits &= bits - 1;
+        }
+        *mask = original;
+    }
 
     // Group first (Urgent before Normal before Preload), then nearest first;
     // tile id as the deterministic tie-break.
@@ -4460,6 +4535,23 @@ mod ahead_tests {
         );
     }
 
+    /// Views ahead with the same footprint are tested as one: two copies of
+    /// a view cost the tests of one, and each tile carries both bits.
+    #[test]
+    fn views_ahead_with_one_footprint_are_tested_once() {
+        let tree = tree();
+        let residency = half_resident(&tree);
+        let present = [down(0.0, 900.0)];
+        let v = down(150.0, 400.0);
+        let config = Config::default();
+        let (_, one) = pass(&tree, &residency, &present, &[v], &config);
+        let (_, two) = pass(&tree, &residency, &present, &[v, v], &config);
+        assert!(one.tests > 0);
+        assert_eq!(two.tests, one.tests);
+        assert_eq!(two.tiles.len(), one.tiles.len());
+        assert!(two.tiles.iter().all(|(_, m)| *m == 0b11), "{:?}", two.tiles);
+    }
+
     /// The views ahead past the present frontier have their own bound: cut
     /// there, their needs are marked partial; the present pass is not cut.
     #[test]
@@ -4467,9 +4559,13 @@ mod ahead_tests {
         let tree = tree();
         let residency = half_resident(&tree);
         let present = [down(0.0, 6000.0)];
-        let ahead = [down(0.0, 15.0), down(500.0, 15.0), down(-500.0, 15.0)];
+        // Eight views low over the ground, apart: each wants a few levels
+        // finer than the present frontier over a wide patch.
+        let ahead: Vec<ViewState> = (0..8)
+            .map(|i| down(-700.0 + 200.0 * f64::from(i), 200.0))
+            .collect();
         let config = Config {
-            max_visits: 60,
+            max_visits: 400,
             ..Config::default()
         };
         let (out, needs) = pass(&tree, &residency, &present, &ahead, &config);
