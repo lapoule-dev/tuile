@@ -4291,7 +4291,7 @@ mod ahead_tests {
     }
 
     fn tree() -> TestTree {
-        TestTree::new(quad(0.0, 0.0, 1600.0, 6))
+        TestTree::new(quad(0.0, 0.0, 1600.0, 8))
     }
 
     /// Looking straight down from `(x, 0, z)`.
