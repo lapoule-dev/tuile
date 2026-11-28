@@ -4532,6 +4532,14 @@ impl Budget {
     }
 }
 
+/// The anticipation's load score, coarse first: the level's place in the
+/// top bits (`31 − level`, higher sorts first), the gain under it, capped.
+fn coarse_first(level: u32, gain: i64) -> i64 {
+    const LEVEL_SHIFT: u32 = 57;
+    let gain = gain.clamp(0, (1 << LEVEL_SHIFT) - 1);
+    (i64::from(31 - level.min(31)) << LEVEL_SHIFT) | gain
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -4652,12 +4660,4 @@ mod tests {
             .resource(ResourceId::Mesh(r))
             .is_some_and(|x| x.gpu == Bytes::ZERO));
     }
-}
-
-/// The anticipation's load score, coarse first: the level's place in the
-/// top bits (`31 − level`, higher sorts first), the gain under it, capped.
-fn coarse_first(level: u32, gain: i64) -> i64 {
-    const LEVEL_SHIFT: u32 = 57;
-    let gain = gain.clamp(0, (1 << LEVEL_SHIFT) - 1);
-    (i64::from(31 - level.min(31)) << LEVEL_SHIFT) | gain
 }
