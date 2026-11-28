@@ -435,12 +435,12 @@ mod tests {
         assert!(far.len() > near.len(), "{} vs {}", far.len(), near.len());
         let (coarse, _) = walk(6_000.0, 3, 100_000);
         assert!(coarse.len() < far.len(), "{} vs {}", coarse.len(), far.len());
-        // Under the eye both reach the need's level (the reach shortens the
-        // distance to nothing there); on average the larger gap is coarser.
-        let mean = |v: &[TileId]| {
-            v.iter().map(|t| f64::from(coord(*t).0)).sum::<f64>() / v.len().max(1) as f64
-        };
-        assert!(mean(&coarse) < mean(&far), "{} vs {}", mean(&coarse), mean(&far));
+        // A larger gap stops refining sooner: every tile it lists, the
+        // smaller one lists too (under the eye both reach the need's level).
+        assert!(
+            coarse.iter().all(|t| far_set.contains(t)),
+            "a larger gap listed a tile the smaller did not"
+        );
         assert_eq!(walk(6_000.0, 1, 10), (Vec::new(), true));
     }
 
