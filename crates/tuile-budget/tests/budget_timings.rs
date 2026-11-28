@@ -152,8 +152,8 @@ fn a_preload_that_becomes_the_need_waits_as_a_need_from_then() {
     let a = t(3, 0, 0);
     let b = t(3, 1, 0);
     let mut preloads = NeedSet::default();
-    preloads.ring.push((a, need(a).with_proximity(3, 0.0)));
-    preloads.ring.push((b, need(b).with_proximity(3, 0.0)));
+    preloads.candidates.push((a, posed(need(a))));
+    preloads.candidates.push((b, posed(need(b))));
     // Quota zero for the network is not available: hold the quota with a
     // tile that never lands, so that the preloads wait behind it.
     let held = t(3, 5, 0);
@@ -178,7 +178,7 @@ fn a_preload_that_becomes_the_need_waits_as_a_need_from_then() {
     let mut turned = NeedSet::default();
     turned.drawn.push((held, need(held)));
     turned.drawn.push((a, need(a)));
-    turned.ring.push((b, need(b).with_proximity(3, 0.0)));
+    turned.candidates.push((b, posed(need(b))));
     let d = m.step(&turned);
     assert_eq!(
         d.timings.arrivals[0][Class::TerrainMesh],
