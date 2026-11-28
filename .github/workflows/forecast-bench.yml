@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The cost of a step with the views ahead, in milliseconds, on the one
+# runner: the forecast bench alternates, five times a frame, the present
+# pass alone, the step with each envelope and the step with their union,
+# keeps each frame's fastest, and reports the noise from one round to the
+# next. Its tables go to the job summary and an artifact.
+#
+# Temporary: it runs on the branch that measures the traversal (#379) and is
+# taken out before that PR is ready.
+name: forecast-bench
+
+on:
+  push:
+    branches: [feat/forecast-at-term]
+    paths:
+      - crates/tuile-forecast-bench/**
+      - crates/tuile-core/src/traversal.rs
+      - crates/tuile-core/src/pose.rs
+      - crates/tuile-camera/src/**
+      - .github/workflows/forecast-bench.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One bench at a time, never beside another of its own.
+concurrency:
+  group: forecast-bench
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: tuile-linux
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-host
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: forecast-bench
+      - name: The recorded camera paths
+        run: |
+          mkdir -p "$RUNNER_TEMP/relive"
+          cd "$RUNNER_TEMP/relive"
+          base=https://raw.githubusercontent.com/jackontheroad/kml_animation_tools/main/examples
+          curl -fsSL --remote-name-all \
+            "$base/2017%E4%B8%87%E7%BB%BF%E6%B9%96%E5%88%92%E8%88%B9_relive_sqs_lambda_camera.csv" \
+            "$base/2023%E4%B8%87%E7%BB%BF%E6%B9%96%E5%88%92%E8%88%B9_relive_sqs_lambda_camera.csv" \
+            "$base/48629696101_relive_sqs_lambda_camera.csv" \
+            "$base/%E5%8F%A4%E7%AB%B9-%E8%A7%82%E9%9F%B3%E9%98%81_relive_sqs_lambda_camera.csv" \
+            "$base/%E6%96%B0%E4%B8%B0%E6%B1%9F-%E4%B8%9C%E6%B1%9F_relive_sqs_lambda_camera.csv" \
+            "$base/%E7%99%BD%E9%B9%AD%E5%B2%9B-%E5%8F%A4%E7%AB%B9_relive_sqs_lambda_camera.csv"
+      - run: cargo build --release -p tuile-forecast-bench
+      - name: The bench
+        run: |
+          nproc
+          cat /proc/loadavg
+          cargo run --release -p tuile-forecast-bench -- \
+            --out "$RUNNER_TEMP/forecast-bench" --paths "$RUNNER_TEMP/relive" \
+            > "$RUNNER_TEMP/forecast-bench.md"
+          cat /proc/loadavg
+          {
+            echo "## Cost of a step (ms; fastest of 5 alternated rounds per frame)"
+            sed -n '/present alone ms p50/,$p' "$RUNNER_TEMP/forecast-bench.md"
+            echo
+            echo "## Prediction"
+            sed -n '/present alone ms p50/q;p' "$RUNNER_TEMP/forecast-bench.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/forecast-bench.md" "$RUNNER_TEMP/forecast-bench/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forecast-bench
+          path: ${{ runner.temp }}/forecast-bench
