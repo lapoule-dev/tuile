@@ -973,12 +973,6 @@ impl Ahead<'_> {
     ) -> (u64, u64) {
         let config = scene.config;
         let tau = config.maximum_screen_space_error * scene.tree.sse_factor(id);
-        // The tile's bounding sphere, once: a view ahead only preloads, and
-        // a sphere's tests cost a few products where a box's cost its
-        // eight corners (the present pass keeps the exact volume).
-        let (center, radius) = props.bounding_volume.bounding_sphere();
-        let sphere = crate::math::Sphere { center, radius };
-        let volume = crate::math::BoundingVolume::Sphere(sphere);
         let (mut finer, mut chosen) = (0u64, 0u64);
         let mut bits = mask;
         while bits != 0 {
@@ -986,19 +980,19 @@ impl Ahead<'_> {
             bits &= bits - 1;
             let v = &self.views[j];
             self.needs.tests += 1;
-            let seen = (!config.cull || v.frustum().intersects_sphere(&sphere))
+            let seen = (!config.cull || props.bounding_volume.intersects_frustum(v.frustum()))
                 && !scene
                     .occluder
-                    .is_some_and(|o| o.hides(&volume, v.position()));
+                    .is_some_and(|o| o.hides(&props.bounding_volume, v.position()));
             if !seen {
                 continue;
             }
             let d = match scene.uniform_distance {
                 Some(near) => {
-                    let d = sphere.distance_to_point(v.position());
+                    let d = props.bounding_volume.distance_to_point(v.position());
                     near.max(d - (config.uniform_detail_radius - 1.0).max(0.0) * near)
                 }
-                None => v.sse_depth(&volume),
+                None => v.sse_depth(&props.bounding_volume),
             };
             let sse = v.screen_space_error(props.geometric_error, d);
             if props.has_content && sse <= tau {
