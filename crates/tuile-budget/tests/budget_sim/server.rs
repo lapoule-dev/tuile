@@ -359,8 +359,9 @@ fn instructions_cycles() -> (u64, u64) {
 pub struct Sim {
     /// The profile.
     pub profile: Profile,
-    /// The budget under test, checked step by step against the reference
-    /// recorded from the engine before O1 (`tests/reference/`).
+    /// The budget under test; checked step by step against the recorded
+    /// reference when the `reference` job runs the scenario
+    /// (`tests/reference/`), alone under the tests.
     pub budget: Lockstep,
     /// The network.
     pub net: SimNet,
@@ -462,7 +463,8 @@ pub struct Sim {
 
 impl Sim {
     /// A simulation on `profile`, seeded, its budget checked against the
-    /// recorded reference.
+    /// recorded reference when the `reference` job runs it: its test is a
+    /// recorder (`reference::recorders!`).
     pub fn new(profile: Profile, seed: u64) -> Self {
         let budget = Lockstep::new(profile.budget.clone()).expect("a valid profile");
         Self::with(profile, seed, budget)

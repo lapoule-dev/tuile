@@ -848,14 +848,10 @@ fn a_film_does_not_depend_on_how_frames_are_split() {
     assert_eq!(whole[60..], tail[..]);
 }
 
-/// Golden decision digests per scenario: a change needs a reviewed update
-/// (`TUILE_BLESS_BUDGET=1`). The simulation's inputs use no `libm`
-/// (`detmath`), so the digests hold on every platform, the Linux CI included.
-#[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "release only: cargo test --release -p tuile-budget --test budget_sim"
-)]
+/// Golden decision digests per scenario, in `goldens.txt`: a recorder of
+/// the references (`tests/reference/`), not a test; a change needs a
+/// reviewed update. The simulation's inputs use no `libm` (`detmath`), so
+/// the digests hold on every platform, the Linux CI included.
 fn golden_decision_digests_hold() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/budget_sim/goldens.txt");
@@ -871,11 +867,8 @@ fn golden_decision_digests_hold() {
         got.push(format!("{name} {:016x}", sim.run_digest()));
     }
     let got = got.join("\n") + "\n";
-    if std::env::var_os("TUILE_BLESS_BUDGET").is_some() {
-        std::fs::write(&path, &got).unwrap();
-    }
-    let want = std::fs::read_to_string(&path).expect("goldens recorded");
-    assert_eq!(got, want);
+    let want = super::reference::golden(&path, &got);
+    assert_eq!(got, want, "goldens.txt; {}", super::reference::RECORD_AGAIN);
 }
 
 /// I1, I2, I9, review of point 9: at the hard ceiling of a small phone, a
@@ -1340,7 +1333,8 @@ fn the_screen_centre_through_a_nadir_flight() {
     }
 }
 
-// The tests of this module that record: all the bless runs.
+// The recorders of this module, the longest first: all the `reference` job
+// checks and the bless records.
 super::reference::recorders![
     ten_still_minutes_cancel_nothing_flap_nothing_and_hold_the_digest,
     a_lost_network_is_probed_gently_and_its_return_loads_the_view_promptly,

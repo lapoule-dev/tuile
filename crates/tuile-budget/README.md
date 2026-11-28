@@ -93,10 +93,20 @@ None. Wasm-clean; its only dependency is `thiserror`.
 - `tests/budget_properties.rs` — properties over random needs and arrivals
   (proptest);
 - `tests/budget_sim/` — a simulated world, network and GPU driving the
-  budget through scenarios, with golden decision digests (`goldens.txt`,
-  `pattern_goldens.txt`) and allocation ratchets (`alloc_ratchets.txt`).
-  The scenarios run in release only:
+  budget through scenarios, each checking its invariants, the audit and its
+  own assertions. The scenarios run in release only:
   `cargo test --release -p tuile-budget --test budget_sim`;
+- `tests/reference/` — the references, outside the tests: the reference
+  digest (`recorded.txt`, step by step), the golden decision digests
+  (`budget_sim/goldens.txt`, `pattern_goldens.txt`) and the allocation
+  ratchets (`budget_sim/alloc_ratchets.txt`), computed by the recorders of
+  the simulation and of the corpus (each module's `recorders!`). One
+  command, two modes: `scripts/budget-reference.sh check` (the CI's
+  `reference` job) and `scripts/budget-reference.sh record`. To record
+  them again after a deliberate change of behaviour, run
+  `gh workflow run bless-budget-references.yml -f ref=<branch>` and apply
+  the patch its log carries (between `PATCH-BEGIN` and `PATCH-END`), with
+  the reason in the commit;
 - `benches/budget_decide.rs` — what one `decide` costs:
   `cargo bench -p tuile-budget --bench budget_decide`.
 

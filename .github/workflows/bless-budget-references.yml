@@ -4,9 +4,10 @@
 # Records the budget's references again from a branch, on demand (Actions >
 # bless-budget-references > Run workflow, or
 # `gh workflow run bless-budget-references.yml -f ref=<branch>`): the
-# reference digest (`crates/tuile-budget/tests/reference/recorded.txt`,
-# `TUILE_BLESS_REFERENCE=1`) and the simulation's goldens and ratchets
-# (`TUILE_BLESS_BUDGET=1`), on the stack of the CI's `budget-sim` job.
+# reference digest (`crates/tuile-budget/tests/reference/recorded.txt`) and
+# the simulation's goldens and ratchets (`tests/budget_sim/*goldens.txt`,
+# `alloc_ratchets.txt`), by `scripts/budget-reference.sh record`, on the
+# stack of the CI's `reference` job, which checks them.
 #
 # It commits nothing. What it recorded is an artifact: `changes.patch` (to
 # `git apply` at the commit it ran on, named in `commit.txt`), the files it
@@ -32,10 +33,6 @@ env:
 jobs:
   bless:
     runs-on: tuile-linux
-    env:
-      PROPTEST_CASES: 10000
-      TUILE_BLESS_REFERENCE: "1"
-      TUILE_BLESS_BUDGET: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,16 +49,17 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9.148
-      # Every run writes its lines under $TMPDIR (tests/reference/mod.rs,
-      # `parts_dir`); a failing test records nothing, so its key is missing
-      # from the file until it passes. The suites' failures do not stop the
-      # recording: they are what the log is for.
+      # The recorders (each module's `recorders!`, tests/reference/mod.rs)
+      # run in parallel, outside the tests, and write their lines under
+      # $TMPDIR (`parts_dir`); a failing recorder records nothing, so its key
+      # is missing from the file until it passes, and does not stop the
+      # others.
       #
-      # Every pass prints to the job's log as it runs (one line per test) and
-      # to its file in the artifact, in a group of its own with its start,
-      # end and duration; a heartbeat every minute says the job is alive and
-      # how many runs have recorded their part. The durations and the counts
-      # end in the job's summary.
+      # Every pass prints to the job's log as it runs (one line per
+      # recorder) and to its file in the artifact, in a group of its own with
+      # its start, end and duration; a heartbeat every minute says the job is
+      # alive and how many runs have recorded their part. The durations and
+      # the counts end in the job's summary.
       - name: Record
         run: |
           out="$RUNNER_TEMP/out"
@@ -103,28 +101,12 @@ jobs:
           export TMPDIR="$parts"
           suites=(-p tuile-budget --test budget_sim --test budget_properties)
           pass compile cargo nextest run --profile ci --cargo-profile release "${suites[@]}" --no-run
-          # Only the tests that record run: each module's `recorders!`
-          # (tests/reference/mod.rs), listed by the suites themselves. A test
-          # that records but is not listed fails every other run, its runs
-          # missing from the reference.
-          pass list cargo nextest run --profile ci --cargo-profile release "${suites[@]}" \
-            --run-ignored only -E 'test(=list_the_recorders)' --no-capture
-          filter=$(grep -E '^RECORDER ' "$out/list.log" | sed -E 's/^RECORDER //' \
-            | awk '{ printf "%stest(=%s)", (NR > 1 ? " | " : ""), $0 }')
-          echo "$filter" | tr '|' '\n' | wc -l | xargs echo "recorders:"
-          pass record cargo nextest run --profile ci --cargo-profile release "${suites[@]}" \
-            -E "$filter" --status-level all --final-status-level fail
-          pass assemble cargo nextest run --profile ci --cargo-profile release \
-            -p tuile-budget --test budget_sim --run-ignored only \
-            -E 'test(=assemble_the_recorded_reference)' \
-            --status-level all --final-status-level fail
+          pass record scripts/budget-reference.sh record
           kill "$heartbeat" 2>/dev/null || true
-          # What was recorded, file by file: two runs compare by these lines.
-          sha256sum crates/tuile-budget/tests/reference/recorded.txt \
-            crates/tuile-budget/tests/budget_sim/goldens.txt \
-            crates/tuile-budget/tests/budget_sim/pattern_goldens.txt \
-            crates/tuile-budget/tests/budget_sim/alloc_ratchets.txt | tee "$out/sha256.txt"
-          grep -E "FAIL \[|panicked at|^  *(left|right):|diverge|golden|ratchet" \
+          # What was recorded, file by file (the script's last lines): two
+          # runs compare by them.
+          grep -E "^[0-9a-f]{64}  " "$out/record.log" > "$out/sha256.txt" || true
+          grep -E "reference: FAIL|panicked at|^  *(left|right):|diverge|golden|ratchet" \
             "$out/record.log" > "$out/failures.txt" || true
           git add -A
           git diff --cached --binary > "$out/changes.patch"
@@ -159,8 +141,7 @@ jobs:
           echo "PATCH-END"
           echo "::endgroup::"
           test "$(cat "$out/compile.exit")" = 0
-          test "$(cat "$out/list.exit")" = 0
-          test "$(cat "$out/assemble.exit")" = 0
+          test "$(cat "$out/record.exit")" = 0
       # The patch is in the log as well: an artifact that cannot be stored
       # (the account's storage quota) does not fail the recording.
       - if: always()

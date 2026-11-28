@@ -1043,7 +1043,8 @@ impl P64 {
     }
 }
 
-// The tests of this module that record: all the bless runs.
+// The recorders of this module, the longest first: all the `reference` job
+// checks and the bless records.
 super::reference::recorders![
     decide_work_grows_with_changes_not_with_the_view,
     decide_work_grows_with_changes_not_with_the_view_on_the_flight,

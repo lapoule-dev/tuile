@@ -481,12 +481,8 @@ fn config() -> ProptestConfig {
 
 /// O1's guard on a fixed corpus: [`CORPUS`] seeded scripts, each on both
 /// policies and a squeezed memory, the need in its order and permuted, every
-/// step checked against the reference (`tests/reference/`).
-#[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "slow: decide agrees with the reference (runs in release in budget-sim), ~21 s in debug"
-)]
+/// step checked against the reference (`tests/reference/`). A recorder, not
+/// a test: it checks nothing but the reference.
 fn decide_agrees_with_the_reference_on_a_fixed_corpus() {
     for i in 0..CORPUS {
         let ops = corpus_script(i);
@@ -1053,17 +1049,24 @@ proptest! {
     }
 }
 
-// The tests of this binary that record: all the bless runs.
+// The recorders of this binary: all the `reference` job checks and the
+// bless records.
 reference::recorders![
     decide_agrees_with_the_reference_on_a_fixed_corpus,
     a_cycle_of_parents_prunes_as_the_walk_does,
 ];
 
-/// This binary's runs of the recorded reference (its corpus, and its
-/// tests' runs, named without a module) are its recorders'.
+/// This binary's recorders (`reference::registered_here`).
+const REFERENCE_RECORDERS: &[&[reference::Recorder]] = &[RECORDERS];
+
+/// The references of this binary, checked or recorded
+/// (`scripts/budget-reference.sh check|record`): its runs of the recorded
+/// reference, the corpus and its tests' runs (named without a module), are
+/// its recorders'.
 #[test]
-fn every_recorded_run_is_registered() {
-    reference::every_recorded_run_is_registered(&[RECORDERS], |key| {
+#[ignore = "the reference job and the bless: scripts/budget-reference.sh check|record"]
+fn references() {
+    reference::run(REFERENCE_RECORDERS, reference::mode_from_env(), &|key| {
         if key.starts_with("corpus/") {
             return Some("decide_agrees_with_the_reference_on_a_fixed_corpus".to_owned());
         }
@@ -1071,13 +1074,4 @@ fn every_recorded_run_is_registered() {
             .filter(|name| !name.contains("::"))
             .map(str::to_owned)
     });
-}
-
-/// The recorders, one `RECORDER <test>` line each: the bless's filter.
-#[test]
-#[ignore = "lists the recorders for the bless (bless-budget-references)"]
-fn list_the_recorders() {
-    for r in RECORDERS {
-        println!("RECORDER {}", reference::test_name(r));
-    }
 }

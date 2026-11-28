@@ -47,6 +47,8 @@ mod gpu;
 mod net;
 #[path = "../tests/reference/mod.rs"]
 mod reference;
+/// No recorder here: the bench runs the budget unchecked.
+const REFERENCE_RECORDERS: &[&[reference::Recorder]] = &[];
 #[path = "../tests/budget_sim/rng.rs"]
 mod rng;
 #[path = "../tests/budget_sim/server.rs"]

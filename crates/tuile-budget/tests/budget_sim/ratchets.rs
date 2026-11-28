@@ -7,8 +7,9 @@
 //!
 //! A ratchet only goes down. A measure above its frozen value is a
 //! regression; one below it is an improvement the same change must record
-//! (`TUILE_BLESS_BUDGET=1`), so a frozen value is always the current one and
-//! the next regression is seen at its first block. Allocation counts do not
+//! (the references of `tests/reference/`, which check it, recorded again),
+//! so a frozen value is always the current one and the next regression is
+//! seen at its first block. Allocation counts do not
 //! depend on the allocator underneath, so they hold on the Linux CI as on
 //! the Mac that recorded them.
 
@@ -169,12 +170,8 @@ fn motion() -> (u64, u64, i64, i64, usize) {
 
 /// A3.g: the converged still view, the tour's p99 and the bytes per tracked
 /// resource hold their frozen values exactly — never above (a regression),
-/// never below (an improvement left unrecorded).
-#[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "release only: cargo test --release -p tuile-budget --test budget_sim"
-)]
+/// never below (an improvement left unrecorded). A recorder of the
+/// references (`tests/reference/`), not a test.
 fn allocation_ratchets_hold() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/budget_sim/alloc_ratchets.txt");
@@ -197,10 +194,7 @@ fn allocation_ratchets_hold() {
          bytes-per-tracked-resource {per_tracked}\n\
          bytes-per-tracked-resource-after-shrinking {per_shrunk}\n"
     );
-    if std::env::var_os("TUILE_BLESS_BUDGET").is_some() {
-        std::fs::write(&path, &got).unwrap();
-    }
-    let want = std::fs::read_to_string(&path).expect("ratchets recorded");
+    let want = super::reference::golden(&path, &got);
     for (g, w) in got.lines().zip(want.lines()) {
         let (name, g) = g.split_once(' ').unwrap();
         let (wname, w) = w.split_once(' ').unwrap();
@@ -209,8 +203,9 @@ fn allocation_ratchets_hold() {
         assert!(g <= w, "{name}: {g}, above its ratchet {w}: a regression");
         assert!(
             g >= w,
-            "{name}: {g}, below its ratchet {w}: an improvement — record it \
-             (TUILE_BLESS_BUDGET=1) in the same change"
+            "{name}: {g}, below its ratchet {w}: an improvement — record it in the same \
+             change; {}",
+            super::reference::RECORD_AGAIN
         );
     }
     assert_eq!(got.lines().count(), want.lines().count(), "ratchet count");
@@ -354,7 +349,8 @@ fn the_arena_of_a_tracked_set_that_shrinks_gives_its_room_back() {
     );
 }
 
-// The tests of this module that record: all the bless runs.
+// The recorders of this module, the longest first: all the `reference` job
+// checks and the bless records.
 super::reference::recorders![
     allocation_ratchets_hold,
     the_arena_of_a_tracked_set_that_shrinks_gives_its_room_back,

@@ -109,7 +109,8 @@ fn under_pressure_compression_spares_evictions() {
     );
 }
 
-// The tests of this module that record: all the bless runs.
+// The recorders of this module, the longest first: all the `reference` job
+// checks and the bless records.
 super::reference::recorders![
     under_pressure_compression_spares_evictions,
     a_still_view_compresses_what_survives,

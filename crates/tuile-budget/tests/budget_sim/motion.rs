@@ -942,13 +942,9 @@ fn golden(profile: Profile, seed: u64, run: impl FnOnce(&mut Sim)) -> u64 {
 
 /// I12 for every pattern: one decision digest per pattern script and
 /// profile (desktop, handheld, its low clamp, a 90 Hz headset, the web, a
-/// film), recorded in `pattern_goldens.txt`. A change needs a reviewed
-/// update (`TUILE_BLESS_BUDGET=1`), in a commit that says why.
-#[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "release only: cargo test --release -p tuile-budget --test budget_sim"
-)]
+/// film), recorded in `pattern_goldens.txt`: a recorder of the references
+/// (`tests/reference/`), not a test. A change needs a reviewed update, in a
+/// commit that says why.
 fn pattern_goldens_hold() {
     use super::patterns::look_around;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1059,11 +1055,13 @@ fn pattern_goldens_hold() {
         .iter()
         .map(|(name, digest)| format!("{name} {digest:016x}\n"))
         .collect();
-    if std::env::var_os("TUILE_BLESS_BUDGET").is_some() {
-        std::fs::write(&path, &got).unwrap();
-    }
-    let want = std::fs::read_to_string(&path).expect("pattern goldens recorded");
-    assert_eq!(got, want);
+    let want = super::reference::golden(&path, &got);
+    assert_eq!(
+        got,
+        want,
+        "pattern_goldens.txt; {}",
+        super::reference::RECORD_AGAIN
+    );
 }
 
 /// CB3, CB9: the compressed clients hold their drapes in blocks once they
@@ -1117,7 +1115,8 @@ fn compressed_clients_hold_blocks_and_their_fallbacks_are_counted() {
     }
 }
 
-// The tests of this module that record: all the bless runs.
+// The recorders of this module, the longest first: all the `reference` job
+// checks and the bless records.
 super::reference::recorders![
     pattern_goldens_hold,
     a_head_rate_yaw_never_shows_a_hole,

@@ -246,6 +246,32 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
 
+  # The budget's references (crates/tuile-budget/tests/reference/mod.rs):
+  # every recorder of the simulation and of the corpus, its digests compared
+  # step by step with recorded.txt, its goldens and ratchets with their
+  # files. Out of the tests, on a runner of its own, beside budget-sim. Red
+  # on a change of behaviour; the log says which run, which steps, and how to
+  # record again.
+  reference:
+    runs-on: tuile-linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-bin: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: env.TUILE_CI_IMAGE != '1'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.148
+      - run: scripts/budget-reference.sh check
+      - if: always()
+        uses: ./.github/actions/sccache-stats
+
   wasm-guard:
     runs-on: tuile-linux
     steps:

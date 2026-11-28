@@ -37,11 +37,10 @@ mod world;
 #[global_allocator]
 static HEAP: alloc::Counting = alloc::Counting;
 
-/// Joins the runs' lines recorded under `TUILE_BLESS_REFERENCE=1` into
-/// `tests/reference/recorded.txt`: run after `budget_sim` and
-/// `budget_properties` have recorded (see `tests/reference/mod.rs`).
+/// Joins the runs' lines recorded by both binaries' `references` into
+/// `tests/reference/recorded.txt` (`scripts/budget-reference.sh record`).
 #[test]
-#[ignore = "records the reference: TUILE_BLESS_REFERENCE=1, after the suites"]
+#[ignore = "records the reference: scripts/budget-reference.sh record"]
 fn assemble_the_recorded_reference() {
     let runs = reference::assemble();
     eprintln!(
@@ -50,8 +49,9 @@ fn assemble_the_recorded_reference() {
     );
 }
 
-/// Every module's tests that record (`reference::recorders!`).
-const RECORDERS: &[&[reference::Recorder]] = &[
+/// Every module's recorders (`reference::recorders!`), the modules with the
+/// longest first.
+pub(crate) const REFERENCE_RECORDERS: &[&[reference::Recorder]] = &[
     scenarios::RECORDERS,
     soak::RECORDERS,
     ratchets::RECORDERS,
@@ -60,22 +60,39 @@ const RECORDERS: &[&[reference::Recorder]] = &[
     compress::RECORDERS,
 ];
 
-/// This binary's runs of the recorded reference (its tests', each in a
-/// module) are its recorders'.
+/// The references of this binary, checked or recorded
+/// (`scripts/budget-reference.sh check|record`): its runs of the recorded
+/// reference are its recorders', each in a module.
 #[test]
-fn every_recorded_run_is_registered() {
-    reference::every_recorded_run_is_registered(RECORDERS, |key| {
+#[ignore = "the reference job and the bless: scripts/budget-reference.sh check|record"]
+fn references() {
+    reference::run(REFERENCE_RECORDERS, reference::mode_from_env(), &|key| {
         reference::sim_owner(key)
             .filter(|name| name.contains("::"))
             .map(str::to_owned)
     });
 }
 
-/// The recorders, one `RECORDER <test>` line each: the bless's filter.
+/// A short scenario for the self-test: still over the plain for ten
+/// seconds, past a checkpoint.
+fn ten_still_seconds() {
+    let mut sim = server::Sim::new(server::Profile::desktop(), 1);
+    sim.run(10.0, &|_| scenarios::home());
+    assert!(sim.budget.steps > reference::digest::CHECKPOINT);
+}
+
+/// The comparison itself: a short scenario recorded, then checked against
+/// that recording, holds; checked again with a step perturbed, it fails,
+/// naming the run and the steps.
 #[test]
-#[ignore = "lists the recorders for the bless (bless-budget-references)"]
-fn list_the_recorders() {
-    for r in RECORDERS.iter().copied().flatten() {
-        println!("RECORDER {}", reference::test_name(r));
-    }
+#[cfg_attr(
+    debug_assertions,
+    ignore = "release only: cargo test --release -p tuile-budget --test budget_sim"
+)]
+fn the_reference_check_finds_a_divergence() {
+    let why = reference::self_test("reference::self_test", ten_still_seconds, 100);
+    assert!(
+        why.contains("run sim/reference::self_test#0: steps 1..=256 diverge"),
+        "{why}"
+    );
 }
