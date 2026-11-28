@@ -6,7 +6,7 @@
 //! eye with the camera's cone and its footprint on the ground, and beside it
 //! the vertical section: the tiles under the eye, level by level.
 //!
-//! It reads what the budget publishes ([`HeldReport::ring`], the held report
+//! It reads what the budget publishes ([`HeldReport::reservoir`], the held report
 //! taken while a window shows it) and nothing else: each cell is a published
 //! resource, its colour a rule over its published state and score
 //! ([`score_colour`], [`state_colour`]), its tooltip the published terms of
@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use tuile_core::budget::score::{HeldReport, RingState, RingTile};
+use tuile_core::budget::score::{HeldReport, ReservoirState, ReservoirTile};
 use tuile_core::budget::{Class, ResourceId, CERTAIN};
 
 use crate::budget_board::{
@@ -96,13 +96,13 @@ pub fn score_colour(score: u64) -> [f32; 4] {
 }
 
 /// The colour of a tile in `state` with `score`.
-pub fn state_colour(state: RingState, score: u64) -> [f32; 4] {
+pub fn state_colour(state: ReservoirState, score: u64) -> [f32; 4] {
     match state {
-        RingState::Drawn => srgb(DRAWN, 1.0),
-        RingState::InFlight => srgb(IN_FLIGHT, 1.0),
-        RingState::Queued => srgb(QUEUED, 0.35),
-        RingState::Hole => srgb(HOLE, 1.0),
-        RingState::Floor | RingState::Kept | RingState::Wanted | RingState::Left => {
+        ReservoirState::Drawn => srgb(DRAWN, 1.0),
+        ReservoirState::InFlight => srgb(IN_FLIGHT, 1.0),
+        ReservoirState::Queued => srgb(QUEUED, 0.35),
+        ReservoirState::Hole => srgb(HOLE, 1.0),
+        ReservoirState::Floor | ReservoirState::Kept | ReservoirState::Wanted | ReservoirState::Left => {
             score_colour(score)
         }
     }
@@ -184,7 +184,7 @@ pub fn drawn_reach_m(report: &HeldReport, eye: (f64, f64)) -> Option<f64> {
     let kx = eye.1.cos().max(0.01) * EARTH_R;
     terrain_tiles(report)
         .into_iter()
-        .filter(|(_, t)| t.state == RingState::Drawn)
+        .filter(|(_, t)| t.state == ReservoirState::Drawn)
         .map(|((l, x, y), _)| {
             let (w, s, e, n) = tile_rect(l, x, y);
             let (cx, cy) = (
@@ -206,9 +206,9 @@ pub struct CellStyle {
 /// The paint of the cell of `t`, `own` when it is of the selected level.
 /// The one place the colours of the cells are chosen: the legend is
 /// checked against it.
-pub fn cell_style(t: &RingTile, own: bool) -> CellStyle {
+pub fn cell_style(t: &ReservoirTile, own: bool) -> CellStyle {
     let colour = state_colour(t.state, t.terms.score);
-    if own || t.state == RingState::Drawn {
+    if own || t.state == ReservoirState::Drawn {
         // The selected level in full, drawn tiles of any level solid.
         CellStyle {
             fill: colour,
@@ -248,10 +248,10 @@ pub fn tile_at(level: u32, lon: f64, lat: f64) -> (u64, u64) {
     (x as u64, y as u64)
 }
 
-/// The terrain meshes of `report`'s ring, by tile `(level, x, y)`.
-pub fn terrain_tiles(report: &HeldReport) -> HashMap<(u32, u64, u64), &RingTile> {
+/// The terrain meshes of `report`'s reservoir, by tile `(level, x, y)`.
+pub fn terrain_tiles(report: &HeldReport) -> HashMap<(u32, u64, u64), &ReservoirTile> {
     report
-        .ring
+        .reservoir
         .iter()
         .filter(|t| t.class == Class::TerrainMesh)
         .filter_map(|t| match t.resource {
@@ -265,12 +265,12 @@ pub fn terrain_tiles(report: &HeldReport) -> HashMap<(u32, u64, u64), &RingTile>
 }
 
 /// Terrain tiles at one level held and not drawn that make a level worth
-/// showing: fewer is a stray, not a ring.
-const RING_MIN: u32 = 3;
+/// showing: fewer is a stray.
+const HELD_MIN: u32 = 3;
 
 /// The level shown when none is asked for: the finest level of terrain tiles
 /// held and not drawn (a preload, a kept tile, a left one; not the floor),
-/// at least `RING_MIN` of them — the level where the ring can be seen.
+/// at least `HELD_MIN` of them — the level where the preload can be seen.
 /// Failing that, the level of most drawn tiles (the finest on a tie).
 pub fn auto_level(report: &HeldReport, near: Option<(f64, f64)>) -> Option<u32> {
     let mut ahead: HashMap<u32, u32> = HashMap::new();
@@ -284,16 +284,16 @@ pub fn auto_level(report: &HeldReport, near: Option<(f64, f64)>) -> Option<u32> 
             }
         }
         match t.state {
-            RingState::Wanted | RingState::Kept | RingState::Left => {
+            ReservoirState::Wanted | ReservoirState::Kept | ReservoirState::Left => {
                 *ahead.entry(l).or_default() += 1;
             }
-            RingState::Drawn => *drawn.entry(l).or_default() += 1,
+            ReservoirState::Drawn => *drawn.entry(l).or_default() += 1,
             _ => {}
         }
     }
     ahead
         .into_iter()
-        .filter(|&(_, n)| n >= RING_MIN)
+        .filter(|&(_, n)| n >= HELD_MIN)
         .map(|(l, _)| l)
         .max()
         .or_else(|| {
@@ -363,15 +363,15 @@ pub fn outline(
     const STEPS: usize = 8;
     let (w, s, e, n) = tile_rect(tile.0, tile.1, tile.2);
     let corners = [(w, s), (e, s), (e, n), (w, n)];
-    let mut ring: Vec<(f64, f64)> = Vec::new();
+    let mut edge: Vec<(f64, f64)> = Vec::new();
     for i in 0..4 {
         let (a, b) = (corners[i], corners[(i + 1) % 4]);
         for k in 0..STEPS {
             let t = k as f64 / STEPS as f64;
-            ring.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            edge.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
         }
     }
-    let px: Vec<Option<(f64, f64)>> = ring.iter().map(|&(lo, la)| project(lo, la)).collect();
+    let px: Vec<Option<(f64, f64)>> = edge.iter().map(|&(lo, la)| project(lo, la)).collect();
     let inside = |q: (f64, f64)| q.0 >= 0.0 && q.1 >= 0.0 && q.0 <= size.0 && q.1 <= size.1;
     let mut out = Outline::default();
     let width = 2.0 * scale.max(1.0);
@@ -457,7 +457,7 @@ pub fn drawn_outside(
     const R: f64 = 6_371_000.0;
     let mut out: std::collections::BTreeMap<u32, Outside> = std::collections::BTreeMap::new();
     for (&(l, x, y), t) in &terrain_tiles(report) {
-        if t.state != RingState::Drawn {
+        if t.state != ReservoirState::Drawn {
             continue;
         }
         let (w, s, e, n) = tile_rect(l, x, y);
@@ -492,9 +492,12 @@ pub enum Mark {
     Square,
 }
 
-/// The marks of the reasons the view has a colour for.
-pub const MARKS: [(&str, Mark); 3] = [
-    ("ring", Mark::Frame(0xFFFFFF)),
+/// The marks of the reasons the view has a colour for (the labels of
+/// `tuile_budget::score::WantReason` it knows, and the leftovers').
+pub const MARKS: [(&str, Mark); 5] = [
+    ("predicted", Mark::Frame(0xFFFFFF)),
+    ("exact", Mark::Frame(0x56B4E9)),
+    ("reachable", Mark::Frame(0x009E73)),
     ("ancestor", Mark::Frame(0xE69F00)),
     ("left over", Mark::Square),
 ];
@@ -512,9 +515,9 @@ pub fn mark_of(reason: &str) -> Mark {
 
 /// The reason a tile held and not drawn is held, as the report publishes
 /// it; `None` for a tile that is drawn or not held.
-pub fn why(t: &RingTile) -> Option<&'static str> {
+pub fn why(t: &ReservoirTile) -> Option<&'static str> {
     match t.state {
-        RingState::Floor | RingState::Kept | RingState::Wanted | RingState::Left => {
+        ReservoirState::Floor | ReservoirState::Kept | ReservoirState::Wanted | ReservoirState::Left => {
             Some(if t.reason.is_empty() {
                 "unranked"
             } else {
@@ -528,7 +531,7 @@ pub fn why(t: &RingTile) -> Option<&'static str> {
 /// The held, undrawn terrain tiles by published reason.
 pub fn why_counts(report: &HeldReport) -> std::collections::BTreeMap<&'static str, usize> {
     let mut out = std::collections::BTreeMap::new();
-    for t in report.ring.iter().filter(|t| t.class == Class::TerrainMesh) {
+    for t in report.reservoir.iter().filter(|t| t.class == Class::TerrainMesh) {
         if let Some(w) = why(t) {
             *out.entry(w).or_default() += 1;
         }
@@ -603,7 +606,7 @@ impl Sw {
 /// Which cells of the plan a legend entry stands for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Sel {
-    State(RingState),
+    State(ReservoirState),
     /// Held, not drawn, of the selected level (the score's gradient).
     Preloaded,
     /// Not drawn, of another level than the selected one.
@@ -621,11 +624,11 @@ pub enum Sel {
 impl Sel {
     fn matches(self, c: &Cell<'_>, shown: u32, picked: Option<(u32, u64, u64)>) -> bool {
         let own = c.tile.0 == shown;
-        let held = why(c.t).is_some() && c.t.state != RingState::Drawn;
+        let held = why(c.t).is_some() && c.t.state != ReservoirState::Drawn;
         match self {
-            Sel::State(s) => c.t.state == s && (own || s == RingState::Drawn),
+            Sel::State(s) => c.t.state == s && (own || s == ReservoirState::Drawn),
             Sel::Preloaded => own && held,
-            Sel::OtherLevel => !own && c.t.state != RingState::Drawn,
+            Sel::OtherLevel => !own && c.t.state != ReservoirState::Drawn,
             Sel::Reason(r) => own && held && why(c.t) == Some(r),
             Sel::OtherReason => {
                 own && held && why(c.t).is_some_and(|r| !MARKS.iter().any(|(m, _)| *m == r))
@@ -659,25 +662,25 @@ pub fn legend(only: bool) -> Vec<Entry> {
             "State",
             Sw::Fill(DRAWN, 1.0),
             "green: drawn, visible on screen",
-            Sel::State(RingState::Drawn),
+            Sel::State(ReservoirState::Drawn),
         ),
         e(
             "State",
             Sw::Fill(IN_FLIGHT, 1.0),
             "blue: in flight, loading",
-            Sel::State(RingState::InFlight),
+            Sel::State(ReservoirState::InFlight),
         ),
         e(
             "State",
             Sw::Fill(QUEUED, 0.35),
             "grey: queued, not started",
-            Sel::State(RingState::Queued),
+            Sel::State(ReservoirState::Queued),
         ),
         e(
             "State",
             Sw::Fill(HOLE, 1.0),
             "orange: hole, wanted and missing",
-            Sel::State(RingState::Hole),
+            Sel::State(ReservoirState::Hole),
         ),
         e(
             "State",
@@ -828,7 +831,7 @@ pub struct Cell<'a> {
     pub tile: (u32, u64, u64),
     /// Left, top, right, bottom, clipped to the plan, points.
     pub rect: (f64, f64, f64, f64),
-    pub t: &'a RingTile,
+    pub t: &'a ReservoirTile,
 }
 
 /// The cells by level and state: what the plan shows, to set against what
@@ -862,11 +865,11 @@ pub fn cells<'a>(
             !opts.only
                 || matches!(
                     t.state,
-                    RingState::Drawn
-                        | RingState::Floor
-                        | RingState::Kept
-                        | RingState::Wanted
-                        | RingState::Left
+                    ReservoirState::Drawn
+                        | ReservoirState::Floor
+                        | ReservoirState::Kept
+                        | ReservoirState::Wanted
+                        | ReservoirState::Left
                 )
         })
         .filter_map(|(tile, t)| {
@@ -886,15 +889,15 @@ pub fn cells<'a>(
 }
 
 /// The reason of a tile in words: the category the report publishes.
-pub fn reason(t: &RingTile) -> String {
+pub fn reason(t: &ReservoirTile) -> String {
     match t.state {
-        RingState::Drawn => "drawn now".to_owned(),
+        ReservoirState::Drawn => "drawn now".to_owned(),
         _ => format!("reason: {}", why(t).unwrap_or("not held")),
     }
 }
 
 /// What the tooltip of `t` says: its place, state, score and the terms.
-fn legend_of(t: &RingTile, (l, x, y): (u32, u64, u64)) -> Vec<Legend> {
+fn legend_of(t: &ReservoirTile, (l, x, y): (u32, u64, u64)) -> Vec<Legend> {
     let c = f64::from(CERTAIN);
     let frac = |v: u32| f64::from(v) / c;
     let w = &t.terms;
@@ -910,7 +913,7 @@ fn legend_of(t: &RingTile, (l, x, y): (u32, u64, u64)) -> Vec<Legend> {
         Legend {
             swatch: Swatch::None,
             text: format!(
-                "A {:.2} · D {:.2} · P {:.2} · R {:.0} ms · {} KiB",
+                "P {:.2} · served {:.2} · release P {:.2} · R {:.0} ms · {} KiB",
                 frac(w.a),
                 frac(w.d),
                 frac(w.p),
@@ -921,23 +924,23 @@ fn legend_of(t: &RingTile, (l, x, y): (u32, u64, u64)) -> Vec<Legend> {
         Legend {
             swatch: Swatch::None,
             text: format!(
-                "distance {} tiles · {}",
-                tuile_core::budget::score::DISTANCE_BAND_LABELS
-                    [usize::from(t.band).min(tuile_core::budget::score::DISTANCE_BANDS - 1)],
+                "due {} · {}",
+                tuile_core::budget::score::DUE_BAND_LABELS
+                    [usize::from(t.band).min(tuile_core::budget::score::DUE_BANDS - 1)],
                 reason(t)
             ),
         },
     ]
 }
 
-/// The counts of the ring by state.
-pub fn counts(report: &HeldReport) -> [(RingState, usize); 8] {
-    use RingState::*;
+/// The counts of the reservoir by state.
+pub fn counts(report: &HeldReport) -> [(ReservoirState, usize); 8] {
+    use ReservoirState::*;
     [Drawn, Floor, Kept, Wanted, Left, InFlight, Queued, Hole].map(|s| {
         (
             s,
             report
-                .ring
+                .reservoir
                 .iter()
                 .filter(|t| t.class == Class::TerrainMesh && t.state == s)
                 .count(),
@@ -1034,7 +1037,7 @@ pub fn draw(
     let text = srgb(TEXT, 1.0);
     let dim = srgb(DIM, 1.0);
     p.text(MARGIN, MARGIN, "Preload reservoir", 13.0, text);
-    let Some(report) = report.filter(|r| !r.ring.is_empty()) else {
+    let Some(report) = report.filter(|r| !r.reservoir.is_empty()) else {
         p.text(
             MARGIN,
             MARGIN + 22.0,
@@ -1051,17 +1054,17 @@ pub fn draw(
     let top = MARGIN + 44.0;
     let left = MARGIN;
     let counts = counts(report);
-    let n = |st: RingState| counts.iter().find(|(s, _)| *s == st).map_or(0, |c| c.1);
+    let n = |st: ReservoirState| counts.iter().find(|(s, _)| *s == st).map_or(0, |c| c.1);
     let line = counts
         .iter()
-        .filter(|(s, c)| *c > 0 && *s != RingState::Left)
+        .filter(|(s, c)| *c > 0 && *s != ReservoirState::Left)
         .map(|(s, c)| format!("{c} {}", s.label()))
         .collect::<Vec<_>>()
         .join(" · ");
     p.text(MARGIN, MARGIN + 20.0, &line, EM, dim);
-    let by_class = |c: Class| report.ring.iter().filter(|t| t.class == c).count();
-    let wanted = n(RingState::Wanted);
-    let stale = n(RingState::Left);
+    let by_class = |c: Class| report.reservoir.iter().filter(|t| t.class == c).count();
+    let wanted = n(ReservoirState::Wanted);
+    let stale = n(ReservoirState::Left);
     let hot = srgb(0xE69F00, 1.0);
     p.text(
         MARGIN,
@@ -1078,7 +1081,7 @@ pub fn draw(
         MARGIN + 52.0,
         &format!(
             "{} resources listed: {} terrain meshes · {} drapes · {} 3D tiles — the counts and the plan are terrain meshes",
-            report.ring.len(),
+            report.reservoir.len(),
             by_class(Class::TerrainMesh),
             by_class(Class::Drape),
             by_class(Class::Tiles3dMesh),
@@ -1101,7 +1104,7 @@ pub fn draw(
     p.text(
         MARGIN,
         MARGIN + 126.0,
-        "marks: white frame = ring · orange frame = ancestor · dark square = left over · grey frame = any other reason · yellow = picked",
+        "marks: white frame = predicted · blue = exact · green = reachable · orange = ancestor · dark square = left over · grey = any other reason · yellow = picked",
         EM - 1.0,
         dim,
     );
@@ -1174,7 +1177,7 @@ pub fn draw(
             // Without an eye: the centre of the drawn tiles at this level.
             let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
             for (&(l, x, y), t) in &tiles {
-                if l == shown && t.state == RingState::Drawn {
+                if l == shown && t.state == ReservoirState::Drawn {
                     let r = tile_rect(l, x, y);
                     sx += (r.0 + r.2) / 2.0;
                     sy += (r.1 + r.3) / 2.0;
@@ -1393,7 +1396,7 @@ pub fn draw(
     }
     {
         let counts = cell_counts(&mosaic);
-        let by_state: Vec<String> = RingState::ALL
+        let by_state: Vec<String> = ReservoirState::ALL
             .iter()
             .filter_map(|st| {
                 let n: usize = counts
@@ -1420,12 +1423,12 @@ pub fn draw(
                 levels.last().copied().unwrap_or(shown),
                 if opts.only {
                     let mut by_reason = std::collections::BTreeMap::<&str, usize>::new();
-                    for c in mosaic.iter().filter(|c| c.t.state != RingState::Drawn) {
+                    for c in mosaic.iter().filter(|c| c.t.state != ReservoirState::Drawn) {
                         *by_reason.entry(why(c.t).unwrap_or("unranked")).or_default() += 1;
                     }
                     let drawn = mosaic
                         .iter()
-                        .filter(|c| c.t.state == RingState::Drawn)
+                        .filter(|c| c.t.state == ReservoirState::Drawn)
                         .count();
                     format!(
                         "{drawn} visible · preloaded: {}",
@@ -1448,7 +1451,7 @@ pub fn draw(
             Some(t) => format!(
                 "selected {sl}/{sx_}/{sy_}: {} — {}{}",
                 t.state.label(),
-                if t.state == RingState::Drawn {
+                if t.state == ReservoirState::Drawn {
                     "outlined in the view"
                 } else {
                     "not drawn: outline only in the view"
@@ -1546,11 +1549,11 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tuile_core::budget::score::{HeldReport, RingState, RingTile, Terms};
+    use tuile_core::budget::score::{HeldReport, ReservoirState, ReservoirTile, Terms};
     use tuile_core::budget::TileId;
 
-    fn tile(l: u32, x: u64, y: u64, state: RingState, score: u64) -> RingTile {
-        RingTile {
+    fn tile(l: u32, x: u64, y: u64, state: ReservoirState, score: u64) -> ReservoirTile {
+        ReservoirTile {
             resource: ResourceId::Mesh(TileId::from_terrain(l, x, y)),
             class: Class::TerrainMesh,
             level: l,
@@ -1560,6 +1563,7 @@ mod tests {
                 ..Terms::default()
             },
             state,
+            why: None,
             reason: "",
         }
     }
@@ -1597,15 +1601,15 @@ mod tests {
             .iter()
             .map(|&s| score_colour(s))
             .collect();
-        for st in [RingState::Drawn, RingState::InFlight, RingState::Hole] {
+        for st in [ReservoirState::Drawn, ReservoirState::InFlight, ReservoirState::Hole] {
             let c = state_colour(st, 5);
             assert_eq!(c, state_colour(st, 1 << 30), "{st:?} ignores its score");
             assert!(!ramp.contains(&c));
         }
-        assert_eq!(state_colour(RingState::Wanted, 7), score_colour(7));
+        assert_eq!(state_colour(ReservoirState::Wanted, 7), score_colour(7));
         assert_ne!(
-            state_colour(RingState::Drawn, 0),
-            state_colour(RingState::InFlight, 0)
+            state_colour(ReservoirState::Drawn, 0),
+            state_colour(ReservoirState::InFlight, 0)
         );
     }
 
@@ -1625,31 +1629,31 @@ mod tests {
     /// The auto level is the finest where tiles are held and not drawn
     /// (three at least); with none, the level of most drawn tiles.
     #[test]
-    fn the_auto_level_is_the_finest_where_the_ring_is() {
+    fn the_auto_level_is_the_finest_where_the_preload_is() {
         let mut r = HeldReport::default();
         for i in 0..3 {
-            r.ring.push(tile(12, i, 0, RingState::Drawn, 5));
+            r.reservoir.push(tile(12, i, 0, ReservoirState::Drawn, 5));
         }
         for i in 0..2 {
-            r.ring.push(tile(13, i, 0, RingState::Drawn, 5));
+            r.reservoir.push(tile(13, i, 0, ReservoirState::Drawn, 5));
         }
         assert_eq!(
             auto_level(&r, None),
             Some(12),
-            "no ring: the most drawn level"
+            "no preload: the most drawn level"
         );
         for i in 0..4 {
-            r.ring.push(tile(13, i + 10, 0, RingState::Wanted, 50));
+            r.reservoir.push(tile(13, i + 10, 0, ReservoirState::Wanted, 50));
         }
-        r.ring.push(tile(15, 0, 0, RingState::Left, 1));
-        r.ring.push(tile(16, 0, 0, RingState::Floor, 1));
+        r.reservoir.push(tile(15, 0, 0, ReservoirState::Left, 1));
+        r.reservoir.push(tile(16, 0, 0, ReservoirState::Floor, 1));
         for i in 0..5 {
-            r.ring.push(tile(14, i, 0, RingState::Kept, 9));
+            r.reservoir.push(tile(14, i, 0, ReservoirState::Kept, 9));
         }
         assert_eq!(
             auto_level(&r, None),
             Some(14),
-            "the finest level with a ring: a stray at 15 and the floor at 16 do not count"
+            "the finest level with a preload: a stray at 15 and the floor at 16 do not count"
         );
         assert_eq!(auto_level(&HeldReport::default(), None), None);
         // Near an eye far from every tile, none is shown at a level of its own.
@@ -1678,10 +1682,10 @@ mod tests {
         let mut r = HeldReport::default();
         let l = 18;
         let (x, y) = tile_at(l, lon, lat);
-        r.ring.push(tile(l, x, y, RingState::Drawn, 1));
+        r.reservoir.push(tile(l, x, y, ReservoirState::Drawn, 1));
         // About 800 m ahead (north) at 50° pitch the ray meets the ground.
         let ahead = tile_at(l, lon, lat + 670.0 / 6_371_000.0);
-        r.ring.push(tile(l, ahead.0, ahead.1, RingState::Drawn, 1));
+        r.reservoir.push(tile(l, ahead.0, ahead.1, ReservoirState::Drawn, 1));
         let o = drawn_outside(&r, &[view]);
         assert_eq!(
             o,
@@ -1746,38 +1750,38 @@ mod tests {
 
     /// The reason of a held tile is what the report publishes; a reason the
     /// view has no colour for is marked neutrally and counted, and the plan
-    /// still draws it; taking the ring's reason out of a report breaks nothing.
+    /// still draws it; taking a reason out of a report breaks nothing.
     #[test]
     fn a_held_tile_has_the_reason_the_report_publishes() {
-        let mut t = tile(10, 1, 1, RingState::Wanted, 7);
+        let mut t = tile(10, 1, 1, ReservoirState::Wanted, 7);
         assert_eq!(why(&t), Some("unranked"));
         t.reason = "ancestor";
         assert_eq!(why(&t), Some("ancestor"));
         t.reason = "a category nobody told the view about";
         assert_eq!(why(&t), t.reason.into());
         assert_eq!(mark_of(t.reason), NEUTRAL_MARK);
-        t.state = RingState::Drawn;
+        t.state = ReservoirState::Drawn;
         assert_eq!(why(&t), None);
 
-        // A report with an unknown reason, and one with the ring's reason
+        // A report with an unknown reason, and one with a known reason
         // removed: both draw, and the header counts what is published.
         let mut r = HeldReport::default();
-        for (i, reason) in ["ring", "mystery", "mystery", "ancestor"]
+        for (i, reason) in ["predicted", "mystery", "mystery", "ancestor"]
             .into_iter()
             .enumerate()
         {
-            let mut t = tile(12, i as u64, 0, RingState::Wanted, 9);
+            let mut t = tile(12, i as u64, 0, ReservoirState::Wanted, 9);
             t.reason = reason;
-            r.ring.push(t);
+            r.reservoir.push(t);
         }
-        r.ring.push(tile(12, 9, 0, RingState::Drawn, 1));
+        r.reservoir.push(tile(12, 9, 0, ReservoirState::Drawn, 1));
         let mut cache = TextCache::default();
         let eye = None;
         let d = draw(Some(&r), eye, &Options::default(), None, &mut cache, 1.0);
         assert!(!d.hits.is_empty());
         assert_eq!(why_counts(&r).get("mystery"), Some(&2));
-        r.ring.retain(|t| t.reason != "ring");
-        assert_eq!(why_counts(&r).get("ring"), None);
+        r.reservoir.retain(|t| t.reason != "predicted");
+        assert_eq!(why_counts(&r).get("predicted"), None);
         let d = draw(Some(&r), eye, &Options::default(), None, &mut cache, 1.0);
         assert!(!d.hits.is_empty());
     }
@@ -1803,7 +1807,7 @@ mod tests {
         let scores = [0u64, 1 << 5, 1 << 12, 1 << 22];
         let ramp: Vec<_> = scores.iter().map(|&s| rgba(score_colour(s))).collect();
         let mut painted = Vec::new();
-        for st in RingState::ALL {
+        for st in ReservoirState::ALL {
             for &sc in &scores {
                 let style = cell_style(&tile(10, 1, 1, st, sc), true);
                 let f = rgba(style.fill);
@@ -1844,7 +1848,7 @@ mod tests {
             assert!(marked.contains(m), "an entry's mark nothing draws: {m:?}");
         }
         // Another level's tiles are the faint style, which has its entry.
-        assert!(cell_style(&tile(10, 1, 1, RingState::Wanted, 5), false)
+        assert!(cell_style(&tile(10, 1, 1, ReservoirState::Wanted, 5), false)
             .outline
             .is_some());
         assert!(legend(false)
@@ -1861,9 +1865,9 @@ mod tests {
     fn a_legend_entry_outlines_its_cells() {
         let mut r = HeldReport::default();
         for i in 0..3 {
-            r.ring.push(tile(12, 4096 + i, 1500, RingState::Drawn, 1));
+            r.reservoir.push(tile(12, 4096 + i, 1500, ReservoirState::Drawn, 1));
         }
-        r.ring.push(tile(12, 4100, 1500, RingState::Wanted, 50));
+        r.reservoir.push(tile(12, 4100, 1500, ReservoirState::Wanted, 50));
         let mut cache = TextCache::default();
         let eye = ReservoirEye {
             lon: tile_rect(12, 4097, 1500).0 + 0.0001,
@@ -1981,7 +1985,7 @@ mod tests {
         assert_eq!(moved.reframed(), Options::default());
     }
 
-    /// No entry is cut off, and none says "ring".
+    /// No entry is cut off, and none names a fixed neighbourhood category.
     #[test]
     fn the_legend_reads_whole() {
         let font = crate::text::Font::bundled();
@@ -1989,7 +1993,7 @@ mod tests {
         for e in legend(false) {
             let w = f64::from(font.width(&e.text, (EM - 1.0) as f32));
             assert!(w <= avail, "{:?} is {w} wide, room for {avail}", e.text);
-            assert!(!e.text.to_lowercase().contains("ring") || e.sel != Sel::Nothing);
+            assert!(!e.text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case("ring")));
         }
     }
 
@@ -2001,22 +2005,22 @@ mod tests {
         let mut r = HeldReport::default();
         let (x, y) = tile_at(16, lon, lat);
         for (l, dx, st) in [
-            (14, 0, RingState::Drawn),
-            (16, 0, RingState::Drawn),
-            (16, 1, RingState::Wanted),
-            (16, 2, RingState::Left),
-            (16, 3, RingState::Kept),
-            (16, 4, RingState::Hole),
-            (16, 5, RingState::InFlight),
-            (18, 0, RingState::Drawn),
-            (12, 0, RingState::Kept),
+            (14, 0, ReservoirState::Drawn),
+            (16, 0, ReservoirState::Drawn),
+            (16, 1, ReservoirState::Wanted),
+            (16, 2, ReservoirState::Left),
+            (16, 3, ReservoirState::Kept),
+            (16, 4, ReservoirState::Hole),
+            (16, 5, ReservoirState::InFlight),
+            (18, 0, ReservoirState::Drawn),
+            (12, 0, ReservoirState::Kept),
         ] {
             let (x, y) = if l == 16 {
                 (x + dx, y)
             } else {
                 tile_at(l, lon, lat)
             };
-            r.ring.push(tile(l, x, y, st, 100));
+            r.reservoir.push(tile(l, x, y, st, 100));
         }
         let (w, s, e, n) = tile_rect(16, x, y);
         let k = 40.0 / (e - w);
@@ -2033,14 +2037,14 @@ mod tests {
         let c = cells(&r, 16, &only, &to_px, (0.0, 0.0), (400.0, 400.0));
         assert!(c.iter().all(|c| c.tile.0 == 16));
         let held = r
-            .ring
+            .reservoir
             .iter()
-            .filter(|t| t.level == 16 && !matches!(t.state, RingState::Hole | RingState::InFlight))
+            .filter(|t| t.level == 16 && !matches!(t.state, ReservoirState::Hole | ReservoirState::InFlight))
             .count();
         assert_eq!(c.len(), held);
         assert!(c
             .iter()
-            .all(|c| !matches!(c.t.state, RingState::Hole | RingState::InFlight)));
+            .all(|c| !matches!(c.t.state, ReservoirState::Hole | ReservoirState::InFlight)));
         assert!(Options::default().shows(16, 14));
         assert!(!only.shows(16, 14) && !only.shows(16, 18) && only.shows(16, 16));
     }
@@ -2052,23 +2056,23 @@ mod tests {
     fn the_mosaic_lays_out_what_the_report_holds() {
         let (lon, lat) = (0.0, 0.7);
         let mut r = HeldReport::default();
-        // Drawn at 14 (coarse), 16 (fine, in the same place), a held ring at 16
+        // Drawn at 14 (coarse), 16 (fine, in the same place), held preloads at 16
         // and an ancestor held at 12, a hole at 16.
         let at = |l: u32, dx: i64, dy: i64| {
             let (x, y) = tile_at(l, lon, lat);
             (x as i64 + dx, y as i64 + dy)
         };
         for (l, dx, dy, st) in [
-            (14, 0, 0, RingState::Drawn),
-            (14, 1, 0, RingState::Drawn),
-            (16, 0, 0, RingState::Drawn),
-            (16, 1, 0, RingState::Drawn),
-            (16, 2, 0, RingState::Wanted),
-            (16, 0, 1, RingState::Hole),
-            (12, 0, 0, RingState::Kept),
+            (14, 0, 0, ReservoirState::Drawn),
+            (14, 1, 0, ReservoirState::Drawn),
+            (16, 0, 0, ReservoirState::Drawn),
+            (16, 1, 0, ReservoirState::Drawn),
+            (16, 2, 0, ReservoirState::Wanted),
+            (16, 0, 1, ReservoirState::Hole),
+            (12, 0, 0, ReservoirState::Kept),
         ] {
             let (x, y) = at(l, dx, dy);
-            r.ring.push(tile(l, x as u64, y as u64, st, 100));
+            r.reservoir.push(tile(l, x as u64, y as u64, st, 100));
         }
         // A map: 1 point a metre-ish, centred; every tile of those levels lands
         // inside the 400-point plan.
@@ -2084,7 +2088,7 @@ mod tests {
         let hi = (400.0, 400.0);
         let all = cells(&r, 16, &Options::default(), &to_px, lo, hi);
         let held: std::collections::BTreeMap<(u32, &str), usize> =
-            r.ring.iter().fold(Default::default(), |mut m, t| {
+            r.reservoir.iter().fold(Default::default(), |mut m, t| {
                 *m.entry((t.level, t.state.label())).or_default() += 1;
                 m
             });
@@ -2111,25 +2115,25 @@ mod tests {
             .iter()
             .all(|c| c.tile.0 == 15 || c.tile.0 == 16));
         // The drawn tiles shown are the drawn tiles held.
-        let drawn = |c: &[Cell<'_>]| c.iter().filter(|c| c.t.state == RingState::Drawn).count();
+        let drawn = |c: &[Cell<'_>]| c.iter().filter(|c| c.t.state == ReservoirState::Drawn).count();
         assert_eq!(
             drawn(&all),
-            r.ring
+            r.reservoir
                 .iter()
-                .filter(|t| t.state == RingState::Drawn)
+                .filter(|t| t.state == ReservoirState::Drawn)
                 .count()
         );
     }
 
     /// The drawing carries one region per tile with its score in the legend,
-    /// and shows the ring and the drawn tiles apart.
+    /// and shows the preload and the drawn tiles apart.
     #[test]
     fn the_plan_lists_each_tile_with_its_score() {
         let mut r = HeldReport::default();
         let (x, y) = tile_at(10, 0.0, 0.7);
-        r.ring.push(tile(10, x, y, RingState::Drawn, 40));
-        r.ring.push(tile(10, x + 1, y, RingState::Wanted, 123_456));
-        r.ring.push(tile(10, x + 2, y, RingState::Queued, 9));
+        r.reservoir.push(tile(10, x, y, ReservoirState::Drawn, 40));
+        r.reservoir.push(tile(10, x + 1, y, ReservoirState::Wanted, 123_456));
+        r.reservoir.push(tile(10, x + 2, y, ReservoirState::Queued, 9));
         let eye = ReservoirEye {
             lon: 0.0,
             lat: 0.7,
