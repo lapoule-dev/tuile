@@ -1058,9 +1058,14 @@ impl Cone {
 struct Ahead<'a> {
     frames: &'a [ViewState],
     envelopes: Vec<Prepared>,
-    /// The present eye, and the farthest an envelope's eye is from it.
+    /// The present eye, and the envelopes' eyes as one cloud round it: the
+    /// cloud's centre from the present eye, and its radius.
     eye: DVec3,
-    reach: f64,
+    centre: DVec3,
+    radius: f64,
+    /// The envelopes' screen-space errors at one depth against the present
+    /// view's: the most and the least of their ratios.
+    gain: (f64, f64),
     cone: Option<Cone>,
     max_visits: u32,
     needs: &'a mut AheadNeeds,
@@ -1262,11 +1267,24 @@ impl Ahead<'_> {
         (d - self.envelopes[k].delta.dot(toward)).max(SSE_NEAR_DEPTH)
     }
 
+    /// The cloud of the envelopes' eyes seen from the present one along the
+    /// line to the tile (`toward`): how much nearer the tile it brings it,
+    /// at least and at most.
+    fn nearer(&self, toward: DVec3) -> (f64, f64) {
+        let along = self.centre.dot(toward);
+        (along - self.radius, along + self.radius)
+    }
+
+    /// The line from the present eye to the tile's volume.
+    fn toward(&self, props: &crate::source::TileProperties) -> DVec3 {
+        (props.bounding_volume.center() - self.eye).normalize_or_zero()
+    }
+
     /// A tile the present views choose (`sse` at depth `d`, its children
     /// `children`): the envelopes of `mask` that would want it finer list
     /// its children, unvisited, priced on its volume. The union first: no
-    /// envelope's eye is nearer a tile than the farthest of them is from
-    /// the present one.
+    /// envelope's eye is nearer the tile than the cloud of their eyes
+    /// brings it, none prices it finer than the most of their gains.
     #[allow(clippy::too_many_arguments)]
     fn finer(
         &mut self,
@@ -1280,12 +1298,12 @@ impl Ahead<'_> {
         mask: u64,
     ) {
         self.needs.checks += 1;
-        if sse * d <= tau * (d - self.reach).max(SSE_NEAR_DEPTH) {
+        let toward = self.toward(props);
+        if sse * d * self.gain.0 <= tau * (d - self.nearer(toward).1).max(SSE_NEAR_DEPTH) {
             self.needs.outcomes.agreed += 1;
             return;
         }
         self.needs.outcomes.diverged += 1;
-        let toward = (props.bounding_volume.center() - self.eye).normalize_or_zero();
         let mut finer = 0u64;
         let mut bits = mask;
         while bits != 0 {
@@ -1312,8 +1330,9 @@ impl Ahead<'_> {
     /// A tile the present views refine past (`sse` at depth `d`): the
     /// envelopes of `mask` that would choose it, carried farther than the
     /// present eye, choose it and descend no more. The union first: none
-    /// does unless the tile, the farthest eye away, is fine
-    /// enough. Returns the envelopes that descend.
+    /// does unless the tile, as far as the cloud of their eyes takes it and
+    /// at the least of their gains, is fine enough. Returns the envelopes
+    /// that descend.
     fn coarser(
         &mut self,
         id: TileId,
@@ -1327,12 +1346,12 @@ impl Ahead<'_> {
             return mask;
         }
         self.needs.checks += 1;
-        if sse * d > tau * (d + self.reach) {
+        let toward = self.toward(props);
+        if sse * d * self.gain.1 > tau * (d - self.nearer(toward).0).max(SSE_NEAR_DEPTH) {
             self.needs.outcomes.agreed += 1;
             return mask;
         }
         self.needs.outcomes.diverged += 1;
-        let toward = (props.bounding_volume.center() - self.eye).normalize_or_zero();
         let mut chosen = 0u64;
         let mut bits = mask;
         while bits != 0 {
@@ -1435,12 +1454,29 @@ pub fn traverse_ahead(
         })
         .collect();
     let widen: Vec<f64> = envelopes.iter().map(|e| e.widen_rad.max(0.0)).collect();
+    // The envelopes' eyes as one cloud: its centre, the mean of their
+    // offsets from the present eye, and the radius that holds them all.
+    let centre = if prepared.is_empty() {
+        DVec3::ZERO
+    } else {
+        prepared.iter().map(|e| e.delta).sum::<DVec3>() / prepared.len() as f64
+    };
+    let radius = prepared
+        .iter()
+        .map(|e| (e.delta - centre).length())
+        .fold(0.0, f64::max);
+    let gain_of = |v: &ViewState| (v.sse_numerator_px / v.scale) / v.sse_denominator;
+    let gain = prepared
+        .iter()
+        .map(|e| gain_of(&e.view) / gain_of(&views[0]))
+        .fold((0.0f64, f64::INFINITY), |(hi, lo), g| {
+            (hi.max(g), lo.min(g))
+        });
     let mut ahead = Ahead {
         frames: &unique,
-        reach: prepared
-            .iter()
-            .map(|e| e.delta.length())
-            .fold(0.0, f64::max),
+        centre,
+        radius,
+        gain,
         cone: Cone::of(eye, views[0].direction(), &prepared, &widen),
         envelopes: prepared,
         eye,
@@ -5007,6 +5043,74 @@ mod ahead_tests {
         let o = needs.outcomes;
         assert!(o.culled_out > 0, "{o:?}");
         assert_eq!(needs.tests, u64::from(o.culled_band), "{o:?}");
+    }
+
+    /// The union is priced at the envelopes' own lenses: one at the present
+    /// eye zoomed in by its field (a third of the present one's) wants the
+    /// children of the tiles the present view chooses under it.
+    #[test]
+    fn the_union_holds_a_narrower_lens() {
+        let tree = tree();
+        let residency = everything(&tree);
+        let present = [down(0.0, 900.0)];
+        let narrow = ViewState::perspective(
+            dvec3(0.0, 0.0, 900.0),
+            dvec3(0.0, 0.0, -1.0),
+            dvec3(0.0, 1.0, 0.0),
+            dvec2(1920.0, 1080.0),
+            20f64.to_radians(),
+        );
+        let (out, needs) = pass(
+            &tree,
+            &residency,
+            &present,
+            &[],
+            &[envelope(narrow, 0.0)],
+            &Config::default(),
+        );
+        let finer = needs
+            .tiles
+            .iter()
+            .filter(|t| tree.parent(t.tile).is_some_and(|p| out.chosen.contains(&p)))
+            .count();
+        assert!(finer > 0, "{:?}", needs.tiles);
+    }
+
+    /// The union holds every eye of the cloud, not only its centre: two
+    /// envelopes either side of the present eye, the nearer wants the
+    /// children of tiles the present view chooses, the farther chooses
+    /// tiles it refines past.
+    #[test]
+    fn the_union_holds_the_cloud_of_the_eyes() {
+        let tree = tree();
+        let residency = everything(&tree);
+        let present = [down(0.0, 900.0)];
+        let envelopes = [
+            envelope(down(0.0, 450.0), 0.0),
+            envelope(down(0.0, 1350.0), 0.0),
+        ];
+        let (out, needs) = pass(
+            &tree,
+            &residency,
+            &present,
+            &[],
+            &envelopes,
+            &Config::default(),
+        );
+        let under = |t: &AheadTile| tree.parent(t.tile).is_some_and(|p| out.chosen.contains(&p));
+        assert!(
+            needs.tiles.iter().any(|t| t.envelopes & 1 != 0 && under(t)),
+            "{:?}",
+            needs.tiles
+        );
+        assert!(
+            needs
+                .tiles
+                .iter()
+                .any(|t| t.envelopes & 2 != 0 && !under(t)),
+            "{:?}",
+            needs.tiles
+        );
     }
 
     /// The union of the envelopes is checked first: where it agrees with
