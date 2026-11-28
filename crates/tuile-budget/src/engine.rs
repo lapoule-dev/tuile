@@ -77,6 +77,8 @@ struct Eff {
     reserve: PerClass<Bytes>,
     decoded: Bytes,
     quota: PerClass<u32>,
+    /// Preloaded drapes in flight at once ([`BudgetConfig::max_preload_drapes_in_flight`]).
+    preload_drapes: u32,
     local: u32,
     upload: Bytes,
     /// The plan's encode lane, blocks a step (CB5).
@@ -654,6 +656,11 @@ impl Budget {
                 self.cfg.decoded_reserved,
             ),
             quota: PerClass::from_fn(|c| (self.cfg.max_in_flight[c] / thermal_div).max(1)),
+            preload_drapes: self
+                .cfg
+                .max_preload_drapes_in_flight
+                .min(self.cfg.max_in_flight[Class::Drape])
+                / thermal_div,
             local: self.cfg.max_local_reads,
             encode: if self.cfg.encode_blocks_per_step == u64::MAX {
                 u64::MAX
@@ -949,8 +956,10 @@ impl Budget {
     /// wears while its own drape loads is asked by its parent only, and
     /// only while a child needs it ([`Self::stand_ins_of`]).
     pub(super) fn draped(tn: &TileNeed) -> bool {
-        matches!(tn.membership, Membership::Drawn | Membership::Blocker)
-            && tn.need.imagery.is_some()
+        matches!(
+            tn.membership,
+            Membership::Drawn | Membership::Blocker | Membership::Candidate
+        ) && tn.need.imagery.is_some()
     }
 
     /// The drapes ancestor `p` (`pn` its need) asks for as its drawn
@@ -2848,6 +2857,27 @@ impl Budget {
         st: &mut BudgetStats,
     ) {
         let decoded_full = self.ledger.decoded >= eff.decoded;
+        // The preloaded drapes in flight: a candidate's, at most
+        // `eff.preload_drapes` at once.
+        let mut preload_drapes = sat_u32(
+            self.arena
+                .active()
+                .iter()
+                .filter(|&&s| {
+                    let a = &self.arena;
+                    a.class(s) == Class::Drape
+                        && matches!(
+                            a.load(s),
+                            Load::Loading {
+                                source: Source::Network,
+                                ..
+                            }
+                        )
+                        && a.urgency(s) == Some(Urgency::Candidate)
+                })
+                .count(),
+        );
+        st.work = st.work.saturating_add(sat_u32(self.arena.active().len()));
         // Stored resources left unstarted for any reason but their own
         // quota: a network load of lower priority starting after them is a
         // local wait (I15).
@@ -2876,6 +2906,10 @@ impl Budget {
                 }
                 Source::Network => {
                     if self.origin_holds_back(*r, class, now) {
+                        continue;
+                    }
+                    let preloaded_drape = class == Class::Drape && w.urgency == Urgency::Candidate;
+                    if preloaded_drape && preload_drapes >= eff.preload_drapes {
                         continue;
                     }
                     if self.in_flight[class] >= eff.quota[class] {
@@ -2987,6 +3021,9 @@ impl Budget {
             match source {
                 Source::Network => {
                     self.in_flight[class] += 1;
+                    if class == Class::Drape && w.urgency == Urgency::Candidate {
+                        preload_drapes += 1;
+                    }
                     st.started_network += 1;
                     st.starts[class][1] += 1;
                     st.local_waits += skipped_stored;

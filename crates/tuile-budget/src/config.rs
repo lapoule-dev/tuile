@@ -157,6 +157,14 @@ pub struct BudgetConfig {
     pub decoded_target: Bytes,
     /// Network loads in flight per class.
     pub max_in_flight: PerClass<u32>,
+    /// Of the drapes' quota ([`Class::Drape`] in [`Self::max_in_flight`]),
+    /// how many may be preloads of a pose's candidate at once: a candidate
+    /// is preloaded with the drapes its need lists, so the tile a view
+    /// comes to draw arrives dressed at its own level, and the rest of the
+    /// quota stays for the present need's drapes (which also preempt a
+    /// preloaded one in flight). 0 preloads no drape; above the drapes'
+    /// quota, the quota.
+    pub max_preload_drapes_in_flight: u32,
     /// Local-store reads in flight, all classes: a separate quota, so local
     /// reads never wait behind network work.
     pub max_local_reads: u32,
@@ -269,6 +277,7 @@ impl BudgetConfig {
             hard_reserve_percent: 15,
             decoded_target: gpu.scaled(1, 4),
             max_in_flight: PerClass([16, 16, 16, 4]),
+            max_preload_drapes_in_flight: 4,
             max_local_reads: 8,
             request_heap: 256,
             upload_bytes_per_frame: Bytes::mib(8),
@@ -316,6 +325,9 @@ impl BudgetConfig {
             hard_reserve_percent: 0,
             decoded_target: Bytes::MAX,
             max_in_flight: PerClass([64, 32, 64, 8]),
+            // A film's frames are exact: what it draws is wanted as the
+            // present need, never as a preloaded drape.
+            max_preload_drapes_in_flight: 0,
             max_local_reads: 32,
             request_heap: 4_096,
             upload_bytes_per_frame: Bytes::MAX,
