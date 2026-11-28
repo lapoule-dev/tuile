@@ -59,6 +59,11 @@ MUTATIONS = [
      "let weight_permille = permille(decay(tau, laplace));",
      "let weight_permille = permille(decay(tau, 2.0 * laplace));",
      "tuile-camera", "predict"),
+    ("an envelope lists a chosen tile's children, not the tile",
+     "crates/tuile-core/src/traversal.rs",
+     "        for &child in children {\n            self.push(child, id, 0, finer, &props.bounding_volume);\n        }\n",
+     "        self.push(id, id, 0, finer, &props.bounding_volume);\n        for &child in children {\n            self.push(child, id, 0, finer, &props.bounding_volume);\n        }\n",
+     "tuile-core", "an_envelope_lists_a_tile_once_and_none_the_present_chooses"),
 ]
 
 

@@ -35,7 +35,7 @@ jobs:
   bench:
     env:
       # The commit the branch is measured against.
-      BASE: 9e7a47bcc452919d32eefeb5ac23b280be785c71
+      BASE: 6d21904f645e9ecaf71905069ea353342e265929
     runs-on: tuile-linux
     timeout-minutes: 90
     steps:
