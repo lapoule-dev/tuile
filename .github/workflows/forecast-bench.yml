@@ -35,7 +35,7 @@ jobs:
   bench:
     env:
       # The commits the branch is measured against, oldest first.
-      BASES: 8ca22633279fc91708a0628eb9661521172d65b3 65bd04db9a28a0da4744c2601f10e5770cfb083b 362e0acd966df8edb0470da3ff527716d271507c
+      BASES: 8ca22633279fc91708a0628eb9661521172d65b3 6743a55b6b618bfc6e9778704ff129bc138190e5
     runs-on: tuile-linux
     timeout-minutes: 200
     steps:
