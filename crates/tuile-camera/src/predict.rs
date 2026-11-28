@@ -351,7 +351,7 @@ impl PredictConfig {
                 return Err(format!(
                     "the prediction takes {}, not {key:?}",
                     QUERY_KEYS.join(", ")
-                ))
+                ));
             }
         }
         Ok(())
@@ -783,11 +783,7 @@ impl MotionModel {
     /// amplitude, channels' values and weight. `forward` is the ground
     /// direction a heading looks along, east and north, in the host's
     /// convention.
-    pub fn fan_state(
-        &self,
-        tau: f64,
-        forward: impl Fn(f64) -> [f64; 2],
-    ) -> Option<Vec<(&'static str, f64, [f64; 5], f64)>> {
+    pub fn fan_state(&self, tau: f64, forward: impl Fn(f64) -> [f64; 2]) -> Option<Vec<FanEntry>> {
         let (_, _, z) = self.last?;
         let f = self.inputs(tau, z, forward)?;
         Some(
@@ -807,6 +803,10 @@ impl MotionModel {
         }
     }
 }
+
+/// One pose of [`MotionModel::fan_state`]: its gesture, its amplitude, the
+/// channels' values there, its weight.
+pub type FanEntry = (&'static str, f64, [f64; 5], f64);
 
 /// How far the fastest gestures carry the camera.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1308,7 +1308,7 @@ mod tests {
         for w in medians.windows(2) {
             assert!(w[1] >= w[0], "{medians:?}");
         }
-        assert!(medians[3] > medians[0], "{medians:?}");
+        assert!(medians[2] > medians[0], "{medians:?}");
     }
 
     /// The same poses give the same predictions, bit for bit.
@@ -1429,8 +1429,7 @@ mod tests {
         assert_eq!(p.source(), Source::Still);
         let last = frames.last().expect("frames");
         for ms in [200, 500, 1000] {
-            let at: Vec<&PosePrediction> =
-                last.iter().filter(|a| a.at.0 / 1000 == ms).collect();
+            let at: Vec<&PosePrediction> = last.iter().filter(|a| a.at.0 / 1000 == ms).collect();
             assert_eq!(at[0].motion, "hold", "{ms} ms");
             for g in crate::forecast::GESTURES.iter().flatten() {
                 let w = at
@@ -1490,7 +1489,10 @@ mod tests {
         assert_eq!(known, vec![967, 920, 846]);
         let certain = p.frame(t + 0.1, &still, Future::Certain(&f));
         assert_eq!(
-            certain.iter().map(|a| a.weight_permille).collect::<Vec<_>>(),
+            certain
+                .iter()
+                .map(|a| a.weight_permille)
+                .collect::<Vec<_>>(),
             vec![1000; 3]
         );
         assert!(certain.iter().all(|a| a.exact && a.motion == "path"));

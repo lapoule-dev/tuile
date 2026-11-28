@@ -9230,7 +9230,9 @@ name = "tuile-camera"
 version = "0.18.0"
 dependencies = [
  "biquad",
+ "criterion",
  "glam 0.33.2",
+ "libm",
  "nalgebra",
  "tuile-core",
 ]

@@ -1,0 +1,27 @@
+[package]
+name = "tuile-forecast-bench"
+description = "The camera forecast's validation bench: how likely the real pose is under the predicted poses, and how much of what the view selects later they predicted"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Native only, never a dependency of anything: it flies trajectories (scripted
+# gestures, and recorded camera paths given on the command line) through the
+# camera's predictor and the forecast's traversals, and writes its trace as
+# MCAP and its tables as Parquet — never CSV.
+[dependencies]
+tuile-camera = { version = "0.18.0", path = "../tuile-camera" }
+tuile-core = { version = "0.18.0", path = "../tuile-core" }
+tuile-terrain = { version = "0.18.0", path = "../tuile-terrain" }
+glam = { workspace = true }
+serde_json = { workspace = true }
+mcap = { version = "0.25", default-features = false }
+parquet = { version = "58.4.0", default-features = false, features = ["arrow", "snap"] }
+arrow-array = "58.4.0"
+arrow-schema = "58.4.0"

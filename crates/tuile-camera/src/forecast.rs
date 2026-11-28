@@ -218,16 +218,25 @@ fn truncated(mu: f64, s: f64, a: f64, b: f64) -> Bin {
     }
 }
 
+/// The least displacement a bound must leave for a gesture to be possible.
+const POSSIBLE: f64 = 1e-9;
+
 /// One gesture's three bins `[negative, middle, positive]`, for a
 /// displacement `N(mu, s²)` cut at `±e`, the camera able to move it within
-/// `[lo, hi]` (`lo ≤ 0 ≤ hi`). A side the bound keeps the camera from
-/// reaching folds into the middle; a side's pose stops at the bound.
+/// `[lo, hi]` (`lo ≤ 0 ≤ hi`). A side's edge is at most half its bound, so
+/// that a gesture is sent whenever the camera can make it at all; a side the
+/// bound forbids (`hi` or `lo` at 0) folds into the middle; a side's pose
+/// stops at the bound.
 fn gesture(mu: f64, s: f64, e: f64, lo: f64, hi: f64) -> [Bin; 3] {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
-    let mut minus = truncated(mu, s, f64::NEG_INFINITY, -e);
-    let mut centre = truncated(mu, s, -e, e);
-    let mut plus = truncated(mu, s, e, f64::INFINITY);
-    for (side, bound, reachable) in [(&mut minus, lo, lo < -e), (&mut plus, hi, hi > e)] {
+    let (e_minus, e_plus) = (e.min(-0.5 * lo), e.min(0.5 * hi));
+    let mut minus = truncated(mu, s, f64::NEG_INFINITY, -e_minus);
+    let mut centre = truncated(mu, s, -e_minus, e_plus);
+    let mut plus = truncated(mu, s, e_plus, f64::INFINITY);
+    for (side, bound, reachable) in [
+        (&mut minus, lo, lo < -POSSIBLE),
+        (&mut plus, hi, hi > POSSIBLE),
+    ] {
         if reachable {
             side.mean = side.mean.clamp(lo, hi);
             side.sd = side.sd.min((hi - lo) * 0.5);
@@ -252,14 +261,9 @@ fn combo_label(g1: usize, s1: usize, g2: usize, s2: usize) -> &'static str {
     static LABELS: OnceLock<Vec<&'static str>> = OnceLock::new();
     let table = LABELS.get_or_init(|| {
         let mut out = Vec::with_capacity(100);
-        for a in 0..5 {
-            for sa in 0..2 {
-                for b in 0..5 {
-                    for sb in 0..2 {
-                        let s = format!("{}+{}", GESTURES[a][sa], GESTURES[b][sb]);
-                        out.push(&*Box::leak(s.into_boxed_str()));
-                    }
-                }
+        for a in GESTURES.iter().flatten() {
+            for b in GESTURES.iter().flatten() {
+                out.push(&*Box::leak(format!("{a}+{b}").into_boxed_str()));
             }
         }
         out
@@ -292,9 +296,15 @@ fn bounds(c: &PredictConfig, z: &[f64; 5], height: f64, tau: f64) -> [(f64, f64)
     let pan = c.reach_heights_per_s * height.max(1.0) * tau;
     let (hmin, hmax) = (c.min_height_m.max(1e-3).ln(), c.max_height_m.max(1.0).ln());
     [
-        ((-zoom).max(hmin - z[LOG_HEIGHT]), zoom.min(hmax - z[LOG_HEIGHT])),
+        (
+            (-zoom).max(hmin - z[LOG_HEIGHT]),
+            zoom.min(hmax - z[LOG_HEIGHT]),
+        ),
         (-turn, turn),
-        ((-tilt).max(PITCH_MIN - z[PITCH]), tilt.min(PITCH_MAX - z[PITCH])),
+        (
+            (-tilt).max(PITCH_MIN - z[PITCH]),
+            tilt.min(PITCH_MAX - z[PITCH]),
+        ),
         (-pan, pan),
         (-pan, pan),
     ]
@@ -458,7 +468,9 @@ mod tests {
     }
 
     fn weight(f: &[FanPose], label: &str) -> f64 {
-        f.iter().find(|p| p.motion == label).map_or(0.0, |p| p.weight)
+        f.iter()
+            .find(|p| p.motion == label)
+            .map_or(0.0, |p| p.weight)
     }
 
     /// A still camera: the middle cell is the heaviest, and every one of
