@@ -589,7 +589,7 @@ fn main() {
         // whole step (predictor, the one pass, the chances) with the union
         // of the envelopes alone and with each of them.
         let (mut present_ms, mut union_ms, mut step_ms) = (Vec::new(), Vec::new(), Vec::new());
-        let mut chances_ms = Vec::new();
+        let (mut chances_ms, mut empty_ms) = (Vec::new(), Vec::new());
         let mut present_rounds: [Vec<f64>; ROUNDS] = Default::default();
         let (mut present_visits, mut union_work, mut work) =
             (0u64, Work::default(), Work::default());
@@ -640,6 +640,27 @@ fn main() {
             // The step: the envelopes, the one pass, then each pose's chance
             // of holding each tile it lists; `union`, their union alone,
             // priced as the farthest horizon's pose.
+            // The one pass with no view ahead: what carrying them costs
+            // before any is carried.
+            let run_empty = || {
+                let (mut out, mut needs) = (TraversalOutput::default(), AheadNeeds::default());
+                let started = Instant::now();
+                traverse_ahead(
+                    &tree,
+                    &Everything,
+                    &present,
+                    &[],
+                    &[],
+                    &config,
+                    0,
+                    &HashSet::new(),
+                    &HashSet::new(),
+                    &mut NearestContent::default(),
+                    &mut out,
+                    &mut needs,
+                );
+                (started.elapsed().as_secs_f64() * 1e3, out)
+            };
             let run_step = |union: bool| {
                 let started = Instant::now();
                 let mut envelopes: Vec<Envelope> = poses
@@ -676,6 +697,7 @@ fn main() {
             };
             let (mut p_ms, mut s_ms, mut u_ms, mut c_ms) =
                 (f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+            let mut e_ms = f64::INFINITY;
             let mut kept = None;
             for round in 0..ROUNDS {
                 let (ms, alone) = run_present();
@@ -691,6 +713,9 @@ fn main() {
                 let (ms, _, union_out, union_needs, union_wants) = run_step(true);
                 assert_eq!(union_out.selected, alone.selected);
                 u_ms = u_ms.min(ms);
+                let (ms, empty_out) = run_empty();
+                assert_eq!(empty_out.selected, alone.selected);
+                e_ms = e_ms.min(ms);
                 if kept.is_none() {
                     kept = Some((alone, out, needs, wants, union_needs, union_wants));
                 }
@@ -701,6 +726,7 @@ fn main() {
             step_ms.push(s_ms);
             union_ms.push(u_ms);
             chances_ms.push(c_ms);
+            empty_ms.push(e_ms);
             work.add(&needs, wants.iter().map(Vec::len).sum());
             union_work.add(&union_needs, union_wants.iter().map(Vec::len).sum());
             walked += 1;
@@ -838,6 +864,7 @@ fn main() {
             union_ms,
             step_ms,
             chances_ms,
+            empty_ms,
             present_rounds,
             present_visits,
             union: union_work,
@@ -864,6 +891,8 @@ struct Cost {
     step_ms: Vec<f64>,
     /// Its part pricing the chances.
     chances_ms: Vec<f64>,
+    /// The one pass with no view ahead.
+    empty_ms: Vec<f64>,
     /// The present pass alone, each round apart: the machine's noise.
     present_rounds: [Vec<f64>; ROUNDS],
     present_visits: u64,
@@ -953,9 +982,9 @@ fn print_costs(path: &Path, costs: &[Cost]) {
     }
     println!();
     println!(
-        "| trajectory | chances priced ms p50 | p99 | present p50 per round, ms | noise (max/min − 1) |"
+        "| trajectory | no view ahead ms p50 | p99 | chances priced ms p50 | p99 | present p50 per round, ms | noise (max/min − 1) |"
     );
-    println!("|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|");
     for (name, group) in std::iter::once(("all", costs.iter().collect::<Vec<_>>()))
         .chain(costs.iter().map(|c| (c.name.as_str(), vec![c])))
     {
@@ -964,6 +993,11 @@ fn print_costs(path: &Path, costs: &[Cost]) {
             .flat_map(|g| g.chances_ms.iter().copied())
             .collect();
         let (c50, c99) = (quantile(&mut c, 0.5), quantile(&mut c, 0.99));
+        let mut e: Vec<f64> = group
+            .iter()
+            .flat_map(|g| g.empty_ms.iter().copied())
+            .collect();
+        let (e50, e99) = (quantile(&mut e, 0.5), quantile(&mut e, 0.99));
         let rounds: Vec<f64> = (0..ROUNDS)
             .map(|r| {
                 let mut v: Vec<f64> = group
@@ -978,7 +1012,7 @@ fn print_costs(path: &Path, costs: &[Cost]) {
             .fold((f64::INFINITY, 0.0f64), |(l, h), r| (l.min(*r), h.max(*r)));
         let listed: Vec<String> = rounds.iter().map(|r| format!("{r:.3}")).collect();
         println!(
-            "| {name} | {c50:.3} | {c99:.3} | {} | {:+.1} % |",
+            "| {name} | {e50:.3} | {e99:.3} | {c50:.3} | {c99:.3} | {} | {:+.1} % |",
             listed.join(" / "),
             pct(hi, lo)
         );
