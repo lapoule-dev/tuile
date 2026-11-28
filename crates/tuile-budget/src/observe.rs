@@ -666,7 +666,7 @@ pub mod labels {
     ];
     /// `reason` of `released_by_level_due`.
     pub const RELEASE: [&str; 3] = crate::score::RELEASE_REASONS;
-    /// `distance`: a band of tiles from the view's footprint.
+    /// `due`: a deadline band of the poses' uses.
     pub const DUE: [&str; crate::score::DUE_BANDS] = crate::score::DUE_BAND_LABELS;
     /// `side` of the score.
     pub const SIDE: [&str; 4] = ["preload", "evict", "held", "decoded"];
