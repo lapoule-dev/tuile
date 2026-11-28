@@ -707,6 +707,10 @@ fn need_of(views: &[View], id: TileId, tau: f64) -> Need {
     n
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the recursion's state, passed down as the real traversal's is"
+)]
 fn visit(
     views: &[View],
     margin: f64,
