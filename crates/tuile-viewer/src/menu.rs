@@ -369,7 +369,9 @@ pub(crate) fn key(c: char) -> Option<Ask> {
 pub(crate) enum Entry {
     Item {
         title: String,
-        ask: Ask,
+        /// Boxed: a command can be large (the prediction's numbers), and a
+        /// separator need not be as large as it.
+        ask: Box<Ask>,
         /// The key that does the same in the window, shown beside the item.
         key: Option<char>,
     },
@@ -392,7 +394,7 @@ pub(crate) fn layout(
 ) -> Vec<(&'static str, Vec<Entry>)> {
     let item = |title: &str, ask: Ask| Entry::Item {
         title: title.to_owned(),
-        ask,
+        ask: Box::new(ask),
         key: KEYS.iter().find(|(_, a)| *a == ask).map(|(key, _)| *key),
     };
     let mut view = vec![
@@ -428,7 +430,7 @@ pub(crate) fn layout(
         .enumerate()
         .map(|(index, layer)| Entry::Item {
             title: layer.name.clone(),
-            ask: Ask::Imagery(index),
+            ask: Box::new(Ask::Imagery(index)),
             key: None,
         })
         .collect();
@@ -504,10 +506,10 @@ pub(crate) fn layout(
             .enumerate()
             .map(|(index, choice)| Entry::Item {
                 title: choice.name.clone(),
-                ask: Ask::ToggleTileset {
+                ask: Box::new(Ask::ToggleTileset {
                     index,
                     asset: choice.asset,
-                },
+                }),
                 key: None,
             })
             .collect();
@@ -534,14 +536,14 @@ fn telemetry_section(offered: tuile_telemetry::Offered) -> Option<(&'static str,
     if offered.metrics {
         items.push(Entry::Item {
             title: "Send Performance Metrics".to_owned(),
-            ask: Ask::ToggleMetrics,
+            ask: Box::new(Ask::ToggleMetrics),
             key: None,
         });
     }
     if offered.profiling {
         items.push(Entry::Item {
             title: "Send CPU Profiles".to_owned(),
-            ask: Ask::ToggleProfiling,
+            ask: Box::new(Ask::ToggleProfiling),
             key: None,
         });
     }
@@ -656,12 +658,12 @@ mod platform {
                         Entry::Separator => submenu.append(&PredefinedMenuItem::separator())?,
                         Entry::Item { title, ask, key } => {
                             let id = asks.len().to_string();
-                            asks.push(*ask);
+                            asks.push(**ask);
                             let key = key.and_then(bare);
                             if ask.checked(&State::default()).is_some() {
                                 let item = CheckMenuItem::with_id(id, title, true, false, key);
                                 submenu.append(&item)?;
-                                marks.push((*ask, item));
+                                marks.push((**ask, item));
                             } else {
                                 submenu.append(&MenuItem::with_id(id, title, true, key))?;
                             }
@@ -859,7 +861,7 @@ mod tests {
         .into_iter()
         .flat_map(|(_, entries)| entries)
         .filter_map(|entry| match entry {
-            Entry::Item { title, ask, key } => Some((title, ask, key)),
+            Entry::Item { title, ask, key } => Some((title, *ask, key)),
             Entry::Separator => None,
         })
         .collect()
@@ -1141,7 +1143,7 @@ mod tests {
                 .unwrap_or_default()
                 .into_iter()
                 .filter_map(|e| match e {
-                    Entry::Item { ask, .. } => Some(ask),
+                    Entry::Item { ask, .. } => Some(*ask),
                     Entry::Separator => None,
                 })
                 .collect()
