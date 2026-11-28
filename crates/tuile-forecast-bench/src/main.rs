@@ -422,6 +422,8 @@ struct Work {
     checks: u64,
     listed: u64,
     priced: u64,
+    /// The pass's outcomes: agreed, diverged, culled out, culled band.
+    outcomes: [u64; 4],
 }
 
 impl Work {
@@ -431,6 +433,14 @@ impl Work {
         self.checks += needs.checks;
         self.listed += needs.tiles.len() as u64;
         self.priced += priced as u64;
+        let o = needs.outcomes;
+        for (a, b) in
+            self.outcomes
+                .iter_mut()
+                .zip([o.agreed, o.diverged, o.culled_out, o.culled_band])
+        {
+            *a += u64::from(b);
+        }
     }
 }
 
@@ -892,6 +902,9 @@ fn print_costs(path: &Path, costs: &[Cost]) {
                 a.checks += w.checks;
                 a.listed += w.listed;
                 a.priced += w.priced;
+                for (x, y) in a.outcomes.iter_mut().zip(w.outcomes) {
+                    *x += y;
+                }
                 a
             })
         };
@@ -972,15 +985,17 @@ fn print_costs(path: &Path, costs: &[Cost]) {
     }
     println!();
     println!(
-        "| trajectory | present visits / pass | variant | visits past the frontier / pass | exact tests / tile | checks / tile | tiles listed / pass | chances priced / pass |"
+        "| trajectory | present visits / pass | variant | visits past the frontier / pass | exact tests / tile | checks / tile | tiles listed / pass | chances priced / pass | agreed | diverged | culled out | culled band |"
     );
-    println!("|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
     for r in &rows {
         let n = r.n.max(1) as f64;
         for (label, w) in [("union alone", r.union), ("(a)+(b)", r.work)] {
             let tiles = (r.present_visits + w.visited).max(1) as f64;
+            let outcomes = w.outcomes.iter().sum::<u64>().max(1) as f64;
+            let share = |o: u64| 100.0 * o as f64 / outcomes;
             println!(
-                "| {} | {:.0} | {} | {:.0} | {:.3} | {:.3} | {:.0} | {:.0} |",
+                "| {} | {:.0} | {} | {:.0} | {:.3} | {:.3} | {:.0} | {:.0} | {:.1} % | {:.1} % | {:.1} % | {:.1} % |",
                 r.name,
                 r.present_visits as f64 / n,
                 label,
@@ -989,6 +1004,10 @@ fn print_costs(path: &Path, costs: &[Cost]) {
                 w.checks as f64 / tiles,
                 w.listed as f64 / n,
                 w.priced as f64 / n,
+                share(w.outcomes[0]),
+                share(w.outcomes[1]),
+                share(w.outcomes[2]),
+                share(w.outcomes[3]),
             );
         }
     }

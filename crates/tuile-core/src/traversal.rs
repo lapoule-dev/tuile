@@ -914,9 +914,24 @@ pub struct AheadNeeds {
     /// The envelopes' checks at the tiles the present pass prices: the
     /// union's first, then each envelope's where the union diverges.
     pub checks: u64,
+    /// Where each tile the envelopes were carried to went: see
+    /// [`AheadOutcomes`].
+    pub outcomes: AheadOutcomes,
     /// The pass, or its part past the present frontier, was cut at its
     /// bound: these needs are partial, and must not replace complete ones.
     pub truncated: bool,
+}
+
+/// Which way each tile went for the envelopes: where the present views
+/// look, the union settled it (`agreed`) or each envelope was checked
+/// (`diverged`); where they cull, the union's cone left it out
+/// (`culled_out`) or each envelope was tested (`culled_band`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AheadOutcomes {
+    pub agreed: u32,
+    pub diverged: u32,
+    pub culled_out: u32,
+    pub culled_band: u32,
 }
 
 impl AheadNeeds {
@@ -926,6 +941,7 @@ impl AheadNeeds {
         self.visited = 0;
         self.tests = 0;
         self.checks = 0;
+        self.outcomes = AheadOutcomes::default();
         self.truncated = false;
     }
 }
@@ -1230,8 +1246,10 @@ impl Ahead<'_> {
         }
         self.needs.checks += 1;
         if self.cone.is_some_and(|c| !c.meets(&props.bounding_volume)) {
+            self.needs.outcomes.culled_out += 1;
             return;
         }
+        self.needs.outcomes.culled_band += 1;
         let (finer, chosen) = self.envelopes_at(scene, id, props, mask);
         self.push(id, id, 0, finer | chosen, &props.bounding_volume);
     }
@@ -1262,8 +1280,10 @@ impl Ahead<'_> {
     ) {
         self.needs.checks += 1;
         if sse * d <= tau * (d - self.reach).max(SSE_NEAR_DEPTH) {
+            self.needs.outcomes.agreed += 1;
             return;
         }
+        self.needs.outcomes.diverged += 1;
         let toward = (props.bounding_volume.center() - self.eye).normalize_or_zero();
         let mut finer = 0u64;
         let mut bits = mask;
@@ -1307,8 +1327,10 @@ impl Ahead<'_> {
         }
         self.needs.checks += 1;
         if sse * d > tau * (d + self.reach) {
+            self.needs.outcomes.agreed += 1;
             return mask;
         }
+        self.needs.outcomes.diverged += 1;
         let toward = (props.bounding_volume.center() - self.eye).normalize_or_zero();
         let mut chosen = 0u64;
         let mut bits = mask;
