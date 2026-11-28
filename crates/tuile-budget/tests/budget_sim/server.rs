@@ -267,12 +267,8 @@ pub struct DecideAllocs {
     pub now: Micros,
     /// The call's own tally.
     pub heap: super::alloc::Tally,
-    /// The blocks a fresh copy of its output takes (a clone of the
-    /// `Decisions`, with exact capacities), when [`Sim::count_output`] is
-    /// set; else 0. What a host that took a new `Decisions` every step
-    /// would allocate for the output.
-    pub output: u64,
     /// Items drawn.
+    #[allow(dead_code)] // The bench's (`benches/budget_decide.rs`).
     pub drawn: u32,
 }
 
@@ -426,10 +422,6 @@ pub struct Sim {
     /// runtime computes before `decide`), µs, and the blocks it allocated,
     /// with the step's time. Absent on a whole-need step.
     pub diff_us: Vec<(Micros, f64, u64)>,
-    /// Also count the allocations of the step's output alone (a clone of
-    /// its `Decisions`), for `DecideAllocs::output`: off by default, it
-    /// costs a clone per step.
-    pub count_output: bool,
     /// Per tile, while the camera is still (I4): each (mesh level drawn,
     /// drape level worn) it showed, with the time it began — the first as
     /// first drawn, then one per change.
@@ -505,7 +497,6 @@ impl Sim {
             decide_instructions: Vec::new(),
             diff_us: Vec::new(),
             decide_allocs: Vec::new(),
-            count_output: false,
             levels: BTreeMap::new(),
             fed: 0,
             fed_at_decide: 0,
@@ -667,21 +658,14 @@ impl Sim {
         self.decide_us.push((self.now, us));
         self.decide_cpu_us.push((self.now, cpu));
         self.decide_instructions.push((self.now, ic.0, ic.1));
-        // Outside the counted region, deliberately: what a fresh copy of
-        // the output takes (`count_output`), and the copy the simulation
+        // Outside the counted region, deliberately: the copy the simulation
         // keeps for its log and its callers — the host's buffer goes back
         // for the next step.
-        let output = if self.count_output {
-            super::alloc::counted(|| out.clone()).1.allocs
-        } else {
-            0
-        };
         let d = out.clone();
         self.out = out;
         self.decide_allocs.push(DecideAllocs {
             now: self.now,
             heap,
-            output,
             drawn: d.draw.items.len() as u32,
         });
         // The executor: in step, or `lag` steps behind. Either way it has

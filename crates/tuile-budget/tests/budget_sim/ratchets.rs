@@ -26,7 +26,6 @@ use super::server::{Profile, Sim};
 fn the_pressure_scenario_stays_over_target() {
     let mut sim = Sim::new(super::soak::pressure_profile(), 11);
     super::soak::under_pressure(&mut sim);
-    sim.count_output = true;
     let end = Micros::from_secs(60);
     let (mut steps, mut evicting, mut over, mut drawn) = (0u32, 0u32, 0u32, 0usize);
     while sim.now < end {
