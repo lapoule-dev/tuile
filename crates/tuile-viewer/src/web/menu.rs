@@ -116,7 +116,7 @@ impl Installed {
             "Help",
             vec![Entry::Item {
                 title: "Keys".to_owned(),
-                ask: Ask::Do(Command::ShowKeys),
+                ask: Box::new(Ask::Do(Command::ShowKeys)),
                 key: None,
             }],
         ));
@@ -142,9 +142,9 @@ impl Installed {
                     Entry::Item { title, ask, key } => {
                         let (row, mark) = item(title, *key)?;
                         if ask.checked(&State::default()).is_some() {
-                            marks.push((*ask, mark));
+                            marks.push((**ask, mark));
                         }
-                        handlers.push(on_click(&row, &parts, Action::Ask(*ask), count)?);
+                        handlers.push(on_click(&row, &parts, Action::Ask(**ask), count)?);
                         panel.append_child(&row).ok()?;
                     }
                 }
