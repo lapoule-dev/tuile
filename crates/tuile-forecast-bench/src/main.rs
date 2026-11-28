@@ -374,16 +374,24 @@ struct Writer {
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut out, mut paths) = (PathBuf::from("forecast-bench"), None::<PathBuf>);
+    let (mut calibrating, mut query) = (false, String::new());
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => out = PathBuf::from(args.next().expect("--out <dir>")),
             "--paths" => paths = Some(PathBuf::from(args.next().expect("--paths <dir>"))),
+            "--calibrate" => calibrating = true,
+            "--query" => query = args.next().expect("--query <prediction query>"),
             other => {
-                eprintln!("unknown argument {other:?}: --out <dir> [--paths <dir>]");
+                eprintln!(
+                    "unknown argument {other:?}: --out <dir> [--paths <dir>] [--calibrate] [--query <q>]"
+                );
                 std::process::exit(2);
             }
         }
     }
+    let after_config = PredictConfig::default()
+        .with_query(&query)
+        .expect("a valid prediction query");
     std::fs::create_dir_all(&out).expect("the output directory");
     let mut trajectories = scripted();
     if let Some(dir) = paths {
@@ -403,6 +411,11 @@ fn main() {
             }
         }
     }
+    if calibrating {
+        calibrate(&trajectories);
+        return;
+    }
+    eprintln!("after: {}", after_config.to_query());
     let tree = globe();
     let config = Config::interactive_globe();
     let bounded = Config {
@@ -426,10 +439,12 @@ fn main() {
     let mut timings: BTreeMap<String, (Vec<f64>, u64, u64, u64)> = BTreeMap::new();
     let mut clock_ns: u64 = 0;
     for traj in &trajectories {
-        let c = PredictConfig::default();
+        let c = after_config.clone();
         let horizons = c.horizons_s.clone();
         let laplace = c.laplace_s;
         let mut predictor = Predictor::new(c);
+        // #282's numbers, the filter's noise included, for the mean alone.
+        let mut before_p = Predictor::new(before_config());
         let mut passes = ForecastPasses::new();
         let mut truth_cache: HashMap<usize, HashSet<TileId>> = HashMap::new();
         let mut micros = Vec::new();
@@ -442,6 +457,7 @@ fn main() {
             let started = Instant::now();
             let predicted = predictor.frame(t, &camera, Future::Interactive);
             micros.push(started.elapsed().as_secs_f64() * 1e6);
+            before_p.frame(t, &camera, Future::Interactive);
             if i % traj.every != 0 {
                 continue;
             }
@@ -488,6 +504,7 @@ fn main() {
                 .map(|r| (r.due, r.tiles.to_vec(), r.truncated))
                 .collect();
             let model = predictor.model();
+            let model_282 = before_p.model();
             for tau in &horizons {
                 let k = (tau / traj.dt).round() as usize;
                 if i + k >= n {
@@ -509,12 +526,12 @@ fn main() {
                     selected: selected.len() as u64,
                     ..Eval::default()
                 };
-                if let Some((mean, sigma)) = model.predict(*tau) {
+                if let Some((mean, sigma)) = model_282.predict(*tau) {
                     let (nis, ll) = gaussian(error(&truth, &mean), floored(sigma, mean.height));
                     before.nis = nis;
                     before.ll = ll;
                     let mut p = BTreeMap::new();
-                    if model.moving() {
+                    if model_282.moving() {
                         before.poses = 1;
                         let keep = (-tau / laplace).exp();
                         for tile in select(&tree, &view_of(&mean), &config) {
@@ -615,6 +632,104 @@ fn main() {
     let summary = summarise(&evals, &timings);
     write_summary(&out.join("summary.parquet"), &summary);
     print_summary(&summary);
+}
+
+/// #282's numbers: the filter's noise as it shipped.
+fn before_config() -> PredictConfig {
+    PredictConfig::default()
+        .with_query("q_ground=0.5&q_log_height=0.5&q_angle=0.5")
+        .expect("valid")
+}
+
+/// The real pose's log-density under a configuration's fan at `tau`, and
+/// its NIS against the mean: `(log-likelihood, NIS)`.
+fn scored(
+    model: &tuile_camera::predict::MotionModel,
+    tau: f64,
+    truth: &Pose,
+) -> Option<(f64, f64)> {
+    let (mean, sigma) = model.predict(tau)?;
+    let (nis, _) = gaussian(error(truth, &mean), floored(sigma, mean.height));
+    let mut mix = 0.0f64;
+    let mut best = f64::NEG_INFINITY;
+    for (fp, at) in model.fan(tau)? {
+        if fp.weight > 0.0 {
+            let (_, ll) = gaussian(error(truth, &at), floored(fp.sigma, at.height));
+            let l = fp.weight.ln() + ll;
+            mix += l.exp();
+            best = best.max(l);
+        }
+    }
+    Some((if mix > 0.0 { mix.ln() } else { best }, nis))
+}
+
+/// The numbers searched: the filter's noise and the gestures' widths, each
+/// scaled from the defaults, and the middle bin's mass. Printed, best
+/// log-likelihood first, by the mean of the scripted and the recorded
+/// groups' means. No traversal: the distribution only.
+fn calibrate(trajectories: &[Trajectory]) {
+    let d = PredictConfig::default();
+    let mut rows = Vec::new();
+    for q in [1.0, 0.1, 0.01, 0.001] {
+        for wscale in [1.0, 0.3, 0.1, 0.03] {
+            for centre in [0.8, 0.95] {
+                let c = PredictConfig {
+                    q_ground_per_height: d.q_ground_per_height * q,
+                    q_log_height: d.q_log_height * q,
+                    q_angle: d.q_angle * q,
+                    fan_zoom_per_sqrt_s: d.fan_zoom_per_sqrt_s * wscale,
+                    fan_turn_per_sqrt_s: d.fan_turn_per_sqrt_s * wscale,
+                    fan_tilt_per_sqrt_s: d.fan_tilt_per_sqrt_s * wscale,
+                    fan_pan_heights_per_sqrt_s: d.fan_pan_heights_per_sqrt_s * wscale,
+                    fan_centre_mass: centre,
+                    ..d.clone()
+                };
+                // (ll, nis, n) per group, per horizon.
+                let mut acc = [[(0.0f64, 0.0f64, 0u64); 3]; 2];
+                for traj in trajectories {
+                    let g = usize::from(traj.name.starts_with("recorded"));
+                    let mut p = Predictor::new(c.clone());
+                    for i in 0..traj.poses.len() {
+                        let t = i as f64 * traj.dt;
+                        p.frame(t, &traj.poses[i].camera(FOVY), Future::Interactive);
+                        if i % traj.every != 0 {
+                            continue;
+                        }
+                        for (h, tau) in c.horizons_s.iter().enumerate().take(3) {
+                            let k = (tau / traj.dt).round() as usize;
+                            if i + k >= traj.poses.len() {
+                                continue;
+                            }
+                            if let Some((ll, nis)) = scored(p.model(), *tau, &traj.poses[i + k]) {
+                                let a = &mut acc[g][h];
+                                a.0 += ll;
+                                a.1 += nis;
+                                a.2 += 1;
+                            }
+                        }
+                    }
+                }
+                let mean = |g: usize, f: &dyn Fn((f64, f64, u64)) -> f64| {
+                    (0..3)
+                        .map(|h| f(acc[g][h]) / acc[g][h].2.max(1) as f64)
+                        .sum::<f64>()
+                        / 3.0
+                };
+                let ll = [mean(0, &|a| a.0), mean(1, &|a| a.0)];
+                let nis = [mean(0, &|a| a.1), mean(1, &|a| a.1)];
+                rows.push((0.5 * (ll[0] + ll[1]), q, wscale, centre, ll, nis));
+            }
+        }
+    }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!("| q scale | width scale | centre mass | log-lik (mean) | log-lik scripted | log-lik recorded | NIS scripted | NIS recorded |");
+    println!("|---|---|---|---|---|---|---|---|");
+    for (m, q, w, c, ll, nis) in rows {
+        println!(
+            "| {q} | {w} | {c} | {m:.2} | {:.2} | {:.2} | {:.2} | {:.2} |",
+            ll[0], ll[1], nis[0], nis[1]
+        );
+    }
 }
 
 /// One row of the summary: a trajectory (or `all`), a horizon, a predictor.
