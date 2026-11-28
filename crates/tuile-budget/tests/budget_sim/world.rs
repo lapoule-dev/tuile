@@ -31,8 +31,6 @@ pub const TAU: f64 = 2.0;
 /// The culling margin, radians, added to each of a lens's four angles (the
 /// real traversal's `CULL_MARGIN` widens them by a quarter).
 pub const CULL_MARGIN: f64 = 0.1;
-/// The prefetch ring's extra margin, radians.
-pub const RING_MARGIN: f64 = 0.5;
 
 /// A lens (spec §13.1): the viewport in physical pixels, the scale factor
 /// (physical pixels per logical point) and the field of view as the
@@ -564,6 +562,21 @@ pub fn traverse(
     pinned: u32,
     city: bool,
 ) -> NeedSet {
+    traverse_widened(views, 0.0, residency, sse_scale, drawn_last, pinned, city)
+}
+
+/// [`traverse`], each lens's angles widened by `margin` radians more: a
+/// predicted pose's pass, its frustum widened by its spread (only what is
+/// culled changes, never how finely a tile is priced).
+pub fn traverse_widened(
+    views: &[View],
+    margin: f64,
+    residency: &dyn Residency,
+    sse_scale: f64,
+    drawn_last: &BTreeSet<TileId>,
+    pinned: u32,
+    city: bool,
+) -> NeedSet {
     let mut need = NeedSet::new();
     let tau = TAU * sse_scale;
     // The floor, always listed.
@@ -579,6 +592,7 @@ pub fn traverse(
     let mut seen_tiles = BTreeSet::new();
     visit(
         views,
+        margin,
         residency,
         tau,
         drawn_last,
@@ -586,10 +600,10 @@ pub fn traverse(
         &mut need,
         &mut seen_tiles,
     );
-    ring(views, tau, tile(0, 0, 0), &mut need, &seen_tiles);
     if city {
         visit(
             views,
+            margin,
             residency,
             tau,
             drawn_last,
@@ -649,6 +663,11 @@ fn tau_of(tau: f64, drawn_last: &BTreeSet<TileId>, id: TileId) -> f64 {
 /// A tile's need over every view: the largest SSE excess and centrality,
 /// the smallest distance and the finest imagery footprint any view gives
 /// it (spec §13.3).
+/// A tile's need from `views` at threshold `tau`, as the traversal lists it.
+pub fn need_of_tile(views: &[View], id: TileId, tau: f64) -> Need {
+    need_of(views, id, tau)
+}
+
 fn need_of(views: &[View], id: TileId, tau: f64) -> Need {
     let l = id.terrain_coord().0;
     let mut sse_best = 0.0f64;
@@ -690,6 +709,7 @@ fn need_of(views: &[View], id: TileId, tau: f64) -> Need {
 
 fn visit(
     views: &[View],
+    margin: f64,
     res: &dyn Residency,
     tau: f64,
     drawn_last: &BTreeSet<TileId>,
@@ -697,7 +717,7 @@ fn visit(
     need: &mut NeedSet,
     seen_tiles: &mut BTreeSet<TileId>,
 ) {
-    if !seen(views, id, CULL_MARGIN) {
+    if !seen(views, id, CULL_MARGIN + margin) {
         return;
     }
     seen_tiles.insert(id);
@@ -716,7 +736,7 @@ fn visit(
     }
     let visible_kids: Vec<TileId> = children(id)
         .into_iter()
-        .filter(|&k| seen(views, k, CULL_MARGIN))
+        .filter(|&k| seen(views, k, CULL_MARGIN + margin))
         .collect();
     let missing: Vec<TileId> = visible_kids
         .iter()
@@ -726,7 +746,7 @@ fn visit(
     if missing.is_empty() {
         need.ancestors.push((id, need_of(views, id, tau_id)));
         for k in visible_kids {
-            visit(views, res, tau, drawn_last, k, need, seen_tiles);
+            visit(views, margin, res, tau, drawn_last, k, need, seen_tiles);
         }
     } else {
         need.drawn.push((id, need_of(views, id, tau_id)));
@@ -739,18 +759,48 @@ fn visit(
     }
 }
 
-fn ring(views: &[View], tau: f64, id: TileId, need: &mut NeedSet, seen_tiles: &BTreeSet<TileId>) {
-    if !seen(views, id, CULL_MARGIN + RING_MARGIN) {
-        return;
-    }
-    let coarse = sse_max(views, id) <= 8.0 * tau || !has_children(id);
-    if coarse {
-        if !seen_tiles.contains(&id) {
-            need.ring.push((id, need_of(views, id, tau)));
+/// The reachable floor's tiles (`docs/explorations/budget-preload-by-expected-value.md`
+/// D8), as the runtime's `tuile_core::pose::reachable_floor` walks them:
+/// every ground tile above the pinned floor and up to `need_level` whose
+/// parent's error, at its distance shortened by `reach_m` (any heading,
+/// any pitch: rotations are free), exceeds `tau · 2^gap`. Cut past
+/// `max_visits`: then nothing (and `true`).
+pub fn reachable_floor(
+    views: &[View],
+    tau: f64,
+    reach_m: f64,
+    gap: u32,
+    need_level: u32,
+    pinned: u32,
+    max_visits: u32,
+) -> (Vec<TileId>, bool) {
+    let coarser = f64::from(1u32 << gap.min(16));
+    let mut out = Vec::new();
+    let mut frontier = vec![tile(0, 0, 0)];
+    let mut visits = 0u32;
+    while !frontier.is_empty() {
+        let mut next = Vec::new();
+        for id in frontier {
+            visits += 1;
+            if visits > max_visits {
+                return (Vec::new(), true);
+            }
+            let level = id.terrain_coord().0;
+            if level > pinned {
+                out.push(id);
+            }
+            if level >= need_level || !has_children(id) {
+                continue;
+            }
+            let wants = views.iter().any(|v| {
+                let d = (sight(v, id, 0.0).distance - reach_m).max(1.0);
+                sse(id, d, v.lens.focal()) > tau * coarser
+            });
+            if wants {
+                next.extend(children(id));
+            }
         }
-        return;
+        frontier = next;
     }
-    for k in children(id) {
-        ring(views, tau, k, need, seen_tiles);
-    }
+    (out, false)
 }

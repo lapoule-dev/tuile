@@ -638,10 +638,10 @@ mod requests {
         need(id)
     }
 
-    /// C11, C12: a hole outranks a blocker, which outranks the ring, which
+    /// C11, C12: a hole outranks a blocker, which outranks a pose's candidate, which
     /// outranks a preloaded ancestor.
     #[test]
-    fn a_hole_outranks_a_blocker_which_outranks_the_ring_then_ancestors() {
+    fn a_hole_outranks_a_blocker_which_outranks_a_candidate_then_ancestors() {
         let mut c = Rig::interactive_config();
         c.max_in_flight[Class::TerrainMesh] = 1;
         let mut r = Rig::new(c);
@@ -649,7 +649,7 @@ mod requests {
         let need = NeedSet {
             drawn: vec![(h, need(h))],
             blockers: vec![(b, need(b))],
-            ring: vec![(g, need(g))],
+            candidates: vec![(g, posed(need(g)))],
             ancestors: vec![(a, need(a))],
         };
         let mut order = Vec::new();
@@ -682,7 +682,7 @@ mod requests {
             drawn: vec![(a, need(a)), (a, need(a).with_sse_excess(4.0))],
             blockers: vec![(a, need(a))],
             ancestors: vec![(a, need(a))],
-            ring: vec![],
+            candidates: vec![],
         };
         let d = r.step(&need);
         assert_eq!(d.start.len(), 1, "{RED}");
@@ -798,13 +798,13 @@ mod requests {
         c.max_in_flight[Class::TerrainMesh] = 1;
         let mut r = Rig::new(c);
         let (g1, g2, h) = (t(3, 0, 0), t(3, 1, 0), t(3, 5, 5));
-        let ring = NeedSet {
-            ring: vec![(g1, need(g1)), (g2, need(g2))],
+        let ahead = NeedSet {
+            candidates: vec![(g1, posed(need(g1))), (g2, posed(need(g2)))],
             ..NeedSet::new()
         };
-        let d = r.step(&ring);
+        let d = r.step(&ahead);
         assert_eq!(d.start.len(), 1, "{RED}");
-        let mut urgent = ring.clone();
+        let mut urgent = ahead.clone();
         urgent.drawn.push((h, need(h)));
         let d = r.step(&urgent);
         assert!(d.start.iter().any(|s| s.resource == mesh(h)));
@@ -818,7 +818,7 @@ mod requests {
         let mut r = Rig::interactive();
         let tiles = children(t(1, 0, 0));
         let mut need = drawn(&tiles);
-        need.ring.push((t(2, 3, 3), need_of(t(2, 3, 3))));
+        need.candidates.push((t(2, 3, 3), posed(need_of(t(2, 3, 3)))));
         let d = r.step(&need);
         assert_eq!(d.start.len(), 5, "{RED}");
     }
@@ -913,19 +913,19 @@ mod requests {
         assert!(drapes > 0, "the drapes were asked for");
     }
 
-    /// P4.1 (c): a ring tile entering the view is asked for as a hole, and
-    /// takes a slot from the ring's in-flight work.
+    /// P4.1 (c): a candidate entering the view is asked for as a hole, and
+    /// takes a slot from the candidates' in-flight work.
     #[test]
-    fn a_ring_tile_entering_the_view_is_requested_as_a_hole() {
+    fn a_candidate_entering_the_view_is_requested_as_a_hole() {
         let mut c = Rig::interactive_config();
         c.max_in_flight[Class::TerrainMesh] = 1;
         let mut r = Rig::new(c);
         let (g1, g2) = (t(3, 1, 1), t(3, 6, 6));
-        let ring = NeedSet {
-            ring: vec![(g1, need(g1)), (g2, need(g2))],
+        let ahead = NeedSet {
+            candidates: vec![(g1, posed(need(g1))), (g2, posed(need(g2)))],
             ..NeedSet::new()
         };
-        let d = r.step(&ring);
+        let d = r.step(&ahead);
         assert_eq!(
             d.start.iter().map(|s| s.resource).collect::<Vec<_>>(),
             vec![mesh(g1)],
@@ -933,14 +933,14 @@ mod requests {
         );
         let entered = NeedSet {
             drawn: vec![(g2, need(g2))],
-            ring: vec![(g1, need(g1))],
+            candidates: vec![(g1, posed(need(g1)))],
             ..NeedSet::new()
         };
         let d = r.step(&entered);
         assert!(d.start.iter().any(|s| s.resource == mesh(g2)));
         assert!(
             d.cancel.iter().any(|(x, _)| *x == mesh(g1)),
-            "the ring gave its slot"
+            "the candidates gave their slot"
         );
         assert_eq!(
             r.b.resource(mesh(g2)).and_then(|v| v.urgency),
@@ -1421,15 +1421,15 @@ mod tiers {
         let mut need = drawn(&[remote]);
         need.drawn[0].1.sse_excess = 8.0;
         for s in stored {
-            need.ring.push((s, need_ring(s)));
+            need.candidates.push((s, need_posed(s)));
         }
         let d = r.step(&need);
         let local = d.start.iter().filter(|s| s.source == Source::Local).count();
         assert_eq!(local, 3, "{RED}");
     }
 
-    fn need_ring(id: tuile_budget::TileId) -> tuile_budget::Need {
-        need(id)
+    fn need_posed(id: tuile_budget::TileId) -> tuile_budget::Need {
+        posed(need(id))
     }
 
     /// §4b: a wrong `Stored` hint degrades to the network exactly once.
@@ -2911,20 +2911,20 @@ mod batch {
         }
     }
 
-    /// I13 with the frames ahead: the need's ring (what the views of the
+    /// I13 with the frames ahead: the need's candidates (what the views of the
     /// frames to come select, loaded beside the frame) loads meshes only.
     /// A frame ahead's selection is still settling, and batch never cancels
     /// a load it started, so a drape asked for it would be read whatever
     /// that frame draws; its drapes are asked when it is the frame. And the
-    /// ring's meshes, never drawn by this frame, do not hold the frame's own
+    /// candidates' meshes, never drawn by this frame, do not hold the frame's own
     /// drapes back.
     #[test]
-    fn a_batch_ring_loads_meshes_only_and_holds_no_drape_back() {
+    fn a_batch_candidate_loads_meshes_only_and_holds_no_drape_back() {
         let mut r = Rig::batch();
         let here = t(3, 2, 2);
         let ahead = t(3, 4, 4);
         let mut need = drawn_draped(&[here], 6);
-        need.ring.push((ahead, draped(ahead, 6)));
+        need.candidates.push((ahead, posed(draped(ahead, 6))));
         let first = r.step(&need);
         assert!(
             first
@@ -2934,7 +2934,7 @@ mod batch {
             "a drape started before the frame's meshes were in: {:?}",
             first.start
         );
-        // The frame's mesh lands; the ring's stays in flight.
+        // The frame's mesh lands; the candidate's stays in flight.
         r.load_where(|res| res == mesh(here));
         let mut started: Vec<ResourceId> = first.start.iter().map(|s| s.resource).collect();
         for _ in 0..10 {
@@ -2945,13 +2945,13 @@ mod batch {
         }
         assert!(
             started.contains(&mesh(ahead)),
-            "the ring's mesh was loaded ahead"
+            "the candidate's mesh was loaded ahead"
         );
         assert!(
             started.contains(&dr(here, 6)),
-            "the ring's mesh in flight held the frame's drape back: {started:?}"
+            "the candidate's mesh in flight held the frame's drape back: {started:?}"
         );
-        // The ring's mesh lands too: still no drape for it.
+        // The candidate's mesh lands too: still no drape for it.
         r.load_where(|res| res == mesh(ahead));
         for _ in 0..10 {
             let d = r.step(&need);
@@ -3792,17 +3792,17 @@ mod refresh {
         r.settle(&drawn(&[a]), 10);
         let g = t(3, 5, 5);
         let mut need = drawn(&[a]);
-        need.ring.push((g, need_ring(g)));
+        need.candidates.push((g, need_posed(g)));
         let d = r.step(&need);
         assert!(d.start.iter().any(|s| s.resource == mesh(g)), "{RED}");
         r.b.new_epoch(Class::TerrainMesh, None);
         let ds = r.idle_for(&need, Micros::from_secs(1));
         assert!(ds.iter().all(|d| d.cancel.is_empty()));
-        assert!(!started(&ds, mesh(a)), "the ring holds the only slot");
+        assert!(!started(&ds, mesh(a)), "the candidate holds the only slot");
     }
 
-    fn need_ring(id: tuile_budget::TileId) -> tuile_budget::Need {
-        need(id)
+    fn need_posed(id: tuile_budget::TileId) -> tuile_budget::Need {
+        posed(need(id))
     }
     /// D-A4: a layer's epoch refreshes that layer's drapes only.
     #[test]

@@ -31,8 +31,10 @@ pub enum Urgency {
     Blocker,
     /// The drape a drawn tile needs, when the one it wears is not it.
     Drape,
-    /// The prefetch ring.
-    Ring,
+    /// A candidate of a pose beyond the present one: what a prediction,
+    /// an exact path or the reachable floor wants and the present view
+    /// does not list.
+    Candidate,
     /// A preloaded ancestor.
     Ancestor,
     /// Resident content whose upstream epoch changed: refreshed with free
@@ -51,23 +53,24 @@ pub struct Quantised {
     pub distance: u32,
     /// Whether any input float was not finite (it then counts as zero).
     pub rejected: bool,
-    /// The level the view needs at its nearest point, when the need says
-    /// ([`super::need::Proximity`]); clamped to 255.
-    pub need_level: u8,
-    /// The distance from the view's ground footprint in sixteenths of a
-    /// tile of the tile's own level, clamped (fine enough that one step of
-    /// `D(d)` stays under the margin at `ρ` = 2: `(1 + 1/32)²` < 1.25); [`Quantised::NO_PLACE`] when the need
-    /// gives no proximity.
-    pub away: u16,
+    /// The probability some pose beyond the present one uses the tile,
+    /// its uses fused ([`super::need::fuse`]), [`crate::CERTAIN`] units; 0
+    /// for a tile no such pose wants.
+    pub p_use: u16,
+    /// The earliest of those uses' deadlines, µs from the step (an hour
+    /// and more saturates); [`Quantised::NO_USE`] for none.
+    pub due: u32,
+    /// The kind of the pose of the earliest use, when some pose uses it.
+    pub use_kind: Option<super::need::UseKind>,
 }
 
 impl Quantised {
-    /// [`Quantised::away`] of a need without a proximity.
-    pub const NO_PLACE: u16 = u16::MAX;
+    /// [`Quantised::due`] of a need no pose beyond the present one uses.
+    pub const NO_USE: u32 = u32::MAX;
 
-    /// Whether the need placed the tile against the present need.
-    pub fn placed(&self) -> bool {
-        self.away != Quantised::NO_PLACE
+    /// Whether a pose beyond the present one uses the tile.
+    pub fn used(&self) -> bool {
+        self.due != Quantised::NO_USE
     }
 }
 
@@ -78,8 +81,9 @@ impl Default for Quantised {
             centrality: 0,
             distance: 0,
             rejected: false,
-            need_level: 0,
-            away: Quantised::NO_PLACE,
+            p_use: 0,
+            due: Quantised::NO_USE,
+            use_kind: None,
         }
     }
 }
@@ -102,19 +106,17 @@ impl Quantised {
         let sse = finite(need.sse_excess);
         let centrality = finite(need.centrality);
         let distance = finite(need.distance);
-        let (need_level, away) = match need.proximity {
-            Some(p) => {
-                let d = finite(p.tiles_away).max(0.0);
-                (
-                    p.need_level.min(255) as u8,
-                    (d * 16.0).round().min(f32::from(Quantised::NO_PLACE - 1)) as u16,
-                )
-            }
-            None => (0, Quantised::NO_PLACE),
+        let (p_use, due) = match super::need::fuse(&need.uses) {
+            Some((p, d)) => (
+                u16::try_from(p).unwrap_or(u16::MAX),
+                u32::try_from(d.0).unwrap_or(Quantised::NO_USE - 1).min(Quantised::NO_USE - 1),
+            ),
+            None => (0, Quantised::NO_USE),
         };
         Quantised {
-            need_level,
-            away,
+            p_use,
+            due,
+            use_kind: need.uses.first().map(|u| u.kind),
             sse_excess: (sse.clamp(-16.0, 16.0) * 1000.0).round() as i32,
             centrality: (centrality.clamp(0.0, 1.0) * 1000.0).round() as i32,
             distance: distance.clamp(0.0, u32::MAX as f32) as u32,
@@ -157,7 +159,7 @@ pub enum Precedence {
     Swap,
     /// The present need's other loads (a drawn tile's drape), by value.
     Value,
-    /// Anticipation — the ring, the preloaded ancestors, a refresh — by
+    /// Anticipation — the poses' candidates, the preloaded ancestors, a refresh — by
     /// value, after the present need whatever its value (the law "the
     /// present need before anticipation",
     /// `docs/explorations/budget-progressive-coarse-preload.md` §3).
@@ -172,7 +174,7 @@ impl Precedence {
             Urgency::Hole => Precedence::Coverage,
             Urgency::Blocker => Precedence::Swap,
             Urgency::Drape => Precedence::Value,
-            Urgency::Ring | Urgency::Ancestor | Urgency::Refresh => Precedence::Anticipation,
+            Urgency::Candidate | Urgency::Ancestor | Urgency::Refresh => Precedence::Anticipation,
         }
     }
 }

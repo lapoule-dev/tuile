@@ -220,12 +220,14 @@ pub(crate) struct TileNeed {
     pub need: Wanted,
     /// The best entry's floats, quantised.
     pub q: Quantised,
-    /// Its entries; 0 marks a record that goes at the end of a change.
-    listed: u32,
+    /// Its entries; 0 marks a record that goes at the end of a change. A
+    /// tile is listed a few times at most: `u16` saturating keeps the
+    /// record at 80 bytes with the poses' uses quantised beside it.
+    listed: u16,
     /// Its entries with a float that was not finite.
-    rejected: u32,
+    rejected: u16,
     /// Its entries in the blockers' list.
-    blockers: u32,
+    blockers: u16,
 }
 
 impl Default for TileNeed {
@@ -294,9 +296,10 @@ impl<'n> Resolve<'n> {
         rec.membership = m;
         rec.need.assign(n);
         rec.q = q;
-        rec.listed = self.listed;
-        rec.rejected = self.rejected;
-        rec.blockers = self.blockers;
+        let n = |x: u32| u16::try_from(x).unwrap_or(u16::MAX);
+        rec.listed = n(self.listed);
+        rec.rejected = n(self.rejected);
+        rec.blockers = n(self.blockers);
         Some(TileInfo::new(last.parent, last.level, last.rect))
     }
 }
@@ -512,7 +515,7 @@ impl NeedState {
                 let mut rec = TileNeed::default();
                 let info = r.finish(&mut rec);
                 if info.is_some() {
-                    let n = |x: u32| usize::try_from(x).unwrap_or(usize::MAX);
+                    let n = usize::from;
                     self.listed += n(rec.listed);
                     self.rejected += n(rec.rejected);
                     self.blockers += n(rec.blockers);
@@ -581,7 +584,7 @@ impl NeedState {
 
     /// A record's entries as counted: listed, rejected, blockers.
     fn counts(rec: &TileNeed) -> (usize, usize, usize) {
-        let n = |x: u32| usize::try_from(x).unwrap_or(usize::MAX);
+        let n = usize::from;
         (n(rec.listed), n(rec.rejected), n(rec.blockers))
     }
 
@@ -635,7 +638,7 @@ impl NeedState {
         };
         assert_eq!(
             (self.listed, self.rejected, self.blockers),
-            (sum(|r| r.listed), sum(|r| r.rejected), sum(|r| r.blockers)),
+            (sum(|r| r.listed.into()), sum(|r| r.rejected.into()), sum(|r| r.blockers.into())),
             "the need's counts are its tiles'"
         );
         assert_eq!(self.listed, self.shadow.len(), "every entry counted");
@@ -853,11 +856,11 @@ mod tests {
         let a = Need::new(2, Class::TerrainMesh).with_sse_excess(1.0);
         // Equal in the order, another footprint (not in it): a tie.
         let b = a.clone().with_rect(rect(1.0));
-        let ring = Need::new(5, Class::TerrainMesh).with_sse_excess(9.0);
+        let candidate = Need::new(5, Class::TerrainMesh).with_sse_excess(9.0);
         let mut n = NeedSet::new();
         n.drawn.push((t, a.clone()));
         n.drawn.push((t, b.clone()));
-        n.ring.push((t, ring.clone()));
+        n.candidates.push((t, candidate.clone()));
         let mut s = NeedState::default();
         let mut positions = SortedMap::default();
         s.apply_full(&n, &mut positions);
@@ -865,7 +868,7 @@ mod tests {
         assert_eq!(rec.membership, Membership::Drawn);
         assert_eq!(rec.need.level, 2);
         let level = positions.get(&t).unwrap().level;
-        assert_eq!(level, 5, "the ring entry, listed last");
+        assert_eq!(level, 5, "the candidate entry, listed last");
         assert_eq!((s.listed, s.blockers()), (3, 0));
     }
 

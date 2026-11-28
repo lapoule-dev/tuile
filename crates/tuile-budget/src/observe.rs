@@ -28,7 +28,7 @@ use super::cost::Cost;
 use super::deadline::FrameDeadline;
 use super::decisions::{Decisions, Role};
 use super::need::NeedSet;
-use super::score::DISTANCE_BANDS;
+use super::score::DUE_BANDS;
 use super::stats::{
     CancelReason, EvictReason, LayerStats, LevelStats, GAP_BUCKETS, LATENCY_BUCKETS, LAYERS, LEVELS,
 };
@@ -534,22 +534,22 @@ pub struct BudgetSignals {
     pub batch_fatal_total: u64,
     /// `invariant_violations_total{invariant}`, I1 to I18.
     pub invariant_violations_total: [u64; 18],
-    /// The progressive score (`docs/explorations/budget-progressive-coarse-preload.md`
-    /// §7): `param{name}` and `need_level`, the parameters in force.
+    /// The score (`docs/explorations/budget-preload-by-expected-value.md`
+    /// §2.3): `param{name}`, the parameters in force.
     pub score_params: crate::score::ScoreParams,
-    /// `preload_by_level_distance{level,distance}`: preloads in flight
+    /// `preload_by_level_due{level,due}`: preloads in flight
     /// after the last step.
-    pub preload_by_level_distance: [[u32; DISTANCE_BANDS]; LEVELS],
-    /// `evictions_by_level_distance{level,distance}`: the last step's GPU
+    pub preload_by_level_due: [[u32; DUE_BANDS]; LEVELS],
+    /// `evictions_by_level_due{level,due}`: the last step's GPU
     /// evictions.
-    pub evictions_by_level_distance: [[u32; DISTANCE_BANDS]; LEVELS],
-    /// `released_by_level_distance{level,distance,reason}`: the last
+    pub evictions_by_level_due: [[u32; DUE_BANDS]; LEVELS],
+    /// `released_by_level_due{level,due,reason}`: the last
     /// step's releases, GPU and decoded, by reason.
-    pub released_by_level_distance: [[[u32; DISTANCE_BANDS]; LEVELS]; 3],
+    pub released_by_level_due: [[[u32; DUE_BANDS]; LEVELS]; 3],
     /// `released_total{reason}`.
     pub released_total: [u64; 3],
-    /// `score_decisions_total{level,distance,side}` and
-    /// `score_sum_total{level,distance,side,term}`: every preload started
+    /// `score_decisions_total{level,due,side}` and
+    /// `score_sum_total{level,due,side,term}`: every preload started
     /// and copy evicted since the meter's start, with its terms (sides
     /// preload and evict).
     pub score_total: crate::score::ScoreBoard,
@@ -581,7 +581,7 @@ pub struct BudgetSignals {
     /// `score_events_dropped_total`: decisions not kept in `score_events`.
     pub score_events_dropped_total: u64,
     /// The GPU-held set by score as the host last reported it
-    /// ([`BudgetMeter::set_held`]): `score_held_*{level,distance,term}`.
+    /// ([`BudgetMeter::set_held`]): `score_held_*{level,due,term}`.
     pub score_held: Option<crate::score::HeldReport>,
     /// `rejected_inputs_total`.
     pub rejected_inputs_total: u64,
@@ -653,25 +653,21 @@ pub mod labels {
     pub const SWAP: [&str; 4] = ["refine", "coarsen", "mesh_drape", "layer"];
     /// `eye`.
     pub const EYE: [&str; 4] = ["0", "1", "2", "3"];
-    /// `name` of a `param`: the progressive score's parameters
+    /// `name` of a `param`: the score's parameters
     /// (`crate::score::ScoreParams::pairs`).
-    pub const PARAM: [&str; 11] = [
-        "a0_permille",
-        "a_desc_permille",
-        "rho_tiles",
+    pub const PARAM: [&str; 7] = [
+        "horizon_ms",
+        "reach_gap_levels",
         "margin_permille",
         "floor_level",
         "preload_slots_permille",
-        "need_level",
         "headroom_permille",
         "floor_value_permille",
-        "coarse_from",
-        "coarse_boost_permille",
     ];
-    /// `reason` of `released_by_level_distance`.
+    /// `reason` of `released_by_level_due`.
     pub const RELEASE: [&str; 3] = crate::score::RELEASE_REASONS;
     /// `distance`: a band of tiles from the view's footprint.
-    pub const DISTANCE: [&str; crate::score::DISTANCE_BANDS] = crate::score::DISTANCE_BAND_LABELS;
+    pub const DUE: [&str; crate::score::DUE_BANDS] = crate::score::DUE_BAND_LABELS;
     /// `side` of the score.
     pub const SIDE: [&str; 4] = ["preload", "evict", "held", "decoded"];
     /// `term` of the score.
@@ -1332,16 +1328,13 @@ impl BudgetSignals {
         }
     }
 
-    /// The progressive score's series
-    /// (`docs/explorations/budget-progressive-coarse-preload.md` §7): labels
-    /// `level`, `distance`, `side`, `term` and `name` only, never a tile.
+    /// The score's series
+    /// (`docs/explorations/budget-preload-by-expected-value.md` §2.3): labels
+    /// `level`, `due`, `side`, `term` and `name` only, never a tile.
     fn score_series(&self, out: &mut Vec<Series>) {
-        use crate::score::{Side, DISTANCE_BAND_LABELS, TERM_LABELS};
+        use crate::score::{Side, DUE_BAND_LABELS, TERM_LABELS};
         for (name, v) in self.score_params.pairs() {
             out.push(("param", vec![("name", name)], v as f64));
-        }
-        if let Some(n) = self.score_params.need_level {
-            out.push(("need_level", vec![], f64::from(n)));
         }
         // The waits, by kind (`crate::waits`).
         for (k, kind) in crate::waits::WAIT_KINDS.iter().enumerate() {
@@ -1405,18 +1398,18 @@ impl BudgetSignals {
             ));
         }
         for l in 0..LEVELS {
-            for (b, band) in DISTANCE_BAND_LABELS.iter().enumerate() {
-                let at = vec![("level", labels::LEVEL[l]), ("distance", *band)];
-                let p = self.preload_by_level_distance[l][b];
-                let e = self.evictions_by_level_distance[l][b];
+            for (b, band) in DUE_BAND_LABELS.iter().enumerate() {
+                let at = vec![("level", labels::LEVEL[l]), ("due", *band)];
+                let p = self.preload_by_level_due[l][b];
+                let e = self.evictions_by_level_due[l][b];
                 let total = |side| self.score_total.cell(l, b, side).count;
                 // A level and band is exposed from its first decision on:
                 // a gauge left behind keeps its last value.
                 if total(Side::Preload) > 0 || p > 0 {
-                    out.push(("preload_by_level_distance", at.clone(), f64::from(p)));
+                    out.push(("preload_by_level_due", at.clone(), f64::from(p)));
                 }
                 if total(Side::Evict) > 0 || e > 0 {
-                    out.push(("evictions_by_level_distance", at.clone(), f64::from(e)));
+                    out.push(("evictions_by_level_due", at.clone(), f64::from(e)));
                 }
                 for side in [Side::Preload, Side::Evict] {
                     let c = self.score_total.cell(l, b, side);
@@ -1462,14 +1455,14 @@ impl BudgetSignals {
                 self.released_total[i] as f64,
             ));
             for l in 0..LEVELS {
-                for (b, band) in DISTANCE_BAND_LABELS.iter().enumerate() {
-                    let v = self.released_by_level_distance[i][l][b];
+                for (b, band) in DUE_BAND_LABELS.iter().enumerate() {
+                    let v = self.released_by_level_due[i][l][b];
                     if v > 0 || self.score_total.cell(l, b, Side::Evict).count > 0 {
                         out.push((
-                            "released_by_level_distance",
+                            "released_by_level_due",
                             vec![
                                 ("level", labels::LEVEL[l]),
-                                ("distance", *band),
+                                ("due", *band),
                                 ("reason", reason),
                             ],
                             f64::from(v),
@@ -1481,7 +1474,7 @@ impl BudgetSignals {
         for l in 0..LEVELS {
             let mut held = crate::score::Cell::default();
             let (mut pre, mut ev) = (crate::score::Cell::default(), crate::score::Cell::default());
-            for b in 0..DISTANCE_BANDS {
+            for b in 0..DUE_BANDS {
                 if let Some(h) = &self.score_held {
                     held.add(h.board.cell(l, b, Side::Held));
                 }
@@ -1659,9 +1652,9 @@ impl BudgetObserver for BudgetMeter {
         let s = &mut self.s;
         // The progressive score: one source, the step's records.
         s.score_params = st.score.params;
-        s.preload_by_level_distance = st.score.preload_in_flight;
-        s.evictions_by_level_distance = st.score.evictions;
-        s.released_by_level_distance = st.score.released;
+        s.preload_by_level_due = st.score.preload_in_flight;
+        s.evictions_by_level_due = st.score.evictions;
+        s.released_by_level_due = st.score.released;
         for (i, r) in st.score.released.iter().enumerate() {
             s.released_total[i] += r.iter().flatten().map(|v| u64::from(*v)).sum::<u64>();
         }

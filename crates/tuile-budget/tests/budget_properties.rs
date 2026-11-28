@@ -2,7 +2,7 @@
 // Copyright (c) lapoule.dev
 
 //! The budget's properties over random scripts: random views (quadtree
-//! cuts with blockers, ancestors and a ring, each tile wanting some imagery),
+//! cuts with blockers, ancestors and the poses' candidates, each tile wanting some imagery),
 //! random arrivals, failures, pressure, thermal and time.
 //!
 //! The runner only records; each property asserts one thing over the trace,
@@ -107,7 +107,7 @@ impl Mix {
 const DEPTH: u32 = 4;
 
 /// A random view: a quadtree cut down to `DEPTH`, its ancestors, blockers
-/// under some cut tiles, a ring, and an imagery need per drawn tile.
+/// under some cut tiles, the poses' candidates, and an imagery need per drawn tile.
 fn view(seed: u64, permute: bool) -> NeedSet {
     let mut m = Mix(seed);
     let mut need = NeedSet::new();
@@ -130,7 +130,12 @@ fn view(seed: u64, permute: bool) -> NeedSet {
         let l = (m.next() % 3) as u32 + 1;
         let n = 1u64 << l;
         let g = t(l, m.next() % n, m.next() % n);
-        need.ring.push((g, need_of(g, &mut m)));
+        let u = tuile_budget::PoseUse {
+            kind: tuile_budget::UseKind::Predicted,
+            p: u16::try_from(m.next() % 32_000 + 1).unwrap_or(1),
+            due: tuile_budget::Micros::from_millis(m.next() % 2_000),
+        };
+        need.candidates.push((g, need_of(g, &mut m).with_use(u)));
     }
     if permute {
         need.drawn.reverse();

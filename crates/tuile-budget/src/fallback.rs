@@ -449,7 +449,7 @@ impl FallbackState {
                 (Membership::Drawn, &mut need.drawn),
                 (Membership::Blocker, &mut need.blockers),
                 (Membership::Ancestor, &mut need.ancestors),
-                (Membership::Ring, &mut need.ring),
+                (Membership::Candidate, &mut need.candidates),
             ];
             for (_, list) in lists {
                 for (t, n) in list.iter_mut() {

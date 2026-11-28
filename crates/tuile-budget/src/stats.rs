@@ -68,7 +68,7 @@ impl EvictReason {
 /// copies held, what is drawn and wanted, the loads going and waiting, and
 /// this step's starts, completions, wasted starts and releases. A need
 /// (`[0]`) is a load the picture waits on — the floor, a hole, a blocker, a
-/// drawn tile's drape; a prefetch (`[1]`) is the ring, a preloaded ancestor
+/// drawn tile's drape; a prefetch (`[1]`) is a pose's candidate, a preloaded ancestor
 /// or a refresh.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LevelStats {

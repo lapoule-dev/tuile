@@ -1181,6 +1181,16 @@ impl Budget {
             .map(|w| w.urgency)
     }
 
+    /// Why the last step wanted `r`, if it did ([`crate::Budget::want_reason`]).
+    pub(super) fn want_reason_impl(&self, r: ResourceId) -> Option<super::score::WantReason> {
+        let k = ByTile(r);
+        self.down
+            .wants
+            .get(&k)
+            .or_else(|| self.down.refresh.get(&k))
+            .map(|w| super::score::WantReason::of(w.urgency, w.q.use_kind))
+    }
+
     /// Puts back what the step took.
     pub(super) fn put_back(&mut self, t: Taken) {
         self.down.wants = t.wants;
@@ -2297,7 +2307,9 @@ impl Budget {
         self.walk(l.marks.len());
         l.slots.clear();
         let grace = self.cfg.cancel_grace;
-        let rho = self.reach_tiles();
+        // The finest level of the present view's meshes named this step:
+        // what the view needs now, when it changed.
+        let mut finest: Option<u32> = None;
         for &r in &l.marks {
             let Some(s) = self.arena.find(r) else {
                 continue;
@@ -2313,29 +2325,24 @@ impl Budget {
                     a.set_distance(s, tn.q.distance);
                 }
                 if let Some(w) = wants.get(&r) {
-                    // The progressive score's place: what the release key
-                    // weighs the restore credit by.
-                    // A preload the traversal did not place (the views
-                    // ahead without a probability, a refresh) keeps the
-                    // release order's full credit: its flat anticipation
-                    // orders loads only.
-                    let p = if w.q.placed() {
-                        super::value::probability(&self.spec, rho, w.urgency, w.level, &w.q)
-                    } else {
-                        super::value::CERTAIN
-                    };
-                    let placed = w.q.placed().then_some(u32::from(w.q.need_level));
-                    a.set_place(s, placed, p, super::score::distance_band(w.q.away));
+                    // The score's place: what the release key weighs the
+                    // restore credit by — the want's probability of use,
+                    // its poses' uses fused — and why it is wanted.
+                    let p = super::value::probability(&self.spec, w.urgency, &w.q);
+                    let why = super::score::WantReason::of(w.urgency, w.q.use_kind);
+                    a.set_place(s, why, p, super::score::due_band(w.q.due));
                     self.places = self.places.saturating_add(1);
-                    if placed.is_some() {
-                        self.need_level = placed;
+                    if matches!(r, ResourceId::Mesh(_))
+                        && matches!(w.urgency, Urgency::Hole | Urgency::Blocker)
+                    {
+                        finest = Some(finest.map_or(w.level, |n: u32| n.max(w.level)));
                     }
                 }
             } else if in_drawn {
                 // Drawn (a stand-in for another tile) without being wanted:
                 // in use, of a certain probability.
-                let (need, _, band) = a.place(s);
-                a.set_place(s, need, super::value::CERTAIN, band);
+                let (_, _, band) = a.place(s);
+                a.set_place(s, super::score::WantReason::Present, super::value::CERTAIN, band);
                 let cold = a.cold_mut(s);
                 cold.set_unneeded_since(None);
                 cold.set_first_wanted(None);
@@ -2343,9 +2350,10 @@ impl Budget {
                 // Left the need: it keeps a 64th of its probability of use
                 // (`LEFT_SHIFT`) — a copy drawn a moment ago stays above
                 // the floor value, a preload left behind falls under it and
-                // goes (`docs/explorations/budget-progressive-coarse-preload.md` §3).
-                let (need, p, band) = a.place(s);
-                a.set_place(s, need, p >> LEFT_SHIFT, band);
+                // goes (`docs/explorations/budget-preload-by-expected-value.md` §3).
+                // It keeps why it was wanted, for the reports.
+                let (why, p, band) = a.place(s);
+                a.set_place(s, why.unwrap_or(super::score::WantReason::Present), p >> LEFT_SHIFT, band);
                 let cold = a.cold_mut(s);
                 let since = cold.unneeded_since();
                 cold.unneeded_since_or(now);
@@ -2367,6 +2375,9 @@ impl Budget {
             if in_wants || in_drawn {
                 l.slots.push(s);
             }
+        }
+        if finest.is_some() {
+            self.need_level = finest;
         }
         // Swap and chain: drawable members of the view's swaps.
         self.walk(l.wants.len() + l.logged.len());

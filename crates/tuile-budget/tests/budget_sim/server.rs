@@ -17,8 +17,23 @@ use super::gpu::SimGpu;
 use super::net::{Arrival, NetProfile, SimNet};
 use super::reference::Lockstep;
 use super::world::{
-    children, is_city, parent, sight, traverse, Camera, Lens, Residency, SimPlan, View,
+    children, is_city, parent, sight, traverse, traverse_widened, Camera, Lens, Residency,
+    SimPlan, View, CULL_MARGIN,
 };
+
+/// The reachable floor's walk's bound, tiles visited (the runtime's
+/// `max_visits / AHEAD_VISITS_DIVISOR`).
+const REACHABLE_VISITS: u32 = 50_000 / 4;
+
+/// One pose ahead ([`Sim::ahead`]): the camera, when it is due, how
+/// likely (thousandths), and its angular spread (radians).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AheadPose {
+    pub cam: Camera,
+    pub due: Micros,
+    pub p: u16,
+    pub sigma_rad: f64,
+}
 
 /// One eye of a profile's rig: where it sits along the camera's right
 /// vector, metres, and its lens.
@@ -453,11 +468,13 @@ pub struct Sim {
     pub pressure_set: Pressure,
     /// The city's tileset is drawn beside the globe (`world::CITY`).
     pub city: bool,
-    /// The views ahead for the next step (`ClientMessage::Ahead`): each
-    /// camera, when it is due and how likely, thousandths. Their tiles join
-    /// the ring with their predicted use, as the runtime lists them. Empty,
-    /// the default: no prediction, the need exactly as without one.
-    pub ahead: Vec<(Camera, Micros, u16)>,
+    /// The poses ahead for the next step (`ClientMessage::Ahead`): each
+    /// predicted camera, when it is due, how likely (thousandths) and how
+    /// uncertain in angle (radians). Their tiles are the need's candidates,
+    /// each with one use per pose, as the runtime lists them; beside them
+    /// the reachable floor's synthetic pose. Empty, the default: no
+    /// prediction (the reachable floor alone).
+    pub ahead: Vec<AheadPose>,
 }
 
 impl Sim {
@@ -532,48 +549,112 @@ impl Sim {
         }
     }
 
-    /// The views ahead's tiles the present need does not list, in its ring,
-    /// each with the earliest and likeliest of the views that select it —
-    /// the runtime's pass over the views ahead.
-    fn add_the_ring_ahead(&self, need: &mut NeedSet, drawn_last: &BTreeSet<TileId>) {
-        let listed: BTreeSet<TileId> = need
-            .drawn
-            .iter()
-            .chain(&need.blockers)
-            .chain(&need.ancestors)
-            .chain(&need.ring)
-            .map(|(t, _)| *t)
-            .collect();
-        let mut ring: BTreeMap<TileId, tuile_budget::Need> = BTreeMap::new();
-        for (cam, when, p) in &self.ahead {
-            let views = self.views(*cam);
-            let ahead = traverse(
-                &views,
+    /// The poses beyond the present one, joined to the need as the runtime
+    /// joins them (`tuile_core::runtime`'s `pose_wants`): one pass over
+    /// every predicted pose, each frustum widened by its spread; each tile
+    /// it selects taken by each pose with the pose's weight — in full where
+    /// the pose's own frustum sees it, a quarter where only its widened one
+    /// does (the simulation's stand-in for the runtime's erf product); and
+    /// the reachable floor, certain at the time a load takes to land.
+    fn add_the_poses(
+        &self,
+        need: &mut NeedSet,
+        drawn_last: &BTreeSet<TileId>,
+        cam: Camera,
+        present: &[View],
+    ) {
+        use tuile_budget::{PoseWants, UseKind};
+        let mut poses = Vec::new();
+        if !self.ahead.is_empty() {
+            let views: Vec<(View, f64)> = self
+                .ahead
+                .iter()
+                .flat_map(|a| {
+                    let margin = 2.33 * a.sigma_rad;
+                    self.views(a.cam).into_iter().map(move |v| (v, margin))
+                })
+                .collect();
+            let widest = views.iter().map(|(_, m)| *m).fold(0.0, f64::max);
+            let plain: Vec<View> = views.iter().map(|(v, _)| *v).collect();
+            let union = traverse_widened(
+                &plain,
+                widest,
                 &BudgetResidency(&self.budget),
                 self.sse_scale,
                 drawn_last,
                 self.pinned(),
                 self.city,
             );
-            for (t, n) in ahead.drawn.into_iter().chain(ahead.blockers) {
-                if listed.contains(&t) {
-                    continue;
-                }
-                let e = ring.entry(t).or_insert(n);
-                let use_ = match e.ahead {
-                    Some(a) => tuile_budget::AheadUse {
-                        next_use_in: a.next_use_in.min(*when),
-                        probability: a.probability.max(*p),
-                    },
-                    None => tuile_budget::AheadUse {
-                        next_use_in: *when,
-                        probability: *p,
-                    },
-                };
-                e.ahead = Some(use_);
+            let tiles: BTreeSet<TileId> = union
+                .drawn
+                .iter()
+                .chain(&union.blockers)
+                .map(|(t, _)| *t)
+                .collect();
+            for a in &self.ahead {
+                let eyes = self.views(a.cam);
+                let margin = 2.33 * a.sigma_rad;
+                let weight = u32::from(a.p.min(1_000)) * tuile_budget::CERTAIN / 1_000;
+                let picked = tiles
+                    .iter()
+                    .filter_map(|t| {
+                        let p = if eyes.iter().any(|v| sight(v, *t, CULL_MARGIN).visible) {
+                            weight
+                        } else if eyes.iter().any(|v| sight(v, *t, CULL_MARGIN + margin).visible) {
+                            weight / 4
+                        } else {
+                            return None;
+                        };
+                        Some((*t, u16::try_from(p).unwrap_or(u16::MAX), a.due))
+                    })
+                    .collect();
+                poses.push(PoseWants {
+                    tiles: picked,
+                    kind: Some(UseKind::Predicted),
+                    truncated: false,
+                });
             }
         }
-        need.ring.extend(ring);
+        if self.budget.specification().kind.speculates() {
+            let need_level = need
+                .drawn
+                .iter()
+                .map(|(t, _)| *t)
+                .filter(|t| !super::world::is_city(*t))
+                .map(|t| t.terrain_coord().0)
+                .max();
+            if let Some(n) = need_level {
+                let landing = self.budget.restore_costs().remote;
+                let reach_m = 3.0 * cam.h.max(1.0) * landing.0 as f64 / 1e6;
+                let gap = u32::from(self.budget.specification().params.reach_gap_levels);
+                let tau = super::world::TAU * self.sse_scale;
+                let (tiles, cut) = super::world::reachable_floor(
+                    present,
+                    tau,
+                    reach_m,
+                    gap,
+                    n,
+                    self.pinned(),
+                    REACHABLE_VISITS,
+                );
+                let certain = u16::try_from(tuile_budget::CERTAIN).unwrap_or(u16::MAX);
+                poses.push(PoseWants {
+                    tiles: tiles.into_iter().map(|t| (t, certain, landing)).collect(),
+                    kind: Some(UseKind::Reachable),
+                    truncated: cut,
+                });
+            }
+        }
+        let floor = self.budget.specification().params.floor_value_permille;
+        let seen: Vec<View> = present
+            .iter()
+            .copied()
+            .chain(self.ahead.iter().flat_map(|a| self.views(a.cam)))
+            .collect();
+        let tau = super::world::TAU * self.sse_scale;
+        need.join_poses(&poses, floor, parent, |t| {
+            Some(super::world::need_of_tile(&seen, t, tau))
+        });
     }
 
     fn pinned(&self) -> u32 {
@@ -643,9 +724,7 @@ impl Sim {
             self.pinned(),
             self.city,
         );
-        if !self.ahead.is_empty() {
-            self.add_the_ring_ahead(&mut need, drawn_last);
-        }
+        self.add_the_poses(&mut need, drawn_last, cam, &views);
         // The first step reads the whole need; every later one what changed
         // since the step before (built outside what is timed and counted).
         let input = match &self.need_last {
@@ -950,7 +1029,7 @@ impl Sim {
             .iter()
             .chain(&need.blockers)
             .chain(&need.ancestors)
-            .chain(&need.ring)
+            .chain(&need.candidates)
             .map(|(t, _)| *t)
             .collect();
         for e in &d.scores {
@@ -1119,7 +1198,7 @@ impl Sim {
                 + need.drawn.len()
                 + need.blockers.len()
                 + need.ancestors.len()
-                + need.ring.len())
+                + need.candidates.len())
             + 64;
         if s.tracked as usize > bound {
             self.fail(&format!(

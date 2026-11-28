@@ -13,7 +13,7 @@
 //! - **under the target, down to the low watermark: proactive.** Its law:
 //!   **a proactive release takes only from what the view will not need
 //!   soon** — never a copy the need wants this step, at any urgency (the
-//!   ring is the need's own prediction of what comes next), and never one
+//!   candidates are the poses' prediction of what comes next), and never one
 //!   it wanted within the specification's horizon, its last camera poses
 //!   (`Params::sweep_keep_poses`), the likeliest to be wanted again within
 //!   it. A pose is a step of the decider, whatever its time: the law counts
@@ -27,7 +27,7 @@
 //! releases before anything it keeps goes.
 //!
 //! Before it (#289 at a7a4f720), the sweep walked the eviction order with no
-//! regard for the need: a ring preload or an ancestor wanted this step and
+//! regard for the need: a candidate's preload or an ancestor wanted this step and
 //! not drawn went first when its key was the lowest, and was loaded again
 //! the steps after — on a view swinging between two headings under a tight
 //! budget, every copy the sweep took was a tile the need listed, and nearly

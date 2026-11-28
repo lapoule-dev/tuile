@@ -53,7 +53,7 @@ pub struct Measured {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Prediction {
     /// The tile; to be loadable when not held, it is listed in the need
-    /// (its ring or ancestors).
+    /// (its candidates or ancestors).
     pub tile: TileId,
     /// The expected delay to its next use.
     pub next_use_in: Micros,

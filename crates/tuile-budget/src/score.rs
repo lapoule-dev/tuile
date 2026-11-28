@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! The progressive score made readable
-//! (`docs/explorations/budget-progressive-coarse-preload.md` §7): its terms
-//! for one resource ([`Terms`]), their aggregates per level, distance band
+//! The score made readable
+//! (`docs/explorations/budget-preload-by-expected-value.md` §2.3): its terms
+//! for one resource ([`Terms`]), their aggregates per level, deadline band
 //! and side ([`ScoreBoard`]), one record per decision ([`ScoreEvent`]) and
-//! a periodic picture of the GPU-held set ([`HeldReport`]).
+//! a periodic picture of the GPU-held set ([`HeldReport`]), each held
+//! resource with why it is wanted ([`WantReason`]).
 //!
 //! One source: the budget fills them while it decides, and the budget
 //! window, the metrics and the log records all read these, never a
 //! recomputation of their own. Everything is an integer, in the decider's
-//! units: `A`, `D` and `P` in [`CERTAIN`] units, `R` in µs, bytes in bytes,
+//! units: `P` and the share served in [`CERTAIN`] units, `R` in µs, bytes in bytes,
 //! the score in µflouz per reference byte (`crate::value::FlouzPerByte`'s
 //! unit: `P × R × ref_bytes / bytes`, µs at certainty for a resource of the
 //! reference size).
@@ -19,22 +20,100 @@ use crate::stats::LEVELS;
 use crate::types::{Class, ResourceId};
 use crate::value::CERTAIN;
 
-/// Distance bands of the per-level breakdowns: `d` (tiles of the
-/// resource's own level from the view's footprint) under 1, under 2,
-/// under 3, under 4, and 4 or more. A resource the traversal did not place
-/// (the present need, a flat-anticipation preload) is in band 0.
-pub const DISTANCE_BANDS: usize = 5;
+/// Deadline bands of the per-level breakdowns: when the want is used —
+/// now (the present view, and what no pose uses), within a quarter of a
+/// second, half a second, a second, and later (the forecast's horizons).
+pub const DUE_BANDS: usize = 5;
 
-/// Labels of the distance bands, as the metrics and the window print them.
-pub const DISTANCE_BAND_LABELS: [&str; DISTANCE_BANDS] = ["0", "1", "2", "3", "4+"];
+/// Labels of the deadline bands, as the metrics and the window print them.
+pub const DUE_BAND_LABELS: [&str; DUE_BANDS] = ["now", "0.25s", "0.5s", "1s", "later"];
 
-/// The band of a distance in sixteenths of a tile
-/// ([`crate::Quantised::away`]).
-pub fn distance_band(away: u16) -> usize {
-    if away == crate::priority::Quantised::NO_PLACE {
-        return 0;
+/// The band of a deadline, µs from the step ([`crate::Quantised::due`]).
+pub fn due_band(due: u32) -> usize {
+    match due {
+        0 => 0,
+        crate::priority::Quantised::NO_USE => 0,
+        d if d <= 250_000 => 1,
+        d if d <= 500_000 => 2,
+        d if d <= 1_000_000 => 3,
+        _ => 4,
     }
-    usize::from(away / 16).min(DISTANCE_BANDS - 1)
+}
+
+/// Why a resource is wanted, as the reports say it: the pose that wants
+/// it, or the part of the present view's need it is. Open: a report
+/// reader shows a reason it does not know as it shows any other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum WantReason {
+    /// The present view draws it, waits on it in a swap, or wears it.
+    Present,
+    /// An ancestor of what the present view draws: its fallback chain.
+    Ancestor,
+    /// The pinned floor.
+    Floor,
+    /// A pose the camera's forecast predicts.
+    Predicted,
+    /// A pose of an exact path (a film's frame, a glide, a replay).
+    Exact,
+    /// The reachable floor's synthetic pose.
+    Reachable,
+    /// Resident content refreshed for a new epoch.
+    Refresh,
+}
+
+impl WantReason {
+    /// Every reason, in code order.
+    pub const ALL: [WantReason; 7] = [
+        WantReason::Present,
+        WantReason::Ancestor,
+        WantReason::Floor,
+        WantReason::Predicted,
+        WantReason::Exact,
+        WantReason::Reachable,
+        WantReason::Refresh,
+    ];
+
+    /// Its label (`reason` in a report).
+    pub fn label(self) -> &'static str {
+        match self {
+            WantReason::Present => "present",
+            WantReason::Ancestor => "ancestor",
+            WantReason::Floor => "floor",
+            WantReason::Predicted => "predicted",
+            WantReason::Exact => "exact",
+            WantReason::Reachable => "reachable",
+            WantReason::Refresh => "refresh",
+        }
+    }
+
+    /// Its code, for a compact record.
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// The reason of `code`, if any.
+    pub fn of_code(code: u8) -> Option<WantReason> {
+        WantReason::ALL.get(usize::from(code)).copied()
+    }
+
+    /// The reason of a want of urgency `u`, its uses' earliest kind `kind`
+    /// (a candidate's or an ancestor's some pose uses).
+    pub fn of(u: crate::priority::Urgency, kind: Option<crate::need::UseKind>) -> WantReason {
+        use crate::need::UseKind;
+        use crate::priority::Urgency;
+        match u {
+            Urgency::Floor => WantReason::Floor,
+            Urgency::Hole | Urgency::Blocker | Urgency::Drape => WantReason::Present,
+            Urgency::Ancestor => WantReason::Ancestor,
+            Urgency::Refresh => WantReason::Refresh,
+            Urgency::Candidate => match kind {
+                Some(UseKind::Exact) => WantReason::Exact,
+                Some(UseKind::Reachable) => WantReason::Reachable,
+                Some(UseKind::Predicted) | None => WantReason::Predicted,
+            },
+        }
+    }
 }
 
 /// Which side of the decider a number is from.
@@ -71,11 +150,13 @@ pub const SIDES: usize = 4;
 /// The terms of one resource's score.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Terms {
-    /// `A(ℓ, n)`, [`CERTAIN`] units.
+    /// `P`, the probability of use, its poses' uses fused, [`CERTAIN`]
+    /// units.
     pub a: u32,
-    /// `D(d)`, [`CERTAIN`] units.
+    /// The share of its use's window a load arriving now serves
+    /// ([`crate::value::served`]), [`CERTAIN`] units: 1 for what is held.
     pub d: u32,
-    /// `P = A × D`, [`CERTAIN`] units.
+    /// The probability the release order weighs, [`CERTAIN`] units.
     pub p: u32,
     /// `R(tier)`: the restore cost, µs.
     pub r_us: u64,
@@ -86,7 +167,7 @@ pub struct Terms {
 }
 
 impl Terms {
-    /// The terms of a resource of probability `a × d`, restored in `r_us`,
+    /// The terms of a resource of probability `p` (`a`, served `d`), restored in `r_us`,
     /// of `bytes` (floored at `ref_bytes / 16`, as the release key does).
     pub fn new(a: u32, d: u32, p: u32, r_us: u64, bytes: u64, ref_bytes: u64) -> Self {
         let size = bytes.max(ref_bytes / 16).max(1);
@@ -155,7 +236,7 @@ impl Agg {
     }
 }
 
-/// One cell of a [`ScoreBoard`]: the resources of one level, distance band
+/// One cell of a [`ScoreBoard`]: the resources of one level, deadline band
 /// and side, and their terms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -173,8 +254,9 @@ pub struct Cell {
 
 /// The terms a [`Cell`] aggregates, in [`Cell::term`]'s order, as the
 /// metrics label them (`term`): the score in µflouz per reference byte,
-/// `A` and `D` in [`CERTAIN`] units, `R` in µs, the bytes in bytes.
-pub const TERM_LABELS: [&str; 5] = ["score", "a", "d", "r_us", "bytes"];
+/// `P` and the share served in [`CERTAIN`] units, `R` in µs, the bytes in
+/// bytes.
+pub const TERM_LABELS: [&str; 5] = ["score", "p", "served", "r_us", "bytes"];
 
 impl Cell {
     /// The aggregate of term `i` of [`TERM_LABELS`].
@@ -224,7 +306,7 @@ impl Cell {
 }
 
 /// The score's aggregates by level ([`crate::stats::level_index`]),
-/// distance band and side: every class together. Boxed in the statistics,
+/// deadline band and side: every class together. Boxed in the statistics,
 /// as it is large.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ScoreBoard {
@@ -234,14 +316,14 @@ pub struct ScoreBoard {
 impl Default for ScoreBoard {
     fn default() -> Self {
         ScoreBoard {
-            cells: vec![Cell::default(); LEVELS * DISTANCE_BANDS * SIDES],
+            cells: vec![Cell::default(); LEVELS * DUE_BANDS * SIDES],
         }
     }
 }
 
 impl ScoreBoard {
     fn i(level: usize, band: usize, side: Side) -> usize {
-        (level.min(LEVELS - 1) * DISTANCE_BANDS + band.min(DISTANCE_BANDS - 1)) * SIDES
+        (level.min(LEVELS - 1) * DUE_BANDS + band.min(DUE_BANDS - 1)) * SIDES
             + side as usize
     }
 
@@ -258,7 +340,7 @@ impl ScoreBoard {
     /// Adds every cell of `o` of `side` (a cumulative view).
     pub fn add_side(&mut self, o: &ScoreBoard, side: Side) {
         for level in 0..LEVELS {
-            for band in 0..DISTANCE_BANDS {
+            for band in 0..DUE_BANDS {
                 let i = Self::i(level, band, side);
                 let c = o.cells[i];
                 self.cells[i].add(&c);
@@ -269,7 +351,7 @@ impl ScoreBoard {
     /// Empties the cells of `side`.
     pub fn clear_side(&mut self, side: Side) {
         for level in 0..LEVELS {
-            for band in 0..DISTANCE_BANDS {
+            for band in 0..DUE_BANDS {
                 self.cells[Self::i(level, band, side)] = Cell::default();
             }
         }
@@ -283,7 +365,7 @@ impl ScoreBoard {
     /// Every non-empty cell: level index, band, side, cell.
     pub fn cells(&self) -> impl Iterator<Item = (usize, usize, Side, &Cell)> + '_ {
         (0..LEVELS).flat_map(move |l| {
-            (0..DISTANCE_BANDS).flat_map(move |b| {
+            (0..DUE_BANDS).flat_map(move |b| {
                 Side::ALL.into_iter().filter_map(move |s| {
                     let c = self.cell(l, b, s);
                     (c.count > 0).then_some((l, b, s, c))
@@ -341,7 +423,7 @@ pub struct ScoreEvent {
     pub class: Class,
     /// Its tile's level.
     pub level: u32,
-    /// Its distance band.
+    /// Its deadline band.
     pub band: u8,
     /// The side.
     pub side: Side,
@@ -360,12 +442,15 @@ pub struct HeldTile {
     pub class: Class,
     /// Its tile's level.
     pub level: u32,
-    /// Its distance band.
+    /// Its deadline band.
     pub band: u8,
     /// Its terms.
     pub terms: Terms,
     /// What it was last: drawn or in a swap (`kept`), wanted, or left.
     pub state: HeldState,
+    /// Why it was last wanted (`None`: never this session). A copy left
+    /// over says why it was wanted before it left.
+    pub why: Option<WantReason>,
 }
 
 /// What a held resource was at the report.
@@ -396,7 +481,7 @@ impl HeldState {
 /// What a resource of the reservoir view is, drawn-first: the state
 /// the preload view colours it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RingState {
+pub enum ReservoirState {
     /// Held on the GPU and drawn.
     Drawn,
     /// Held, the floor: never released.
@@ -415,79 +500,77 @@ pub enum RingState {
     Hole,
 }
 
-impl RingState {
+impl ReservoirState {
     /// Every state, drawn first.
-    pub const ALL: [RingState; 8] = [
-        RingState::Drawn,
-        RingState::Floor,
-        RingState::Kept,
-        RingState::Wanted,
-        RingState::Left,
-        RingState::InFlight,
-        RingState::Queued,
-        RingState::Hole,
+    pub const ALL: [ReservoirState; 8] = [
+        ReservoirState::Drawn,
+        ReservoirState::Floor,
+        ReservoirState::Kept,
+        ReservoirState::Wanted,
+        ReservoirState::Left,
+        ReservoirState::InFlight,
+        ReservoirState::Queued,
+        ReservoirState::Hole,
     ];
 
     /// Its label.
     pub fn label(self) -> &'static str {
         match self {
-            RingState::Drawn => "drawn",
-            RingState::Floor => "floor",
-            RingState::Kept => "kept",
-            RingState::Wanted => "held, wanted",
-            RingState::Left => "held, left",
-            RingState::InFlight => "in flight",
-            RingState::Queued => "queued",
-            RingState::Hole => "missing (hole)",
+            ReservoirState::Drawn => "drawn",
+            ReservoirState::Floor => "floor",
+            ReservoirState::Kept => "kept",
+            ReservoirState::Wanted => "held, wanted",
+            ReservoirState::Left => "held, left",
+            ReservoirState::InFlight => "in flight",
+            ReservoirState::Queued => "queued",
+            ReservoirState::Hole => "missing (hole)",
         }
     }
 }
 
-/// One resource of the reservoir view ([`HeldReport::ring`]): where it is
-/// (its resource's tile), what it is, its score's terms as the decider
-/// holds them, and why the step ranked it, if it did.
+/// One resource of the reservoir view ([`HeldReport::reservoir`]): where
+/// it is (its resource's tile), what it is, its score's terms as the
+/// decider holds them, and why the budget wants it, if it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RingTile {
+pub struct ReservoirTile {
     /// The resource.
     pub resource: ResourceId,
     /// Its class.
     pub class: Class,
     /// Its tile's level.
     pub level: u32,
-    /// Its distance band.
+    /// Its deadline band ([`DUE_BANDS`]).
     pub band: u8,
     /// Its terms (a resource not held: as if it were, at the reference
     /// size).
     pub terms: Terms,
     /// What it is.
-    pub state: RingState,
+    pub state: ReservoirState,
+    /// Why the budget wants it, if it does or did ([`WantReason`]).
+    pub why: Option<WantReason>,
     /// Why the budget holds or wants it: an open category label the view
-    /// shows as published ("ancestor", "floor", "left over", "unranked", and
-    /// whatever else the budget names). Empty when the tile is drawn. A view
-    /// must not rely on the set of names.
+    /// shows as published (a [`WantReason`]'s label, "left over",
+    /// "unranked", and whatever else the budget names). Empty when the
+    /// tile is drawn. A view must not rely on the set of names.
     pub reason: &'static str,
 }
 
-impl RingTile {
-    /// The category label of a tile in `state` that the step ranked at
-    /// `urgency` (if it did).
-    pub fn reason_of(state: RingState, urgency: Option<crate::priority::Urgency>) -> &'static str {
-        use crate::priority::Urgency as U;
-        match (state, urgency) {
-            (RingState::Drawn, _) => "",
-            (RingState::Floor, _) => "floor",
-            (RingState::Left, _) => "left over",
-            (_, Some(U::Ring)) => "ring",
-            (_, Some(U::Ancestor)) => "ancestor",
-            (_, Some(U::Floor)) => "floor",
-            (_, Some(_)) => "other",
+impl ReservoirTile {
+    /// The category label of a tile in `state` that the budget wants for
+    /// `why` (if it does).
+    pub fn reason_of(state: ReservoirState, why: Option<WantReason>) -> &'static str {
+        match (state, why) {
+            (ReservoirState::Drawn, _) => "",
+            (ReservoirState::Floor, _) => WantReason::Floor.label(),
+            (ReservoirState::Left, _) => "left over",
+            (_, Some(w)) => w.label(),
             (_, None) => "unranked",
         }
     }
 }
 
-/// The most resources [`HeldReport::ring`] lists.
-pub const RING_LISTED: usize = 16_384;
+/// The most resources [`HeldReport::reservoir`] lists.
+pub const RESERVOIR_LISTED: usize = 16_384;
 
 /// How many held resources a [`HeldReport`] lists at each end of the
 /// score order.
@@ -508,33 +591,25 @@ pub struct HeldReport {
     /// The highest scores, highest first.
     pub highest: Vec<HeldTile>,
     /// Every resource the reservoir view shows (held, in flight, wanted),
-    /// at most [`RING_LISTED`]; empty unless asked for
+    /// at most [`RESERVOIR_LISTED`]; empty unless asked for
     /// ([`crate::Budget::reservoir_report`]).
-    pub ring: Vec<RingTile>,
+    pub reservoir: Vec<ReservoirTile>,
 }
 
 /// The parameters of the score in force, for the window's header and the
 /// `tuile_budget_param` gauges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ScoreParams {
-    /// `a0`, ‰.
-    pub a0_permille: u32,
-    /// `a↓`, ‰.
-    pub descend_permille: u32,
-    /// The first graded coarse level, and its `A`, ‰.
-    pub coarse_from: u32,
-    pub coarse_boost_permille: u32,
-    /// `ρ`, tiles.
-    pub rho: u32,
+    /// The horizon `H` a use's window lasts, ms.
+    pub horizon_ms: u32,
+    /// The reachable floor's gap `G`, levels.
+    pub reach_gap_levels: u32,
     /// The margin `m`, ‰.
     pub margin_permille: u32,
     /// The floor's last level, if any.
     pub floor_level: Option<u32>,
     /// The share of each class's network slots preloads may hold, ‰.
     pub preload_slots_permille: u32,
-    /// The level the view needs at its nearest point, as the need placed
-    /// the last preload it listed (`n`); `None` before any.
-    pub need_level: Option<u32>,
     /// The room kept free under each target, ‰.
     pub headroom_permille: u32,
     /// The probability under which a copy no longer wanted goes, ‰.
@@ -552,26 +627,19 @@ pub const RESTORE_TIERS: [&str; 4] = ["decoded", "stored", "http_cache", "networ
 
 impl ScoreParams {
     /// `name=value` pairs, as the gauges and the header print them.
-    pub fn pairs(&self) -> [(&'static str, i64); 11] {
+    pub fn pairs(&self) -> [(&'static str, i64); 7] {
         let opt = |v: Option<u32>| v.map_or(-1, i64::from);
         [
-            ("a0_permille", i64::from(self.a0_permille)),
-            ("a_desc_permille", i64::from(self.descend_permille)),
-            ("rho_tiles", i64::from(self.rho)),
+            ("horizon_ms", i64::from(self.horizon_ms)),
+            ("reach_gap_levels", i64::from(self.reach_gap_levels)),
             ("margin_permille", i64::from(self.margin_permille)),
             ("floor_level", opt(self.floor_level)),
             (
                 "preload_slots_permille",
                 i64::from(self.preload_slots_permille),
             ),
-            ("need_level", opt(self.need_level)),
             ("headroom_permille", i64::from(self.headroom_permille)),
             ("floor_value_permille", i64::from(self.floor_value_permille)),
-            ("coarse_from", i64::from(self.coarse_from)),
-            (
-                "coarse_boost_permille",
-                i64::from(self.coarse_boost_permille),
-            ),
         ]
     }
 
@@ -598,17 +666,14 @@ impl ScoreParams {
             .floor_level
             .map_or_else(|| "none".to_owned(), |f| format!("≤{f}"));
         format!(
-            "score = A·D·R/bytes · A=a0·2^−(n−1−ℓ) a0={:.2} a↓={:.2} · D=ρ²/(ρ+d)² ρ={} · m={}% · floor {} · preload ≤{}% slots · headroom {:.1}% · floor value P<{:.3} · coarse A≥{:.2}·2^−(ℓ−{})",
-            f64::from(self.a0_permille) / 1000.0,
-            f64::from(self.descend_permille) / 1000.0,
-            self.rho,
+            "load = P·w·H·served, P=1−Π(1−Pj) over the poses · held = P·R/bytes · H={} ms · reachable floor G={} · m={}% · floor {} · preload ≤{}% slots · headroom {:.1}% · floor value P<{:.3}",
+            self.horizon_ms,
+            self.reach_gap_levels,
             self.margin_permille / 10,
             floor,
             self.preload_slots_permille / 10,
             f64::from(self.headroom_permille) / 10.0,
             f64::from(self.floor_value_permille) / 1000.0,
-            f64::from(self.coarse_boost_permille) / 1000.0,
-            self.coarse_from,
         )
     }
 }
@@ -620,9 +685,9 @@ impl ScoreParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScoreStats {
     /// Preloads in flight after the step, by level and band.
-    pub preload_in_flight: [[u32; DISTANCE_BANDS]; LEVELS],
+    pub preload_in_flight: [[u32; DUE_BANDS]; LEVELS],
     /// This step's GPU evictions by level and band.
-    pub evictions: [[u32; DISTANCE_BANDS]; LEVELS],
+    pub evictions: [[u32; DUE_BANDS]; LEVELS],
     /// The parameters in force.
     pub params: ScoreParams,
     /// Places set this step (a want's probability or band read again: the
@@ -635,7 +700,7 @@ pub struct ScoreStats {
     pub headroom_bytes: u64,
     /// This step's releases, GPU and decoded, by reason
     /// ([`RELEASE_REASONS`]), level and band.
-    pub released: [[[u32; DISTANCE_BANDS]; LEVELS]; 3],
+    pub released: [[[u32; DUE_BANDS]; LEVELS]; 3],
 }
 
 /// The reasons of [`ScoreStats::released`]: the headroom's sweep (and a
@@ -656,13 +721,13 @@ pub fn release_reason(r: Reason) -> Option<usize> {
 impl Default for ScoreStats {
     fn default() -> Self {
         ScoreStats {
-            preload_in_flight: [[0; DISTANCE_BANDS]; LEVELS],
-            evictions: [[0; DISTANCE_BANDS]; LEVELS],
+            preload_in_flight: [[0; DUE_BANDS]; LEVELS],
+            evictions: [[0; DUE_BANDS]; LEVELS],
             params: ScoreParams::default(),
             places: 0,
             rekeys: 0,
             headroom_bytes: 0,
-            released: [[[0; DISTANCE_BANDS]; LEVELS]; 3],
+            released: [[[0; DUE_BANDS]; LEVELS]; 3],
         }
     }
 }
@@ -685,12 +750,15 @@ mod tests {
 
     #[test]
     fn bands_and_buckets() {
-        assert_eq!(distance_band(0), 0);
-        assert_eq!(distance_band(15), 0);
-        assert_eq!(distance_band(16), 1);
-        assert_eq!(distance_band(63), 3);
-        assert_eq!(distance_band(400), 4);
-        assert_eq!(distance_band(crate::priority::Quantised::NO_PLACE), 0);
+        assert_eq!(due_band(0), 0);
+        assert_eq!(due_band(250_000), 1);
+        assert_eq!(due_band(250_001), 2);
+        assert_eq!(due_band(1_000_000), 3);
+        assert_eq!(due_band(2_000_000), 4);
+        assert_eq!(due_band(crate::priority::Quantised::NO_USE), 0);
+        for r in WantReason::ALL {
+            assert_eq!(WantReason::of_code(r.code()), Some(r));
+        }
         assert_eq!(score_bucket(0), 0);
         assert_eq!(score_bucket(1), 1);
         assert_eq!(score_bucket(u64::MAX), SCORE_BUCKETS - 1);

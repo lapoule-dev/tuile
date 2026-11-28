@@ -1706,7 +1706,7 @@ impl Budget {
             match tn.membership {
                 Membership::Drawn => Urgency::Hole,
                 Membership::Blocker => Urgency::Blocker,
-                Membership::Ring => Urgency::Ring,
+                Membership::Candidate => Urgency::Candidate,
                 Membership::Ancestor => Urgency::Ancestor,
             }
         };
@@ -1748,12 +1748,13 @@ impl Budget {
                     Membership::Drawn if item.is_some_and(|i| i.role == Role::Fallback) => {
                         Some(Urgency::Drape)
                     }
-                    // A ring tile not drawn (the neighbourhood, the views
-                    // ahead): its drapes are preloads too, of the tile's own
-                    // score — never the present need's. (An ancestor of
+                    // A pose's candidate, not drawn (a prediction, an exact
+                    // path's, the reachable floor's): its drapes are
+                    // preloads too, of the tile's own score — never the
+                    // present need's. (An ancestor of
                     // what is drawn asks for no drape of its own levels: its
                     // children's stand-in only, below.)
-                    Membership::Ring if item.is_none() => Some(urgency),
+                    Membership::Candidate if item.is_none() => Some(urgency),
                     _ => {
                         let worn = item.and_then(|i| i.drape(layer).copied());
                         let off = match worn {
@@ -2045,11 +2046,20 @@ impl Budget {
         let sc = if precedence >= super::priority::Precedence::Value {
             // The one currency (spec §1b): what loading it gains, from its
             // arrival on.
-            let p =
-                super::value::probability(&self.spec, self.reach_tiles(), urgency, w.level, &w.q);
-            let preload = urgency >= Urgency::Ring;
-            let gain = super::value::load_gain(&self.costed, p, w.q.centrality, tier, preload);
-            i64::try_from(gain.0).unwrap_or(i64::MAX)
+            let p = super::value::probability(&self.spec, urgency, &w.q);
+            let due = super::value::due(urgency, &w.q);
+            let gain = super::value::load_gain(&self.costed, p, w.q.centrality, tier, due);
+            let gain = i64::try_from(gain.0).unwrap_or(i64::MAX);
+            if precedence == super::priority::Precedence::Anticipation {
+                // Coarse before fine, whatever the value
+                // (`docs/explorations/budget-preload-by-expected-value.md`
+                // §7bis): a coarse tile is the fallback of everything under
+                // it, so no preload of a finer level starts before one of a
+                // coarser — the level in the top bits, the value under.
+                coarse_first(w.level, gain)
+            } else {
+                gain
+            }
         } else {
             let mut sc = score(w.q, waited, self.cfg.age_full, cover);
             if urgency == Urgency::Hole && coarsening(r.tile()) {
@@ -2845,7 +2855,7 @@ impl Budget {
         for (key, _, w) in loads.iter().filter_map(|i| jobs.get(*i as usize)) {
             let r = &key.resource;
             let class = self.class_of(*r, w.class);
-            if decoded_full && w.urgency >= Urgency::Ring {
+            if decoded_full && w.urgency >= Urgency::Candidate {
                 // Backpressure: preload that could neither be delivered nor
                 // kept decoded is not fetched.
                 if key.tier == Tier::Stored {
@@ -2894,7 +2904,7 @@ impl Budget {
                                         }
                                     )
                                     && (wants.get(&vr).is_some_and(|vw| {
-                                        matches!(vw.urgency, Urgency::Ring | Urgency::Ancestor)
+                                        matches!(vw.urgency, Urgency::Candidate | Urgency::Ancestor)
                                     }) || a.urgency(vs) == Some(Urgency::Refresh)))
                                 .then_some(vr)
                             })
@@ -2963,7 +2973,7 @@ impl Budget {
             let timeout =
                 Self::load_timeout_after(self.cfg.load_timeout, self.arena.cold(s).failures);
             self.deadline(now.plus(timeout), *r);
-            if w.urgency >= Urgency::Ring {
+            if w.urgency >= Urgency::Candidate {
                 d.scores.push(self.load_event(*r, class, w, key.tier));
             }
             match source {
@@ -3040,7 +3050,7 @@ impl Budget {
             let a = &b.arena;
             let worth_less = wants
                 .get(r)
-                .is_none_or(|w| urgency < Urgency::Ring && w.urgency > urgency);
+                .is_none_or(|w| urgency < Urgency::Candidate && w.urgency > urgency);
             (!a.has_transit(s) && worth_less).then_some(a.gpu(s)?.bytes)
         };
         let freeable = self.freeable(&room, class, urgency);
@@ -3059,15 +3069,15 @@ impl Budget {
                 .fold(Bytes::ZERO, |a, b| a.plus(b)),
             "the bytes counted evictable are those a scan finds"
         );
-        // A preload's swap (`docs/explorations/budget-progressive-coarse-preload.md`
-        // §3): another preload, not drawn, whose probability of use is
+        // A preload's swap (`docs/explorations/budget-preload-by-expected-value.md`
+        // §3, P7): another preload, not drawn, whose probability of use is
         // under this one's by more than the margin, makes room for it —
-        // the progressive score's hysteresis.
+        // the score's hysteresis (law 7).
         let margin = u64::from(self.spec.params.margin_permille);
         let swaps = |b: &Budget, r: &ResourceId, s: Slot| -> bool {
-            urgency >= Urgency::Ring
+            urgency >= Urgency::Candidate
                 && prob > 0
-                && wants.get(r).is_some_and(|w| w.urgency >= Urgency::Ring)
+                && wants.get(r).is_some_and(|w| w.urgency >= Urgency::Candidate)
                 && {
                     let (_, old, _) = b.arena.place(s);
                     u64::from(old) * (1_000 + margin) < u64::from(prob) * 1_000
@@ -3075,7 +3085,7 @@ impl Budget {
         };
         let mut swapping = false;
         if self.ledger.gpu[class].minus(freeable).plus(bytes) > limit {
-            if urgency >= Urgency::Ring && prob > 0 {
+            if urgency >= Urgency::Candidate && prob > 0 {
                 let a = &self.arena;
                 // Lowest scores first, until enough: the scan stops as soon
                 // as the room is found (a step's work stays bounded by it).
@@ -3187,7 +3197,7 @@ impl Budget {
     /// the view's.
     fn freeable(&self, room: &Room, class: Class, urgency: Urgency) -> Bytes {
         let b = &room.bytes[class];
-        let wanted_less = if urgency < Urgency::Ring {
+        let wanted_less = if urgency < Urgency::Candidate {
             b[urgency_bucket(urgency) + 1..]
                 .iter()
                 .fold(Bytes::ZERO, |a, x| a.plus(*x))
@@ -3278,10 +3288,10 @@ impl Budget {
         if !eff.batch {
             let shrinking = matches!(r, ResourceId::Mesh(t) if coarsening.contains_key(&t));
             let urgent = matches!(w.urgency, Urgency::Floor | Urgency::Hole | Urgency::Drape);
-            // Speculation — the ring, a refresh — waits under the headroom;
+            // Speculation — a pose's candidate, a refresh — waits under the headroom;
             // the chain of ancestors is what is drawn's fallback (coverage)
             // and takes the room the present need takes.
-            let preload = matches!(w.urgency, Urgency::Ring | Urgency::Refresh);
+            let preload = matches!(w.urgency, Urgency::Candidate | Urgency::Refresh);
             let mut limit = if shrinking {
                 eff.hard[class]
             } else if urgent {
@@ -3322,8 +3332,7 @@ impl Budget {
                 }
             }
             let mut strain = false;
-            let prob =
-                super::value::probability(&self.spec, self.reach_tiles(), w.urgency, w.level, &w.q);
+            let prob = super::value::probability(&self.spec, w.urgency, &w.q);
             // Room for its peak: resident, and what an encode on the GPU
             // holds beside it until it has run.
             let ok = self.make_room(
@@ -3703,7 +3712,7 @@ impl Budget {
 
     /// Releases, from the bottom of the release order, the GPU copies no
     /// longer wanted whose probability of use fell under the
-    /// specification's floor value, room or not: far, fine, out of the ring.
+    /// specification's floor value, room or not: far, fine, wanted by no pose.
     /// At most the specification's `release_visits` copies looked at a
     /// step: a frame's
     /// releases stay small; the next step goes on.
@@ -4276,7 +4285,7 @@ impl Budget {
 impl Budget {
     /// The score of the GPU copy of `s` as the release key reads it, as a
     /// decision record of `side` for `reason`
-    /// (`docs/explorations/budget-progressive-coarse-preload.md` §7). Read
+    /// (`docs/explorations/budget-preload-by-expected-value.md` §2.3). Read
     /// before the copy goes.
     pub(super) fn held_event(&self, s: Slot, side: Side, reason: Reason) -> ScoreEvent {
         let a = &self.arena;
@@ -4295,30 +4304,8 @@ impl Budget {
     pub(super) fn held_terms(&self, s: Slot) -> Terms {
         let a = &self.arena;
         let v = a.valuation();
-        let (need, p, _) = a.place(s);
-        let certain = super::value::CERTAIN;
-        // `A` from the level and the need's level as the specification
-        // weighs them now; `D` what the probability leaves of it.
-        let pa = match need {
-            Some(n) => {
-                super::value::progressive_terms(
-                    &self.spec.params.progressive,
-                    a.level(s),
-                    n,
-                    0,
-                    self.reach_tiles(),
-                )
-                .0
-            }
-            None => p,
-        };
-        let d = if pa == 0 {
-            0
-        } else {
-            u32::try_from(u64::from(p) * u64::from(certain) / u64::from(pa))
-                .unwrap_or(certain)
-                .min(certain)
-        };
+        let (_, p, _) = a.place(s);
+        let (pa, d) = (p, super::value::CERTAIN);
         let at = level_index(a.level(s));
         let held = a.held_copies(s).unwrap_or(Held::Gpu);
         let bytes = match held {
@@ -4345,24 +4332,16 @@ impl Budget {
         w: &Want,
         tier: Tier,
     ) -> ScoreEvent {
-        let (pa, pd) = super::value::probability_terms(
-            &self.spec,
-            self.reach_tiles(),
-            w.urgency,
-            w.level,
-            &w.q,
-        );
-        let p = if pd == super::value::CERTAIN {
-            pa
-        } else {
-            super::value::product(pa, pd)
-        };
+        let p = super::value::probability(&self.spec, w.urgency, &w.q);
+        let due = super::value::due(w.urgency, &w.q);
+        let restore = self.costed.params.restore.of(tier);
+        let (pa, pd) = (p, super::value::served(&self.costed, restore, due));
         let ref_bytes = self.spec.params.ref_bytes.0.max(1);
         ScoreEvent {
             resource: r,
             class,
             level: w.level,
-            band: u8::try_from(super::score::distance_band(w.q.away)).unwrap_or(u8::MAX),
+            band: u8::try_from(super::score::due_band(w.q.due)).unwrap_or(u8::MAX),
             side: Side::Preload,
             reason: Reason::Preload,
             terms: Terms::new(
@@ -4380,15 +4359,11 @@ impl Budget {
     pub(super) fn score_params(&self) -> super::score::ScoreParams {
         let p = &self.spec.params;
         super::score::ScoreParams {
-            a0_permille: u32::from(p.progressive.a0_permille),
-            descend_permille: u32::from(p.progressive.descend_permille),
-            coarse_from: u32::from(p.progressive.coarse_from),
-            coarse_boost_permille: u32::from(p.progressive.coarse_boost_permille),
-            rho: self.reach_tiles(),
+            horizon_ms: u32::try_from(p.horizon.0 / 1_000).unwrap_or(u32::MAX),
+            reach_gap_levels: u32::from(p.reach_gap_levels),
             margin_permille: p.margin_permille,
             floor_level: self.cfg.pinned_level,
             preload_slots_permille: u32::from(p.speculation.slots_permille),
-            need_level: self.need_level,
             headroom_permille: u32::from(p.headroom_permille),
             floor_value_permille: u32::from(p.floor_value_permille),
             restore_us: {
@@ -4422,13 +4397,13 @@ impl Budget {
             ..Default::default()
         };
         for &s in a.active() {
-            if a.loading(s) && a.urgency(s).is_some_and(|u| u >= Urgency::Ring) {
-                let band = a.place(s).2.min(super::score::DISTANCE_BANDS - 1);
+            if a.loading(s) && a.urgency(s).is_some_and(|u| u >= Urgency::Candidate) {
+                let band = a.place(s).2.min(super::score::DUE_BANDS - 1);
                 out.preload_in_flight[level_index(a.level(s))][band] += 1;
             }
         }
         for e in scores {
-            let band = usize::from(e.band).min(super::score::DISTANCE_BANDS - 1);
+            let band = usize::from(e.band).min(super::score::DUE_BANDS - 1);
             if e.side == Side::Evict {
                 out.evictions[level_index(e.level)][band] += 1;
             }
@@ -4443,9 +4418,9 @@ impl Budget {
 
     /// [`Budget::held_report`]: the GPU copies by score, a walk of the
     /// arena — statistics, never a decision's work.
-    pub(super) fn held_report_impl(&self, ring: bool) -> super::score::HeldReport {
+    pub(super) fn held_report_impl(&self, reservoir: bool) -> super::score::HeldReport {
         use super::score::{
-            HeldReport, HeldState, HeldTile, RingState, RingTile, HELD_LISTED, RING_LISTED,
+            HeldReport, HeldState, HeldTile, ReservoirState, ReservoirTile, HELD_LISTED, RESERVOIR_LISTED,
         };
         let a = &self.arena;
         let mut report = HeldReport {
@@ -4477,6 +4452,7 @@ impl Budget {
                     band: u8::try_from(band).unwrap_or(u8::MAX),
                     terms,
                     state,
+                    why: a.place(s).0,
                 });
             }
         }
@@ -4497,45 +4473,47 @@ impl Budget {
             high.sort_unstable_by_key(|t| std::cmp::Reverse(key(t)));
             report.highest = high;
         }
-        if ring {
+        if reservoir {
             for s in a.iter() {
-                if report.ring.len() >= RING_LISTED {
+                if report.reservoir.len() >= RESERVOIR_LISTED {
                     break;
                 }
                 let gpu = a.has_gpu(s);
                 let flying = a.loading(s) || a.has_transit(s);
-                // Why it is wanted if it is (the want tier), else why it is ranked.
+                // Why it is wanted if it is, else why it was last placed.
                 let urgency = self.wanted_urgency(a.id(s)).or_else(|| a.urgency(s));
+                let why = self.want_reason_impl(a.id(s)).or(a.place(s).0);
                 let state = if gpu {
                     if a.marked(s, Mark::Drawn) {
-                        RingState::Drawn
+                        ReservoirState::Drawn
                     } else if self.is_floor(a.class(s), a.level(s)) {
-                        RingState::Floor
+                        ReservoirState::Floor
                     } else if self.kept(s) {
-                        RingState::Kept
+                        ReservoirState::Kept
                     } else if a.marked(s, Mark::Wanted) {
-                        RingState::Wanted
+                        ReservoirState::Wanted
                     } else {
-                        RingState::Left
+                        ReservoirState::Left
                     }
                 } else if flying {
-                    RingState::InFlight
+                    ReservoirState::InFlight
                 } else if urgency == Some(Urgency::Hole) {
-                    RingState::Hole
+                    ReservoirState::Hole
                 } else if a.marked(s, Mark::Wanted) || urgency.is_some() {
-                    RingState::Queued
+                    ReservoirState::Queued
                 } else {
                     continue;
                 };
                 let (_, _, band) = a.place(s);
-                report.ring.push(RingTile {
+                report.reservoir.push(ReservoirTile {
                     resource: a.id(s),
                     class: a.class(s),
                     level: a.level(s),
                     band: u8::try_from(band).unwrap_or(u8::MAX),
                     terms: self.held_terms(s),
                     state,
-                    reason: RingTile::reason_of(state, urgency),
+                    why,
+                    reason: ReservoirTile::reason_of(state, why),
                 });
             }
         }
@@ -4574,7 +4552,7 @@ mod tests {
     /// counted as evictable while on their way, and a later `make_room` of
     /// the step would free bytes that are not there. Since an epoch's
     /// recycle evicts every stale copy the room can count before the
-    /// deliveries, it never happens. Here a ring resident `r` and an idle
+    /// deliveries, it never happens. Here a candidate resident `r` and an idle
     /// one `v`, both stale after an epoch, are evicted on the epoch's step,
     /// and `r` is delivered again fresh. Without the recycle this is the
     /// old scenario — `r1`'s delivery builds the room evicting `v`, then
@@ -4595,9 +4573,20 @@ mod tests {
         let tile = |x| TileId::from_terrain(1, x, 0);
         let (v, r, r1) = (tile(0), tile(1), tile(2));
         let want = |t: TileId, sse: f32| (t, Need::new(1, t3d).with_sse_excess(sse));
-        let need = |drawn: &[TileId], ring: &[(TileId, f32)]| NeedSet {
+        let predicted = crate::PoseUse {
+            kind: crate::UseKind::Predicted,
+            p: 16_000,
+            due: Micros::from_millis(500),
+        };
+        let need = |drawn: &[TileId], candidates: &[(TileId, f32)]| NeedSet {
             drawn: drawn.iter().map(|t| want(*t, 1.0)).collect(),
-            ring: ring.iter().map(|(t, s)| want(*t, *s)).collect(),
+            candidates: candidates
+                .iter()
+                .map(|(t, s)| {
+                    let (t, n) = want(*t, *s);
+                    (t, n.with_use(predicted))
+                })
+                .collect(),
             ..NeedSet::default()
         };
         let mut now = Micros::ZERO;
@@ -4618,20 +4607,20 @@ mod tests {
                 .unwrap();
             b.on_drawable(*res, *g, Bytes::mib(mib));
         };
-        // `r` resident from the ring, then `v` drawn beside it, then left.
-        let ring = need(&[], &[(r, 0.0)]);
-        let d = step(&mut b, &ring);
+        // `r` resident as a candidate, then `v` drawn beside it, then left.
+        let alone = need(&[], &[(r, 0.0)]);
+        let d = step(&mut b, &alone);
         load(&mut b, &d, r, 1);
-        let d = step(&mut b, &ring);
+        let d = step(&mut b, &alone);
         ack(&mut b, &d, r, 1);
         let with_v = need(&[v], &[(r, 0.0)]);
         let d = step(&mut b, &with_v);
         load(&mut b, &d, v, 3);
         let d = step(&mut b, &with_v);
         ack(&mut b, &d, v, 3);
-        step(&mut b, &ring);
-        step(&mut b, &ring);
-        // A new epoch: the copies of `r` (ring) and `v` (left) are stale,
+        step(&mut b, &alone);
+        step(&mut b, &alone);
+        // A new epoch: the copies of `r` (a candidate) and `v` (left) are stale,
         // and neither is drawn: both recycled on the step that sees the
         // epoch; `r` and a fresher `r1` load.
         b.new_epoch(t3d, None);
@@ -4652,4 +4641,12 @@ mod tests {
             .resource(ResourceId::Mesh(r))
             .is_some_and(|x| x.gpu == Bytes::ZERO));
     }
+}
+
+/// The anticipation's load score, coarse first: the level's place in the
+/// top bits (`31 − level`, higher sorts first), the gain under it, capped.
+fn coarse_first(level: u32, gain: i64) -> i64 {
+    const LEVEL_SHIFT: u32 = 57;
+    let gain = gain.clamp(0, (1 << LEVEL_SHIFT) - 1);
+    (i64::from(31 - level.min(31)) << LEVEL_SHIFT) | gain
 }

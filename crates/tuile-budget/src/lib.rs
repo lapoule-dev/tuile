@@ -58,7 +58,8 @@ pub use fallback::{FallbackContext, FallbackReport, FallbackRule, FallbackSpec, 
 pub use imagery::{DrapeCandidate, GeoRect, LevelClamp, TexelFootprint, UvTransform};
 pub use inputs::{Measured, Prediction, Smoothed, TierSample};
 pub use need::{
-    AheadUse, ImageryNeed, LayerReach, Membership, Need, NeedDelta, NeedSet, Proximity,
+    fuse, ImageryNeed, LayerReach, Membership, Need, NeedDelta, NeedSet, PoseUse, PoseWants,
+    UseKind,
 };
 pub use observe::{
     check, BudgetEvent, BudgetMeter, BudgetObserver, BudgetSignals, EyeCoverage, FrameRecord,
@@ -66,8 +67,8 @@ pub use observe::{
 };
 pub use priority::{Precedence, PriorityKey, Quantised, Urgency};
 pub use spec::{
-    Anticipation, Band, Facts, Params, Predicate, Progressive, RestoreCosts, Rule, SpecError,
-    SpecKind, Specification, Speculation, Term,
+    Band, Facts, Params, Predicate, RestoreCosts, Rule, SpecError, SpecKind, Specification,
+    Speculation, Term,
 };
 pub use stats::{
     layer_index, level_index, prefetch_index, BudgetStats, CancelReason, Deficit, EvictReason,
@@ -79,7 +80,7 @@ pub use types::{
     Bytes, Class, Failure, Generation, LayerId, Micros, PerClass, Policy, Pressure, ResourceId,
     Thermal, TileId,
 };
-pub use value::{progressive, progressive_terms, CERTAIN};
+pub use value::{served, CERTAIN};
 pub use view::{Protection, ResourceState, ResourceView};
 
 /// One decision step's input.
@@ -326,9 +327,9 @@ pub struct Budget {
     queue_clock: timings::QueueClock,
     /// Steps taken, for the amortised prune.
     steps: u64,
-    /// The level the view needs at its nearest point, as the last placed
-    /// want gave it (`docs/explorations/budget-progressive-coarse-preload.md`):
-    /// statistics only.
+    /// The finest level the present view wants a mesh at, as the last
+    /// step's wants gave it: statistics, and the line past which a copy
+    /// no longer wanted is far finer than the view (`far_finer`).
     need_level: Option<u32>,
     /// Places set this step (`score::ScoreStats::places`).
     places: u32,
@@ -543,15 +544,6 @@ impl Budget {
         self.origins.down()
     }
 
-    /// The neighbourhood's radius `ρ` in force, tiles: the specification's
-    /// when it sets one, the configuration's (the profile's) otherwise.
-    pub fn reach_tiles(&self) -> u32 {
-        match self.spec.params.rho_tiles {
-            0 => self.cfg.reach_tiles,
-            r => u32::from(r),
-        }
-    }
-
     /// The GPU-held set by the progressive score
     /// (`docs/explorations/budget-progressive-coarse-preload.md` §7): its
     /// aggregates by level and distance band, and the lowest and highest
@@ -566,6 +558,13 @@ impl Budget {
     /// only; a host asks for it while the view is open, never in a step.
     pub fn reservoir_report(&self) -> score::HeldReport {
         self.held_report_impl(true)
+    }
+
+    /// Why the last step wanted `r`, if it did: the pose that wants it or
+    /// the part of the present view's need it is
+    /// ([`score::WantReason`]). Read only, for a report.
+    pub fn want_reason(&self, r: ResourceId) -> Option<score::WantReason> {
+        self.want_reason_impl(r)
     }
 
     /// One decision step: applies the recorded arrivals, then decides.

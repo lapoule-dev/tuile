@@ -20,7 +20,7 @@
 
 use crate::priority::Quantised;
 use crate::priority::Urgency;
-use crate::spec::{Facts, Progressive, Specification, Term};
+use crate::spec::{Facts, Specification, Term};
 use crate::state::Held;
 use crate::stats::LEVELS;
 use crate::tier::Tier;
@@ -173,139 +173,82 @@ impl Valuation {
 /// exact on it; 2¹⁵ halvings of it reach one unit.
 pub const CERTAIN: u32 = 32_000;
 
-/// The progressive score's probability of use of a tile of `level`, the
-/// view needing `need_level` at its nearest point, `away` sixteenths of a
-/// tile of its own level from there, in a neighbourhood of radius `rho`
-/// tiles (`docs/explorations/budget-progressive-coarse-preload.md` §2):
-/// `A(ℓ, n) × D(d)`, in [`CERTAIN`] units, at least one unit.
+/// A want's probability of use, in [`CERTAIN`] units
+/// (`docs/explorations/budget-preload-by-expected-value.md` §2.3, §7bis.4):
 ///
-/// - `A(ℓ, n)` is 1 at the need's level, `a0 × 2^−(n−1−ℓ)` above it,
-///   `a↓ × 2^−(ℓ−n−1)` below it;
-/// - `D(d)` is `ρ² / (ρ + d)²`: 1 at the footprint, ¼ at `d = ρ`.
-pub fn progressive(p: &Progressive, level: u32, need_level: u32, away: u32, rho: u32) -> u32 {
-    let (a, d) = progressive_terms(p, level, need_level, away, rho);
-    product(a, d)
-}
-
-/// `A × D` in [`CERTAIN`] units, at least one unit.
-pub fn product(a: u32, d: u32) -> u32 {
-    let c = u64::from(CERTAIN);
-    u32::try_from((u64::from(a) * u64::from(d) / c).max(1)).unwrap_or(CERTAIN)
-}
-
-/// [`progressive`]'s two terms, `A(ℓ, n)` and `D(d)`, each in [`CERTAIN`]
-/// units.
-pub fn progressive_terms(
-    p: &Progressive,
-    level: u32,
-    need_level: u32,
-    away: u32,
-    rho: u32,
-) -> (u32, u32) {
-    let c = u64::from(CERTAIN);
-    let a = match level.cmp(&need_level) {
-        std::cmp::Ordering::Equal => c,
-        std::cmp::Ordering::Less => {
-            (c * u64::from(p.a0_permille) / 1_000) >> (need_level - 1 - level).min(63)
-        }
-        std::cmp::Ordering::Greater => {
-            (c * u64::from(p.descend_permille) / 1_000) >> (level - need_level - 1).min(63)
-        }
-    };
-    // The graded coarse levels: at least the boost at `coarse_from`, halving
-    // per level finer.
-    let from = u32::from(p.coarse_from);
-    let a = if level >= from {
-        a.max((c * u64::from(p.coarse_boost_permille) / 1_000) >> (level - from).min(63))
-    } else {
-        a
-    };
-    let r = u64::from(rho) * 16;
-    let d = u64::from(away);
-    let near = if r == 0 {
-        if d == 0 {
-            c
-        } else {
-            0
-        }
-    } else {
-        c * r * r / ((r + d) * (r + d))
-    };
-    (
-        u32::try_from(a).unwrap_or(CERTAIN),
-        u32::try_from(near).unwrap_or(CERTAIN),
-    )
-}
-
-/// A want's `A` and `D` ([`probability`]'s terms), in [`CERTAIN`] units: a
-/// want the traversal did not place has `D` = 1 and its flat probability
-/// as `A`.
-pub fn probability_terms(
-    spec: &Specification,
-    rho: u32,
-    u: Urgency,
-    level: u32,
-    q: &Quantised,
-) -> (u32, u32) {
-    let p = &spec.params;
-    let permille = |x: u16| u32::from(x) * (CERTAIN / 1_000);
+/// - the present view's wants (the floor, a hole, a blocker, a drawn
+///   tile's drape) are certain;
+/// - a pose's candidate is worth its uses fused, `1 − Π(1 − Pⱼ)`
+///   ([`crate::need::fuse`]): an exact path's pose is certain, a predicted
+///   one its weight times its field's chance, the reachable floor's certain
+///   at its deadline;
+/// - an ancestor of what the present view draws is its fallback chain,
+///   which costs nothing to want: worth the poses' uses when some pose
+///   uses it, else the specification's value floor — listed, never
+///   speculated on;
+/// - a refresh, a tenth (unchanged, without a measure behind it).
+pub fn probability(spec: &Specification, u: Urgency, q: &Quantised) -> u32 {
+    let floor = u32::from(spec.params.floor_value_permille) * (CERTAIN / 1_000);
     match u {
-        Urgency::Ring | Urgency::Ancestor if q.placed() => progressive_terms(
-            &p.progressive,
-            level,
-            u32::from(q.need_level),
-            u32::from(q.away),
-            rho,
-        ),
-        Urgency::Ring => (permille(p.anticipation.ring_permille), CERTAIN),
-        Urgency::Ancestor => (permille(p.anticipation.ancestor_permille), CERTAIN),
-        Urgency::Refresh => (permille(100), CERTAIN),
-        _ => (CERTAIN, CERTAIN),
+        Urgency::Candidate => u32::from(q.p_use).min(CERTAIN),
+        Urgency::Ancestor => u32::from(q.p_use).max(floor).min(CERTAIN),
+        Urgency::Refresh => 100 * (CERTAIN / 1_000),
+        _ => CERTAIN,
     }
 }
 
-/// A want's probability of use, in [`CERTAIN`] units: the present need's
-/// is certain; a preload the traversal placed against the need takes the
-/// progressive score ([`progressive`]), one it did not the specification's
-/// flat anticipation; a refresh a tenth.
-pub fn probability(spec: &Specification, rho: u32, u: Urgency, level: u32, q: &Quantised) -> u32 {
-    let (a, d) = probability_terms(spec, rho, u, level, q);
-    if d == CERTAIN {
-        a
-    } else {
-        product(a, d)
+/// When a want is used, from the step: now for the present view's wants,
+/// the earliest pose's deadline for a candidate or an ancestor some pose
+/// uses.
+pub fn due(u: Urgency, q: &Quantised) -> Micros {
+    match u {
+        Urgency::Candidate | Urgency::Ancestor if q.used() => Micros(u64::from(q.due)),
+        _ => Micros::ZERO,
     }
+}
+
+/// The share of a use's window a load serves, in [`CERTAIN`] units: the
+/// window opens `due` from now and lasts the specification's horizon `H`,
+/// the load arrives `restore` from now, and what it misses is the part of
+/// the window before it lands — `(H − (T − due)⁺)⁺ / H`. For the present
+/// view (`due` = 0) it is the specification's `(H − T)⁺`; for a use far
+/// enough ahead, the whole window. A step function of the latency: the
+/// measured distribution (`F_c`, M1) replaces it when it is recorded.
+pub fn served(spec: &Specification, restore: Micros, due: Micros) -> u32 {
+    let h = spec.params.horizon.0;
+    if h == 0 {
+        return 0;
+    }
+    let late = restore.0.saturating_sub(due.0);
+    let left = h.saturating_sub(late);
+    u32::try_from(u128::from(left) * u128::from(CERTAIN) / u128::from(h)).unwrap_or(CERTAIN)
 }
 
 /// What loading a missing resource of the value band gains (spec §1b), in
-/// flouz: `P × Δq × w × (H ∓ T_fetch)` — its probability of use
-/// `probability` ([`probability`], [`CERTAIN`] units), one level, the
-/// place's screen weight (‰ of the reference pixel), over the
-/// specification's horizon. For the present need, counted only from its
-/// arrival on, `(H − T)⁺`: a slow fetch earns less, a local one is
-/// preferred at equal worth. For a preload, `H + T`: the lead time a tier
-/// needs — what the measured network makes slow to come back is started
-/// sooner (`docs/explorations/budget-progressive-coarse-preload.md` §2).
+/// flouz: its expected value `P × w × H × served` — its probability of use
+/// `probability` ([`probability`], [`CERTAIN`] units), the place's screen
+/// weight (‰ of the reference pixel), over the specification's horizon,
+/// counted only from its arrival on ([`served`]: a slow fetch earns less, a
+/// local one is preferred at equal worth, a use far ahead loses nothing to
+/// the latency). One formula for the present need (`due` = 0, the spec's
+/// `(H − T)⁺`) and for every pose's candidate.
 pub fn load_gain(
     spec: &Specification,
     probability: u32,
     centrality: i32,
     tier: Tier,
-    preload: bool,
+    due: Micros,
 ) -> Flouz {
     let p = &spec.params;
     let screen = 500 + u64::try_from(centrality.clamp(0, 1_000)).unwrap_or(0) / 2;
-    let t = p.restore.of(tier).0;
-    let after = if preload {
-        p.horizon.0.saturating_add(t)
-    } else {
-        p.horizon.0.saturating_sub(t)
-    };
+    let share = u64::from(served(spec, p.restore.of(tier), due));
     Flouz(
         u64::from(probability)
             .saturating_mul(screen)
-            .saturating_mul(after)
-            / (u64::from(CERTAIN) * 1_000),
+            .saturating_mul(p.horizon.0)
+            / (u64::from(CERTAIN) * 1_000)
+            * share
+            / u64::from(CERTAIN),
     )
 }
 
@@ -420,10 +363,16 @@ mod tests {
     #[test]
     fn a_load_gains_by_probability_place_and_arrival() {
         let s = Specification::interactive();
-        let q = Quantised::default();
-        let g = |u, c, t| load_gain(&s, probability(&s, 4, u, 9, &q), c, t, false);
-        assert!(g(Urgency::Drape, 0, Tier::Remote) > g(Urgency::Ring, 0, Tier::Remote));
-        assert!(g(Urgency::Ring, 0, Tier::Remote) > g(Urgency::Ancestor, 0, Tier::Remote));
+        let q = Quantised {
+            p_use: 16_000,
+            due: 500_000,
+            ..Quantised::default()
+        };
+        let g = |u, c, t| load_gain(&s, probability(&s, u, &q), c, t, due(u, &q));
+        assert!(g(Urgency::Drape, 0, Tier::Remote) > g(Urgency::Candidate, 0, Tier::Remote));
+        let bare = Quantised::default();
+        let a = load_gain(&s, probability(&s, Urgency::Ancestor, &bare), 0, Tier::Remote, Micros::ZERO);
+        assert!(g(Urgency::Candidate, 0, Tier::Remote) > a);
         assert!(g(Urgency::Drape, 1_000, Tier::Remote) > g(Urgency::Drape, 0, Tier::Remote));
         assert!(g(Urgency::Drape, 0, Tier::Stored) > g(Urgency::Drape, 0, Tier::Remote));
         assert!(g(Urgency::Refresh, 1_000, Tier::Decoded) < g(Urgency::Drape, 0, Tier::Remote));

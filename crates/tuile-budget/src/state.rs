@@ -348,22 +348,22 @@ struct Order {
     /// The tile's last known distance, metres.
     distance: u32,
     /// The tile's level (clamped to [`MAX_ORDER_LEVEL`]) in the low five
-    /// bits, its distance band from the view's footprint when last wanted
-    /// ([`super::score::distance_band`]) in the high three.
+    /// bits, its deadline band when last wanted
+    /// ([`super::score::due_band`]) in the high three.
     level_band: u8,
-    /// The level the view needed when it was last wanted, placed
-    /// ([`NO_NEED`] when not): statistics, for its `A` and `D`.
-    need: u8,
+    /// Why it was last wanted ([`super::score::WantReason::code`];
+    /// [`NO_REASON`] before it ever was): statistics, for the reports.
+    why: u8,
     /// Its probability of use when last wanted, [`super::value::CERTAIN`]
-    /// units: the progressive score's `P`.
+    /// units: the score's `P`.
     prob: u16,
 }
 
 /// The deepest level the release order tells apart: deeper ones sort as it
 /// (the per-level breakdowns stop at 24 already).
 pub(super) const MAX_ORDER_LEVEL: u32 = 31;
-/// [`Order::need`] of a resource the need did not place.
-pub(super) const NO_NEED: u8 = u8::MAX;
+/// [`Order::why`] of a resource never wanted.
+pub(super) const NO_REASON: u8 = u8::MAX;
 
 impl Order {
     fn level(&self) -> u32 {
@@ -682,7 +682,7 @@ impl Arena {
             last_needed: if explicit { now } else { CUR },
             distance: 0,
             level_band: u8::try_from(level.min(MAX_ORDER_LEVEL)).unwrap_or(31),
-            need: NO_NEED,
+            why: NO_REASON,
             prob: CERTAIN_U16,
         };
         if explicit {
@@ -943,13 +943,15 @@ impl Arena {
         self.order[s.i()].level()
     }
 
-    /// The level the view needed when `s` was last wanted (`None` when the
-    /// need did not place it), its probability of use then, and its
-    /// distance band: what the progressive score read.
-    pub fn place(&self, s: Slot) -> (Option<u32>, u32, usize) {
+    /// Why `s` was last wanted (`None` before it ever was), its
+    /// probability of use then, and its deadline band: what the score read.
+    pub fn place(&self, s: Slot) -> (Option<super::score::WantReason>, u32, usize) {
         let o = self.order[s.i()];
-        let need = (o.need != NO_NEED).then_some(u32::from(o.need));
-        (need, u32::from(o.prob), o.band())
+        (
+            super::score::WantReason::of_code(o.why),
+            u32::from(o.prob),
+            o.band(),
+        )
     }
 
     /// The re-keys of the release index by a change of place since the
@@ -1073,15 +1075,21 @@ impl Arena {
         self.file(s);
     }
 
-    /// Sets the place of `s` against the present need: its probability of
-    /// use ([`super::value::CERTAIN`] units) and distance band. Its key
-    /// moves only when they changed.
-    pub fn set_place(&mut self, s: Slot, need: Option<u32>, prob: u32, band: usize) {
+    /// Sets the place of `s` in the need: why it is wanted, its
+    /// probability of use ([`super::value::CERTAIN`] units) and deadline
+    /// band. Its key moves only when the probability changed.
+    pub fn set_place(
+        &mut self,
+        s: Slot,
+        why: super::score::WantReason,
+        prob: u32,
+        band: usize,
+    ) {
         let prob = u16::try_from(prob.min(super::value::CERTAIN)).unwrap_or(CERTAIN_U16);
-        let need = need.map_or(NO_NEED, |n| u8::try_from(n.min(254)).unwrap_or(254));
+        let why = why.code();
         let o = self.order[s.i()];
         let level_band = (o.level_band & 31) | (u8::try_from(band.min(7)).unwrap_or(7) << 5);
-        if o.prob == prob && o.level_band == level_band && o.need == need {
+        if o.prob == prob && o.level_band == level_band && o.why == why {
             return;
         }
         // Only the probability is in the key: the rest is statistics. A
@@ -1096,7 +1104,7 @@ impl Arena {
         let o = &mut self.order[s.i()];
         o.prob = prob;
         o.level_band = level_band;
-        o.need = need;
+        o.why = why;
         if rekey {
             self.file(s);
         }

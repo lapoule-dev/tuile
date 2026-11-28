@@ -74,6 +74,16 @@ pub fn footprint(level: u32) -> TexelFootprint {
 }
 
 /// A terrain need for `id`, with its parent and footprint, no imagery.
+/// `n` named by one pose ahead: a predicted use, even odds, due now — a
+/// candidate the score loads after the present view's wants.
+pub fn posed(n: Need) -> Need {
+    n.with_use(tuile_budget::PoseUse {
+        kind: tuile_budget::UseKind::Predicted,
+        p: u16::try_from(tuile_budget::CERTAIN / 2).unwrap_or(u16::MAX),
+        due: tuile_budget::Micros::ZERO,
+    })
+}
+
 pub fn need(id: TileId) -> Need {
     let (l, ..) = id.terrain_coord();
     let mut n = Need::new(l, Class::TerrainMesh)
