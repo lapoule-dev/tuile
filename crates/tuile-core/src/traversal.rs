@@ -903,7 +903,8 @@ pub struct AheadTile {
 #[derive(Debug, Default, Clone)]
 pub struct AheadNeeds {
     /// Each tile some view ahead wants and the present views do not
-    /// choose, once, sorted by tile.
+    /// choose, once: sorted by tile when frames are carried, in the pass's
+    /// order when only envelopes are.
     pub tiles: Vec<AheadTile>,
     /// Tiles visited for the views ahead alone, past the present views'
     /// frontier.
@@ -1489,6 +1490,14 @@ pub fn traverse_ahead(
         );
     }
     ahead.needs.truncated |= out.truncated;
+    // The envelopes list each tile once, and never one the present views
+    // choose: a tile they refine past, a child of one they choose, one
+    // they cull. Only the frames, settled at the tiles the present views
+    // visit, need folding.
+    if unique.is_empty() {
+        finish(out);
+        return;
+    }
     // One entry a tile, the frames' bits back to the frames they stand
     // for; a tile the present views choose is theirs.
     let chosen: HashSet<TileId> = out.chosen.iter().copied().collect();
@@ -1511,7 +1520,11 @@ pub fn traverse_ahead(
         }
         t.frames = original;
     }
+    finish(out);
+}
 
+/// The pass's requests in order, its counts.
+fn finish(out: &mut TraversalOutput) {
     // Group first (Urgent before Normal before Preload), then nearest first;
     // tile id as the deterministic tie-break.
     out.requests.sort_by(|a, b| {
@@ -4820,6 +4833,36 @@ mod ahead_tests {
                     assert!(!needs.tiles.is_empty(), "the views ahead want nothing");
                 }
             }
+        }
+    }
+
+    /// The envelopes list a tile once, and never one the present view
+    /// chooses — by the way the pass carries them, with nothing to fold
+    /// after it: zooming in and out, panning, half the tree resident.
+    #[test]
+    fn an_envelope_lists_a_tile_once_and_none_the_present_chooses() {
+        let tree = tree();
+        let residency = half_resident(&tree);
+        let present = [down(0.0, 900.0)];
+        let envelopes = [
+            envelope(down(0.0, 300.0), 0.1),
+            envelope(down(0.0, 3000.0), 0.1),
+            envelope(down(400.0, 900.0), 0.3),
+        ];
+        let (out, needs) = pass(
+            &tree,
+            &residency,
+            &present,
+            &[],
+            &envelopes,
+            &Config::default(),
+        );
+        assert!(needs.tiles.len() > 4, "{:?}", needs.tiles);
+        let chosen: HashSet<TileId> = out.chosen.iter().copied().collect();
+        let mut seen = HashSet::new();
+        for t in &needs.tiles {
+            assert!(seen.insert(t.tile), "{t:?} twice");
+            assert!(!chosen.contains(&t.tile), "{t:?} is the present's");
         }
     }
 
