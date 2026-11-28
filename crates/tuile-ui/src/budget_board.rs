@@ -2240,9 +2240,9 @@ pub fn level_waste(s: &BudgetSignals, c: Class, l: usize) -> LevelWaste {
     // level's held score histogram's share under λ (all classes counted
     // together in the boards, prorated to this class's bytes).
     if let (Some(lambda), Some(h)) = (s.score_lambda, s.score_held.as_ref()) {
-        use tuile_core::budget::score::{score_bucket, Cell, Side, DISTANCE_BANDS};
+        use tuile_core::budget::score::{score_bucket, Cell, Side, DUE_BANDS};
         let mut cell = Cell::default();
-        for b in 0..DISTANCE_BANDS {
+        for b in 0..DUE_BANDS {
             cell.add(h.board.cell(l, b, Side::Held));
         }
         if cell.count > 0 {
@@ -2290,13 +2290,13 @@ pub struct LevelScores {
 /// The scores of level `l` of `c`, once the budget publishes them; none
 /// before. The one place that reads them: the box plots follow.
 pub fn level_scores(s: &BudgetSignals, c: Class, l: usize) -> Option<LevelScores> {
-    use tuile_core::budget::score::{quantiles, Cell, Side, DISTANCE_BANDS};
+    use tuile_core::budget::score::{quantiles, Cell, Side, DUE_BANDS};
     // The score boards count every class together: a level's scores are
     // the same under each class's row.
     let _ = c;
     let sum = |board: &tuile_core::budget::score::ScoreBoard, side: Side| {
         let mut cell = Cell::default();
-        for b in 0..DISTANCE_BANDS {
+        for b in 0..DUE_BANDS {
             cell.add(board.cell(l, b, side));
         }
         cell

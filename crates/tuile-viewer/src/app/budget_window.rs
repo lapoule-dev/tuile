@@ -834,8 +834,8 @@ fn frac(v: u64) -> String {
 
 /// The progressive score's rows
 /// (`docs/explorations/budget-progressive-coarse-preload.md` §7), the
-/// numbers the `tuile_budget_score_*`, `preload_by_level_distance`,
-/// `evictions_by_level_distance` and `param` series carry, in the same
+/// numbers the `tuile_budget_score_*`, `preload_by_level_due`,
+/// `evictions_by_level_due` and `param` series carry, in the same
 /// units: the formula and its parameters; preloads and evictions by level
 /// and distance band; the score's terms per level and side; the GPU-held
 /// copies the release order takes next, and those it keeps longest.
@@ -845,18 +845,14 @@ fn score_rows(
     cumulative: bool,
     out: &mut Vec<Vec<String>>,
 ) {
-    use tuile_core::budget::score::{Cell, Side, DISTANCE_BANDS, DISTANCE_BAND_LABELS};
+    use tuile_core::budget::score::{Cell, Side, DUE_BANDS, DUE_BAND_LABELS};
     let p = &s.score_params;
     out.push(Vec::new());
-    out.push(vec![format!(
-        "{} · n = {}",
-        p.formula(),
-        p.need_level.map_or("?".to_owned(), |n| n.to_string())
-    )]);
+    out.push(vec![p.formula()]);
     out.push(vec![p.restore_line()]);
-    // Preloads and evictions by level × distance band.
-    let mut head = vec!["level × d".to_owned()];
-    for b in DISTANCE_BAND_LABELS {
+    // Preloads and evictions by level × deadline band.
+    let mut head = vec!["level × due".to_owned()];
+    for b in DUE_BAND_LABELS {
         head.push(format!(
             "d{b} {}",
             if cumulative { "pre/ev" } else { "fly/ev" }
@@ -870,7 +866,7 @@ fn score_rows(
     for l in 0..LEVELS {
         let mut row = vec![l.to_string()];
         let mut any = false;
-        for b in 0..DISTANCE_BANDS {
+        for b in 0..DUE_BANDS {
             let (pre, ev) = if cumulative {
                 let base = |side| from.map_or(0, |(f, _)| cell(f, l, b, side));
                 (
@@ -879,8 +875,8 @@ fn score_rows(
                 )
             } else {
                 (
-                    u64::from(s.preload_by_level_distance[l][b]),
-                    u64::from(s.evictions_by_level_distance[l][b]),
+                    u64::from(s.preload_by_level_due[l][b]),
+                    u64::from(s.evictions_by_level_due[l][b]),
                 )
             };
             any |= pre != 0 || ev != 0;
@@ -894,7 +890,7 @@ fn score_rows(
     // since the start in the cumulative view.
     {
         use tuile_core::budget::score::RELEASE_REASONS;
-        let r = &s.released_by_level_distance;
+        let r = &s.released_by_level_due;
         let totals: Vec<String> = RELEASE_REASONS
             .iter()
             .enumerate()
@@ -963,7 +959,7 @@ fn score_rows(
             match side {
                 Side::Held => {
                     if let Some(h) = &s.score_held {
-                        for b in 0..DISTANCE_BANDS {
+                        for b in 0..DUE_BANDS {
                             c.add(h.board.cell(l, b, side));
                         }
                     }
@@ -974,7 +970,7 @@ fn score_rows(
                     } else {
                         &s.score_recent
                     };
-                    for b in 0..DISTANCE_BANDS {
+                    for b in 0..DUE_BANDS {
                         c.add(board.cell(l, b, side));
                     }
                 }
@@ -1015,7 +1011,7 @@ fn score_rows(
                 out.push(vec![
                     resource_name(t.resource),
                     t.level.to_string(),
-                    DISTANCE_BAND_LABELS[usize::from(t.band).min(DISTANCE_BANDS - 1)].to_owned(),
+                    DUE_BAND_LABELS[usize::from(t.band).min(DUE_BANDS - 1)].to_owned(),
                     frac(u64::from(t.terms.a)),
                     frac(u64::from(t.terms.d)),
                     t.terms.r_us.to_string(),
@@ -1280,11 +1276,10 @@ mod tests {
         };
         use tuile_core::budget::{ResourceId, TileId, CERTAIN};
         let mut s = signals();
-        s.score_params.a0_permille = 800;
-        s.score_params.rho = 4;
+        s.score_params.horizon_ms = 400;
+        s.score_params.reach_gap_levels = 2;
         s.score_params.margin_permille = 250;
         s.score_params.floor_level = Some(3);
-        s.score_params.need_level = Some(13);
         let e = ScoreEvent {
             resource: ResourceId::Mesh(TileId::from_terrain(12, 10, 20)),
             class: Class::TerrainMesh,
@@ -1303,8 +1298,8 @@ mod tests {
         };
         board_of(&[e, e], &mut s.score_total);
         board_of(&[e], &mut s.score_recent);
-        s.evictions_by_level_distance[12][1] = 1;
-        s.preload_by_level_distance[12][0] = 3;
+        s.evictions_by_level_due[12][1] = 1;
+        s.preload_by_level_due[12][0] = 3;
         let mut held = HeldReport::default();
         held.lowest.push(HeldTile {
             resource: e.resource,
@@ -1313,13 +1308,14 @@ mod tests {
             band: 1,
             terms: e.terms,
             state: HeldState::Wanted,
+            why: Some(tuile_core::budget::score::WantReason::Predicted),
         });
         s.score_held = Some(held);
         let instant = rows(&s, None, false, &[]);
         assert!(
-            instant.iter().any(|r| r[0].contains("a0=0.80")
-                && r[0].contains("ρ=4")
-                && r[0].contains("n = 13")),
+            instant
+                .iter()
+                .any(|r| r[0].contains("H=400 ms") && r[0].contains("G=2")),
             "{instant:?}"
         );
         let by_band = instant

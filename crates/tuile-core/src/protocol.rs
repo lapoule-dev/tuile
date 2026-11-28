@@ -87,21 +87,22 @@ pub enum ClientMessage {
     /// until the GPU holds at most `bytes`. Deterministic; announced with
     /// [`ServerMessage::Evict`].
     ReleaseBeyond { bytes: u64 },
-    /// Batch: the views of the frames to come, in their order, known in
-    /// advance. Their tiles are the need's prefetch ring: loaded with what
-    /// the current views leave of the load slots, preempted by anything
-    /// they wait on, never drawn, never awaited by a frame — and needed,
-    /// so a [`ClientMessage::ReleaseBeyond`] keeps them. What a frame
-    /// selects is the same with or without them; only when its tiles
-    /// arrive changes. Replaces the views ahead given before; empty, none.
+    /// The poses of the frames to come
+    /// (`docs/explorations/budget-preload-by-expected-value.md` §7bis): an
+    /// exact path's, known in advance (a film's frames, a glide, a replay),
+    /// or the camera's forecast's, each with its spread and weight. Each
+    /// pose's wants are the need's candidates: loaded with what the present
+    /// view leaves of the load slots, preempted by anything it waits on,
+    /// never drawn, never awaited by a frame — and needed, so a
+    /// [`ClientMessage::ReleaseBeyond`] keeps them. What a frame selects is
+    /// the same with or without them; only when its tiles arrive changes.
+    /// Replaces the views ahead given before; empty, none.
     ///
-    /// Each view says when it is due and how likely it is: a film's frames
-    /// are certain, a glide's or a replay's likely until a hand interrupts
-    /// them, an interactive camera's predicted ones less likely the further
-    /// out they are. The ring's tiles carry the earliest and likeliest of
-    /// the views that see them (`tuile_budget::AheadUse`). `reach` is how
-    /// far the fastest gestures could carry the camera, whatever the views
-    /// say. `model` is a digest of the numbers that predicted them
+    /// Each candidate carries one use per pose that wants it — its kind,
+    /// the probability that pose draws it and when (`tuile_budget::PoseUse`)
+    /// — fused by the score. `reach` is how far the fastest gestures could
+    /// carry the camera, whatever the views say: the reachable floor's
+    /// envelope. `model` is a digest of the numbers that predicted them
     /// (`tuile_camera::predict::PredictConfig::digest`; 0 for none): the
     /// step records it when it changes.
     Ahead {
@@ -136,15 +137,27 @@ pub enum ClientMessage {
 }
 
 /// One view ahead ([`ClientMessage::Ahead`]): where the camera is expected,
-/// when, and how likely.
+/// when, how uncertain, and how likely.
 #[derive(Debug, Clone, Copy)]
 pub struct AheadView {
-    /// The view.
+    /// The view, at its pose's mean.
     pub view: ViewState,
     /// How long from now it is due, microseconds.
     pub in_us: u64,
-    /// How likely the camera is to be there then, thousandths.
+    /// The pose's weight: how likely the camera is to be there then,
+    /// thousandths (1000 when its uncertainty is all in `spread`).
     pub p_permille: u16,
+    /// One standard deviation of the pose per channel; all zero for a pose
+    /// known exactly.
+    pub spread: crate::pose::Spread,
+    /// A pose of an exact path (a film's frame, a replay): certain, at a
+    /// known instant, nothing speculated (D6).
+    pub exact: bool,
+    /// The gesture a predicted pose stands for, and its amplitude
+    /// ([`crate::pose::Motion`]): a label, what the report shows; the
+    /// pose itself is `view`.
+    pub motion: crate::pose::Motion,
+    pub amplitude: f32,
 }
 
 impl AheadView {
@@ -154,6 +167,54 @@ impl AheadView {
             view,
             in_us,
             p_permille: 1_000,
+            spread: crate::pose::Spread::default(),
+            exact: true,
+            motion: crate::pose::Motion::Mean,
+            amplitude: 0.0,
+        }
+    }
+
+    /// A predicted view due `in_us` from now, of weight `p_permille` and
+    /// uncertain by `spread`: the forecast's mean.
+    pub fn predicted(
+        view: ViewState,
+        in_us: u64,
+        p_permille: u16,
+        spread: crate::pose::Spread,
+    ) -> Self {
+        AheadView {
+            view,
+            in_us,
+            p_permille,
+            spread,
+            exact: false,
+            motion: crate::pose::Motion::Mean,
+            amplitude: 0.0,
+        }
+    }
+
+    /// The same pose, labelled as the gesture `motion` of `amplitude`.
+    pub fn of_motion(self, motion: crate::pose::Motion, amplitude: f32) -> Self {
+        AheadView {
+            motion,
+            amplitude,
+            ..self
+        }
+    }
+
+    /// Where the pose comes from.
+    pub fn source(&self) -> crate::pose::Source {
+        let at = crate::budget::Micros(self.in_us);
+        if self.exact {
+            crate::pose::Source::Exact { at }
+        } else {
+            crate::pose::Source::Predicted {
+                at,
+                motion: self.motion,
+                amplitude: self.amplitude,
+                spread: self.spread,
+                weight_permille: self.p_permille.min(1_000),
+            }
         }
     }
 }

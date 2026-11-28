@@ -491,10 +491,10 @@ pub struct Metrics {
     pub presence_answers: Counter,
 
     // --- Prediction ---
-    /// Ring tiles a view ahead named (`ClientMessage::Ahead`) and drawn
+    /// Candidates a pose ahead named (`ClientMessage::Ahead`) and drawn
     /// before their predicted time was past by a second: predictions used.
     pub ahead_used: Counter,
-    /// Ring tiles a view ahead named and not drawn by then: predictions
+    /// Candidates a pose ahead named and not drawn by then: predictions
     /// unused, the prefetch they asked for wasted.
     pub ahead_unused: Counter,
     /// The numbers predicting the views ahead, as the consumer set them
@@ -1062,7 +1062,7 @@ pub fn publish_budget(signals: crate::budget::BudgetSignals) {
         if let Some(h) = &signals.score_held {
             let mut held = h.clone();
             // The window's tiles are not the log records'.
-            held.ring.clear();
+            held.reservoir.clear();
             q.held = Some(held);
         }
     }

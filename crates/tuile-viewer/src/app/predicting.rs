@@ -175,10 +175,12 @@ impl App {
         let scale = self.active.as_ref().map_or(1.0, |a| a.scale);
         let views: Vec<AheadView> = ahead
             .iter()
-            .map(|a| AheadView {
-                view: a.camera.view_state(viewport).with_scale(scale),
-                in_us: (a.in_s * 1e6).round() as u64,
-                p_permille: a.p_permille,
+            .map(|a| {
+                let view = a.camera.view_state(viewport).with_scale(scale);
+                let in_us = (a.in_s * 1e6).round() as u64;
+                // The camera's forecast gives no spread yet: each view is
+                // its pose's mean, its weight the forecast's.
+                AheadView::predicted(view, in_us, a.p_permille, tuile_core::pose::Spread::default())
             })
             .collect();
         let r = self.predicting.predictor.reach();

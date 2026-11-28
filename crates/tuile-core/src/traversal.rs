@@ -331,6 +331,50 @@ impl ViewState {
         &self.frustum
     }
 
+    /// The view's up, normalized.
+    pub fn up(&self) -> DVec3 {
+        self.up
+    }
+
+    /// The screen's half angles, radians, horizontal then vertical: the
+    /// field of view itself, not the culling margin's (the larger side of
+    /// an asymmetric lens).
+    pub fn half_angles(&self) -> (f64, f64) {
+        match self.fov {
+            Some(f) => (
+                f.left.abs().max(f.right.abs()),
+                f.up.abs().max(f.down.abs()),
+            ),
+            None => {
+                let half = self.fovy_rad / 2.0;
+                let aspect = (self.viewport_px.x / self.viewport_px.y).max(1e-6);
+                (libm::atan(aspect * libm::tan(half)), half)
+            }
+        }
+    }
+
+    /// The same view culling `extra` radians wider on every side
+    /// (`docs/explorations/budget-preload-by-expected-value.md` §2.2 a): a
+    /// predicted pose's frustum widened by its spread. Only what is culled
+    /// changes, never how finely a tile is priced: the focal, the depth
+    /// floor and the field of view kept are this view's.
+    pub fn widened_by(&self, extra: f64) -> ViewState {
+        let extra = if extra.is_finite() { extra.max(0.0) } else { 0.0 };
+        if extra == 0.0 {
+            return *self;
+        }
+        let limit = std::f64::consts::FRAC_PI_2 * 0.98;
+        let (h, v) = self.half_angles();
+        let wide = |a: f64| (a * (1.0 + CULL_MARGIN) + extra).min(limit);
+        let (th, tv) = (libm::tan(wide(h)), libm::tan(wide(v)));
+        let view = glam::dcamera::rh::view::look_to_mat4(self.position, self.direction, self.up);
+        let proj = off_center_rh(-th, th, -tv, tv, 0.05, 1.0e10);
+        ViewState {
+            frustum: Frustum::from_view_proj(&(proj * view)),
+            ..*self
+        }
+    }
+
     /// The classic SSE metric:
     /// `geometricError × viewportHeight / (distance × 2 tan(fovy/2))`.
     ///

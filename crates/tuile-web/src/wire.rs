@@ -112,6 +112,13 @@ pub fn encode_client(message: &ClientMessage) -> Vec<u8> {
             for a in views {
                 w.u64(a.in_us);
                 w.u32(u32::from(a.p_permille));
+                let s = &a.spread;
+                for v in [s.east_m, s.north_m, s.log_height, s.heading_rad, s.pitch_rad] {
+                    w.f32(v);
+                }
+                w.u8(u8::from(a.exact));
+                w.u8(a.motion.code());
+                w.f32(a.amplitude);
             }
             w.f64(reach.ground_mps);
             w.f64(reach.zoom_out_per_s);
@@ -263,10 +270,24 @@ pub fn decode_client(bytes: &[u8]) -> Result<ClientMessage, WireError> {
             for view in plain {
                 let in_us = r.u64()?;
                 let p_permille = u16::try_from(r.u32()?.min(1_000)).unwrap_or(1_000);
+                let spread = tuile_core::pose::Spread {
+                    east_m: r.f32()?,
+                    north_m: r.f32()?,
+                    log_height: r.f32()?,
+                    heading_rad: r.f32()?,
+                    pitch_rad: r.f32()?,
+                };
+                let exact = r.u8()? != 0;
+                let motion = tuile_core::pose::Motion::of_code(r.u8()?);
+                let amplitude = r.f32()?;
                 views.push(AheadView {
                     view,
                     in_us,
                     p_permille,
+                    spread,
+                    exact,
+                    motion,
+                    amplitude,
                 });
             }
             let reach = Reach {
@@ -1689,11 +1710,19 @@ mod tests {
             model,
         } = decode_client(&encode_client(&ClientMessage::Ahead {
             views: vec![
-                AheadView {
+                AheadView::predicted(
                     view,
-                    in_us: 250_000,
-                    p_permille: 900,
-                },
+                    250_000,
+                    900,
+                    tuile_core::pose::Spread {
+                        east_m: 1.0,
+                        north_m: 2.0,
+                        log_height: 0.25,
+                        heading_rad: 0.5,
+                        pitch_rad: 0.125,
+                    },
+                )
+                .of_motion(tuile_core::pose::Motion::ZoomOut, 0.75),
                 AheadView::certain(eye, 2_000_000),
             ],
             reach,
@@ -1708,10 +1737,14 @@ mod tests {
         assert_eq!(
             views
                 .iter()
-                .map(|a| (a.in_us, a.p_permille))
+                .map(|a| (a.in_us, a.p_permille, a.exact, a.motion, a.amplitude))
                 .collect::<Vec<_>>(),
-            vec![(250_000, 900), (2_000_000, 1_000)]
+            vec![
+                (250_000, 900, false, tuile_core::pose::Motion::ZoomOut, 0.75),
+                (2_000_000, 1_000, true, tuile_core::pose::Motion::Mean, 0.0)
+            ]
         );
+        assert_eq!(views[0].spread.heading_rad, 0.5);
         let views: Vec<ViewState> = views.iter().map(|a| a.view).collect();
         same(&views);
         let drape = ResourceId::drape(TileId(4), LayerId(3), 12);

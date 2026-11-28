@@ -260,11 +260,11 @@ pub fn describe() {
     describe_counter!("tuile_tiles_evicted", "Tiles the budget reclaimed.");
     describe_counter!(
         "tuile_ahead_used",
-        "Ring tiles a view ahead named, drawn in time: predictions used."
+        "Candidates a pose ahead named, drawn in time: predictions used."
     );
     describe_counter!(
         "tuile_ahead_unused",
-        "Ring tiles a view ahead named, not drawn in time: predictions unused."
+        "Candidates a pose ahead named, not drawn in time: predictions unused."
     );
     describe_counter!(
         "tuile_tiles_without_imagery",

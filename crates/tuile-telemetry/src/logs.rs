@@ -17,7 +17,7 @@
 
 use serde_json::{json, Value as Json};
 use tuile_core::budget::score::{
-    HeldTile, ScoreEvent, Terms, DISTANCE_BANDS, DISTANCE_BAND_LABELS,
+    HeldTile, ScoreEvent, Terms, DUE_BANDS, DUE_BAND_LABELS,
 };
 use tuile_core::budget::{observe::labels, ResourceId};
 use tuile_core::metrics::ScoreRecords;
@@ -56,7 +56,7 @@ fn terms(out: &mut Vec<Json>, t: &Terms) {
 }
 
 fn band(b: u8) -> &'static str {
-    DISTANCE_BAND_LABELS[usize::from(b).min(DISTANCE_BANDS - 1)]
+    DUE_BAND_LABELS[usize::from(b).min(DUE_BANDS - 1)]
 }
 
 fn record(now: &str, event: &str, attributes: Vec<Json>) -> Json {
@@ -79,7 +79,7 @@ pub fn decision_attributes(e: &ScoreEvent) -> Vec<Json> {
         s("resource", &kind),
         s("class", labels::class(e.class)),
         i("level", u64::from(e.level)),
-        s("distance", band(e.band)),
+        s("due", band(e.band)),
         s("side", e.side.label()),
         s("reason", e.reason.label()),
     ];
@@ -97,7 +97,7 @@ pub fn held_attributes(h: &HeldTile, end: &str, rank: usize, step: u64) -> Vec<J
         s("resource", &kind),
         s("class", labels::class(h.class)),
         i("level", u64::from(h.level)),
-        s("distance", band(h.band)),
+        s("due", band(h.band)),
         s("side", "held"),
         s("state", h.state.label()),
         s("end", end),
@@ -190,7 +190,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(get("tile")["stringValue"], "12/2049/1400");
-        assert_eq!(get("distance")["stringValue"], "2");
+        assert_eq!(get("due")["stringValue"], "0.5s");
         assert_eq!(get("side")["stringValue"], "evict");
         assert_eq!(get("score")["intValue"], e.terms.score.to_string());
         assert_eq!(get("a")["intValue"], "25600");

@@ -77,12 +77,6 @@ pub(crate) struct Profile {
     /// first and never evicted — what every fallback lands on, and what the
     /// backdrop draws.
     pub pinned_level: u32,
-    /// The radius `ρ` of the neighbourhood preloaded around the view, in
-    /// tiles of each level (`docs/explorations/budget-progressive-coarse-preload.md`):
-    /// `⌊π(ρ+1)²⌋` tiles per level between the floor and the eye's, the
-    /// bound of what is preloaded. A desktop's 4 (78 a level, about 300 MiB
-    /// at level 13), a phone's 2 (28 a level, about 105 MiB).
-    pub reach_tiles: u32,
     /// Reads of the local tile store in flight at once, a quota of their own
     /// beside the network's (I15): a desktop's store answers 32 at a time —
     /// at 8 a warm start converged later than a cold one (D5, 2026-10-20).
@@ -170,7 +164,6 @@ impl Profile {
         Self {
             gpu_bytes: (physical / 4).clamp(1024 * MIB, 4096 * MIB),
             pinned_level: FLOOR_LEVEL,
-            reach_tiles: 4,
             max_local_reads: 32,
             imagery_over_terrain_cap: 2,
             imagery_slot_ceiling: tuile_core::raster::USEFUL_IMAGERY_SLOTS,
@@ -204,7 +197,6 @@ impl Profile {
         Self {
             gpu_bytes,
             pinned_level: FLOOR_LEVEL,
-            reach_tiles: 2,
             max_local_reads: 8,
             // The low clamp drapes one level over its terrain, the rest two.
             imagery_over_terrain_cap: if gpu_bytes <= 192 * MIB { 1 } else { 2 },
@@ -318,7 +310,6 @@ impl Profile {
     pub(crate) fn budget(&self) -> BudgetConfig {
         let mut b = BudgetConfig::interactive(Bytes(self.gpu_bytes));
         b.pinned_level = Some(self.pinned_level);
-        b.reach_tiles = self.reach_tiles;
         b.max_local_reads = self.max_local_reads;
         b.imagery_over_terrain_cap = self.imagery_over_terrain_cap;
         b.load_timeout = tuile_core::budget::Micros((self.load_timeout_s * 1e6) as u64);
@@ -367,7 +358,6 @@ mod tests {
         let b = p.budget();
         assert_eq!(b.max_local_reads, 32);
         assert_eq!(b.pinned_level, Some(FLOOR_LEVEL));
-        assert_eq!(b.reach_tiles, 4);
         assert!(b.validate().is_ok());
         assert!(p.hold_window_until_warm && !p.paced_by_heat);
         assert!(p.owns_its_window && !p.pause_loads_when_hidden);
