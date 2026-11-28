@@ -17,7 +17,9 @@
 //!   `max_walks` traversals run per step: the rest keep their last result
 //!   and go first next step.
 //! - **Conflated.** A pose is walked again only when its footprint moved
-//!   ([`FootprintKey`]: the eye to a hundredth of its height, the frustum's
+//!   ([`FootprintKey`]: the eye to a hundredth of its height over the
+//!   Earth, or of its distance to the tree's roots in another frame, the
+//!   frustum's
 //!   planes to a fraction of a degree, the focal), when the tree changed
 //!   shape ([`TileTree::revision`]), or when a tile its last traversal
 //!   asked for has arrived (its selection may now refine). A pose whose
@@ -58,13 +60,28 @@ pub struct FootprintKey {
 }
 
 impl FootprintKey {
-    /// The key of `view`.
-    pub fn of(view: &ViewState) -> FootprintKey {
+    /// The key of `view` over `tree`.
+    pub fn of(tree: &dyn TileTree, view: &ViewState) -> FootprintKey {
         let p = view.position();
-        let height = crate::geo::ecef_to_geodetic(p).height.abs();
-        // A hundredth of the height, at least a quarter of a metre, on a
-        // logarithmic grid so that nearby heights share their quantum.
-        let quantum = (16.0 * (0.01 * height).max(0.25).log2()).round();
+        // How far the eye is from the content: its height over a globe, in
+        // any frame the tree is in.
+        let away = tree
+            .roots()
+            .into_iter()
+            .map(|r| tree.properties(r).bounding_volume.distance_to_point(p))
+            .fold(f64::INFINITY, f64::min);
+        let away = if away.is_finite() { away.max(0.0) } else { 0.0 };
+        // A root's volume may hold the eye (a hemisphere's box holds the
+        // air above it): over the Earth, the height says more.
+        let height = crate::geo::ecef_to_geodetic(p).height;
+        let away = if (-1.0e4..1.0e8).contains(&height) {
+            away.max(height)
+        } else {
+            away
+        };
+        // A hundredth of that, at least a quarter of a metre, on a
+        // logarithmic grid so that nearby distances share their quantum.
+        let quantum = (16.0 * (0.01 * away).max(0.25).log2()).round();
         let q = (quantum / 16.0).exp2();
         let cell = |v: f64| (v / q).round() as i64;
         let normal = |n: DVec3| [n.x, n.y, n.z].map(|c| (c * 512.0).round() as i32);
@@ -190,13 +207,14 @@ impl ForecastPasses {
         let mut stats = WalkStats::default();
         self.slots.truncate(poses.len());
         self.slots.resize_with(poses.len(), Slot::default);
-        let present_keys: Vec<FootprintKey> = present.iter().map(FootprintKey::of).collect();
+        let present_keys: Vec<FootprintKey> =
+            present.iter().map(|v| FootprintKey::of(tree, v)).collect();
         let revision = tree.revision();
         // (footprint moved, last walked, index) of each pose to walk.
         let mut stale: Vec<(bool, u64, usize)> = Vec::new();
         for (i, (slot, pose)) in self.slots.iter_mut().zip(poses).enumerate() {
             slot.due = pose.due;
-            let key = FootprintKey::of(&pose.view);
+            let key = FootprintKey::of(tree, &pose.view);
             if present_keys.contains(&key) {
                 stats.present += 1;
                 slot.key = Some(key);
@@ -244,7 +262,7 @@ impl ForecastPasses {
             );
             stats.walked += 1;
             stats.visited += u64::from(slot.out.stats.visited);
-            slot.key = Some(FootprintKey::of(&view));
+            slot.key = Some(FootprintKey::of(tree, &view));
             slot.revision = revision;
             slot.present = false;
             slot.walked = step;

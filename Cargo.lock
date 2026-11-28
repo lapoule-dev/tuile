@@ -9436,6 +9436,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-forecast-bench"
+version = "0.18.0"
+dependencies = [
+ "arrow-array",
+ "arrow-schema",
+ "glam 0.33.2",
+ "mcap",
+ "parquet",
+ "serde_json",
+ "tuile-camera",
+ "tuile-core",
+ "tuile-terrain",
+]
+
+[[package]]
 name = "tuile-globe-bulk"
 version = "0.18.0"
 dependencies = [

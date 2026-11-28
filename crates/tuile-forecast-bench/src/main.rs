@@ -58,7 +58,6 @@ use std::time::Instant;
 use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray, UInt64Array};
 use arrow_schema::{DataType, Field, Schema};
 use tuile_camera::predict::{offset, Future, Pose, PredictConfig, Predictor};
-use tuile_camera::GlobeCamera;
 use tuile_core::budget::Micros;
 use tuile_core::forecast::{ForecastPasses, ForecastPose};
 use tuile_core::geo::Geodetic;
@@ -379,7 +378,10 @@ fn main() {
         match a.as_str() {
             "--out" => out = PathBuf::from(args.next().expect("--out <dir>")),
             "--paths" => paths = Some(PathBuf::from(args.next().expect("--paths <dir>"))),
-            other => panic!("unknown argument {other:?}: --out <dir> [--paths <dir>]"),
+            other => {
+                eprintln!("unknown argument {other:?}: --out <dir> [--paths <dir>]");
+                std::process::exit(2);
+            }
         }
     }
     std::fs::create_dir_all(&out).expect("the output directory");
