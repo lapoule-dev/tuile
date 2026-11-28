@@ -478,6 +478,9 @@ fn main() {
         // Tiles the present pass visits alone, those the views ahead visit
         // past its frontier, and the views ahead's tests.
         let (mut present_visits, mut ahead_visits, mut tests) = (0u64, 0u64, 0u64);
+        // The same with three views ahead: the likeliest pose of each
+        // horizon (what the cost is with a few views, not the whole fan).
+        let (mut few_ms, mut few_visits, mut few_tests) = (Vec::new(), 0u64, 0u64);
         let n = traj.poses.len();
         for i in 0..n {
             let t = i as f64 * traj.dt;
@@ -531,6 +534,33 @@ fn main() {
                 present_out.selected, alone.selected,
                 "the views ahead changed what is drawn"
             );
+            let mut likeliest: Vec<(Micros, u16, ViewState)> = Vec::new();
+            for (p, v) in predicted.iter().zip(&ahead) {
+                match likeliest.iter_mut().find(|(at, _, _)| *at == p.at) {
+                    Some(l) if l.1 < p.weight_permille => *l = (p.at, p.weight_permille, *v),
+                    Some(_) => {}
+                    None => likeliest.push((p.at, p.weight_permille, *v)),
+                }
+            }
+            let few: Vec<ViewState> = likeliest.iter().map(|l| l.2).collect();
+            let (mut few_out, mut few_needs) = (TraversalOutput::default(), AheadNeeds::default());
+            let few_started = Instant::now();
+            traverse_ahead(
+                &tree,
+                &Everything,
+                &present,
+                &few,
+                &config,
+                0,
+                &HashSet::new(),
+                &HashSet::new(),
+                &mut NearestContent::default(),
+                &mut few_out,
+                &mut few_needs,
+            );
+            few_ms.push(few_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
+            few_visits += u64::from(few_needs.visited);
+            few_tests += few_needs.tests;
             walked += 1;
             conflated += needs.tests;
             visited += u64::from(present_out.stats.visited) + u64::from(needs.visited);
@@ -685,6 +715,9 @@ fn main() {
             present_visits,
             ahead_visits,
             tests,
+            few_ms,
+            few_visits,
+            few_tests,
         });
     }
     w.mcap.finish().expect("the mcap closed");
@@ -708,6 +741,10 @@ struct Cost {
     ahead_visits: u64,
     /// The views ahead's view tests.
     tests: u64,
+    /// The step with three views ahead (the likeliest of each horizon).
+    few_ms: Vec<f64>,
+    few_visits: u64,
+    few_tests: u64,
 }
 
 /// What a step costs, in milliseconds: the present pass alone, and the
@@ -717,6 +754,9 @@ fn print_costs(path: &Path, costs: &[Cost]) {
     struct Row {
         name: String,
         q: [f64; 4],
+        few: [f64; 2],
+        few_visits: u64,
+        few_tests: u64,
         present_visits: u64,
         ahead_visits: u64,
         tests: u64,
@@ -731,6 +771,10 @@ fn print_costs(path: &Path, costs: &[Cost]) {
             .iter()
             .flat_map(|c| c.step_ms.iter().copied())
             .collect();
+        let mut f: Vec<f64> = group
+            .iter()
+            .flat_map(|c| c.few_ms.iter().copied())
+            .collect();
         Row {
             name: name.to_owned(),
             q: [
@@ -739,6 +783,9 @@ fn print_costs(path: &Path, costs: &[Cost]) {
                 quantile(&mut s, 0.5),
                 quantile(&mut s, 0.99),
             ],
+            few: [quantile(&mut f, 0.5), quantile(&mut f, 0.99)],
+            few_visits: group.iter().map(|c| c.few_visits).sum(),
+            few_tests: group.iter().map(|c| c.few_tests).sum(),
             present_visits: group.iter().map(|c| c.present_visits).sum(),
             ahead_visits: group.iter().map(|c| c.ahead_visits).sum(),
             tests: group.iter().map(|c| c.tests).sum(),
@@ -757,6 +804,7 @@ fn print_costs(path: &Path, costs: &[Cost]) {
         "| trajectory | present alone ms p50 | p99 | present + ahead ms p50 | p99 | p50 overhead | p99 overhead | visits / pass, present | + ahead past its frontier | ahead tests / tile visited |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|");
+    let mut few_table = Vec::new();
     for r in &rows {
         let n = r.n.max(1) as f64;
         let union = (r.present_visits + r.ahead_visits) as f64;
@@ -773,6 +821,26 @@ fn print_costs(path: &Path, costs: &[Cost]) {
             r.ahead_visits as f64 / n,
             r.tests as f64 / union.max(1.0),
         );
+        few_table.push(format!(
+            "| {} | {:.2} | {:.2} | {:.2} | {:.2} | {:+.0} % | {:+.0} % | {:.0} | {:.1} |",
+            r.name,
+            r.q[0],
+            r.q[1],
+            r.few[0],
+            r.few[1],
+            100.0 * (r.few[0] / r.q[0] - 1.0),
+            100.0 * (r.few[1] / r.q[1] - 1.0),
+            r.few_visits as f64 / n,
+            r.few_tests as f64 / (r.present_visits + r.few_visits).max(1) as f64,
+        ));
+    }
+    println!();
+    println!(
+        "| trajectory (3 views ahead) | present alone ms p50 | p99 | present + 3 ms p50 | p99 | p50 overhead | p99 overhead | + ahead past its frontier | ahead tests / tile visited |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for l in &few_table {
+        println!("{l}");
     }
     let x = |f: &dyn Fn(&Row) -> f64| -> ArrayRef {
         Arc::new(Float64Array::from(rows.iter().map(f).collect::<Vec<_>>()))
@@ -795,6 +863,10 @@ fn print_costs(path: &Path, costs: &[Cost]) {
         ("ahead_visits", u(&|r| r.ahead_visits)),
         ("ahead_tests", u(&|r| r.tests)),
         ("passes", u(&|r| r.n)),
+        ("few_ms_p50", x(&|r| r.few[0])),
+        ("few_ms_p99", x(&|r| r.few[1])),
+        ("few_visits", u(&|r| r.few_visits)),
+        ("few_tests", u(&|r| r.few_tests)),
     ]);
     write(path, schema, &b);
 }
