@@ -37,10 +37,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: forecast-bench
+          cache-targets: false
+          cache-bin: false
+          save-if: false
       - name: The recorded camera paths
         run: |
           mkdir -p "$RUNNER_TEMP/relive"
