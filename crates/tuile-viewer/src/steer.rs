@@ -170,8 +170,8 @@ pub(crate) struct PredictAsk {
     pub horizons: Option<([u16; 16], u8)>,
     /// Which of the other keys are set, a bit each in `QUERY_KEYS[1..]`'s
     /// order, and their values in millionths.
-    pub set: u16,
-    pub millionths: [u64; 10],
+    pub set: u32,
+    pub millionths: [u64; tuile_camera::predict::QUERY_KEYS.len() - 1],
 }
 
 impl PredictAsk {

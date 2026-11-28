@@ -12,8 +12,10 @@
 //!   until a hand interrupts it: its probability decays as `e^(−τ/T_i)`,
 //!   `T_i` = [`PredictConfig::interrupt_s`].
 //! - **Interactive** — a hand is moving the camera: a motion model
-//!   ([`MotionModel`]) extrapolates its state.
-//! - **Still** — nothing moves: nothing ahead to send.
+//!   ([`MotionModel`]) gives its predictive distribution, sent as a fan of
+//!   poses per horizon ([`crate::forecast`]).
+//! - **Still** — nothing moves: the fan of the gestures a hand can start
+//!   from here, the same frame after frame.
 //!
 //! # The motion model
 //!
@@ -30,7 +32,8 @@
 //! update:   K = P Hᵀ (H P Hᵀ + r)⁻¹,  x ← x + K (z − H x),  P ← (I − K H) P
 //! ```
 //!
-//! A view `τ` ahead is the filter's mean `x + ẋ·τ` on every channel, and its
+//! A view `τ` ahead is the filter's mean `x + ẋ·τ` on every channel (bounded:
+//! [`crate::forecast`]), and its
 //! spread `σ(τ)² = [1 τ] P [1 τ]ᵀ + q τ³/3` grows with the horizon. Its
 //! probability is Laplace-like, `p(τ) = e^(−τ/λ)`, `λ` =
 //! [`PredictConfig::laplace_s`]: with `λ = 1.9 s`, 90 % at 0.2 s and 59 % at
@@ -48,7 +51,7 @@
 //! the same poses at the same times give the same predictions, bit for bit,
 //! on one target. What the server decides from them is reproducible on every
 //! target because the predictions are an input of the step, recorded with
-//! it (the ring tiles' `AheadUse`).
+//! it (the predicted tiles' `AheadUse`).
 //!
 //! # The reachable envelope
 //!
@@ -67,6 +70,8 @@ use std::collections::VecDeque;
 
 use nalgebra::{Matrix2, RowVector2, Vector2};
 use tuile_core::geo::{ecef_to_geodetic, enu_frame, geodetic_to_ecef, Geodetic};
+
+use tuile_core::budget::Micros;
 
 use crate::GlobeCamera;
 
@@ -116,11 +121,36 @@ pub struct PredictConfig {
     /// host applies it to `Inertia::coast_s`): what the model predicts the
     /// coast of. 0 is none.
     pub coast_s: f64,
+    /// The width of a gesture a hand can start, a second out, growing as
+    /// `√τ` ([`crate::forecast`]): a zoom in log-height, a turn and a tilt
+    /// in radians, a pan in heights.
+    pub fan_zoom_per_sqrt_s: f64,
+    pub fan_turn_per_sqrt_s: f64,
+    pub fan_tilt_per_sqrt_s: f64,
+    pub fan_pan_heights_per_sqrt_s: f64,
+    /// The mass of a still camera's middle bin, per gesture: what sets the
+    /// edge between "no gesture" and a gesture.
+    pub fan_centre_mass: f64,
+    /// How many two-gesture poses an instant sends, at most
+    /// [`crate::forecast::MAX_COMBOS`].
+    pub fan_combos: usize,
+    /// The least weight, thousandths, of a single gesture the camera can
+    /// make: a hand can always start one.
+    pub fan_floor_permille: u16,
+    /// The fastest turn and tilt, radians per second: the bound on a
+    /// predicted heading's and pitch's displacement.
+    pub max_turn_rad_per_s: f64,
+    pub max_tilt_rad_per_s: f64,
+    /// The highest latitude a predicted pose reaches, degrees.
+    pub max_lat_deg: f64,
+    /// The least and the greatest height a predicted pose reaches, metres.
+    pub min_height_m: f64,
+    pub max_height_m: f64,
 }
 
 /// The keys of the prediction's query ([`PredictConfig::to_query`]), in
 /// their order: the `tuile://budget?…` route's prediction keys.
-pub const QUERY_KEYS: [&str; 11] = [
+pub const QUERY_KEYS: [&str; 23] = [
     "horizons",
     "laplace_s",
     "interrupt_s",
@@ -132,6 +162,18 @@ pub const QUERY_KEYS: [&str; 11] = [
     "reach_heights_per_s",
     "reach_zoom_out_per_s",
     "moving_heights_per_s",
+    "fan_zoom",
+    "fan_turn",
+    "fan_tilt",
+    "fan_pan",
+    "fan_centre_mass",
+    "fan_combos",
+    "fan_floor_permille",
+    "max_turn_rad_per_s",
+    "max_tilt_rad_per_s",
+    "max_lat_deg",
+    "min_height_m",
+    "max_height_m",
 ];
 
 impl PredictConfig {
@@ -174,7 +216,7 @@ impl PredictConfig {
             }
         };
         format!(
-            "horizons={}&laplace_s={}&interrupt_s={}&rate_decay_s={}&coast_s={}&q_ground={}&q_log_height={}&q_angle={}&reach_heights_per_s={}&reach_zoom_out_per_s={}&moving_heights_per_s={}",
+            "horizons={}&laplace_s={}&interrupt_s={}&rate_decay_s={}&coast_s={}&q_ground={}&q_log_height={}&q_angle={}&reach_heights_per_s={}&reach_zoom_out_per_s={}&moving_heights_per_s={}&fan_zoom={}&fan_turn={}&fan_tilt={}&fan_pan={}&fan_centre_mass={}&fan_combos={}&fan_floor_permille={}&max_turn_rad_per_s={}&max_tilt_rad_per_s={}&max_lat_deg={}&min_height_m={}&max_height_m={}",
             horizons.join(","),
             n(self.laplace_s),
             n(self.interrupt_s),
@@ -186,6 +228,18 @@ impl PredictConfig {
             n(self.reach_heights_per_s),
             n(self.reach_zoom_out_per_s),
             n(self.moving_heights_per_s),
+            n(self.fan_zoom_per_sqrt_s),
+            n(self.fan_turn_per_sqrt_s),
+            n(self.fan_tilt_per_sqrt_s),
+            n(self.fan_pan_heights_per_sqrt_s),
+            n(self.fan_centre_mass),
+            self.fan_combos,
+            self.fan_floor_permille,
+            n(self.max_turn_rad_per_s),
+            n(self.max_tilt_rad_per_s),
+            n(self.max_lat_deg),
+            n(self.min_height_m),
+            n(self.max_height_m),
         )
     }
 
@@ -232,8 +286,11 @@ impl PredictConfig {
                 }
                 h.sort_by(f64::total_cmp);
                 h.dedup();
-                if h.len() > 16 {
-                    return Err("at most 16 horizons".to_owned());
+                if h.len() > crate::forecast::MAX_INSTANTS {
+                    return Err(format!(
+                        "at most {} horizons",
+                        crate::forecast::MAX_INSTANTS
+                    ));
                 }
                 self.horizons_s = h;
             }
@@ -247,6 +304,49 @@ impl PredictConfig {
             "reach_heights_per_s" => self.reach_heights_per_s = number(false)?,
             "reach_zoom_out_per_s" => self.reach_zoom_out_per_s = number(false)?,
             "moving_heights_per_s" => self.moving_heights_per_s = number(false)?,
+            "fan_zoom" => self.fan_zoom_per_sqrt_s = number(false)?,
+            "fan_turn" => self.fan_turn_per_sqrt_s = number(false)?,
+            "fan_tilt" => self.fan_tilt_per_sqrt_s = number(false)?,
+            "fan_pan" => self.fan_pan_heights_per_sqrt_s = number(false)?,
+            "fan_centre_mass" => {
+                let v = number(false)?;
+                if !(0.01..=0.999).contains(&v) {
+                    return Err(format!("fan_centre_mass is in [0.01, 0.999], not {text}"));
+                }
+                self.fan_centre_mass = v;
+            }
+            "fan_combos" => {
+                let v: usize = text
+                    .parse()
+                    .map_err(|_| format!("fan_combos is a whole number, not {text:?}"))?;
+                if v > crate::forecast::MAX_COMBOS {
+                    return Err(format!(
+                        "fan_combos is at most {}, not {v}",
+                        crate::forecast::MAX_COMBOS
+                    ));
+                }
+                self.fan_combos = v;
+            }
+            "fan_floor_permille" => {
+                let v: u16 = text
+                    .parse()
+                    .map_err(|_| format!("fan_floor_permille is thousandths, not {text:?}"))?;
+                if v > 100 {
+                    return Err(format!("fan_floor_permille is at most 100, not {v}"));
+                }
+                self.fan_floor_permille = v;
+            }
+            "max_turn_rad_per_s" => self.max_turn_rad_per_s = number(false)?,
+            "max_tilt_rad_per_s" => self.max_tilt_rad_per_s = number(false)?,
+            "max_lat_deg" => {
+                let v = number(false)?;
+                if v > 89.99 {
+                    return Err(format!("max_lat_deg is at most 89.99, not {text}"));
+                }
+                self.max_lat_deg = v;
+            }
+            "min_height_m" => self.min_height_m = number(false)?,
+            "max_height_m" => self.max_height_m = number(false)?,
             _ => {
                 return Err(format!(
                     "the prediction takes {}, not {key:?}",
@@ -272,7 +372,7 @@ impl PredictConfig {
 impl Default for PredictConfig {
     fn default() -> Self {
         PredictConfig {
-            horizons_s: vec![0.25, 0.5, 1.0, 2.0],
+            horizons_s: vec![0.2, 0.5, 1.0],
             laplace_s: 1.9,
             rate_decay_s: f64::INFINITY,
             interrupt_s: 6.0,
@@ -288,6 +388,18 @@ impl Default for PredictConfig {
             reach_heights_per_s: 3.0,
             reach_zoom_out_per_s: 4.0,
             coast_s: crate::inertia::DEFAULT_COAST_S,
+            fan_zoom_per_sqrt_s: 0.7,
+            fan_turn_per_sqrt_s: 0.5,
+            fan_tilt_per_sqrt_s: 0.25,
+            fan_pan_heights_per_sqrt_s: 0.5,
+            fan_centre_mass: 0.8,
+            fan_combos: 4,
+            fan_floor_permille: 5,
+            max_turn_rad_per_s: std::f64::consts::PI,
+            max_tilt_rad_per_s: 1.0,
+            max_lat_deg: 89.0,
+            min_height_m: 1.0,
+            max_height_m: crate::default_max_altitude(),
         }
     }
 }
@@ -438,11 +550,11 @@ impl Channel {
 }
 
 /// The channels, in order.
-const EAST: usize = 0;
-const NORTH: usize = 1;
-const LOG_HEIGHT: usize = 2;
-const HEADING: usize = 3;
-const PITCH: usize = 4;
+pub(crate) const EAST: usize = 0;
+pub(crate) const NORTH: usize = 1;
+pub(crate) const LOG_HEIGHT: usize = 2;
+pub(crate) const HEADING: usize = 3;
+pub(crate) const PITCH: usize = 4;
 
 /// The camera's motion model. See the module.
 #[derive(Debug, Clone)]
@@ -452,11 +564,14 @@ pub struct MotionModel {
     /// The last pose taken in, its time, and its channels' values (the
     /// accumulated ground position and the unwrapped heading).
     last: Option<(f64, Pose, [f64; 5])>,
+    /// The fan's bin edge, standard deviations ([`crate::forecast`]).
+    edge: f64,
 }
 
 impl MotionModel {
     pub fn new(config: PredictConfig) -> Self {
         MotionModel {
+            edge: crate::forecast::edge_z(config.fan_centre_mass),
             config,
             channels: None,
             last: None,
@@ -597,26 +712,90 @@ impl MotionModel {
     /// The pose `tau` seconds after the last one taken in, and the standard
     /// deviation of each channel there (east and north metres, log-height,
     /// heading and pitch radians). `None` before any pose.
+    ///
+    /// Bounded: each gesture's drift stops where the fastest hand would
+    /// ([`crate::forecast`]), the pose within the latitude, height and
+    /// pitch bounds — never the filter's constant rate carried on without
+    /// end.
     pub fn predict(&self, tau: f64) -> Option<(Pose, [f64; 5])> {
         let (_, pose, z) = self.last?;
+        let f = self.inputs(tau, z, |h| [h.sin(), h.cos()])?;
+        let bounded = crate::forecast::bounded_mean(&self.config, &f);
+        Some((self.pose_of(pose, z, bounded), f.sigma))
+    }
+
+    /// The fan's inputs `tau` out: the present values, the filter's mean
+    /// and spread, the ground direction the present heading looks along
+    /// (`forward`, east and north).
+    fn inputs(
+        &self,
+        tau: f64,
+        z: [f64; 5],
+        forward: impl Fn(f64) -> [f64; 2],
+    ) -> Option<crate::forecast::FanInputs> {
         let (mean, sigma) = self.predict_state(tau)?;
-        // The ground offset from the last pose, back to an angle there.
-        let (de, dn) = (mean[EAST] - z[EAST], mean[NORTH] - z[NORTH]);
-        let lat = (pose.lat + dn / EARTH_RADIUS).clamp(
-            -std::f64::consts::FRAC_PI_2 + 1e-9,
-            std::f64::consts::FRAC_PI_2 - 1e-9,
-        );
-        let lon = wrap_pi(pose.lon + de / (EARTH_RADIUS * lat.cos().max(1e-9)));
-        Some((
-            Pose {
-                lat,
-                lon,
-                height: mean[LOG_HEIGHT].exp(),
-                heading: mean[HEADING].rem_euclid(std::f64::consts::TAU),
-                pitch: mean[PITCH],
-            },
+        Some(crate::forecast::FanInputs {
+            z,
+            mean,
             sigma,
-        ))
+            height: z[LOG_HEIGHT].exp(),
+            forward: forward(z[HEADING]),
+            tau,
+            moving: self.moving(),
+        })
+    }
+
+    /// The pose of the channels' values `state`, from the last pose `pose`
+    /// and its values `z`: the ground offset back to an angle there, within
+    /// the latitude, the height and the pitch's bounds.
+    fn pose_of(&self, pose: Pose, z: [f64; 5], state: [f64; 5]) -> Pose {
+        let c = &self.config;
+        let max_lat = c.max_lat_deg.min(89.99).to_radians();
+        let (de, dn) = (state[EAST] - z[EAST], state[NORTH] - z[NORTH]);
+        let lat = (pose.lat + dn / EARTH_RADIUS).clamp(-max_lat, max_lat);
+        let lon = wrap_pi(pose.lon + de / (EARTH_RADIUS * lat.cos().max(1e-9)));
+        let (hmin, hmax) = (c.min_height_m.max(1e-3), c.max_height_m.max(1.0));
+        Pose {
+            lat,
+            lon,
+            height: state[LOG_HEIGHT].exp().clamp(hmin.min(hmax), hmax),
+            heading: state[HEADING].rem_euclid(std::f64::consts::TAU),
+            pitch: state[PITCH].clamp(crate::forecast::PITCH_MIN, crate::forecast::PITCH_MAX),
+        }
+    }
+
+    /// The fan of poses `tau` out ([`crate::forecast`]): each pose of the
+    /// predictive distribution, with where it puts the camera on the
+    /// globe. `None` before any pose.
+    pub fn fan(&self, tau: f64) -> Option<Vec<(crate::forecast::FanPose, Pose)>> {
+        let (_, pose, z) = self.last?;
+        let f = self.inputs(tau, z, |h| [h.sin(), h.cos()])?;
+        Some(
+            crate::forecast::fan(&self.config, &f, self.edge)
+                .into_iter()
+                .map(|p| (p, self.pose_of(pose, z, p.state)))
+                .collect(),
+        )
+    }
+
+    /// [`Self::fan`] in the channels' terms ([`Self::observe_state`]'s),
+    /// for a host whose camera is not on the globe: each pose's gesture,
+    /// amplitude, channels' values and weight. `forward` is the ground
+    /// direction a heading looks along, east and north, in the host's
+    /// convention.
+    pub fn fan_state(
+        &self,
+        tau: f64,
+        forward: impl Fn(f64) -> [f64; 2],
+    ) -> Option<Vec<(&'static str, f64, [f64; 5], f64)>> {
+        let (_, _, z) = self.last?;
+        let f = self.inputs(tau, z, forward)?;
+        Some(
+            crate::forecast::fan(&self.config, &f, self.edge)
+                .into_iter()
+                .map(|p| (p.motion, p.amplitude, p.state, p.weight))
+                .collect(),
+        )
     }
 
     /// The envelope the fastest gestures reach from the last pose.
@@ -649,20 +828,60 @@ pub enum Future<'a> {
     Interactive,
 }
 
-/// One view ahead.
+/// One pose the camera may hold at an instant to come
+/// (`docs/explorations/budget-preload-by-expected-value.md` §7bis.2): what
+/// the host sends the geometry server, for a traversal of its own.
 #[derive(Debug, Clone, Copy)]
-pub struct Ahead {
-    /// When, seconds from now.
-    pub in_s: f64,
+pub struct PosePrediction {
+    /// When, from now.
+    pub at: Micros,
+    pub pose: Pose,
     pub camera: GlobeCamera,
-    /// How likely, thousandths.
-    pub p_permille: u16,
+    /// One standard deviation per channel around `pose`: ground east and
+    /// north (m), log-height, heading and pitch (rad); all zero for a pose
+    /// known exactly.
+    pub sigma: [f64; 5],
+    /// How likely, thousandths: its weight among its instant's poses times
+    /// the chance the model still holds then.
+    pub weight_permille: u16,
+    /// The gesture it stands for ([`crate::forecast::MOTIONS`], or `a+b`
+    /// for two); `path` for a known path's.
+    pub motion: &'static str,
+    /// Its displacement along that gesture (log-height, radians, metres).
+    pub amplitude: f64,
+    /// A pose of a path nothing interrupts (a replay's): certain.
+    pub exact: bool,
 }
 
-/// What kind of future the views ahead came from.
+impl PosePrediction {
+    /// When, seconds from now.
+    pub fn in_s(&self) -> f64 {
+        self.at.0 as f64 / 1e6
+    }
+
+    fn known(tau: f64, camera: GlobeCamera, weight_permille: u16, exact: bool) -> Self {
+        PosePrediction {
+            at: micros(tau),
+            pose: Pose::of(&camera),
+            camera,
+            sigma: [0.0; 5],
+            weight_permille,
+            motion: "path",
+            amplitude: 0.0,
+            exact,
+        }
+    }
+}
+
+/// `s` seconds as microseconds (non-negative, rounded).
+fn micros(s: f64) -> Micros {
+    Micros((s.max(0.0) * 1e6).round() as u64)
+}
+
+/// What kind of future the poses to come came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Source {
-    /// Nothing moves: no view ahead.
+    /// Nothing moves: the gestures a hand can start from here.
     #[default]
     Still,
     Known,
@@ -849,9 +1068,17 @@ impl Predictor {
 
     /// The frame at `t` seconds, its camera drawn as `camera`, its future
     /// `future`: the model fed and its due predictions scored, and the
-    /// views ahead returned — empty when nothing moves or no horizon is
-    /// configured.
-    pub fn frame(&mut self, t: f64, camera: &GlobeCamera, future: Future<'_>) -> Vec<Ahead> {
+    /// poses to come returned, at most [`crate::forecast::MAX_INSTANTS`]
+    /// horizons and [`crate::forecast::MAX_POSES`] poses — a known path's
+    /// at each horizon, or the motion model's fan ([`crate::forecast`]),
+    /// which a still camera sends too (the gestures a hand can start).
+    /// Empty when no horizon is configured.
+    pub fn frame(
+        &mut self,
+        t: f64,
+        camera: &GlobeCamera,
+        future: Future<'_>,
+    ) -> Vec<PosePrediction> {
         let pose = Pose::of(camera);
         self.model.observe(t, pose);
         while let Some(&(due, h, predicted)) = self.pending.front() {
@@ -864,10 +1091,12 @@ impl Predictor {
             }
         }
         let moving = self.model.moving();
+        let mut horizons = self.model.config.horizons_s.clone();
+        horizons.truncate(crate::forecast::MAX_INSTANTS);
         // The model's own predictions are scored whatever the frame sends,
         // while the camera moves: what it would have said.
         if moving {
-            for (h, tau) in self.model.config.horizons_s.iter().enumerate() {
+            for (h, tau) in horizons.iter().enumerate() {
                 if let Some((p, _)) = self.model.predict(*tau) {
                     self.pending.push_back((t + tau, h, p));
                 }
@@ -877,14 +1106,16 @@ impl Predictor {
                 .make_contiguous()
                 .sort_by(|a, b| a.0.total_cmp(&b.0));
         }
-        let horizons = self.model.config.horizons_s.clone();
-        let (interrupt, laplace) = (self.model.config.interrupt_s, self.model.config.laplace_s);
-        let decay = |tau: f64, scale: f64| -> u16 {
+        let c = &self.model.config;
+        let (interrupt, laplace) = (c.interrupt_s, c.laplace_s);
+        let floor = f64::from(c.fan_floor_permille.min(1_000));
+        let decay = |tau: f64, scale: f64| -> f64 {
             if scale <= 0.0 {
-                return 0;
+                return 0.0;
             }
-            ((-tau / scale).exp() * 1000.0).round().clamp(0.0, 1000.0) as u16
+            (-tau / scale).exp()
         };
+        let permille = |p: f64| (p * 1000.0).round().clamp(0.0, 1000.0) as u16;
         let mut out = Vec::new();
         match future {
             Future::Known(f) | Future::Certain(f) => {
@@ -896,27 +1127,59 @@ impl Predictor {
                 };
                 for tau in horizons {
                     if let Some(c) = f(tau) {
-                        out.push(Ahead {
-                            in_s: tau,
-                            camera: c,
-                            p_permille: if certain { 1000 } else { decay(tau, interrupt) },
-                        });
+                        let p = if certain {
+                            1000
+                        } else {
+                            permille(decay(tau, interrupt))
+                        };
+                        out.push(PosePrediction::known(tau, c, p, certain));
                     }
                 }
             }
-            Future::Interactive if moving => {
-                self.source = Source::Interactive;
+            Future::Interactive => {
+                self.source = if moving {
+                    Source::Interactive
+                } else {
+                    Source::Still
+                };
                 for tau in horizons {
-                    if let Some((p, _)) = self.model.predict(tau) {
-                        out.push(Ahead {
-                            in_s: tau,
-                            camera: p.camera(camera.fovy),
-                            p_permille: decay(tau, laplace),
+                    let keep = decay(tau, laplace);
+                    for (p, at) in self.model.fan(tau).unwrap_or_default() {
+                        let mut w = 1000.0 * keep * p.weight;
+                        if p.single {
+                            w = w.max(floor);
+                        }
+                        let weight_permille = w.round().clamp(0.0, 1000.0) as u16;
+                        if weight_permille == 0 {
+                            continue;
+                        }
+                        out.push(PosePrediction {
+                            at: micros(tau),
+                            pose: at,
+                            camera: at.camera(camera.fovy),
+                            sigma: p.sigma,
+                            weight_permille,
+                            motion: p.motion,
+                            amplitude: p.amplitude,
+                            exact: false,
                         });
                     }
                 }
             }
-            Future::Interactive => self.source = Source::Still,
+        }
+        if out.len() > crate::forecast::MAX_POSES {
+            // The lightest go; the rest keep their order.
+            let mut order: Vec<usize> = (0..out.len()).collect();
+            order.sort_by(|a, b| out[*b].weight_permille.cmp(&out[*a].weight_permille));
+            let mut keep = vec![false; out.len()];
+            for i in order.into_iter().take(crate::forecast::MAX_POSES) {
+                keep[i] = true;
+            }
+            let mut i = 0;
+            out.retain(|_| {
+                i += 1;
+                keep[i - 1]
+            });
         }
         out
     }
@@ -1059,8 +1322,9 @@ mod tests {
                 let c = pose_at(t, [800.0, 200.0, 0.3, 0.2, 0.01]).camera(0.6);
                 for a in p.frame(t, &c, Future::Interactive) {
                     out.push((
-                        a.in_s.to_bits(),
-                        a.p_permille,
+                        a.at,
+                        a.weight_permille,
+                        a.motion,
                         a.camera.position.to_array().map(f64::to_bits),
                     ));
                 }
@@ -1124,33 +1388,64 @@ mod tests {
             }
             last
         };
+        let instants = |v: &[PosePrediction]| {
+            let mut at: Vec<u64> = v.iter().map(|a| a.at.0 / 1000).collect();
+            at.dedup();
+            at
+        };
         let before = feed(&mut p, &mut t, 30);
-        assert_eq!(before.len(), 4);
+        assert_eq!(instants(&before), vec![200, 500, 1000]);
         p.reconfigure(
             PredictConfig::default()
                 .with_query("horizons=100,300&laplace_s=0.5")
                 .expect("valid"),
         );
         let after = feed(&mut p, &mut t, 30);
-        let got: Vec<(u64, u16)> = after
-            .iter()
-            .map(|a| ((a.in_s * 1000.0).round() as u64, a.p_permille))
-            .collect();
-        // e^(−0.1/0.5), e^(−0.3/0.5).
-        assert_eq!(got, vec![(100, 819), (300, 549)]);
+        assert_eq!(instants(&after), vec![100, 300]);
+        // Each instant's weights sum to the model's survival, e^(−0.1/0.5)
+        // and e^(−0.3/0.5), but for the single gestures' floor.
+        for (ms, survival) in [(100, 819.0), (300, 549.0)] {
+            let sum: f64 = after
+                .iter()
+                .filter(|a| a.at.0 / 1000 == ms)
+                .map(|a| f64::from(a.weight_permille))
+                .sum();
+            assert!((sum - survival).abs() < 30.0, "{ms} ms: {sum}");
+        }
         assert_eq!(p.errors().horizons.len(), 2);
     }
 
-    /// Nothing moves, nothing ahead; no horizons, nothing ahead.
+    /// Nothing moves: the gestures a hand can start from here, every one
+    /// of the ten, the still pose the likeliest, the same frame after
+    /// frame. No horizons, nothing.
     #[test]
-    fn a_still_camera_and_an_empty_configuration_send_nothing() {
+    fn a_still_camera_sends_the_gestures_it_can_start() {
         let mut p = Predictor::new(PredictConfig::default());
         let c = pose_at(0.0, [0.0; 5]).camera(0.6);
+        let mut frames = Vec::new();
         for i in 0..60 {
-            assert!(p
-                .frame(f64::from(i) / 60.0, &c, Future::Interactive)
-                .is_empty());
+            frames.push(p.frame(f64::from(i) / 60.0, &c, Future::Interactive));
         }
+        assert_eq!(p.source(), Source::Still);
+        let last = frames.last().expect("frames");
+        for ms in [200, 500, 1000] {
+            let at: Vec<&PosePrediction> =
+                last.iter().filter(|a| a.at.0 / 1000 == ms).collect();
+            assert_eq!(at[0].motion, "hold", "{ms} ms");
+            for g in crate::forecast::GESTURES.iter().flatten() {
+                let w = at
+                    .iter()
+                    .find(|a| a.motion == *g)
+                    .map_or(0, |a| a.weight_permille);
+                assert!(w >= 5 && w < at[0].weight_permille, "{ms} ms {g}: {w}");
+            }
+        }
+        let key = |v: &[PosePrediction]| -> Vec<(Micros, &'static str, u16)> {
+            v.iter()
+                .map(|a| (a.at, a.motion, a.weight_permille))
+                .collect()
+        };
+        assert_eq!(key(&frames[30]), key(last));
         let mut none = Predictor::new(PredictConfig {
             horizons_s: Vec::new(),
             ..PredictConfig::default()
@@ -1163,8 +1458,8 @@ mod tests {
         }
     }
 
-    /// The probabilities: Laplace for a hand, the interruption's decay for
-    /// a known future, certain for a replay.
+    /// The probabilities: a hand's instant sums to Laplace's survival, a
+    /// known future decays with its interruption, a replay is certain.
     #[test]
     fn the_probabilities_decay_with_the_horizon() {
         let mut p = Predictor::new(PredictConfig::default());
@@ -1175,22 +1470,71 @@ mod tests {
             last = p.frame(t, &c, Future::Interactive);
             t += 1.0 / 60.0;
         }
-        let ps: Vec<u16> = last.iter().map(|a| a.p_permille).collect();
-        // e^(−τ/1.9): 877, 769, 591, 349.
-        assert_eq!(ps, vec![877, 769, 591, 349]);
+        assert_eq!(p.source(), Source::Interactive);
+        // e^(−τ/1.9): 900, 769, 591, within the gestures' floor.
+        for (ms, survival) in [(200, 900.0), (500, 769.0), (1000, 591.0)] {
+            let sum: f64 = last
+                .iter()
+                .filter(|a| a.at.0 / 1000 == ms)
+                .map(|a| f64::from(a.weight_permille))
+                .sum();
+            assert!((sum - survival).abs() < 40.0, "{ms} ms: {sum}");
+        }
         let still = pose_at(0.0, [0.0; 5]).camera(0.6);
         let f = |_: f64| Some(still);
         let known: Vec<u16> = p
             .frame(t, &still, Future::Known(&f))
             .iter()
-            .map(|a| a.p_permille)
+            .map(|a| a.weight_permille)
             .collect();
-        assert_eq!(known, vec![959, 920, 846, 717]);
-        let certain: Vec<u16> = p
-            .frame(t + 0.1, &still, Future::Certain(&f))
-            .iter()
-            .map(|a| a.p_permille)
-            .collect();
-        assert_eq!(certain, vec![1000; 4]);
+        assert_eq!(known, vec![967, 920, 846]);
+        let certain = p.frame(t + 0.1, &still, Future::Certain(&f));
+        assert_eq!(
+            certain.iter().map(|a| a.weight_permille).collect::<Vec<_>>(),
+            vec![1000; 3]
+        );
+        assert!(certain.iter().all(|a| a.exact && a.motion == "path"));
+    }
+
+    /// The 28 Nov. lock: a fast pan north near the pole carried on at its
+    /// rate put a predicted eye on the pole. Bounded, no predicted pose
+    /// passes the latitude bound, nor the fastest pan, nor the height's.
+    #[test]
+    fn no_predicted_pose_leaves_its_bounds() {
+        let c = PredictConfig::default();
+        let mut m = MotionModel::new(c.clone());
+        let start = Geodetic {
+            lon: 0.3,
+            lat: 88.5_f64.to_radians(),
+            height: 100.0,
+        };
+        let mut t = 0.0;
+        while t <= 0.5 {
+            // 300 km/s north at 100 m: a thousand times the fastest pan,
+            // and a zoom in to nothing.
+            let g = offset(start, 0.0, 300_000.0 * t);
+            m.observe(
+                t,
+                Pose {
+                    lat: g.lat.min(89.999_f64.to_radians()),
+                    lon: g.lon,
+                    height: 100.0 * (-8.0 * t).exp(),
+                    heading: 0.0,
+                    pitch: 0.8,
+                },
+            );
+            t += 1.0 / 60.0;
+        }
+        let max_lat = c.max_lat_deg.to_radians();
+        for tau in [0.2, 0.5, 1.0, 30.0] {
+            let (mean, _) = m.predict(tau).expect("a prediction");
+            assert!(mean.lat.abs() <= max_lat + 1e-12, "{tau}: {mean:?}");
+            assert!(mean.height >= c.min_height_m, "{tau}: {mean:?}");
+            for (_, p) in m.fan(tau).expect("a fan") {
+                assert!(p.lat.abs() <= max_lat + 1e-12, "{tau}: {p:?}");
+                assert!(p.height >= c.min_height_m, "{tau}: {p:?}");
+                assert!((0.0..=std::f64::consts::FRAC_PI_2).contains(&p.pitch));
+            }
+        }
     }
 }
