@@ -553,7 +553,7 @@ impl Budget {
         self.held_report_impl(false)
     }
 
-    /// [`Budget::held_report`] with, in [`score::HeldReport::ring`], every
+    /// [`Budget::held_report`] with, in [`score::HeldReport::reservoir`], every
     /// resource the reservoir view shows: held, in flight, wanted. Read
     /// only; a host asks for it while the view is open, never in a step.
     pub fn reservoir_report(&self) -> score::HeldReport {

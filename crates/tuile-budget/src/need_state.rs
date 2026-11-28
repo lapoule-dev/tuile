@@ -638,7 +638,11 @@ impl NeedState {
         };
         assert_eq!(
             (self.listed, self.rejected, self.blockers),
-            (sum(|r| r.listed.into()), sum(|r| r.rejected.into()), sum(|r| r.blockers.into())),
+            (
+                sum(|r| r.listed.into()),
+                sum(|r| r.rejected.into()),
+                sum(|r| r.blockers.into())
+            ),
             "the need's counts are its tiles'"
         );
         assert_eq!(self.listed, self.shadow.len(), "every entry counted");

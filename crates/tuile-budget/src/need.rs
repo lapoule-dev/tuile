@@ -965,7 +965,10 @@ mod tests {
             ("gone", Box::new(|n| n.blockers.clear())),
             (
                 "new",
-                Box::new(|n| n.candidates.push((tile(12), Need::new(2, Class::TerrainMesh)))),
+                Box::new(|n| {
+                    n.candidates
+                        .push((tile(12), Need::new(2, Class::TerrainMesh)))
+                }),
             ),
         ];
         for (what, edit) in edits {
@@ -991,7 +994,8 @@ mod tests {
         let mut b = need();
         b.drawn.reverse();
         b.drawn[0].1.sse_excess = 2.0;
-        b.candidates.push((tile(4), Need::new(9, Class::TerrainMesh)));
+        b.candidates
+            .push((tile(4), Need::new(9, Class::TerrainMesh)));
         b.ancestors.clear();
         b.blockers
             .push((tile(13), Need::new(3, Class::TerrainMesh)));
@@ -1005,7 +1009,10 @@ mod tests {
         let mut changed: Vec<_> = d.changed().iter().map(|e| (e.0, e.1)).collect();
         changed.dedup();
         changed.sort();
-        let mut want = vec![(tile(1), Membership::Drawn), (tile(4), Membership::Candidate)];
+        let mut want = vec![
+            (tile(1), Membership::Drawn),
+            (tile(4), Membership::Candidate),
+        ];
         want.sort();
         assert_eq!(changed, want);
         assert_eq!(d.tiles(), 4);
@@ -1067,7 +1074,10 @@ mod tests {
         x.ancestors.push((tile(2), n()));
         d.apply_to(&mut x);
         assert_eq!(x.drawn.iter().map(|e| e.0).collect::<Vec<_>>(), [tile(0)]);
-        assert_eq!(x.candidates.iter().map(|e| e.0).collect::<Vec<_>>(), [tile(1)]);
+        assert_eq!(
+            x.candidates.iter().map(|e| e.0).collect::<Vec<_>>(),
+            [tile(1)]
+        );
         assert_eq!(x.ancestors.len(), 1, "an empty word changes nothing");
         assert_eq!(d.tiles(), 4);
     }

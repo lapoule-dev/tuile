@@ -1680,11 +1680,16 @@ impl State {
             .chain(self.ahead.iter().map(|a| a.view))
             .collect();
         let floor_value = self.budget.specification().params.floor_value_permille;
-        set.join_poses(&poses, floor_value, |t| tree.parent(t), |t| {
-            tree.properties(t).has_content.then(|| {
-                Self::need_of(host, &self.steepest, &seen, by_depth, tau, t)
-            })
-        });
+        set.join_poses(
+            &poses,
+            floor_value,
+            |t| tree.parent(t),
+            |t| {
+                tree.properties(t)
+                    .has_content
+                    .then(|| Self::need_of(host, &self.steepest, &seen, by_depth, tau, t))
+            },
+        );
         self.score_predictions(&drawn, &set.candidates);
         set
     }
@@ -1744,7 +1749,11 @@ impl State {
                         .map(|a| a.in_us)
                         .min()
                         .unwrap_or(first);
-                    (*t, u16::try_from(crate::budget::CERTAIN).unwrap_or(u16::MAX), Micros(due))
+                    (
+                        *t,
+                        u16::try_from(crate::budget::CERTAIN).unwrap_or(u16::MAX),
+                        Micros(due),
+                    )
                 })
                 .collect();
             poses.push(PoseWants {
@@ -1917,7 +1926,11 @@ impl State {
             .map(|a| a.view)
             .collect();
         for (views, out, near) in [
-            (&predicted, &mut self.predicted_out, &mut self.predicted_near),
+            (
+                &predicted,
+                &mut self.predicted_out,
+                &mut self.predicted_near,
+            ),
             (&exact, &mut self.exact_out, &mut self.exact_near),
         ] {
             if views.is_empty() {
@@ -3471,7 +3484,9 @@ mod tests {
         let p = |permille: u32| u16::try_from(permille * crate::budget::CERTAIN / 1_000).unwrap();
         // The reachable floor's uses aside: a 3D tileset is not ground.
         for uses in seen.iter() {
-            assert!(uses.iter().all(|u| u.kind == crate::budget::UseKind::Predicted));
+            assert!(uses
+                .iter()
+                .all(|u| u.kind == crate::budget::UseKind::Predicted));
             let got: Vec<(crate::budget::UseKind, u16, Micros)> =
                 uses.iter().map(|u| (u.kind, u.p, u.due)).collect();
             assert_eq!(

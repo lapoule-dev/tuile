@@ -17,8 +17,8 @@ use super::gpu::SimGpu;
 use super::net::{Arrival, NetProfile, SimNet};
 use super::reference::Lockstep;
 use super::world::{
-    children, is_city, parent, sight, traverse, traverse_widened, Camera, Lens, Residency,
-    SimPlan, View, CULL_MARGIN,
+    children, is_city, parent, sight, traverse, traverse_widened, Camera, Lens, Residency, SimPlan,
+    View, CULL_MARGIN,
 };
 
 /// The reachable floor's walk's bound, tiles visited (the runtime's
@@ -600,7 +600,10 @@ impl Sim {
                     .filter_map(|t| {
                         let p = if eyes.iter().any(|v| sight(v, *t, CULL_MARGIN).visible) {
                             weight
-                        } else if eyes.iter().any(|v| sight(v, *t, CULL_MARGIN + margin).visible) {
+                        } else if eyes
+                            .iter()
+                            .any(|v| sight(v, *t, CULL_MARGIN + margin).visible)
+                        {
                             weight / 4
                         } else {
                             return None;

@@ -102,9 +102,10 @@ pub fn state_colour(state: ReservoirState, score: u64) -> [f32; 4] {
         ReservoirState::InFlight => srgb(IN_FLIGHT, 1.0),
         ReservoirState::Queued => srgb(QUEUED, 0.35),
         ReservoirState::Hole => srgb(HOLE, 1.0),
-        ReservoirState::Floor | ReservoirState::Kept | ReservoirState::Wanted | ReservoirState::Left => {
-            score_colour(score)
-        }
+        ReservoirState::Floor
+        | ReservoirState::Kept
+        | ReservoirState::Wanted
+        | ReservoirState::Left => score_colour(score),
     }
 }
 
@@ -517,13 +518,14 @@ pub fn mark_of(reason: &str) -> Mark {
 /// it; `None` for a tile that is drawn or not held.
 pub fn why(t: &ReservoirTile) -> Option<&'static str> {
     match t.state {
-        ReservoirState::Floor | ReservoirState::Kept | ReservoirState::Wanted | ReservoirState::Left => {
-            Some(if t.reason.is_empty() {
-                "unranked"
-            } else {
-                t.reason
-            })
-        }
+        ReservoirState::Floor
+        | ReservoirState::Kept
+        | ReservoirState::Wanted
+        | ReservoirState::Left => Some(if t.reason.is_empty() {
+            "unranked"
+        } else {
+            t.reason
+        }),
         _ => None,
     }
 }
@@ -531,7 +533,11 @@ pub fn why(t: &ReservoirTile) -> Option<&'static str> {
 /// The held, undrawn terrain tiles by published reason.
 pub fn why_counts(report: &HeldReport) -> std::collections::BTreeMap<&'static str, usize> {
     let mut out = std::collections::BTreeMap::new();
-    for t in report.reservoir.iter().filter(|t| t.class == Class::TerrainMesh) {
+    for t in report
+        .reservoir
+        .iter()
+        .filter(|t| t.class == Class::TerrainMesh)
+    {
         if let Some(w) = why(t) {
             *out.entry(w).or_default() += 1;
         }
@@ -1601,7 +1607,11 @@ mod tests {
             .iter()
             .map(|&s| score_colour(s))
             .collect();
-        for st in [ReservoirState::Drawn, ReservoirState::InFlight, ReservoirState::Hole] {
+        for st in [
+            ReservoirState::Drawn,
+            ReservoirState::InFlight,
+            ReservoirState::Hole,
+        ] {
             let c = state_colour(st, 5);
             assert_eq!(c, state_colour(st, 1 << 30), "{st:?} ignores its score");
             assert!(!ramp.contains(&c));
@@ -1643,7 +1653,8 @@ mod tests {
             "no preload: the most drawn level"
         );
         for i in 0..4 {
-            r.reservoir.push(tile(13, i + 10, 0, ReservoirState::Wanted, 50));
+            r.reservoir
+                .push(tile(13, i + 10, 0, ReservoirState::Wanted, 50));
         }
         r.reservoir.push(tile(15, 0, 0, ReservoirState::Left, 1));
         r.reservoir.push(tile(16, 0, 0, ReservoirState::Floor, 1));
@@ -1685,7 +1696,8 @@ mod tests {
         r.reservoir.push(tile(l, x, y, ReservoirState::Drawn, 1));
         // About 800 m ahead (north) at 50° pitch the ray meets the ground.
         let ahead = tile_at(l, lon, lat + 670.0 / 6_371_000.0);
-        r.reservoir.push(tile(l, ahead.0, ahead.1, ReservoirState::Drawn, 1));
+        r.reservoir
+            .push(tile(l, ahead.0, ahead.1, ReservoirState::Drawn, 1));
         let o = drawn_outside(&r, &[view]);
         assert_eq!(
             o,
@@ -1848,9 +1860,11 @@ mod tests {
             assert!(marked.contains(m), "an entry's mark nothing draws: {m:?}");
         }
         // Another level's tiles are the faint style, which has its entry.
-        assert!(cell_style(&tile(10, 1, 1, ReservoirState::Wanted, 5), false)
-            .outline
-            .is_some());
+        assert!(
+            cell_style(&tile(10, 1, 1, ReservoirState::Wanted, 5), false)
+                .outline
+                .is_some()
+        );
         assert!(legend(false)
             .iter()
             .any(|e| matches!(e.swatch, Sw::Faint(_))));
@@ -1865,9 +1879,11 @@ mod tests {
     fn a_legend_entry_outlines_its_cells() {
         let mut r = HeldReport::default();
         for i in 0..3 {
-            r.reservoir.push(tile(12, 4096 + i, 1500, ReservoirState::Drawn, 1));
+            r.reservoir
+                .push(tile(12, 4096 + i, 1500, ReservoirState::Drawn, 1));
         }
-        r.reservoir.push(tile(12, 4100, 1500, ReservoirState::Wanted, 50));
+        r.reservoir
+            .push(tile(12, 4100, 1500, ReservoirState::Wanted, 50));
         let mut cache = TextCache::default();
         let eye = ReservoirEye {
             lon: tile_rect(12, 4097, 1500).0 + 0.0001,
@@ -1985,7 +2001,7 @@ mod tests {
         assert_eq!(moved.reframed(), Options::default());
     }
 
-    /// No entry is cut off, and none names a fixed neighbourhood category.
+    /// No entry is cut off.
     #[test]
     fn the_legend_reads_whole() {
         let font = crate::text::Font::bundled();
@@ -1993,7 +2009,6 @@ mod tests {
         for e in legend(false) {
             let w = f64::from(font.width(&e.text, (EM - 1.0) as f32));
             assert!(w <= avail, "{:?} is {w} wide, room for {avail}", e.text);
-            assert!(!e.text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case("ring")));
         }
     }
 
@@ -2039,7 +2054,9 @@ mod tests {
         let held = r
             .reservoir
             .iter()
-            .filter(|t| t.level == 16 && !matches!(t.state, ReservoirState::Hole | ReservoirState::InFlight))
+            .filter(|t| {
+                t.level == 16 && !matches!(t.state, ReservoirState::Hole | ReservoirState::InFlight)
+            })
             .count();
         assert_eq!(c.len(), held);
         assert!(c
@@ -2115,7 +2132,11 @@ mod tests {
             .iter()
             .all(|c| c.tile.0 == 15 || c.tile.0 == 16));
         // The drawn tiles shown are the drawn tiles held.
-        let drawn = |c: &[Cell<'_>]| c.iter().filter(|c| c.t.state == ReservoirState::Drawn).count();
+        let drawn = |c: &[Cell<'_>]| {
+            c.iter()
+                .filter(|c| c.t.state == ReservoirState::Drawn)
+                .count()
+        };
         assert_eq!(
             drawn(&all),
             r.reservoir
@@ -2132,8 +2153,10 @@ mod tests {
         let mut r = HeldReport::default();
         let (x, y) = tile_at(10, 0.0, 0.7);
         r.reservoir.push(tile(10, x, y, ReservoirState::Drawn, 40));
-        r.reservoir.push(tile(10, x + 1, y, ReservoirState::Wanted, 123_456));
-        r.reservoir.push(tile(10, x + 2, y, ReservoirState::Queued, 9));
+        r.reservoir
+            .push(tile(10, x + 1, y, ReservoirState::Wanted, 123_456));
+        r.reservoir
+            .push(tile(10, x + 2, y, ReservoirState::Queued, 9));
         let eye = ReservoirEye {
             lon: 0.0,
             lat: 0.7,

@@ -180,7 +180,12 @@ impl App {
                 let in_us = (a.in_s * 1e6).round() as u64;
                 // The camera's forecast gives no spread yet: each view is
                 // its pose's mean, its weight the forecast's.
-                AheadView::predicted(view, in_us, a.p_permille, tuile_core::pose::Spread::default())
+                AheadView::predicted(
+                    view,
+                    in_us,
+                    a.p_permille,
+                    tuile_core::pose::Spread::default(),
+                )
             })
             .collect();
         let r = self.predicting.predictor.reach();
@@ -265,7 +270,7 @@ pub(super) fn prediction_rows(p: &Predictor) -> Vec<Vec<String>> {
     let m = tuile_core::metrics::metrics();
     let (used, unused) = (m.ahead_used.get(), m.ahead_unused.get());
     let mut out = vec![vec![format!(
-        "Prediction — {} · ring tiles predicted: {} used, {} unused ({:.0} % used)",
+        "Prediction — {} · candidates predicted: {} used, {} unused ({:.0} % used)",
         match p.source() {
             Source::Still => "still, nothing ahead",
             Source::Known => "known path (glide, coast)",

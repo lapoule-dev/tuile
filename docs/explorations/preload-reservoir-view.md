@@ -31,8 +31,9 @@ everywhere.
 - **Colour**: drawn is green; in flight sky blue; queued grey; missing (a hole)
   vermilion; held and not drawn is on a fixed score ramp (indigo cold, pale
   yellow hot, `log2` of the score, 2^20 and above hottest). The ramp is
-  monotone in luminance. A frame says why a held tile is held: white for the
-  ring, orange for ancestors, a dark square for what is left over.
+  monotone in luminance. A frame says why a held tile is held, by the reason the budget
+  publishes: white for predicted, blue for exact, green for reachable, orange
+  for ancestors, a dark square for what is left over, grey for any other.
 - **Header**: counts by state, the left-over count against the preloads held on
   purpose, resources by class, drawn tiles out of the present view,
   traversals truncated, held tiles by reason.

@@ -3077,7 +3077,9 @@ impl Budget {
         let swaps = |b: &Budget, r: &ResourceId, s: Slot| -> bool {
             urgency >= Urgency::Candidate
                 && prob > 0
-                && wants.get(r).is_some_and(|w| w.urgency >= Urgency::Candidate)
+                && wants
+                    .get(r)
+                    .is_some_and(|w| w.urgency >= Urgency::Candidate)
                 && {
                     let (_, old, _) = b.arena.place(s);
                     u64::from(old) * (1_000 + margin) < u64::from(prob) * 1_000
@@ -4420,7 +4422,8 @@ impl Budget {
     /// arena — statistics, never a decision's work.
     pub(super) fn held_report_impl(&self, reservoir: bool) -> super::score::HeldReport {
         use super::score::{
-            HeldReport, HeldState, HeldTile, ReservoirState, ReservoirTile, HELD_LISTED, RESERVOIR_LISTED,
+            HeldReport, HeldState, HeldTile, ReservoirState, ReservoirTile, HELD_LISTED,
+            RESERVOIR_LISTED,
         };
         let a = &self.arena;
         let mut report = HeldReport {

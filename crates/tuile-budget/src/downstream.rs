@@ -2342,7 +2342,12 @@ impl Budget {
                 // Drawn (a stand-in for another tile) without being wanted:
                 // in use, of a certain probability.
                 let (_, _, band) = a.place(s);
-                a.set_place(s, super::score::WantReason::Present, super::value::CERTAIN, band);
+                a.set_place(
+                    s,
+                    super::score::WantReason::Present,
+                    super::value::CERTAIN,
+                    band,
+                );
                 let cold = a.cold_mut(s);
                 cold.set_unneeded_since(None);
                 cold.set_first_wanted(None);
@@ -2353,7 +2358,12 @@ impl Budget {
                 // goes (`docs/explorations/budget-preload-by-expected-value.md` §3).
                 // It keeps why it was wanted, for the reports.
                 let (why, p, band) = a.place(s);
-                a.set_place(s, why.unwrap_or(super::score::WantReason::Present), p >> LEFT_SHIFT, band);
+                a.set_place(
+                    s,
+                    why.unwrap_or(super::score::WantReason::Present),
+                    p >> LEFT_SHIFT,
+                    band,
+                );
                 let cold = a.cold_mut(s);
                 let since = cold.unneeded_since();
                 cold.unneeded_since_or(now);

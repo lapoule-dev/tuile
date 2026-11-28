@@ -371,7 +371,13 @@ mod tests {
         let g = |u, c, t| load_gain(&s, probability(&s, u, &q), c, t, due(u, &q));
         assert!(g(Urgency::Drape, 0, Tier::Remote) > g(Urgency::Candidate, 0, Tier::Remote));
         let bare = Quantised::default();
-        let a = load_gain(&s, probability(&s, Urgency::Ancestor, &bare), 0, Tier::Remote, Micros::ZERO);
+        let a = load_gain(
+            &s,
+            probability(&s, Urgency::Ancestor, &bare),
+            0,
+            Tier::Remote,
+            Micros::ZERO,
+        );
         assert!(g(Urgency::Candidate, 0, Tier::Remote) > a);
         assert!(g(Urgency::Drape, 1_000, Tier::Remote) > g(Urgency::Drape, 0, Tier::Remote));
         assert!(g(Urgency::Drape, 0, Tier::Stored) > g(Urgency::Drape, 0, Tier::Remote));

@@ -359,7 +359,11 @@ impl ViewState {
     /// changes, never how finely a tile is priced: the focal, the depth
     /// floor and the field of view kept are this view's.
     pub fn widened_by(&self, extra: f64) -> ViewState {
-        let extra = if extra.is_finite() { extra.max(0.0) } else { 0.0 };
+        let extra = if extra.is_finite() {
+            extra.max(0.0)
+        } else {
+            0.0
+        };
         if extra == 0.0 {
             return *self;
         }

@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use budget_common::*;
 use proptest::prelude::*;
 use tuile_budget::{
-    fuse, BudgetConfig, Bytes, Membership, Micros, NeedSet, PoseUse, PoseWants, ResourceId,
-    TileId, UseKind, CERTAIN,
+    fuse, BudgetConfig, Bytes, Membership, Micros, NeedSet, PoseUse, PoseWants, ResourceId, TileId,
+    UseKind, CERTAIN,
 };
 
 fn p(permille: u32) -> u16 {
@@ -132,7 +132,10 @@ fn a_candidate_of_any_value_never_delays_or_evicts_the_present() {
         }
         for e in &d.evict {
             if let ResourceId::Mesh(t) = e {
-                assert!(!here.contains(t), "the present's {t:?} evicted for a candidate");
+                assert!(
+                    !here.contains(t),
+                    "the present's {t:?} evicted for a candidate"
+                );
             }
         }
         r.complete(&d);
@@ -161,7 +164,10 @@ fn the_poses_uses_fuse() {
     // Joined: one use per pose, earliest first.
     let n = joined(
         &NeedSet::new(),
-        &[pose(&[t(9, 1, 1)], 600, 1_000), pose(&[t(9, 1, 1)], 500, 250)],
+        &[
+            pose(&[t(9, 1, 1)], 600, 1_000),
+            pose(&[t(9, 1, 1)], 500, 250),
+        ],
     );
     let (_, c) = n.candidates.iter().find(|(x, _)| *x == t(9, 1, 1)).unwrap();
     assert_eq!(c.uses.len(), 2);
@@ -204,15 +210,26 @@ fn no_neighbourhood_category_survives() {
     assert_eq!(lists, ["Drawn", "Blocker", "Ancestor", "Candidate"]);
     for w in tuile_budget::score::WantReason::ALL {
         assert!(
-            ["present", "ancestor", "floor", "predicted", "exact", "reachable", "refresh"]
-                .contains(&w.label()),
+            [
+                "present",
+                "ancestor",
+                "floor",
+                "predicted",
+                "exact",
+                "reachable",
+                "refresh"
+            ]
+            .contains(&w.label()),
             "{w:?}"
         );
     }
     let series = tuile_budget::observe::BudgetSignals::default().series();
     for (name, labels, _) in &series {
-        let all = std::iter::once(name.to_string())
-            .chain(labels.iter().flat_map(|(k, v)| [k.to_string(), v.to_string()]));
+        let all = std::iter::once(name.to_string()).chain(
+            labels
+                .iter()
+                .flat_map(|(k, v)| [k.to_string(), v.to_string()]),
+        );
         for s in all {
             let s = s.to_ascii_lowercase();
             assert!(
@@ -242,7 +259,10 @@ fn the_poses_order_changes_nothing() {
         let mut out = Vec::new();
         for _ in 0..30 {
             let d = r.step(n);
-            out.push((d.start.iter().map(|s| s.resource).collect::<Vec<_>>(), d.evict.clone()));
+            out.push((
+                d.start.iter().map(|s| s.resource).collect::<Vec<_>>(),
+                d.evict.clone(),
+            ));
             r.complete(&d);
         }
         out
@@ -284,10 +304,9 @@ fn coarse_first_holds(poses: &[PoseWants], budget_mib: u64) -> Result<(), TestCa
             let mut c = parent(t);
             while let Some(a) = c {
                 if by_tile.contains_key(&a) {
-                    let held = r
-                        .b
-                        .resource(ResourceId::Mesh(a))
-                        .is_some_and(|v| v.gpu > Bytes::ZERO);
+                    let held =
+                        r.b.resource(ResourceId::Mesh(a))
+                            .is_some_and(|v| v.gpu > Bytes::ZERO);
                     prop_assert!(
                         held || started.contains(&a),
                         "{t:?} started before its ancestor {a:?}"
@@ -350,7 +369,10 @@ fn under_a_tight_budget_the_coarsest_survives_last() {
         for e in &d.evict {
             let ResourceId::Mesh(t) = e else { continue };
             let l = t.terrain_coord().0;
-            assert!(l <= finest_left, "level {l} released after level {finest_left}");
+            assert!(
+                l <= finest_left,
+                "level {l} released after level {finest_left}"
+            );
             finest_left = l;
             evicted += 1;
         }

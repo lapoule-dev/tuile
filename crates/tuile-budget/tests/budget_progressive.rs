@@ -24,8 +24,8 @@ use budget_common::*;
 use proptest::prelude::*;
 use tuile_budget::score::Side;
 use tuile_budget::{
-    BudgetConfig, Bytes, Class, Decisions, Micros, NeedSet, PoseWants, ResourceId, TileId,
-    UseKind, CERTAIN,
+    BudgetConfig, Bytes, Class, Decisions, Micros, NeedSet, PoseWants, ResourceId, TileId, UseKind,
+    CERTAIN,
 };
 
 /// The pinned floor of these tests: levels `0..=2`, as the viewer's; level
@@ -126,7 +126,10 @@ impl View {
                 n: self.n.saturating_sub(2).max(FLOOR + 1),
                 ..*self
             },
-            View { n: self.n + 1, ..*self },
+            View {
+                n: self.n + 1,
+                ..*self
+            },
         ];
         for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
             views.push(View {
@@ -246,7 +249,10 @@ fn an_aggressive_zoom_out_from_level_13_finds_its_ground_resident() {
     let need = start.need(4);
     settle(&mut r, &need, 600);
     for (id, _) in &need.candidates {
-        assert!(gpu(&r, *id), "{id:?} a pose named, not resident before the zoom-out");
+        assert!(
+            gpu(&r, *id),
+            "{id:?} a pose named, not resident before the zoom-out"
+        );
     }
     for n in (5..13).rev() {
         let v = View::at(fx, fy, n);
@@ -454,7 +460,11 @@ fn a_preload_worth_more_by_the_margin_takes_a_weaker_ones_place() {
         r.complete(&d);
     }
     assert!(swaps > 0, "no preload took a weaker one's place");
-    for (id, _) in need.candidates.iter().filter(|(t, _)| t.terrain_coord().0 <= 11) {
+    for (id, _) in need
+        .candidates
+        .iter()
+        .filter(|(t, _)| t.terrain_coord().0 <= 11)
+    {
         assert!(gpu(&r, *id), "{id:?} not resident after the zoom-in");
     }
 }
@@ -639,7 +649,10 @@ fn a_turn_re_keys_what_it_names_not_what_is_held() {
         let n = View::at(0.61, 0.42, 13).need(4);
         n.drawn.len() + n.ancestors.len() + n.candidates.len() + n.blockers.len()
     };
-    assert!(places_large as usize <= named * 2, "{places_large} > 2 × {named}");
+    assert!(
+        places_large as usize <= named * 2,
+        "{places_large} > 2 × {named}"
+    );
 }
 
 /// Laurent's Tuile.app, 4.3 km over a coast (main 9a5ee85e): the drapes'
@@ -804,7 +817,10 @@ fn a_re_specification_changes_the_next_steps_order() {
     let (level_other, params) = first_preload(Some("spec=interactive&reach_gap=3&horizon_ms=900"));
     assert_eq!(params.reach_gap_levels, 3);
     assert_eq!(params.horizon_ms, 900);
-    assert_eq!(level_default, level_other, "coarse first, whatever the numbers");
+    assert_eq!(
+        level_default, level_other,
+        "coarse first, whatever the numbers"
+    );
 }
 
 /// Laurent's stall (Tuile.app on main 9a5ee85e, 2026-11-23, twice): the
@@ -1166,7 +1182,10 @@ fn the_reservoir_report_lists_what_is_held_and_leaves_the_held_report_alone() {
         "the reservoir is an addition, nothing else moves"
     );
     let count = |s: ReservoirState| full.reservoir.iter().filter(|t| t.state == s).count();
-    assert!(count(ReservoirState::Drawn) > 0, "the drawn tiles are listed");
+    assert!(
+        count(ReservoirState::Drawn) > 0,
+        "the drawn tiles are listed"
+    );
     assert!(
         count(ReservoirState::Wanted) + count(ReservoirState::Kept) + count(ReservoirState::Left)
             > 0,
@@ -1182,7 +1201,9 @@ fn the_reservoir_report_lists_what_is_held_and_leaves_the_held_report_alone() {
         .filter(|t| t.state == ReservoirState::Wanted)
         .collect();
     assert!(
-        wanted.iter().all(|t| !t.reason.is_empty() && t.why.is_some()),
+        wanted
+            .iter()
+            .all(|t| !t.reason.is_empty() && t.why.is_some()),
         "a held tile that is wanted says why"
     );
     assert!(

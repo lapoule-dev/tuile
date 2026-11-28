@@ -818,7 +818,8 @@ mod requests {
         let mut r = Rig::interactive();
         let tiles = children(t(1, 0, 0));
         let mut need = drawn(&tiles);
-        need.candidates.push((t(2, 3, 3), posed(need_of(t(2, 3, 3)))));
+        need.candidates
+            .push((t(2, 3, 3), posed(need_of(t(2, 3, 3)))));
         let d = r.step(&need);
         assert_eq!(d.start.len(), 5, "{RED}");
     }

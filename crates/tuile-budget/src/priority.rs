@@ -109,7 +109,9 @@ impl Quantised {
         let (p_use, due) = match super::need::fuse(&need.uses) {
             Some((p, d)) => (
                 u16::try_from(p).unwrap_or(u16::MAX),
-                u32::try_from(d.0).unwrap_or(Quantised::NO_USE - 1).min(Quantised::NO_USE - 1),
+                u32::try_from(d.0)
+                    .unwrap_or(Quantised::NO_USE - 1)
+                    .min(Quantised::NO_USE - 1),
             ),
             None => (0, Quantised::NO_USE),
         };

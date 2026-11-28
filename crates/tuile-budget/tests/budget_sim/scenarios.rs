@@ -226,7 +226,7 @@ fn ten_still_minutes_cancel_nothing_flap_nothing_and_hold_the_digest() {
         0,
         "I4: a tile went back to a level it left within 10 s"
     );
-    // Once the budget has nothing left to do (preload and ring included),
+    // Once the budget has nothing left to do (the poses' preloads included),
     // its decisions do not move.
     let idle = stop.plus(sim.settled_after(stop).expect("settled"));
     let rest: Vec<_> = sim.log.iter().filter(|l| l.now >= idle).collect();
@@ -752,7 +752,7 @@ fn a_relaunch_fills_the_view_from_the_store_without_network() {
     let start = again.now;
     again.run(6.0, &|_| home());
     // Nothing the store holds goes to the network (I14, checked every
-    // step); what the first session never loaded (ring, other levels) may.
+    // step); what the first session never loaded (candidates, other levels) may.
     let local: u32 = again.log.iter().map(|l| l.stats.started_local).sum();
     assert!(
         u64::from(local) > again.net.network_starts,

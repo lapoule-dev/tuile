@@ -245,7 +245,11 @@ pub fn p_in_view(view: &ViewState, spread: &Spread, volume: &BoundingVolume, hei
 
 /// A probability as the budget reads it: [`CERTAIN`] units, rounded.
 pub fn quantised(p: f64) -> u16 {
-    let p = if p.is_finite() { p.clamp(0.0, 1.0) } else { 0.0 };
+    let p = if p.is_finite() {
+        p.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     // In range by the clamp.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let q = (p * f64::from(CERTAIN)).round() as u16;
@@ -434,7 +438,12 @@ mod tests {
         );
         assert!(far.len() > near.len(), "{} vs {}", far.len(), near.len());
         let (coarse, _) = walk(6_000.0, 3, 100_000);
-        assert!(coarse.len() < far.len(), "{} vs {}", coarse.len(), far.len());
+        assert!(
+            coarse.len() < far.len(),
+            "{} vs {}",
+            coarse.len(),
+            far.len()
+        );
         // A larger gap stops refining sooner: every tile it lists, the
         // smaller one lists too (under the eye both reach the need's level).
         assert!(

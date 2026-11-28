@@ -323,8 +323,7 @@ impl Default for ScoreBoard {
 
 impl ScoreBoard {
     fn i(level: usize, band: usize, side: Side) -> usize {
-        (level.min(LEVELS - 1) * DUE_BANDS + band.min(DUE_BANDS - 1)) * SIDES
-            + side as usize
+        (level.min(LEVELS - 1) * DUE_BANDS + band.min(DUE_BANDS - 1)) * SIDES + side as usize
     }
 
     /// The cell of `level` (index), `band`, `side`.

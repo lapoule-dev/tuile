@@ -1078,13 +1078,7 @@ impl Arena {
     /// Sets the place of `s` in the need: why it is wanted, its
     /// probability of use ([`super::value::CERTAIN`] units) and deadline
     /// band. Its key moves only when the probability changed.
-    pub fn set_place(
-        &mut self,
-        s: Slot,
-        why: super::score::WantReason,
-        prob: u32,
-        band: usize,
-    ) {
+    pub fn set_place(&mut self, s: Slot, why: super::score::WantReason, prob: u32, band: usize) {
         let prob = u16::try_from(prob.min(super::value::CERTAIN)).unwrap_or(CERTAIN_U16);
         let why = why.code();
         let o = self.order[s.i()];

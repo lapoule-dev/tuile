@@ -6,8 +6,8 @@
 //! east — cameras seen through lenses, and a traversal that builds the
 //! budget's `NeedSet` the way the real one does: SSE refinement with
 //! hysteresis on what was drawn, hold-until-ready on the budget's residency,
-//! ancestors preloaded, the floor always listed, a coarse ring around the
-//! frustum.
+//! ancestors preloaded, the floor always listed; the poses ahead and the
+//! reachable floor (`server.rs`) name the candidates.
 //!
 //! A view is a camera and a lens (spec §13): the viewport, the scale and
 //! four angles, so a pitch, a portrait screen and a headset's asymmetric

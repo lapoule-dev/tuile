@@ -113,7 +113,13 @@ pub fn encode_client(message: &ClientMessage) -> Vec<u8> {
                 w.u64(a.in_us);
                 w.u32(u32::from(a.p_permille));
                 let s = &a.spread;
-                for v in [s.east_m, s.north_m, s.log_height, s.heading_rad, s.pitch_rad] {
+                for v in [
+                    s.east_m,
+                    s.north_m,
+                    s.log_height,
+                    s.heading_rad,
+                    s.pitch_rad,
+                ] {
                     w.f32(v);
                 }
                 w.u8(u8::from(a.exact));
