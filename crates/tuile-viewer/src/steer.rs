@@ -193,9 +193,7 @@ impl PredictAsk {
             .skip(1)
             .position(|k| *k == key)
             .ok_or_else(|| format!("not a prediction key: {key:?}"))?;
-        self.values[i] = text
-            .parse()
-            .map_err(|_| format!("{key} is a number"))?;
+        self.values[i] = text.parse().map_err(|_| format!("{key} is a number"))?;
         self.set |= 1 << i;
         Ok(())
     }
