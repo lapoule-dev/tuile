@@ -20,6 +20,7 @@ on:
       - crates/tuile-core/src/pose.rs
       - crates/tuile-camera/src/**
       - .github/workflows/forecast-bench.yml
+      - .github/forecast-mutations.py
   workflow_dispatch:
 
 permissions:
@@ -81,14 +82,34 @@ jobs:
               if [ "$side" = base ]; then echo "base: $BASE"; else echo "branch: $GITHUB_SHA"; fi
               sed -n '/present alone ms p50/,$p' "$RUNNER_TEMP/forecast-bench/$side.md"
               echo
-            } >> "$GITHUB_STEP_SUMMARY"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
           done
           cat /proc/loadavg
           {
             echo "## branch: prediction"
             sed -n '/present alone ms p50/q;p' "$RUNNER_TEMP/forecast-bench/branch.md"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
+          retention-days: 3
           name: forecast-bench
           path: ${{ runner.temp }}/forecast-bench
+
+  # Each test of the views ahead seen red: its behaviour undone, it fails.
+  # After the bench, never beside it.
+  mutations:
+    needs: bench
+    if: always()
+    runs-on: tuile-linux
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-bin: false
+          save-if: false
+      - run: python3 .github/forecast-mutations.py "$GITHUB_STEP_SUMMARY"
