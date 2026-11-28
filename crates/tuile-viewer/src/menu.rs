@@ -829,16 +829,20 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    /// A menu line stays a title, a pointer and a key: what it asks for is
-    /// boxed, so a command that grows (the prediction's numbers) never
-    /// makes every separator as large as itself.
+    /// A command stays small enough to copy, and a menu line with it: the
+    /// prediction's numbers asked on the steering route are what grows
+    /// with each key (`crate::steer::PredictAsk`).
     #[test]
     fn a_menu_line_stays_small() {
         assert!(
-            std::mem::size_of::<Entry>() <= 48,
-            "Entry is {} bytes (Ask {})",
-            std::mem::size_of::<Entry>(),
+            std::mem::size_of::<Ask>() <= 160,
+            "Ask is {} bytes",
             std::mem::size_of::<Ask>()
+        );
+        assert!(
+            std::mem::size_of::<Entry>() <= 48,
+            "Entry is {} bytes",
+            std::mem::size_of::<Entry>()
         );
     }
 
