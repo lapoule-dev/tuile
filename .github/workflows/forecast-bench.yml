@@ -2,10 +2,12 @@
 # Copyright (c) lapoule.dev
 #
 # The cost of a step with the views ahead, in milliseconds, on the one
-# runner: the forecast bench alternates, five times a frame, the present
-# pass alone, the step with each envelope and the step with their union,
-# keeps each frame's fastest, and reports the noise from one round to the
-# next. Its tables go to the job summary and an artifact.
+# runner: the forecast bench alternates, eight times a frame in a turned
+# order, the present pass alone, the step with each envelope, the step with
+# their union and the pass with no view ahead, keeps each frame's fastest,
+# and reports the noise from one round to the next. Each base is built with
+# the branch's bench, so that every commit is measured the same way. Its
+# tables go to the job summary and the log.
 #
 # Temporary: it runs on the branch that measures the traversal (#379) and is
 # taken out before that PR is ready.
@@ -35,9 +37,13 @@ jobs:
   bench:
     env:
       # The commits the branch is measured against, oldest first.
-      BASES: 8ca22633279fc91708a0628eb9661521172d65b3 6743a55b6b618bfc6e9778704ff129bc138190e5
+      BASES: >-
+        8ca22633279fc91708a0628eb9661521172d65b3
+        65bd04db9a28a0da4744c2601f10e5770cfb083b
+        362e0acd966df8edb0470da3ff527716d271507c
+        6743a55b6b618bfc6e9778704ff129bc138190e5
     runs-on: tuile-linux
-    timeout-minutes: 200
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
@@ -66,6 +72,8 @@ jobs:
           for sha in $BASES; do
             git fetch --no-tags origin "$sha"
             git worktree add "$RUNNER_TEMP/$sha" "$sha"
+            rm -rf "$RUNNER_TEMP/$sha/crates/tuile-forecast-bench/src"
+            cp -r crates/tuile-forecast-bench/src "$RUNNER_TEMP/$sha/crates/tuile-forecast-bench/src"
             (cd "$RUNNER_TEMP/$sha" && cargo build --release -p tuile-forecast-bench)
           done
           cargo build --release -p tuile-forecast-bench
@@ -80,7 +88,7 @@ jobs:
               --out "$RUNNER_TEMP/forecast-bench/$sha" --paths "$RUNNER_TEMP/relive" \
               > "$RUNNER_TEMP/forecast-bench/$sha.md"
             {
-              echo "## $sha: cost of a step (ms; fastest of 5 alternated rounds per frame)"
+              echo "## $sha: cost of a step (ms; fastest of 8 turned rounds per frame)"
               if [ "$sha" = branch ]; then echo "branch: $GITHUB_SHA"; fi
               sed -n '/present alone ms p50/,$p' "$RUNNER_TEMP/forecast-bench/$sha.md"
               echo
