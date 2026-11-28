@@ -1081,14 +1081,13 @@ struct Scene<'a> {
 }
 
 /// Which of `views` (the bits of `mask`) see the volume and want it finer,
-/// and which would choose it: `(finer, chosen)`, `wide` the views' frustums
-/// to cull by.
+/// and which would choose it: `(finer, chosen)`.
 fn sort_views(
     scene: Scene<'_>,
     id: TileId,
     props: &crate::source::TileProperties,
     mask: u64,
-    view: impl Fn(usize) -> (ViewState, ViewState),
+    views: &[ViewState],
     tests: &mut u64,
 ) -> (u64, u64) {
     let config = scene.config;
@@ -1098,9 +1097,9 @@ fn sort_views(
     while bits != 0 {
         let j = bits.trailing_zeros() as usize;
         bits &= bits - 1;
-        let (v, wide) = view(j);
+        let v = &views[j];
         *tests += 1;
-        let seen = (!config.cull || props.bounding_volume.intersects_frustum(wide.frustum()))
+        let seen = (!config.cull || props.bounding_volume.intersects_frustum(v.frustum()))
             && !scene
                 .occluder
                 .is_some_and(|o| o.hides(&props.bounding_volume, v.position()));
@@ -1155,15 +1154,7 @@ impl Ahead<'_> {
         props: &crate::source::TileProperties,
         mask: u64,
     ) -> (u64, u64) {
-        let frames = self.frames;
-        sort_views(
-            scene,
-            id,
-            props,
-            mask,
-            |j| (frames[j], frames[j]),
-            &mut self.needs.tests,
-        )
+        sort_views(scene, id, props, mask, self.frames, &mut self.needs.tests)
     }
 
     /// Records the frames that choose `id` (those of `finer` that cannot
@@ -1217,23 +1208,25 @@ impl Ahead<'_> {
     }
 
     /// Which envelopes of `mask` see the tile, tested exactly in their
-    /// widened fields, and want it finer or would choose it.
-    fn envelopes_at(
-        &mut self,
-        scene: Scene<'_>,
-        id: TileId,
-        props: &crate::source::TileProperties,
-        mask: u64,
-    ) -> (u64, u64) {
-        let list = &self.envelopes;
-        sort_views(
-            scene,
-            id,
-            props,
-            mask,
-            |k| (list[k].view, list[k].wide),
-            &mut self.needs.tests,
-        )
+    /// widened fields — whether they see it, nothing of how finely.
+    fn seen(&mut self, scene: Scene<'_>, props: &crate::source::TileProperties, mask: u64) -> u64 {
+        let volume = &props.bounding_volume;
+        let mut seen = 0u64;
+        let mut bits = mask;
+        while bits != 0 {
+            let k = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            self.needs.tests += 1;
+            let e = &self.envelopes[k];
+            if (!scene.config.cull || volume.intersects_frustum(e.wide.frustum()))
+                && !scene
+                    .occluder
+                    .is_some_and(|o| o.hides(volume, e.view.position()))
+            {
+                seen |= 1 << k;
+            }
+        }
+        seen
     }
 
     /// A tile the present views cull: the envelopes of `mask` the union
@@ -1256,8 +1249,8 @@ impl Ahead<'_> {
             return;
         }
         self.needs.outcomes.culled_band += 1;
-        let (finer, chosen) = self.envelopes_at(scene, id, props, mask);
-        self.push(id, id, 0, finer | chosen, &props.bounding_volume);
+        let seen = self.seen(scene, props, mask);
+        self.push(id, id, 0, seen, &props.bounding_volume);
     }
 
     /// The depth envelope `k` prices a tile at that the present views
