@@ -376,9 +376,14 @@ impl Default for PredictConfig {
             laplace_s: 1.9,
             rate_decay_s: f64::INFINITY,
             interrupt_s: 6.0,
-            q_ground_per_height: 0.5,
-            q_log_height: 0.5,
-            q_angle: 0.5,
+            // Fit on the forecast bench (`tuile-forecast-bench --calibrate`,
+            // 28 Nov. 2026): a tenth of #282's noise and of the first
+            // gestures' widths, and a middle bin of 95 %, gave the real
+            // poses' best log-likelihood over the scripted gestures and the
+            // recorded paths alike.
+            q_ground_per_height: 0.05,
+            q_log_height: 0.05,
+            q_angle: 0.05,
             r_ground_per_height: 1e-3,
             r_log_height: 1e-3,
             r_angle: 1e-3,
@@ -388,11 +393,11 @@ impl Default for PredictConfig {
             reach_heights_per_s: 3.0,
             reach_zoom_out_per_s: 4.0,
             coast_s: crate::inertia::DEFAULT_COAST_S,
-            fan_zoom_per_sqrt_s: 0.7,
-            fan_turn_per_sqrt_s: 0.5,
-            fan_tilt_per_sqrt_s: 0.25,
-            fan_pan_heights_per_sqrt_s: 0.5,
-            fan_centre_mass: 0.8,
+            fan_zoom_per_sqrt_s: 0.07,
+            fan_turn_per_sqrt_s: 0.05,
+            fan_tilt_per_sqrt_s: 0.025,
+            fan_pan_heights_per_sqrt_s: 0.05,
+            fan_centre_mass: 0.95,
             fan_combos: 4,
             fan_floor_permille: 5,
             max_turn_rad_per_s: std::f64::consts::PI,
@@ -1410,7 +1415,11 @@ mod tests {
                 .filter(|a| a.at.0 / 1000 == ms)
                 .map(|a| f64::from(a.weight_permille))
                 .sum();
-            assert!((sum - survival).abs() < 30.0, "{ms} ms: {sum}");
+            // The floor lifts at most the ten single gestures.
+            assert!(
+                sum >= survival - 5.0 && sum <= survival + 10.0 * 5.0 + 5.0,
+                "{ms} ms: {sum}"
+            );
         }
         assert_eq!(p.errors().horizons.len(), 2);
     }
@@ -1477,7 +1486,11 @@ mod tests {
                 .filter(|a| a.at.0 / 1000 == ms)
                 .map(|a| f64::from(a.weight_permille))
                 .sum();
-            assert!((sum - survival).abs() < 40.0, "{ms} ms: {sum}");
+            // The floor lifts at most the ten single gestures.
+            assert!(
+                sum >= survival - 5.0 && sum <= survival + 10.0 * 5.0 + 5.0,
+                "{ms} ms: {sum}"
+            );
         }
         let still = pose_at(0.0, [0.0; 5]).camera(0.6);
         let f = |_: f64| Some(still);

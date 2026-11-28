@@ -670,8 +670,8 @@ fn scored(
 fn calibrate(trajectories: &[Trajectory]) {
     let d = PredictConfig::default();
     let mut rows = Vec::new();
-    for q in [1.0, 0.1, 0.01, 0.001] {
-        for wscale in [1.0, 0.3, 0.1, 0.03] {
+    for q in [10.0, 1.0, 0.1, 0.01] {
+        for wscale in [10.0, 3.0, 1.0, 0.3] {
             for centre in [0.8, 0.95] {
                 let c = PredictConfig {
                     q_ground_per_height: d.q_ground_per_height * q,
