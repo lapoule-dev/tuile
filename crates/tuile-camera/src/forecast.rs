@@ -334,10 +334,10 @@ pub(crate) fn bounded_mean(c: &PredictConfig, f: &FanInputs) -> [f64; 5] {
     ]
 }
 
-/// One instant's fan (see the module), heaviest middle first, then the ten
-/// single gestures a bound allows in [`GESTURES`]' order, then the
-/// two-gesture cells by weight.
-pub(crate) fn fan(c: &PredictConfig, f: &FanInputs, z_edge: f64) -> Vec<FanPose> {
+/// Each gesture's displacement `tau` out, `N(μ, s²)` (see the module), and
+/// how far the camera may move it, `[lo, hi]`: `(μ, s, bounds)`, in
+/// [`GESTURES`]' order.
+fn displacements(c: &PredictConfig, f: &FanInputs) -> ([f64; 5], [f64; 5], [(f64, f64); 5]) {
     let tau = f.tau.max(0.0);
     let b = bounds(c, &f.z, f.height, tau);
     let (fw, r) = (f.forward, [f.forward[1], -f.forward[0]]);
@@ -364,10 +364,55 @@ pub(crate) fn fan(c: &PredictConfig, f: &FanInputs, z_edge: f64) -> Vec<FanPose>
         c.fan_pan_heights_per_sqrt_s * h,
         c.fan_pan_heights_per_sqrt_s * h,
     ];
-    let bins: [[Bin; 3]; 5] = std::array::from_fn(|g| {
-        let s = (width[g] * width[g] * tau + filter[g] * filter[g]).sqrt();
-        gesture(mu[g], s, z_edge * s, b[g].0, b[g].1)
+    let s = std::array::from_fn(|g| (width[g] * width[g] * tau + filter[g] * filter[g]).sqrt());
+    (mu, s, b)
+}
+
+/// One instant's envelope: the whole predictive distribution as one pose
+/// and its spread — each gesture's displacement `N(μ, s²)` within the
+/// camera's bounds, by its mean and its standard deviation, the same
+/// normal [`fan`] cuts in bins. Labelled `mean` when the camera moves,
+/// `hold` when it is still; its weight 1.
+pub(crate) fn envelope(c: &PredictConfig, f: &FanInputs) -> FanPose {
+    let (mu, s, b) = displacements(c, f);
+    let (fw, r) = (f.forward, [f.forward[1], -f.forward[0]]);
+    let g: [Bin; 5] = std::array::from_fn(|g| {
+        let (lo, hi) = (b[g].0.min(0.0), b[g].1.max(0.0));
+        let mut bin = truncated(mu[g], s[g], lo, hi);
+        bin.sd = bin.sd.min((hi - lo) * 0.5);
+        bin
     });
+    let (al, ac) = (g[ALONG], g[ACROSS]);
+    FanPose {
+        motion: if f.moving { "mean" } else { "hold" },
+        amplitude: 0.0,
+        state: [
+            f.z[EAST] + al.mean * fw[0] + ac.mean * r[0],
+            f.z[NORTH] + al.mean * fw[1] + ac.mean * r[1],
+            f.z[LOG_HEIGHT] + g[ZOOM].mean,
+            f.z[HEADING] + g[TURN].mean,
+            f.z[PITCH] + g[TILT].mean,
+        ],
+        sigma: [
+            (al.sd * fw[0]).hypot(ac.sd * r[0]),
+            (al.sd * fw[1]).hypot(ac.sd * r[1]),
+            g[ZOOM].sd,
+            g[TURN].sd,
+            g[TILT].sd,
+        ],
+        weight: 1.0,
+        single: false,
+    }
+}
+
+/// One instant's fan (see the module), heaviest middle first, then the ten
+/// single gestures a bound allows in [`GESTURES`]' order, then the
+/// two-gesture cells by weight.
+pub(crate) fn fan(c: &PredictConfig, f: &FanInputs, z_edge: f64) -> Vec<FanPose> {
+    let (mu, s, b) = displacements(c, f);
+    let (fw, r) = (f.forward, [f.forward[1], -f.forward[0]]);
+    let bins: [[Bin; 3]; 5] =
+        std::array::from_fn(|g| gesture(mu[g], s[g], z_edge * s[g], b[g].0, b[g].1));
     // A cell: one bin per gesture, 0 negative, 1 middle, 2 positive.
     let cell = |pick: [usize; 5], motion: &'static str, amplitude: f64, single: bool| {
         let mut weight = 1.0;
@@ -559,6 +604,73 @@ mod tests {
         assert_eq!(combos.len(), 3);
         assert_eq!(f.len(), 1 + 10 + 3);
         assert_eq!(combo_label(ZOOM, 0, TURN, 1), "zoom_in+turn_right");
+    }
+
+    /// The envelope is the distribution the fan cuts: where no bound
+    /// binds, its pose is the drift and its spread each gesture's whole
+    /// `s`; the cells that move one gesture alone, weighed, have its mean
+    /// and (with each bin's own spread) its variance.
+    #[test]
+    fn the_envelope_is_the_distribution_the_fan_cuts() {
+        let c = PredictConfig {
+            fan_combos: 0,
+            ..PredictConfig::default()
+        };
+        let i = inputs([0.0, 0.0, -0.05, 0.02, 0.01], 0.5);
+        let e = envelope(&c, &i);
+        assert_eq!(e.motion, "mean");
+        let f = fan(&c, &i, edge_z(c.fan_centre_mass));
+        let (mu, s, _) = displacements(&c, &i);
+        for (ch, g) in [(LOG_HEIGHT, ZOOM), (HEADING, TURN), (PITCH, TILT)] {
+            assert!(
+                (e.state[ch] - (i.z[ch] + mu[g])).abs() < 1e-3 * s[g],
+                "{ch}"
+            );
+            assert!((e.sigma[ch] - s[g]).abs() < 1e-3 * s[g], "{ch}");
+            let cells: Vec<&FanPose> = f
+                .iter()
+                .filter(|p| {
+                    p.motion == "mean" || p.motion == GESTURES[g][0] || p.motion == GESTURES[g][1]
+                })
+                .collect();
+            let w: f64 = cells.iter().map(|p| p.weight).sum();
+            let mean = cells.iter().map(|p| p.weight * p.state[ch]).sum::<f64>() / w;
+            let var = cells
+                .iter()
+                .map(|p| p.weight * (p.sigma[ch].powi(2) + (p.state[ch] - mean).powi(2)))
+                .sum::<f64>()
+                / w;
+            assert!(
+                (mean - e.state[ch]).abs() < 1e-3 * s[g],
+                "{ch}: {mean} vs {}",
+                e.state[ch]
+            );
+            assert!(
+                (var.sqrt() - e.sigma[ch]).abs() < 1e-3 * s[g],
+                "{ch}: {} vs {}",
+                var.sqrt(),
+                e.sigma[ch]
+            );
+        }
+    }
+
+    /// The envelope is bounded as the fan is: a wild zoom out stops at the
+    /// fastest zoom, a pitch at the nadir does not go past it.
+    #[test]
+    fn the_envelope_is_bounded() {
+        let c = PredictConfig::default();
+        let wild = envelope(&c, &inputs([0.0, 0.0, 50.0, 0.0, 0.0], 1.0));
+        let cap = c.reach_zoom_out_per_s.ln();
+        assert!(
+            wild.state[LOG_HEIGHT] - 10_000f64.ln() <= cap + 1e-9,
+            "{wild:?}"
+        );
+        let mut nadir = inputs([0.0; 5], 1.0);
+        nadir.z[PITCH] = PITCH_MAX;
+        nadir.mean[PITCH] = PITCH_MAX;
+        let e = envelope(&c, &nadir);
+        assert!(e.state[PITCH] <= PITCH_MAX + 1e-12, "{e:?}");
+        assert!(e.sigma[PITCH] > 0.0, "a tilt up stays possible");
     }
 
     /// The truncated normal's moments, against known values: the upper half

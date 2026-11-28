@@ -783,6 +783,16 @@ impl MotionModel {
         )
     }
 
+    /// The envelope `tau` out ([`crate::forecast`]): the predictive
+    /// distribution as one pose and its spread per channel, with where the
+    /// pose puts the camera on the globe. `None` before any pose.
+    pub fn envelope(&self, tau: f64) -> Option<(crate::forecast::FanPose, Pose)> {
+        let (_, pose, z) = self.last?;
+        let f = self.inputs(tau, z, |h| [h.sin(), h.cos()])?;
+        let e = crate::forecast::envelope(&self.config, &f);
+        Some((e, self.pose_of(pose, z, e.state)))
+    }
+
     /// [`Self::fan`] in the channels' terms ([`Self::observe_state`]'s),
     /// for a host whose camera is not on the globe: each pose's gesture,
     /// amplitude, channels' values and weight. `forward` is the ground
@@ -1113,7 +1123,6 @@ impl Predictor {
         }
         let c = &self.model.config;
         let (interrupt, laplace) = (c.interrupt_s, c.laplace_s);
-        let floor = f64::from(c.fan_floor_permille.min(1_000));
         let decay = |tau: f64, scale: f64| -> f64 {
             if scale <= 0.0 {
                 return 0.0;
@@ -1147,28 +1156,26 @@ impl Predictor {
                 } else {
                     Source::Still
                 };
+                // One pose an instant: the envelope, its weight the chance
+                // the model still holds then.
                 for tau in horizons {
-                    let keep = decay(tau, laplace);
-                    for (p, at) in self.model.fan(tau).unwrap_or_default() {
-                        let mut w = 1000.0 * keep * p.weight;
-                        if p.single {
-                            w = w.max(floor);
-                        }
-                        let weight_permille = w.round().clamp(0.0, 1000.0) as u16;
-                        if weight_permille == 0 {
-                            continue;
-                        }
-                        out.push(PosePrediction {
-                            at: micros(tau),
-                            pose: at,
-                            camera: at.camera(camera.fovy),
-                            sigma: p.sigma,
-                            weight_permille,
-                            motion: p.motion,
-                            amplitude: p.amplitude,
-                            exact: false,
-                        });
+                    let weight_permille = permille(decay(tau, laplace));
+                    let Some((p, at)) = self.model.envelope(tau) else {
+                        continue;
+                    };
+                    if weight_permille == 0 {
+                        continue;
                     }
+                    out.push(PosePrediction {
+                        at: micros(tau),
+                        pose: at,
+                        camera: at.camera(camera.fovy),
+                        sigma: p.sigma,
+                        weight_permille,
+                        motion: p.motion,
+                        amplitude: p.amplitude,
+                        exact: false,
+                    });
                 }
             }
         }
@@ -1407,26 +1414,16 @@ mod tests {
         );
         let after = feed(&mut p, &mut t, 30);
         assert_eq!(instants(&after), vec![100, 300]);
-        // Each instant's weights sum to the model's survival, e^(−0.1/0.5)
-        // and e^(−0.3/0.5), but for the single gestures' floor.
-        for (ms, survival) in [(100, 819.0), (300, 549.0)] {
-            let sum: f64 = after
-                .iter()
-                .filter(|a| a.at.0 / 1000 == ms)
-                .map(|a| f64::from(a.weight_permille))
-                .sum();
-            // The floor lifts at most the ten single gestures.
-            assert!(
-                sum >= survival - 5.0 && sum <= survival + 10.0 * 5.0 + 5.0,
-                "{ms} ms: {sum}"
-            );
-        }
+        // One envelope an instant, weighing the model's survival,
+        // e^(−0.1/0.5) and e^(−0.3/0.5).
+        let weights: Vec<u16> = after.iter().map(|a| a.weight_permille).collect();
+        assert_eq!(weights, vec![819, 549]);
         assert_eq!(p.errors().horizons.len(), 2);
     }
 
-    /// Nothing moves: the gestures a hand can start from here, every one
-    /// of the ten, the still pose the likeliest, the same frame after
-    /// frame. No horizons, nothing.
+    /// Nothing moves: the still pose, spread by the gestures a hand can
+    /// start from here — every channel uncertain, more so further out —
+    /// the same frame after frame. No horizons, nothing.
     #[test]
     fn a_still_camera_sends_the_gestures_it_can_start() {
         let mut p = Predictor::new(PredictConfig::default());
@@ -1437,16 +1434,17 @@ mod tests {
         }
         assert_eq!(p.source(), Source::Still);
         let last = frames.last().expect("frames");
-        for ms in [200, 500, 1000] {
-            let at: Vec<&PosePrediction> = last.iter().filter(|a| a.at.0 / 1000 == ms).collect();
-            assert_eq!(at[0].motion, "hold", "{ms} ms");
-            for g in crate::forecast::GESTURES.iter().flatten() {
-                let w = at
-                    .iter()
-                    .find(|a| a.motion == *g)
-                    .map_or(0, |a| a.weight_permille);
-                assert!(w >= 5 && w < at[0].weight_permille, "{ms} ms {g}: {w}");
+        assert_eq!(last.len(), 3);
+        for (a, b) in last.iter().zip(&last[1..]) {
+            for ch in 0..5 {
+                assert!(a.sigma[ch] > 0.0, "{ch}: {a:?}");
+                assert!(b.sigma[ch] > a.sigma[ch], "{ch}: {a:?} {b:?}");
             }
+        }
+        for a in last {
+            assert_eq!(a.motion, "hold");
+            let e = a.pose.error_to(&Pose::of(&c));
+            assert!(e.ground_km < 1e-6 && e.heading_deg < 1e-6, "{e:?}");
         }
         let key = |v: &[PosePrediction]| -> Vec<(Micros, &'static str, u16)> {
             v.iter()
@@ -1479,19 +1477,9 @@ mod tests {
             t += 1.0 / 60.0;
         }
         assert_eq!(p.source(), Source::Interactive);
-        // e^(−τ/1.9): 900, 769, 591, within the gestures' floor.
-        for (ms, survival) in [(200, 900.0), (500, 769.0), (1000, 591.0)] {
-            let sum: f64 = last
-                .iter()
-                .filter(|a| a.at.0 / 1000 == ms)
-                .map(|a| f64::from(a.weight_permille))
-                .sum();
-            // The floor lifts at most the ten single gestures.
-            assert!(
-                sum >= survival - 5.0 && sum <= survival + 10.0 * 5.0 + 5.0,
-                "{ms} ms: {sum}"
-            );
-        }
+        // e^(−τ/1.9): 900, 769, 591.
+        let weights: Vec<u16> = last.iter().map(|a| a.weight_permille).collect();
+        assert_eq!(weights, vec![900, 769, 591]);
         let still = pose_at(0.0, [0.0; 5]).camera(0.6);
         let f = |_: f64| Some(still);
         let known: Vec<u16> = p
@@ -1545,7 +1533,14 @@ mod tests {
             let (mean, _) = m.predict(tau).expect("a prediction");
             assert!(mean.lat.abs() <= max_lat + 1e-12, "{tau}: {mean:?}");
             assert!(mean.height >= c.min_height_m, "{tau}: {mean:?}");
-            for (_, p) in m.fan(tau).expect("a fan") {
+            let envelope = m.envelope(tau).expect("an envelope").1;
+            for p in m
+                .fan(tau)
+                .expect("a fan")
+                .into_iter()
+                .map(|(_, p)| p)
+                .chain([envelope])
+            {
                 assert!(p.lat.abs() <= max_lat + 1e-12, "{tau}: {p:?}");
                 assert!(p.height >= c.min_height_m, "{tau}: {p:?}");
                 assert!((0.0..=std::f64::consts::FRAC_PI_2).contains(&p.pitch));

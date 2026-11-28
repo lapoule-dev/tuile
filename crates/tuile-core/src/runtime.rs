@@ -46,7 +46,8 @@ use crate::source::{Composite, LoadError, Loaded, TileId, TileLoader, TileTree};
 use crate::tiles3d::{TilesetLoader, TilesetTree};
 use crate::tileset::Tileset;
 use crate::traversal::{
-    traverse_with, Config, NearestContent, PriorityGroup, TraversalOutput, ViewState,
+    traverse_ahead, AheadNeeds, Config, Envelope, NearestContent, PriorityGroup, TraversalOutput,
+    ViewState,
 };
 use futures_channel::mpsc::UnboundedSender;
 use futures_core::Stream;
@@ -365,14 +366,12 @@ pub type SharedMeter = Arc<Mutex<BudgetMeter>>;
 /// How often the session copies its signals to the process's metrics.
 const PUBLISH_EVERY: Micros = Micros::from_millis(500);
 
-/// How often, in steps, the passes over the poses beyond the present one
-/// run again while they hold still (the conflation, §7bis.5 of
-/// `docs/explorations/budget-preload-by-expected-value.md`): their wants
-/// grow a level each time their tiles arrive, and a pass over many views is
-/// not to be paid at every arrival.
+/// How often, in steps, the reachable floor's walk runs again while the
+/// poses hold still: its wants grow a level each time its tiles arrive,
+/// and a walk is not to be paid at every arrival.
 const AHEAD_EVERY: u64 = 4;
-/// The passes over the poses beyond the present one are traversed with this
-/// fraction of [`Config::max_visits`] each (D7).
+/// The reachable floor's walk is bounded by this fraction of
+/// [`Config::max_visits`] (D7).
 const AHEAD_VISITS_DIVISOR: u32 = 4;
 /// The fastest pan over the ground, in heights a second, when the consumer
 /// gives no envelope ([`crate::protocol::Reach`]): the camera's default
@@ -1131,12 +1130,12 @@ struct State {
     /// The candidates a prediction named and when it expects them, until
     /// they are drawn (a prediction used) or their time is past (unused).
     predicted: BTreeMap<TileId, Micros>,
-    /// The pass over the predicted poses, widened.
-    predicted_out: TraversalOutput,
-    predicted_near: NearestContent,
-    /// The pass over an exact path's poses.
-    exact_out: TraversalOutput,
-    exact_near: NearestContent,
+    /// What the poses beyond the present one want, from the present pass
+    /// itself ([`traverse_ahead`]): each tile with the masks of the frames
+    /// and the predicted poses that want it. Written into `ahead_work` and
+    /// swapped in only when whole.
+    ahead_needs: AheadNeeds,
+    ahead_work: AheadNeeds,
     /// Where the present pass is written, swapped with `out` only when the
     /// pass is complete: a pass cut at its bound must leave the previous
     /// selection on screen.
@@ -1219,10 +1218,8 @@ impl State {
             reach: crate::protocol::Reach::default(),
             ahead_model: 0,
             predicted: BTreeMap::new(),
-            predicted_out: TraversalOutput::default(),
-            predicted_near: NearestContent::default(),
-            exact_out: TraversalOutput::default(),
-            exact_near: NearestContent::default(),
+            ahead_needs: AheadNeeds::default(),
+            ahead_work: AheadNeeds::default(),
             out_work: TraversalOutput::default(),
             truncating: false,
             ahead_moved: false,
@@ -1673,7 +1670,7 @@ impl State {
         // The poses beyond it, each its own wants, joined: a tile the
         // present view lists keeps its place and takes the uses; the rest
         // are candidates, their needs priced from every view there is.
-        let poses = self.pose_wants(tree);
+        let poses = self.pose_wants();
         let seen: Vec<ViewState> = views
             .iter()
             .copied()
@@ -1702,64 +1699,58 @@ impl State {
     /// the first of its frames sees the tile — and the reachable floor's
     /// synthetic pose, certain at the time a load takes to land. A pass cut
     /// at its bound gives none.
-    fn pose_wants(&self, tree: &dyn TileTree) -> Vec<crate::budget::PoseWants> {
+    fn pose_wants(&self) -> Vec<crate::budget::PoseWants> {
         use crate::budget::{PoseWants, UseKind};
-        let tiles_of = |out: &TraversalOutput| -> BTreeSet<TileId> {
-            out.selected
-                .iter()
-                .map(|(t, _)| *t)
-                .chain(out.requests.iter().map(|r| r.tile))
-                .filter(|t| tree.properties(*t).has_content)
-                .collect()
-        };
+        let needs = &self.ahead_needs;
         let mut poses = Vec::new();
-        let predicted = tiles_of(&self.predicted_out);
-        if !predicted.is_empty() {
-            for a in self.ahead.iter().filter(|a| !a.exact) {
-                let height = crate::geo::ecef_to_geodetic(a.view.position()).height;
-                let weight = f64::from(a.p_permille.min(1_000)) / 1_000.0;
-                let due = Micros(a.in_us);
-                let tiles = predicted
-                    .iter()
-                    .map(|t| {
-                        let volume = &tree.properties(*t).bounding_volume;
-                        let p = weight * crate::pose::p_in_view(&a.view, &a.spread, volume, height);
-                        (*t, crate::pose::quantised(p), due)
-                    })
-                    .collect();
+        // The predicted poses, in the order the pass took their envelopes:
+        // bit `k`, the `k`-th.
+        for (k, a) in self.ahead.iter().filter(|a| !a.exact).enumerate() {
+            let tiles = crate::pose::predicted_wants(
+                needs,
+                k,
+                &a.view,
+                &a.spread,
+                a.p_permille,
+                Micros(a.in_us),
+            );
+            if !tiles.is_empty() {
                 poses.push(PoseWants {
                     tiles,
                     kind: Some(UseKind::Predicted),
-                    truncated: self.predicted_out.truncated,
+                    truncated: needs.truncated,
                 });
             }
         }
-        let exact = tiles_of(&self.exact_out);
-        if !exact.is_empty() {
-            let frames: Vec<&crate::protocol::AheadView> =
-                self.ahead.iter().filter(|a| a.exact).collect();
-            let first = frames.iter().map(|a| a.in_us).min().unwrap_or(0);
-            let tiles = exact
-                .iter()
-                .map(|t| {
-                    let volume = &tree.properties(*t).bounding_volume;
-                    let due = frames
-                        .iter()
-                        .filter(|a| volume.intersects_frustum(a.view.frustum()))
-                        .map(|a| a.in_us)
-                        .min()
-                        .unwrap_or(first);
-                    (
-                        *t,
-                        u16::try_from(crate::budget::CERTAIN).unwrap_or(u16::MAX),
-                        Micros(due),
-                    )
-                })
-                .collect();
+        // An exact path's frames: certain, each tile due when the first of
+        // the frames that choose it comes.
+        let frames: Vec<u64> = self
+            .ahead
+            .iter()
+            .filter(|a| a.exact)
+            .take(crate::traversal::MAX_AHEAD_VIEWS)
+            .map(|a| a.in_us)
+            .collect();
+        let certain = u16::try_from(crate::budget::CERTAIN).unwrap_or(u16::MAX);
+        let tiles: Vec<(TileId, u16, Micros)> = needs
+            .tiles
+            .iter()
+            .filter(|t| t.frames != 0)
+            .map(|t| {
+                let (mut bits, mut due) = (t.frames, u64::MAX);
+                while bits != 0 {
+                    let j = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    due = due.min(frames.get(j).copied().unwrap_or(u64::MAX));
+                }
+                (t.tile, certain, Micros(due))
+            })
+            .collect();
+        if !tiles.is_empty() {
             poses.push(PoseWants {
                 tiles,
                 kind: Some(UseKind::Exact),
-                truncated: self.exact_out.truncated,
+                truncated: needs.truncated,
             });
         }
         let (reachable, cut, due) = &self.reachable;
@@ -1896,62 +1887,17 @@ impl State {
         }
     }
 
-    /// The passes over the poses beyond the present one (§7bis.2 of
-    /// `docs/explorations/budget-preload-by-expected-value.md`): one over
-    /// the predicted poses, each frustum widened by its spread
-    /// ([`crate::pose::SPREAD_Z`] deviations); one over an exact path's;
-    /// and the reachable floor's walk (D8) — only for a specification that
+    /// The reachable floor's walk (D8) — only for a specification that
     /// speculates and when no exact path is given (D6: a film is its
-    /// calendar, nothing else).
-    fn walk_the_poses(&mut self, tree: &dyn TileTree, config: &Config) {
-        let residency = self.budget.residency();
+    /// calendar, nothing else). The predicted poses and an exact path's are
+    /// the present pass's own ([`traverse_ahead`]).
+    fn walk_the_reachable_floor(&mut self, tree: &dyn TileTree, config: &Config) {
         let bounded = Config {
             max_visits: config.max_visits / AHEAD_VISITS_DIVISOR,
             ..config.clone()
         };
         let height_of = |v: &ViewState| crate::geo::ecef_to_geodetic(v.position()).height;
-        let predicted: Vec<ViewState> = self
-            .ahead
-            .iter()
-            .filter(|a| !a.exact)
-            .map(|a| {
-                let widen = crate::pose::SPREAD_Z * a.spread.angular(height_of(&a.view));
-                a.view.widened_by(widen)
-            })
-            .collect();
-        let exact: Vec<ViewState> = self
-            .ahead
-            .iter()
-            .filter(|a| a.exact)
-            .map(|a| a.view)
-            .collect();
-        for (views, out, near) in [
-            (
-                &predicted,
-                &mut self.predicted_out,
-                &mut self.predicted_near,
-            ),
-            (&exact, &mut self.exact_out, &mut self.exact_near),
-        ] {
-            if views.is_empty() {
-                out.clear();
-                continue;
-            }
-            traverse_with(
-                tree,
-                &residency,
-                views,
-                &bounded,
-                self.frame,
-                &self.rendered_last,
-                &self.chosen_before,
-                near,
-                out,
-            );
-            if out.truncated {
-                crate::metrics::metrics().traversals_truncated.inc();
-            }
-        }
+        let exact_path = self.ahead.iter().any(|a| a.exact);
         // The reachable floor: the ground a gesture of the envelope can
         // uncover before a load started now lands, at most G levels under
         // its need.
@@ -1960,7 +1906,7 @@ impl State {
             self.reachable = (Vec::new(), false, Micros::ZERO);
             return;
         };
-        if !speculates || !exact.is_empty() {
+        if !speculates || exact_path {
             self.reachable = (Vec::new(), false, Micros::ZERO);
             return;
         }
@@ -2080,18 +2026,46 @@ impl State {
         );
         let started = crate::metrics::stamp();
         {
+            // The poses beyond the present one ride in its pass: an exact
+            // path's frames, and each predicted pose's envelope (its field
+            // widened by its spread, `crate::pose::SPREAD_Z` deviations).
+            let frames: Vec<ViewState> = self
+                .ahead
+                .iter()
+                .filter(|a| a.exact)
+                .map(|a| a.view)
+                .collect();
+            let envelopes: Vec<Envelope> = self
+                .ahead
+                .iter()
+                .filter(|a| !a.exact)
+                .map(|a| {
+                    let height = crate::geo::ecef_to_geodetic(a.view.position()).height;
+                    crate::pose::envelope(&a.view, &a.spread, height)
+                })
+                .collect();
             let residency = self.budget.residency();
-            traverse_with(
+            traverse_ahead(
                 tree,
                 &residency,
                 &self.views,
+                &frames,
+                &envelopes,
                 &config,
                 self.frame,
                 &self.rendered_last,
                 &self.chosen_before,
                 &mut self.near,
                 &mut self.out_work,
+                &mut self.ahead_work,
             );
+        }
+        // The poses' wants, double buffered too: partial, they would drop
+        // what a whole pass listed; the previous ones stay.
+        if !self.ahead_work.truncated {
+            std::mem::swap(&mut self.ahead_needs, &mut self.ahead_work);
+        } else if !self.out_work.truncated {
+            crate::metrics::metrics().traversals_truncated.inc();
         }
         // Double buffer: a pass cut at its bound is partial, and a partial
         // selection is a hole. The previous one stays, whole.
@@ -2107,17 +2081,15 @@ impl State {
             self.truncating = false;
             std::mem::swap(&mut self.out, &mut self.out_work);
         }
-        // The passes over the poses beyond the present one, when they moved,
-        // and again every few steps while their tiles arrive (the
-        // conflation): they read the residency and the present pass's
-        // memory, and write only their own. Each gets a fraction of the
-        // bound, so a wild guess cannot hold up the present view's select;
-        // one cut at its bound is dropped whole (D7).
+        // The reachable floor's walk, when the poses moved, and again every
+        // few steps while its tiles arrive: it reads the present pass's
+        // selection and writes only its own, within a fraction of the
+        // bound; cut there, it is dropped whole (D7).
         let refresh = std::mem::take(&mut self.ahead_moved)
             || camera_moved
             || self.steps.is_multiple_of(AHEAD_EVERY);
         if refresh {
-            self.walk_the_poses(tree, &config);
+            self.walk_the_reachable_floor(tree, &config);
         }
         let walked = started.elapsed();
         // Every pass of every session these tests drive is checked against

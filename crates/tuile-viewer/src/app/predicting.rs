@@ -466,8 +466,8 @@ mod tests {
         assert_eq!(sent(&mut p, 0.2)[2], (1000, 967));
     }
 
-    /// Nothing moving and nothing known: the gestures a hand can start,
-    /// at every horizon; no horizon, nothing.
+    /// Nothing moving and nothing known: the still pose at every horizon,
+    /// spread by the gestures a hand can start; no horizon, nothing.
     #[test]
     fn a_still_camera_sends_the_gestures_it_can_start() {
         let mut p = Predictor::new(PredictConfig::default());
@@ -477,9 +477,9 @@ mod tests {
             last = views_ahead(&mut p, f64::from(i) / 60.0, &here, &Futures::default());
         }
         assert_eq!(p.source(), Source::Still);
-        assert!(last.iter().any(|a| a.motion == "hold"));
-        assert!(last.iter().any(|a| a.motion == "zoom_out"));
-        assert!(last.iter().all(|a| !a.exact));
+        assert_eq!(last.len(), 3);
+        assert!(last.iter().all(|a| a.motion == "hold" && !a.exact));
+        assert!(last.iter().all(|a| a.sigma.iter().all(|s| *s > 0.0)));
         let mut none = Predictor::new(PredictConfig {
             horizons_s: Vec::new(),
             ..PredictConfig::default()
