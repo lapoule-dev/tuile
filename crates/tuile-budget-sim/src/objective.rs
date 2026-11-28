@@ -14,7 +14,7 @@ use tuile_budget::{Decisions, Micros, Specification, TileId};
 use tuile_camera::predict::{MotionModel, PredictConfig};
 
 use crate::catalogue::{profile, Device, Network, Scenario, REST_SECONDS};
-use crate::server::Sim;
+use crate::server::{AheadPose, Sim};
 use crate::world::{children, has_children, parent, sight, tile, View};
 
 /// The footprint is checked at this level: tiles of a few kilometres, fine
@@ -309,7 +309,12 @@ fn score(
             Ahead::Known(c) => c
                 .horizons_s
                 .iter()
-                .map(|tau| (path(t + tau), micros(*tau), permille(*tau, c.interrupt_s)))
+                .map(|tau| AheadPose {
+                    cam: path(t + tau),
+                    due: micros(*tau),
+                    p: permille(*tau, c.interrupt_s),
+                    sigma_rad: 0.0,
+                })
                 .collect(),
             Ahead::Model(c) => {
                 let m = model.as_mut().expect("a model");
@@ -321,11 +326,37 @@ fn score(
                 heading_unwrapped = Some((cam.heading, h));
                 m.observe_state(t, [cam.x, cam.y, cam.h.max(1.0).ln(), h, cam.pitch]);
                 let mut out = Vec::new();
-                if m.moving() {
-                    for (k, tau) in c.horizons_s.iter().enumerate() {
-                        let Some((z, _)) = m.predict_state(*tau) else {
-                            continue;
-                        };
+                let moving = m.moving();
+                let cam_of = |z: [f64; 5]| crate::world::Camera {
+                    x: z[0],
+                    y: z[1],
+                    h: z[2].exp(),
+                    heading: z[3],
+                    pitch: z[4],
+                };
+                for (k, tau) in c.horizons_s.iter().enumerate() {
+                    let Some((z, sigma)) = m.predict_state(*tau) else {
+                        continue;
+                    };
+                    let keep = permille(*tau, c.laplace_s);
+                    let h = z[2].exp().max(1.0);
+                    let angular = (sigma[3].powi(2)
+                        + sigma[4].powi(2)
+                        + (sigma[0].hypot(sigma[1]) / h).powi(2))
+                    .sqrt();
+                    // The moves a hand can start, moving or not.
+                    for (_, _, state, likely) in fan_double(m, *tau) {
+                        let w = (f64::from(keep) * likely).round().clamp(0.0, 1000.0) as u16;
+                        if w > 0 {
+                            out.push(AheadPose {
+                                cam: cam_of(state),
+                                due: micros(*tau),
+                                p: w,
+                                sigma_rad: angular,
+                            });
+                        }
+                    }
+                    if moving {
                         let predicted = crate::world::Camera {
                             x: z[0],
                             y: z[1],
@@ -344,7 +375,12 @@ fn score(
                                 (predicted.h.max(1.0) / truth.h.max(1.0)).ln().abs().exp(),
                             ]);
                         }
-                        out.push((predicted, micros(*tau), permille(*tau, c.laplace_s)));
+                        out.push(AheadPose {
+                            cam: predicted,
+                            due: micros(*tau),
+                            p: keep,
+                            sigma_rad: angular,
+                        });
                     }
                 }
                 out
@@ -479,4 +515,56 @@ fn permille(tau: f64, scale: f64) -> u16 {
 /// An angle folded into `[−π, π]`.
 fn wrap_pi(a: f64) -> f64 {
     (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+}
+
+/// The moves a hand can start from the present camera, as the camera's
+/// forecast will send them (a double of `tuile_camera::predict`'s fan, until
+/// it lands): a zoom in and out, a turn and a tilt either way, a pan along
+/// the view and across it either way, each at one width `w·√τ` of its
+/// gesture, with the probability of that displacement given the motion,
+/// `N(d; drift, w²τ + σ²)` relative to its mode. In the simulation's terms
+/// (heading from +x).
+fn fan_double(m: &MotionModel, tau: f64) -> Vec<(&'static str, f64, [f64; 5], f64)> {
+    const ZOOM: f64 = 0.7;
+    const TURN: f64 = 0.5;
+    const TILT: f64 = 0.25;
+    const PAN_HEIGHTS: f64 = 0.5;
+    let (Some((mean, sigma)), Some((z0, _))) = (m.predict_state(tau), m.predict_state(0.0)) else {
+        return Vec::new();
+    };
+    let root = tau.max(0.0).sqrt();
+    let mut out = Vec::new();
+    let mut push = |label, ch: usize, dir: f64, w: f64| {
+        let var = w * w + sigma[ch] * sigma[ch];
+        let d = dir * w;
+        let p = (-(d - (mean[ch] - z0[ch])).powi(2) / (2.0 * var)).exp();
+        let mut state = mean;
+        state[ch] = z0[ch] + d;
+        state[4] = state[4].clamp(0.05, std::f64::consts::FRAC_PI_2);
+        out.push((label, w, state, p));
+    };
+    push("zoom_in", 2, -1.0, ZOOM * root);
+    push("zoom_out", 2, 1.0, ZOOM * root);
+    push("turn_left", 3, 1.0, TURN * root);
+    push("turn_right", 3, -1.0, TURN * root);
+    push("tilt_up", 4, -1.0, TILT * root);
+    push("tilt_down", 4, 1.0, TILT * root);
+    let w = PAN_HEIGHTS * z0[2].exp().max(1.0) * root;
+    let f = [z0[3].cos(), z0[3].sin()];
+    let r = [f[1], -f[0]];
+    for (label, dir) in [
+        ("pan_forward", f),
+        ("pan_back", [-f[0], -f[1]]),
+        ("pan_right", r),
+        ("pan_left", [-r[0], -r[1]]),
+    ] {
+        let drift = (mean[0] - z0[0]) * dir[0] + (mean[1] - z0[1]) * dir[1];
+        let var = w * w + (sigma[0] * dir[0]).powi(2) + (sigma[1] * dir[1]).powi(2);
+        let p = (-(w - drift).powi(2) / (2.0 * var)).exp();
+        let mut state = mean;
+        state[0] = z0[0] + w * dir[0];
+        state[1] = z0[1] + w * dir[1];
+        out.push((label, w, state, p));
+    }
+    out
 }

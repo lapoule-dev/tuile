@@ -39,10 +39,11 @@ fn the_aggressive_sequence_shows_no_hole_drawn_at_once() {
 /// With the selection a quarter of a second late — what an asynchronous
 /// geometry server's steps cost in the viewer (seconds there, measured
 /// 2026-11-21) — the zoom-out and the rotation expose ground: the holes
-/// Laurent saw. Red until the coarse neighbourhood (law 2b) covers the
-/// reachable view whatever the selection's lag.
+/// Laurent saw. Red until the reachable floor (law 2b, D8: the ground any
+/// gesture of the envelope uncovers, at most G levels under its need)
+/// covers the reachable view whatever the selection's lag.
 #[test]
-#[ignore = "red: law 2b (the reachable coarse neighbourhood drawn under a late selection) is not implemented yet"]
+#[ignore = "red until measured green with the reachable floor (law 2b, D8) under a late selection"]
 fn the_aggressive_sequence_shows_no_hole_with_a_late_selection() {
     for (d, n) in [
         (Device::Desktop, Network::Fast),

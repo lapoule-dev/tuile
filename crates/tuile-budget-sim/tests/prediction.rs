@@ -47,14 +47,14 @@ fn report(what: &str, o: &Outcome) {
 /// With the motion model's views ahead, the sequence leaves fewer tiles
 /// under their need than without, and shows no hole.
 ///
-/// Red on the budget as it is (measured 2026-11-23, Desktop/Fast): the ring
-/// shares the value band with the present need at the specification's flat
-/// probability, so its tiles take the present drapes' slots — 74 196
+/// Measured red 2026-11-23 (Desktop/Fast), before the poses' contract:
+/// the views ahead's tiles shared the value band with the present need at
+/// a flat probability, so they took the present drapes' slots — 74 196
 /// under-need tile·steps with the model against 23 271 without, and 176 832
-/// with the exact path. Green once anticipation ranks after the present
-/// need and weighs each ring tile by its own predicted use (`AheadUse`).
+/// with the exact path. The contract (D4) ranks every candidate after the
+/// present need and weighs it by its poses' uses (`PoseUse`).
 #[test]
-#[ignore = "red: the ring competes with the present need until the anticipation band reads AheadUse"]
+#[ignore = "red until measured green on the poses' contract (budget_sim before/after)"]
 fn predicted_views_ahead_leave_fewer_tiles_under_their_need() {
     let model = Ahead::Model(PredictConfig::default());
     let known = Ahead::Known(PredictConfig::default());
@@ -133,7 +133,7 @@ fn a_predicted_run_is_reproducible() {
 
 /// With the selection a quarter of a second late, what the views ahead
 /// change — reported, not asserted: the late selection's holes are the
-/// coarse neighbourhood's to close (law 2b), not the prediction's.
+/// reachable floor's to close (law 2b, D8), not the prediction's.
 #[test]
 #[cfg_attr(
     debug_assertions,

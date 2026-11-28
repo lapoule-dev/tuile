@@ -10,7 +10,7 @@
 //! ```
 //!
 //! Runs the default specification across the catalogue × devices × networks,
-//! then a coordinate search over its margin, horizon and ring probability
+//! then a coordinate search over its margin, horizon and reachable floor's gap
 //! (each tried on a grid, the best kept, one coordinate at a time), scoring
 //! each candidate by the mean of `J` over the scenarios, each normalised by
 //! the default's `J` on it, a hole on any scenario making it `∞`. Writes
@@ -134,8 +134,8 @@ fn main() {
         ("horizon_ms", &[500, 1_000, 2_000], |s, v| {
             s.params.horizon = Micros::from_millis(u64::from(v))
         }),
-        ("p_ring", &[250, 500, 750, 1_000], |s, v| {
-            s.params.anticipation.ring_permille = u16::try_from(v).unwrap_or(1_000)
+        ("reach_gap", &[0, 1, 2, 3], |s, v| {
+            s.params.reach_gap_levels = u16::try_from(v).unwrap_or(1)
         }),
     ];
     let mut lines = Vec::new();
