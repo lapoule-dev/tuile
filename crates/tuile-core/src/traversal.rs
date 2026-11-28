@@ -884,6 +884,9 @@ pub struct Envelope {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AheadTile {
     pub tile: TileId,
+    /// The tile whose volume it is priced on (`volume`): itself, or its
+    /// parent.
+    pub on: TileId,
     /// The frames that choose it: bit `j`, `frames[j]`.
     pub frames: u64,
     /// The envelopes that may choose it: bit `k`, `envelopes[k]`.
@@ -1100,9 +1103,12 @@ fn sort_views(
 }
 
 impl Ahead<'_> {
+    /// Lists `tile` for the `frames` and `envelopes` that want it, priced on
+    /// the volume of `on`.
     fn push(
         &mut self,
         tile: TileId,
+        on: TileId,
         frames: u64,
         envelopes: u64,
         volume: &crate::math::BoundingVolume,
@@ -1110,6 +1116,7 @@ impl Ahead<'_> {
         if frames | envelopes != 0 {
             self.needs.tiles.push(AheadTile {
                 tile,
+                on,
                 frames,
                 envelopes,
                 volume: *volume,
@@ -1156,7 +1163,7 @@ impl Ahead<'_> {
         } else {
             (0, chosen)
         };
-        self.push(id, chosen, 0, &props.bounding_volume);
+        self.push(id, id, chosen, 0, &props.bounding_volume);
         finer
     }
 
@@ -1226,7 +1233,7 @@ impl Ahead<'_> {
             return;
         }
         let (finer, chosen) = self.envelopes_at(scene, id, props, mask);
-        self.push(id, 0, finer | chosen, &props.bounding_volume);
+        self.push(id, id, 0, finer | chosen, &props.bounding_volume);
     }
 
     /// The depth envelope `k` prices a tile at that the present views
@@ -1277,7 +1284,7 @@ impl Ahead<'_> {
             return;
         }
         for &child in children {
-            self.push(child, 0, finer, &props.bounding_volume);
+            self.push(child, id, 0, finer, &props.bounding_volume);
         }
     }
 
@@ -1318,7 +1325,7 @@ impl Ahead<'_> {
                 chosen |= 1 << k;
             }
         }
-        self.push(id, 0, chosen, &props.bounding_volume);
+        self.push(id, id, 0, chosen, &props.bounding_volume);
         mask & !chosen
     }
 }

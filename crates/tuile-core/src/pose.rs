@@ -235,28 +235,64 @@ fn within(a: f64, delta: f64, s: f64) -> f64 {
 /// always in view.
 pub fn p_in_view(view: &ViewState, spread: &Spread, volume: &BoundingVolume, height: f64) -> f64 {
     let (centre, radius) = volume.bounding_sphere();
-    let to = centre - view.position();
-    let d = to.length();
-    if d <= radius || d <= 1e-9 {
-        return 1.0;
+    Field::of(view, spread, height).p(centre, radius)
+}
+
+/// A pose's field as [`p_in_view`] reads it, what does not depend on the
+/// tile computed once: its frame, its half angles, its spreads.
+#[derive(Clone, Copy, Debug)]
+pub struct Field {
+    eye: DVec3,
+    f: DVec3,
+    r: DVec3,
+    u: DVec3,
+    /// The frame is degenerate: every tile is in view.
+    flat: bool,
+    hh: f64,
+    vh: f64,
+    ground: f64,
+    heading: f64,
+    pitch: f64,
+    sigma_h: f64,
+}
+
+impl Field {
+    /// `view`'s field, uncertain by `spread`, `height` above the ground.
+    pub fn of(view: &ViewState, spread: &Spread, height: f64) -> Field {
+        let f = view.direction();
+        let r = f.cross(view.up()).normalize_or_zero();
+        let u = r.cross(f).normalize_or_zero();
+        let (hh, vh) = view.half_angles();
+        Field {
+            eye: view.position(),
+            f,
+            r,
+            u,
+            flat: r == DVec3::ZERO || u == DVec3::ZERO,
+            hh,
+            vh,
+            ground: f64::from(spread.east_m).hypot(f64::from(spread.north_m)),
+            heading: f64::from(spread.heading_rad),
+            pitch: f64::from(spread.pitch_rad),
+            sigma_h: height.max(1.0) * f64::from(spread.log_height),
+        }
     }
-    let f = view.direction();
-    let r = f.cross(view.up()).normalize_or_zero();
-    let u = r.cross(f).normalize_or_zero();
-    if r == DVec3::ZERO || u == DVec3::ZERO {
-        return 1.0;
+
+    /// The probability it holds the sphere of `centre` and `radius`.
+    pub fn p(&self, centre: DVec3, radius: f64) -> f64 {
+        let to = centre - self.eye;
+        let d = to.length();
+        if d <= radius || d <= 1e-9 || self.flat {
+            return 1.0;
+        }
+        let (x, y, z) = (to.dot(self.r), to.dot(self.u), to.dot(self.f));
+        let yaw = libm::atan2(x, z);
+        let pitch = libm::atan2(y, x.hypot(z));
+        let alpha = libm::asin((radius / d).min(1.0));
+        let s_yaw = (self.heading.powi(2) + (self.ground / d).powi(2)).sqrt();
+        let s_pitch = (self.pitch.powi(2) + (self.sigma_h * libm::cos(pitch) / d).powi(2)).sqrt();
+        within(self.hh + alpha, yaw, s_yaw) * within(self.vh + alpha, pitch, s_pitch)
     }
-    let (x, y, z) = (to.dot(r), to.dot(u), to.dot(f));
-    let yaw = libm::atan2(x, z);
-    let pitch = libm::atan2(y, x.hypot(z));
-    let alpha = libm::asin((radius / d).min(1.0));
-    let (hh, vh) = view.half_angles();
-    let ground = f64::from(spread.east_m).hypot(f64::from(spread.north_m));
-    let s_yaw = (f64::from(spread.heading_rad).powi(2) + (ground / d).powi(2)).sqrt();
-    let sigma_h = height.max(1.0) * f64::from(spread.log_height);
-    let s_pitch =
-        (f64::from(spread.pitch_rad).powi(2) + (sigma_h * libm::cos(pitch) / d).powi(2)).sqrt();
-    within(hh + alpha, yaw, s_yaw) * within(vh + alpha, pitch, s_pitch)
 }
 
 /// A probability as the budget reads it: [`CERTAIN`] units, rounded.
@@ -272,33 +308,73 @@ pub fn quantised(p: f64) -> u16 {
     q
 }
 
-/// A predicted pose's wants, from what the present pass listed for the
-/// envelopes ([`crate::traversal::AheadNeeds`]): each tile envelope `k`
-/// lists, due `due`, with the pose's weight times the chance its field
-/// holds the tile ([`p_in_view`], on the volume the pass priced it on),
-/// quantised; a tile of no chance is not listed.
+/// A predicted pose as its wants are read: its mean view, its spread, its
+/// weight, when it is due.
+#[derive(Clone, Copy, Debug)]
+pub struct PredictedPose {
+    pub view: ViewState,
+    pub spread: Spread,
+    pub weight_permille: u16,
+    pub due: Micros,
+}
+
+/// The predicted poses' wants, from what the present pass listed for their
+/// envelopes ([`crate::traversal::AheadNeeds`]; bit `k`, `poses[k]`): each
+/// tile pose `k` lists, due when it is, with its weight times the chance
+/// its field holds the tile ([`p_in_view`], on the volume the pass priced
+/// it on), quantised; a tile of no chance is not listed.
+///
+/// In one sweep of the tiles, each pose's field prepared once; the tiles
+/// listed on one volume (a chosen tile's children, on their parent's) are
+/// priced once a pose.
 pub fn predicted_wants(
     needs: &crate::traversal::AheadNeeds,
-    k: usize,
-    view: &ViewState,
-    spread: &Spread,
-    weight_permille: u16,
-    due: Micros,
-) -> Vec<(TileId, u16, Micros)> {
-    if k >= crate::traversal::MAX_AHEAD_VIEWS {
-        return Vec::new();
-    }
-    let height = crate::geo::ecef_to_geodetic(view.position()).height;
-    let weight = f64::from(weight_permille.min(1_000)) / 1_000.0;
-    needs
-        .tiles
+    poses: &[PredictedPose],
+) -> Vec<Vec<(TileId, u16, Micros)>> {
+    let poses = &poses[..poses.len().min(crate::traversal::MAX_AHEAD_VIEWS)];
+    let fields: Vec<(Field, f64)> = poses
         .iter()
-        .filter(|t| t.envelopes & (1 << k) != 0)
-        .filter_map(|t| {
-            let q = quantised(weight * p_in_view(view, spread, &t.volume, height));
-            (q > 0).then_some((t.tile, q, due))
+        .map(|p| {
+            let height = crate::geo::ecef_to_geodetic(p.view.position()).height;
+            (
+                Field::of(&p.view, &p.spread, height),
+                f64::from(p.weight_permille.min(1_000)) / 1_000.0,
+            )
         })
-        .collect()
+        .collect();
+    let all = if poses.len() >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << poses.len()) - 1
+    };
+    let mut wants: Vec<Vec<(TileId, u16, Micros)>> = vec![Vec::new(); poses.len()];
+    // The last volume priced, and each pose's quantised chance on it.
+    let mut last: Option<TileId> = None;
+    let mut priced = vec![None::<u16>; poses.len()];
+    for t in &needs.tiles {
+        let mut bits = t.envelopes & all;
+        if bits == 0 {
+            continue;
+        }
+        if last != Some(t.on) {
+            last = Some(t.on);
+            priced.fill(None);
+        }
+        let mut sphere = None;
+        while bits != 0 {
+            let k = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let q = *priced[k].get_or_insert_with(|| {
+                let (centre, radius) = *sphere.get_or_insert_with(|| t.volume.bounding_sphere());
+                let (field, weight) = &fields[k];
+                quantised(weight * field.p(centre, radius))
+            });
+            if q > 0 {
+                wants[k].push((t.tile, q, poses[k].due));
+            }
+        }
+    }
+    wants
 }
 
 /// What the reachable floor is listed for
@@ -500,40 +576,56 @@ mod tests {
 
     /// A pose's wants are the tiles its own bit marks, each at its weight
     /// times the chance its field holds it: a tile out of an exact pose's
-    /// field is not listed, one of another pose's bit neither.
+    /// field is not listed, one of another pose's bit neither; tiles listed
+    /// on one volume are priced alike, a tile on its own volume apart.
     #[test]
     fn a_pose_wants_the_tiles_of_its_own_bit_at_their_chance() {
         use crate::traversal::{AheadNeeds, AheadTile};
-        let tile = |id: u64, envelopes: u64, at: DVec3| AheadTile {
+        let tile = |id: u64, on: u64, envelopes: u64, at: DVec3| AheadTile {
             tile: TileId(id),
+            on: TileId(on),
             frames: 0,
             envelopes,
             volume: ball(at, 10.0),
         };
         let ahead = DVec3::new(0.0, 0.0, -1_000.0);
+        let aside = DVec3::new(300.0, 0.0, -1_000.0);
         let behind = DVec3::new(0.0, 0.0, 1_000.0);
         let needs = AheadNeeds {
             tiles: vec![
-                tile(1, 0b01, ahead),
-                tile(2, 0b10, ahead),
-                tile(3, 0b11, ahead),
-                tile(4, 0b01, behind),
+                tile(1, 9, 0b01, ahead),
+                tile(2, 2, 0b10, ahead),
+                tile(3, 9, 0b11, ahead),
+                tile(4, 4, 0b01, behind),
+                tile(5, 5, 0b10, aside),
             ],
             ..AheadNeeds::default()
         };
-        let exact = Spread::default();
         let due = Micros(500_000);
-        let wants = |k: usize, w: u16| predicted_wants(&needs, k, &view(), &exact, w, due);
+        let pose = |w: u16, spread: Spread| PredictedPose {
+            view: view(),
+            spread,
+            weight_permille: w,
+            due,
+        };
+        let spread = Spread {
+            heading_rad: 0.2,
+            ..Spread::default()
+        };
+        let wants = predicted_wants(&needs, &[pose(500, Spread::default()), pose(1000, spread)]);
         let half = quantised(0.5);
         assert_eq!(
-            wants(0, 500),
+            wants[0],
             vec![(TileId(1), half, due), (TileId(3), half, due)]
         );
+        let on = |at: DVec3| quantised(p_in_view(&view(), &spread, &ball(at, 10.0), 0.0));
+        assert!(on(aside) < on(ahead));
         assert_eq!(
-            wants(1, 1000),
+            wants[1],
             vec![
-                (TileId(2), quantised(1.0), due),
-                (TileId(3), quantised(1.0), due)
+                (TileId(2), on(ahead), due),
+                (TileId(3), on(ahead), due),
+                (TileId(5), on(aside), due)
             ]
         );
     }

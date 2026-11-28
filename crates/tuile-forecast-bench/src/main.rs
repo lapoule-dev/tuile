@@ -65,7 +65,7 @@ use arrow_schema::{DataType, Field, Schema};
 use tuile_camera::predict::{offset, Future, Pose, PosePrediction, PredictConfig, Predictor};
 use tuile_core::budget::{Micros, CERTAIN};
 use tuile_core::geo::Geodetic;
-use tuile_core::pose::Spread;
+use tuile_core::pose::{PredictedPose, Spread};
 use tuile_core::source::TileId;
 use tuile_core::traversal::{
     traverse_ahead, traverse_with, AheadNeeds, Config, Envelope, NearestContent, Residency,
@@ -377,15 +377,18 @@ fn height_of(v: &ViewState) -> f64 {
 /// its quantised chance: what the session hands the budget
 /// ([`tuile_core::pose::predicted_wants`]).
 fn chances(poses: &[(ViewState, Spread, u16)], needs: &AheadNeeds) -> Vec<Vec<(TileId, u16)>> {
-    poses
+    let poses: Vec<PredictedPose> = poses
         .iter()
-        .enumerate()
-        .map(|(k, (view, spread, weight))| {
-            tuile_core::pose::predicted_wants(needs, k, view, spread, *weight, Micros::ZERO)
-                .into_iter()
-                .map(|(t, q, _)| (t, q))
-                .collect()
+        .map(|(view, spread, weight)| PredictedPose {
+            view: *view,
+            spread: *spread,
+            weight_permille: *weight,
+            due: Micros::ZERO,
         })
+        .collect();
+    tuile_core::pose::predicted_wants(needs, &poses)
+        .into_iter()
+        .map(|w| w.into_iter().map(|(t, q, _)| (t, q)).collect())
         .collect()
 }
 

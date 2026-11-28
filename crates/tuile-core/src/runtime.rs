@@ -1705,15 +1705,18 @@ impl State {
         let mut poses = Vec::new();
         // The predicted poses, in the order the pass took their envelopes:
         // bit `k`, the `k`-th.
-        for (k, a) in self.ahead.iter().filter(|a| !a.exact).enumerate() {
-            let tiles = crate::pose::predicted_wants(
-                needs,
-                k,
-                &a.view,
-                &a.spread,
-                a.p_permille,
-                Micros(a.in_us),
-            );
+        let predicted: Vec<crate::pose::PredictedPose> = self
+            .ahead
+            .iter()
+            .filter(|a| !a.exact)
+            .map(|a| crate::pose::PredictedPose {
+                view: a.view,
+                spread: a.spread,
+                weight_permille: a.p_permille,
+                due: Micros(a.in_us),
+            })
+            .collect();
+        for tiles in crate::pose::predicted_wants(needs, &predicted) {
             if !tiles.is_empty() {
                 poses.push(PoseWants {
                     tiles,
