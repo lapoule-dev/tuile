@@ -34,10 +34,10 @@ concurrency:
 jobs:
   bench:
     env:
-      # The commit the branch is measured against.
-      BASE: 8ca22633279fc91708a0628eb9661521172d65b3
+      # The commits the branch is measured against, oldest first.
+      BASES: 8ca22633279fc91708a0628eb9661521172d65b3 65bd04db9a28a0da4744c2601f10e5770cfb083b
     runs-on: tuile-linux
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
@@ -59,28 +59,30 @@ jobs:
             "$base/%E5%8F%A4%E7%AB%B9-%E8%A7%82%E9%9F%B3%E9%98%81_relive_sqs_lambda_camera.csv" \
             "$base/%E6%96%B0%E4%B8%B0%E6%B1%9F-%E4%B8%9C%E6%B1%9F_relive_sqs_lambda_camera.csv" \
             "$base/%E7%99%BD%E9%B9%AD%E5%B2%9B-%E5%8F%A4%E7%AB%B9_relive_sqs_lambda_camera.csv"
-      # The step before the change measured, built from BASE, and the
-      # branch's: both run here, one after the other, on the same runner.
-      - name: Build the base and the branch
+      # The steps before the change measured, built from BASES, and the
+      # branch's: all run here, one after the other, on the same runner.
+      - name: Build the bases and the branch
         run: |
-          git fetch --no-tags origin "$BASE"
-          git worktree add "$RUNNER_TEMP/base" "$BASE"
-          (cd "$RUNNER_TEMP/base" && cargo build --release -p tuile-forecast-bench)
+          for sha in $BASES; do
+            git fetch --no-tags origin "$sha"
+            git worktree add "$RUNNER_TEMP/$sha" "$sha"
+            (cd "$RUNNER_TEMP/$sha" && cargo build --release -p tuile-forecast-bench)
+          done
           cargo build --release -p tuile-forecast-bench
       - name: The bench
         run: |
           nproc
           mkdir -p "$RUNNER_TEMP/forecast-bench"
-          for side in base branch; do
-            dir=.; [ "$side" = base ] && dir="$RUNNER_TEMP/base"
+          for sha in $BASES branch; do
+            dir=.; [ "$sha" = branch ] || dir="$RUNNER_TEMP/$sha"
             cat /proc/loadavg
             "$dir/target/release/tuile-forecast-bench" \
-              --out "$RUNNER_TEMP/forecast-bench/$side" --paths "$RUNNER_TEMP/relive" \
-              > "$RUNNER_TEMP/forecast-bench/$side.md"
+              --out "$RUNNER_TEMP/forecast-bench/$sha" --paths "$RUNNER_TEMP/relive" \
+              > "$RUNNER_TEMP/forecast-bench/$sha.md"
             {
-              echo "## $side: cost of a step (ms; fastest of 5 alternated rounds per frame)"
-              if [ "$side" = base ]; then echo "base: $BASE"; else echo "branch: $GITHUB_SHA"; fi
-              sed -n '/present alone ms p50/,$p' "$RUNNER_TEMP/forecast-bench/$side.md"
+              echo "## $sha: cost of a step (ms; fastest of 5 alternated rounds per frame)"
+              if [ "$sha" = branch ]; then echo "branch: $GITHUB_SHA"; fi
+              sed -n '/present alone ms p50/,$p' "$RUNNER_TEMP/forecast-bench/$sha.md"
               echo
             } | tee -a "$GITHUB_STEP_SUMMARY"
           done

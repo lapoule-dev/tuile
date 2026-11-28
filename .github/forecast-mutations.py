@@ -31,7 +31,7 @@ MUTATIONS = [
      "tuile-core", "an_envelope_sees_past_the_present_field_and_the_union_spares_the_rest"),
     ("the union is checked first",
      "crates/tuile-core/src/traversal.rs",
-     "if sse * d <= tau * (d - self.reach).max(SSE_NEAR_DEPTH) {",
+     "if sse * d * self.gain.0 <= tau * (d - self.nearer(toward).1).max(SSE_NEAR_DEPTH) {",
      "if false {",
      "tuile-core", "the_union_is_checked_first"),
     ("a pose's wants are its own bit's",
@@ -64,6 +64,16 @@ MUTATIONS = [
      "        for &child in children {\n            self.push(child, id, 0, finer, &props.bounding_volume);\n        }\n",
      "        self.push(id, id, 0, finer, &props.bounding_volume);\n        for &child in children {\n            self.push(child, id, 0, finer, &props.bounding_volume);\n        }\n",
      "tuile-core", "an_envelope_lists_a_tile_once_and_none_the_present_chooses"),
+    ("the union is priced at the envelopes' lenses",
+     "crates/tuile-core/src/traversal.rs",
+     "        .fold((0.0f64, f64::INFINITY), |(hi, lo), g| (hi.max(g), lo.min(g)));",
+     "        .fold((0.0f64, f64::INFINITY), |(hi, lo), g| (hi.max(g), lo.min(g)));\n    let gain = (1.0, 1.0f64.min(gain.1));",
+     "tuile-core", "the_union_holds_a_narrower_lens"),
+    ("the union is the cloud of the eyes",
+     "crates/tuile-core/src/traversal.rs",
+     "        (along - self.radius, along + self.radius)",
+     "        (along, along)",
+     "tuile-core", "the_union_holds_the_cloud_of_the_eyes"),
 ]
 
 
