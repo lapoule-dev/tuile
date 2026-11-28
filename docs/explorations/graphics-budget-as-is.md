@@ -23,7 +23,7 @@ imagery level it wears, and the imagery level is frozen at load time.
 ### 1.1 Selection (tuile-core/src/traversal.rs)
 - Screen-space error: `screen_space_error` 157-159. The cull frustum is widened by
   `CULL_MARGIN = 0.25` (97, applied 121-126). That is +25 % field of view, about +55 % tiles.
-  It is a latency compensation, not a prefetch ring.
+  It is a latency compensation, not a prefetch of ground beyond the view.
 - `Config::interactive_globe` 388-399: `maximum_screen_space_error = 2.0`, 64 fetches,
   4 GiB, 16 000 tiles. Defaults are at 402-422. `refine_hysteresis = 0.15` and
   `loading_descendant_limit = 20`.
@@ -252,7 +252,7 @@ imagery level it wears, and the imagery level is frozen at load time.
 - **M3.3 (confirmed by reading).** Eviction ignores visibility. Deepest-first then LRU
   (cache.rs 424-428) evicts exactly the fine tiles of the view just left. A rotation back
   must refetch them; the store makes that cheaper, not free.
-- **M3.4 (confirmed).** No prefetch ring beyond `CULL_MARGIN`; preload siblings are off.
+- **M3.4 (confirmed).** No prefetch beyond `CULL_MARGIN`; preload siblings are off.
 - **M3.5.** Hysteresis exists, but is keyed on the server pass rather than the drawn frame.
   Its effect on S3 is unknown.
 - Texture budget per tile versus per byte: the CPU charges imagery once per coord in bytes

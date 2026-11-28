@@ -158,7 +158,7 @@ Consequences, by construction rather than by rule:
   decider's actions, the hard limits) and the anticipation quota.
 
 **It replaces today's two disjoint orders**: the load `PriorityKey` (lexicographic urgency
-tiers Floor / Hole / Blocker / Drape / Ring / Ancestor / Refresh, then `sse_excess × (0.5 +
+tiers Floor / Hole / Blocker / Drape / Ancestor / Refresh, then `sse_excess × (0.5 +
 0.5 × centrality) + age + cover`, then the residency tier) and the `EvictKey` (LRU last
 needed, then finer, then farther). Kept from them: integer and fixed-point arithmetic, a
 total order with stable tie-breaks, the protected sets, the incremental dirty-set
@@ -227,10 +227,10 @@ not outcomes it cannot control.
 | 4 | **Present need before anticipation — a priority, not starvation.** A prefetch never displaces a load the picture needs now, but anticipation keeps a **reserved, bounded share** of bandwidth and memory (the speculation quota) that varies **continuously** with speed and with the recent prediction accuracy (a Flare-like margin, §10b), so prefetch is never starved in fast motion (FPV). | Every step: no eviction of a present-need resource for a speculative one; speculative in-flight ≥ min(reserved share, speculative wants) whenever speculative wants exist (no starvation) and ≤ the share's ceiling; the share is a continuous function of the recorded speed and accuracy (unit test: no step of the share larger than its rate bound). |
 | 5 | **Reproducible.** Same inputs, same decisions. Predictions, specifications and measured inputs are recorded step inputs; integer arithmetic; stable tie-breaks; replay gives identical decisions. Executor-measured numbers enter `decide` only as recorded inputs. | The decision digest (`det!`, goldens) is a function of the recorded inputs only: a step stream recorded to MCAP (a catalogue run, or a viewer session tape) replayed gives the same digest, bit for bit; nothing in `tuile-budget` reads a clock, a hash order or a float that was not quantised once at the boundary. |
 
-| 2b | **The coarse neighbourhood is priced, never exposed** (Laurent, 2026-11-21, after holes in the real viewer on zoom-out and rotation while `lost_tiles` stayed 0). Exposing ground — no drawn tile, skirts visible — is the **worst deficit**: its `Δq` is a **hole penalty** (`Params::hole_penalty`, in level-equivalents, much larger than any level gap; default 16) times the screen pixels it would expose. A coarse neighbour's value is `P(its area is revealed within the horizon by the predicted motion) × pixels it would cover × (hole penalty, or the very-coarse gap it prevents) × δ(t)`, and its release loss includes `T_restore`: a small coarse tile covering a large area that a zoom-out (footprint ×10–×100, `P` near 1 as soon as the camera recedes or its speed points outward), a rotation or a tilt is about to reveal gets the highest flouz per byte — **kept last and prefetched first by the currency itself**, not by a separate protection. The absolute laws stay the safety net (the hard limit; no action of the decider creates a hole; coverage of the present view). | Red test: a scripted zoom-out and a rotation never show ground without a drawn tile, measured by a **tile-level ground-coverage check independent of the selection**: the view's ground footprint is computed from geometry alone (frustum ∩ ellipsoid out to the horizon, at the floor's level), and each footprint tile must be drawn, covered by a drawn ancestor, or exactly partitioned by drawn descendants — an uncovered footprint tile is a hole, and the skirts show exactly there (`lost_tiles` counts only selected tiles and is blind to ground never selected; a settled picture with no black pixel is not evidence). Proofs are taken **in motion** (scripted zoom-out, rotation, tilt with simulated latency), never only on a settled view. Unit test: a coarse neighbour with a high reveal probability outranks a fine refinement in flouz per byte. Signals: `tuile_ground_holes`, `tuile_ground_hole_area` (max per interval). |
+| 2b | **The coarse ground is priced, never exposed** (Laurent, 2026-11-21, after holes in the real viewer on zoom-out and rotation while `lost_tiles` stayed 0). Exposing ground — no drawn tile, skirts visible — is the **worst deficit**: its `Δq` is a **hole penalty** (`Params::hole_penalty`, in level-equivalents, much larger than any level gap; default 16) times the screen pixels it would expose. A coarse tile's value is `P(its area is revealed within the horizon by a pose of the envelope) × pixels it would cover × (hole penalty, or the very-coarse gap it prevents) × δ(t)`, and its release loss includes `T_restore`: a small coarse tile covering a large area that a zoom-out (footprint ×10–×100, `P` near 1 as soon as the camera recedes or its speed points outward), a rotation or a tilt is about to reveal gets the highest flouz per byte — **kept last and prefetched first by the currency itself**, not by a separate protection. The absolute laws stay the safety net (the hard limit; no action of the decider creates a hole; coverage of the present view). | Red test: a scripted zoom-out and a rotation never show ground without a drawn tile, measured by a **tile-level ground-coverage check independent of the selection**: the view's ground footprint is computed from geometry alone (frustum ∩ ellipsoid out to the horizon, at the floor's level), and each footprint tile must be drawn, covered by a drawn ancestor, or exactly partitioned by drawn descendants — an uncovered footprint tile is a hole, and the skirts show exactly there (`lost_tiles` counts only selected tiles and is blind to ground never selected; a settled picture with no black pixel is not evidence). Proofs are taken **in motion** (scripted zoom-out, rotation, tilt with simulated latency), never only on a settled view. Unit test: a coarse tile with a high reveal probability outranks a fine refinement in flouz per byte. Signals: `tuile_ground_holes`, `tuile_ground_hole_area` (max per interval). |
 
 **Hierarchy when laws conflict**, strongest first: **hard limit > no hole created by the
-decider > coverage first > present need (the coarse neighbourhood priced in, law 2b) >
+decider > coverage first > present need (the coarse ground priced in, law 2b) >
 anticipation under its quota**. When one cannot
 hold, **quality yields** (the LOD scale, the deficit), never a higher law.
 
@@ -319,7 +319,7 @@ pub enum Predicate {
     LevelAtLeast(u32),
     Tier(Tier),               // where it would be restored from
     Band(Band),               // Floor | Coarse | Fine
-    Membership(Membership),   // drawn, blocker, ancestor, ring
+    Membership(Membership),   // drawn, blocker, ancestor, candidate
     Predicted,                // a prediction names it this step
     Not(Box<Predicate>),
     All(Vec<Predicate>),      // and
@@ -566,48 +566,59 @@ recorded, instead of a host call at platform events only.
 
 ```rust
 pub struct Prediction {
-    pub tile: TileId,          // listed in the need (ring/ancestors carry its Need data)
-    pub next_use_in: Micros,   // expected delay to its next use
-    pub probability: u16,      // ‰
+    pub tile: TileId,          // listed in the need (candidates/ancestors carry its Need data)
+    pub uses: Vec<PoseUse>,    // one per pose that names it
+}
+pub struct PoseUse {
+    pub kind: PoseKind,        // Exact | Predicted | Reachable
+    pub p: u16,                // in 1/32 000ths; CERTAIN = 32 000
+    pub due: Micros,           // when the pose needs it
 }
 ```
 
 A prediction says **when and how likely**; the need says **what** (level, parent, class,
-imagery). A predicted tile that is not held must be in the need's `ring` (or `ancestors`) to
-be loadable — the traversal lists the tiles along the predicted path there, as it does for
-the ring today. A prediction naming a tile not in the need only raises the value of what is
-held (eviction side).
+imagery). The uses of a tile fuse into `P = 1 − Π(1 − Pj)` with the earliest `due`; a pose's
+use of a tile is also a use of every ancestor (coarse ≥ fine); a truncated pose is dropped
+whole. A predicted tile that is not held must be among the need's `candidates` (or
+`ancestors`) to be loadable — the traversal lists the tiles a pose selects there. A pose
+naming a tile not in the need only raises the value of what is held (eviction side). A tile
+no pose names has no preload value.
 
 ### 5.2 Who produces them, and how they enter
 
 | Source | Producer | Exactness |
 |---|---|---|
-| Film | the film's schedule: frame → tiles, from the known trajectory and the convergence's per-frame selection (`tuile-film`); each resource's next frame | exact, `p = 1000`, `next_use_in` = (frame − current) × frame time |
-| Known path | the viewer's Glide flight (`app/flight.rs`, a pure function of time) and the tape replay (`app/tape.rs`): the views of the next `horizon`, through the runtime's `ClientMessage::Ahead` | near-exact; `p` decays from 1000 at `t` to 1000 × (1 − interrupt hazard) along the path |
+| Film | the film's schedule: frame → tiles, from the known trajectory and the convergence's per-frame selection (`tuile-film`); each resource's next frame | exact (`Exact`, certain, D6), `due` = (frame − current) × frame time |
+| Known path | the viewer's Glide flight (`app/flight.rs`, a pure function of time) and the tape replay (`app/tape.rs`): the views of the next `horizon`, through the runtime's `ClientMessage::Ahead` | near-exact (`Predicted`); `p` decays from certain at `t` to certain × (1 − interrupt hazard) along the path |
 | Interactive | gesture inertia (`tuile-camera`'s eased target and, with C2, a fling model), later motion extrapolation (C5, an established Kalman crate) | probabilistic, short horizon (1 s) |
 
 The runtime (`tuile-core`) traverses the predicted views (it does today every
-`AHEAD_EVERY = 4` steps), merges their tiles into the ring, and emits the predictions with
+`AHEAD_EVERY = 4` steps), merges their tiles into the candidates, and emits the predictions with
 the step. In `decide`, predictions are an input like the need: recorded, replayed.
 
 The **load side** reads the same value: a want's urgency band (Floor, Hole, Blocker, Drape
-= present need; Ring, Ancestor, **Predicted** = anticipation) orders first (law 4), then the
-value orders within the band. The `Predicted` band sits **below Ancestor** (roadmap C), is
-never protected, and is under the speculation quota (law 8).
+= present need; Ancestor, **Candidate** = anticipation) orders first (law 4), then the
+value orders within the band; the bands are deadline bands (`DUE_BANDS`: "now", "0.25s",
+"0.5s", "1s", "later"), coarse first (the level is in the top bits of the score). The
+`Candidate` band sits **below Ancestor** (roadmap C), is never protected, and is under the
+speculation quota (law 8). The gain of a load is `P × w × H × served(due)`, with
+`served = (H − (T − due)⁺)⁺ / H`.
 
-### 5.2b The reachable coarse neighbourhood (interactive, Laurent 2026-11-21)
+### 5.2b The reachable floor (interactive, Laurent 2026-11-21)
 
-In the interactive specification the coarse neighbourhood's `P(revealed)` does **not** come
-from the extrapolated motion: it comes from the **reachable set** — every view the user can
+In the interactive specification the coarse ground's `P(revealed)` does **not** come
+from the extrapolated motion: it comes from the **reachable floor** (D8), a synthetic pose,
+certain, due at the remote restore cost, built from the **reachable set** — every view the user can
 reach within the horizon with the fastest gestures the viewer allows (the maximum zoom-out
 rate, a full rotation, the maximum tilt, a fast pan). The coarse levels covering that
 reachable footprint get `P ≈ 1`, **omnidirectionally, whatever the current motion**; with the
 hole penalty they rank first in flouz per byte, are loaded **to the GPU** first (not only
-decoded or stored) and released last. The traversal lists them in the need's ring (it is the
-only one that knows the tree and the gestures' bounds); the budget values them. Coarse tiles
-are small: the GPU bytes this ring costs per profile (desktop, phone) are measured and
-reported, and must stay a small, bounded share of the pool (`tuile_budget_bytes_by_level` for
-the levels of the ring).
+decoded or stored) and released last. The floor lists, at most `G = reach_gap` levels under
+each level's need, the ground any gesture of the envelope can uncover before a load lands;
+the traversal lists them among the need's candidates (it is the only one that knows the tree
+and the gestures' bounds); the budget values them. Coarse tiles are small: the GPU bytes this
+floor costs per profile (desktop, phone) are measured and reported, and must stay a small,
+bounded share of the pool (`tuile_budget_bytes_by_level` for the levels it lists).
 
 ### 5.3 The deficit term on the load side (what fixes #251)
 
@@ -816,7 +827,7 @@ Histograms have fixed buckets. Units are in the name (`_seconds`, `_bytes`, `_to
 | `decision_leaf_total` | counter | `list`, `term` = `recency`\|`restore`\|`next_use`\|`deficit`\|`screen` | decisions | the specification's term that dominated the value (provenance, §10b) |
 | `mechanism_corrections_total` | counter | `law` = `1`…`5` | decisions | a proposal the mechanism refused (absolute laws) |
 | **Prefetch outcome** | | | | |
-| `prefetch_started_total` | counter | `class`, `band` = `ring`\|`ancestor`\|`predicted` | loads | speculative starts |
+| `prefetch_started_total` | counter | `class`, `band` = `ancestor`\|`predicted`\|`exact`\|`reachable` | loads | speculative starts |
 | `prefetch_used_total` | counter | `class` | loads | drawn before released |
 | `prefetch_wasted_bytes_total` | counter | `class` | bytes | released unused (waste) |
 | `prefetch_pollution_total` | counter | `class` | evictions | a resource released for a speculative load and needed again before it (Do No Harm broken: must stay 0) |
@@ -864,7 +875,7 @@ closed enum:
 | `PresentNeed` | start | a hole, blocker or drape the picture needs now (law 4) |
 | `Deficit` | start | §5.3: the need's own level now worth its cost |
 | `Predicted` | start | a prediction's value (law 8) |
-| `Ring`, `Ancestor` | start | anticipation bands |
+| `Candidate`, `Ancestor` | start | anticipation bands |
 | `Refresh` | start | an epoch change |
 | `Headroom` | evict, release | the controller's proactive release (§6.4), lowest value |
 | `Room` | evict | made room for a higher-valued load (law 3 / 7) |
@@ -895,7 +906,7 @@ closed enum:
 | `relax()`: `up_per_second`, `down_per_second`, ×4 at the hard limit | the controller's LOD actuator (§6.4) | `Relaxation`'s two rates (its `max_scale` stays as the actuator's bound) |
 | `release_decoded`'s fixed order | the same value order over decoded copies | |
 | `release_beyond` (Batch) in LRU order | the film specification's next-use value (Bélády × restore cost) | |
-| `Urgency::Ring`, `Ancestor` unquoted | the speculation quota; `Urgency::Predicted` added below Ancestor | |
+| `Urgency::Ancestor` unquoted | the speculation quota; `Urgency::Candidate` added below Ancestor | |
 | `EvictReason` | `Reason` (§7.2) | |
 | `Budget::retarget` called by the host on platform events | still there; the measured inputs (§4) refine it each interval | |
 

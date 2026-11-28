@@ -110,7 +110,7 @@ pub enum Thermal { Nominal, Fair, Serious, Critical }
 pub struct NeedSet {
     pub drawn: Vec<(TileId, Need)>,      // terrain/3D tiles the traversal wants drawn
     pub blockers: Vec<(TileId, Need)>,   // ALL the children a held REPLACE waits on, resident or not (§11.1)
-    pub preload: Vec<(TileId, Need)>,    // ancestors, ring
+    pub preload: Vec<(TileId, Need)>,    // ancestors, candidates (tiles a pose beyond the present one selects)
 }
 pub struct Need {
     pub level: u32,
@@ -167,7 +167,7 @@ pub struct Decisions {
 - An integer lexicographic key, fully deterministic:
   1. urgency: Floor, Hole (a wanted tile not drawable: it shows a fallback or finer
      descendants, so its absence forces blur or over-detail), Blocker, Drape (one tier for
-     the drape a drawn tile needs: "Drawn-refine" and "Drape-up" merged), Ring, Ancestor,
+     the drape a drawn tile needs: "Drawn-refine" and "Drape-up" merged), Ancestor, Candidate,
      Refresh (lowest: free slots and budget only, never preempts, new before old);
   2. score: `sse_excess × (0.5 + 0.5 × centrality) + age_bonus(time waiting) +
      cover_bonus(waiting descendants)`, quantised to an integer;
@@ -619,7 +619,7 @@ a test that failed, mostly a livelock the simulation found. Spec and code now ag
 - `load_timeout` (4 s interactive, 120 s Batch) is the single owner of load timeouts: a load
   unanswered that long is cancelled and retried with backoff (Batch: the session ends).
   Transport-level timeouts are removed at the cut-over, or kept at least as long (§5).
-- An urgent request (Floor, Hole) takes a slot from in-flight Ring, Ancestor or Refresh
+- An urgent request (Floor, Hole) takes a slot from in-flight Ancestor, Candidate or Refresh
   work of its class; nothing else is preempted.
 
 ### 11.4 Imagery
@@ -765,7 +765,7 @@ Profiles: desktop, handheld, web, headset (head rate).
 
 | | Obligation | Predicate | Bound |
 |---|---|---|---|
-| P4.1 | Uncovered ground is filled from the ring, then the floor | (a) every t newly in N_k.drawn is covered_k and dressed in the step it appears; (b) while the yaw stays within the ring's angular margin of a pose held still for at least T_conv(π), newly visible ground is covered within 3 levels of its need (the ring's depth, SSE ≤ 8τ); beyond the margin, by the floor at worst; (c) the requests of newly visible tiles rank `Hole`, above `Drape`, `Ring`, `Ancestor` and `Refresh` | (a), (c) every step |
+| P4.1 | Uncovered ground is filled from the reachable floor, then the pinned floor | (a) every t newly in N_k.drawn is covered_k and dressed in the step it appears; (b) while the yaw stays within the reachable floor's angular margin of a pose held still for at least T_conv(π), newly visible ground is covered within 3 levels of its need (the reachable floor's depth `reach_gap`, SSE ≤ 8τ); beyond the margin, by the floor at worst; (c) the requests of newly visible tiles rank `Hole`, above `Drape`, `Ancestor`, `Candidate` and `Refresh` | (a), (c) every step |
 | P4.2 | Nothing still visible is evicted | for every k and r in D_k.evict: if r = Mesh(t), then t is in neither N_k.drawn nor N_k.blockers; if r is a drape, no item of R_k wears it and no t in N_k.drawn needs it | every step |
 | P4.3 | No flapping when rotating back | turn and back: (a) I4 in every still interval; (b) a load whose tile comes back within `cancel_grace` is kept; (c) desktop: thrash = 0, no network fetch of a resource evicted less than 10 s before; handheld: the return's network bytes are at most a quarter of the first pass's (the bound of `back_and_forth_reuses_what_is_held`) | the run |
 | P4.4 | An orbit keeps its target exact | from the orbit's first convergence on, the tile under the centre of the view stays drawn `Exact`, with abs(img_ℓ − need_ℓ) ≤ 1, at every step | every step after conv |
@@ -787,7 +787,7 @@ k_r is the first step whose views carry the new lens.
 |---|---|---|---|
 | P5.1 | No frame with a hole across the change | from k_r on: I1 against the new lens; and no x in R_{k_r−1} whose tile is still inside the new frustum is evicted at k_r: the old draw set stays until the new frustum is covered | every step from k_r |
 | P5.2 | The new need is the new viewport's, from the same step | N_{k_r} is computed from the lens of step k_r. On a host, the `ViewerState` sent for the first frame presented at the new size carries the new viewport (the `Resized` path) | the step of the change |
-| P5.3 | No burst beyond the new view's need | from k_r to k_r + T_conv(π): every start is in want(N_k) and held in no local tier (I14); no resource starts twice without a failure in between; the bytes started never exceed the new view's need not already held, ring included | T_conv(π) |
+| P5.3 | No burst beyond the new view's need | from k_r to k_r + T_conv(π): every start is in want(N_k) and held in no local tier (I14); no resource starts twice without a failure in between; the bytes started never exceed the new view's need not already held, candidates included | T_conv(π) |
 | P5.4 | Repeated rotations reuse what is held | once the first cycle has converged, cycles 2 to 10 start no network load for a resource either orientation needed, given a local store; with no store, thrash = 0 on the desktop and the handheld | the run |
 | P5.5 | A scale change alone changes nothing the budget sees | at constant logical size, the `NeedSet`s before and after a scale change are equal, bit for bit (§13.2, D-L1) | the step of the change |
 | P5.6 | Convergence after the last change | conv within T_conv(π); a split-screen shrink also meets P3.2 | T_conv(π) |

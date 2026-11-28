@@ -84,7 +84,7 @@ re-verified in this session**.
    textures with mips, uniforms. A count is at most a secondary guard.
 2. **One priority function, re-evaluated every frame.** Its terms:
    - a class first: holes, then refinement blockers, then rendered, then preload;
-   - then screen-space-error excess × centrality (foveation) × proximity;
+   - then screen-space-error excess × centrality (foveation) × closeness;
    - plus an age term against starvation;
    - plus an ancestor bonus: a coarse tile covering many waiting tiles first.
 3. **Eviction never touches the drawn set or its fallback chain.** Beyond that, evict by
@@ -98,7 +98,7 @@ re-verified in this session**.
    before upload.
 6. **Hysteresis on LOD**, keyed on what was **drawn**, plus memory-adjusted SSE hysteresis
    (×1.02 / ÷1.02).
-7. **Prefetch:** ancestors (cheap, a third of the frontier) and a ring around the frustum at
+7. **Prefetch:** ancestors (cheap, a third of the frontier) and the coarse tiles just outside the frustum at
    preload priority. Prefetch must never displace visible work.
 8. **Overflow policy:** a temporary, bounded over-budget for the visible set; above it,
    degrade to coarser by raising the error, **never a hole**.

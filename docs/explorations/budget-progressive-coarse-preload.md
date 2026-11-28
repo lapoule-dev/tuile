@@ -1,11 +1,15 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Copyright (c) lapoule.dev -->
 
-# Progressive coarse and neighbour preload: one score for loading and releasing
+# Progressive coarse preload: one score for loading and releasing
 
-Status: **implemented, 2026-11-23**, branch `feat/budget-progressive-coarse-preload`, for
-Laurent's review. Asked by Laurent ("ça doit être corrigé asap"): holes and missing coarse
-ground on a zoom-out or a rotation (`videos/holes-study/`).
+Status: **implemented 2026-11-23; its preload design is superseded 2026-11-28** by
+`budget-preload-by-expected-value.md` (and `budget-eviction-prefetch-spec.md` §5). What
+stays here: the pinned floor, coarse first, the ancestors' fallback chain, release by
+value, the sweep, the instruments. What is gone: the `A × D` probability, the fixed
+fixed list of tiles around the footprint, and their constants (`a0`, `a_desc`,
+`coarse_from`, `coarse_boost`, `rho`). Asked by Laurent ("ça doit être corrigé asap"):
+holes and missing coarse ground on a zoom-out or a rotation (`videos/holes-study/`).
 
 ## 1. What was wrong
 
@@ -14,8 +18,8 @@ On `main` (2719c2f3) a coarse tile got no treatment of its own:
 - the coarse band was empty (`coarse_through = 0` in every specification) and the floor
   stopped at level 2;
 - a preloaded ancestor was the chain of the drawn tiles only, worth a flat 25 % of a drawn
-  tile, and nothing loaded the tiles *around* the view at any level (no ring without views
-  ahead, no siblings);
+  tile, and nothing loaded ground beyond the present view at any level (no tile a pose
+  ahead would select, no siblings);
 - the release order of everything that was wanted but not drawn was recency then
   restore cost per byte, the same for a level-12 tile next to the eye and a level-6 tile
   three hundred kilometres away.
@@ -25,23 +29,27 @@ ground fell back to the floor (or showed a hole while the floor was still on its
 
 ## 2. The score
 
-For a tile `t` of level `ℓ`, the view needing level `n` at its nearest point `F` (the centre
-of the finest drawn ground tile nearest the eye), and `d` the distance from `F` to `t`
-measured **in tiles of level `ℓ`** (`d = dist(F, volume(t)) / s_ℓ`, `s_ℓ` the size of the
-level-`ℓ` tile under `F`):
+A tile is worth what the poses that name it expect of it. The need lists the tiles of the
+present view (drawn, blockers, **ancestors**: protected) and the **candidates**: tiles that
+a pose beyond the present one selects (`Membership::Candidate`, `Urgency::Candidate`). The
+poses are:
+
+- **predicted**: the camera forecast (mean plus moves: zoom in/out, turn, tilt, pan, each
+  with a spread `σ` and a weight);
+- **exact**: a film's frames or a replay, certain (D6);
+- **the reachable floor** (D8): a synthetic pose, certain, due at the remote restore cost,
+  listing the ground any gesture of the envelope can uncover before a load lands, at most
+  `G = reach_gap` levels under its need (law 2b).
+
+Each candidate carries `uses: Vec<PoseUse { kind: Exact | Predicted | Reachable, p, due }>`
+(`p` in 1/32 000ths, `CERTAIN` = 32 000), fused into `P = 1 − Π(1 − Pj)` with the earliest
+deadline. A pose's use of a tile is also a use of every ancestor (coarse ≥ fine). A
+truncated pose is dropped whole. A tile no pose names has no preload value.
 
 ```
-score(t) = P(ℓ, n, d) × R(tier) / bytes(t)          (release: lowest first)
-gain(t)  = P(ℓ, n, d) × S(t) × (H + R(tier))         (preload: highest first)
-
-P(ℓ, n, d) = A(ℓ, n) × D(d)                          the probability of use
-
-A(ℓ, n) = 1                       ℓ = n   (the present need)
-        = a0 × 2^−(n−1−ℓ)         ℓ < n   (n−1: a0, n−2: a0/2, then halving per level up)
-        = a↓ × 2^−(ℓ−n−1)         ℓ > n   (n+1: a↓; only n+1 is listed)
-  and at least  c × 2^−(ℓ−ℓc)     ℓ ≥ ℓc  (the graded coarse levels: ℓc = 3, c = 0.95)
-
-D(d)    = ρ² / (ρ + d)²                                (1 at F, ¼ at d = ρ)
+score(t) = P × R(tier) / bytes(t)                   (release: lowest first)
+gain(t)  = P × w × H × served(due)                  (preload: highest first)
+served   = (H − (T − due)⁺)⁺ / H
 ```
 
 - `R(tier)` is the restore cost of the tier a release sends the copy back to — a GPU copy
@@ -49,11 +57,13 @@ D(d)    = ρ² / (ρ + d)²                                (1 at F, ¼ at d = ρ
   (150 ms) — the specification's `RestoreCosts`, replaced by measured ones as they come
   (spec §4.2). Dear to restore ⇒ kept longer.
 - `bytes(t)` is the GPU copy's size, floored at `ref_bytes / 16` (16 KiB).
-- `S(t)` is the screen weight (½ at the edge of the view, 1 at its centre) and `H + R` the
-  lead a preload needs: a tier slow to come back is started sooner. A load does not know its
-  bytes yet. **The two sides share `P` and `R`**: that is the one cost function — what is
-  preloaded first is what is released last. (The present need's own loads keep
-  `S × (H − R)⁺`, in a band of their own before every preload: §3.)
+- `w` is the screen weight (½ at the edge of the view, 1 at its centre), `H` the horizon and
+  `due` the pose's deadline. A load does not know its bytes yet. **The two sides share `P`
+  and `R`**: that is the one cost function — what is preloaded first is what is released
+  last. (The present need's own loads keep `w × (H − R)⁺`, in a band of their own before
+  every preload: §3.)
+- **Anticipation loads coarse first**: the level sits in the top bits of the score, so a
+  coarse candidate starts before a fine one of the same deadline band.
 - `R` is **measured**: the geometry server times every load from the step that started it to
   the step it landed, by the tier it read (network, local store), and hands the budget each
   second the interval's median (`Measured`, recorded with the step as any input, so a replay
@@ -61,33 +71,24 @@ D(d)    = ρ² / (ρ + d)²                                (1 at F, ¼ at d = ρ
   reference size, quantised to three significant bits (a change under ~12 % moves nothing),
   the specification's constant until a tier has samples (`Budget::restore_costs`; the
   window's `R(tier)` line, `tuile_budget_restore_cost_seconds{tier}`).
-- `n` and `d` follow the pose. An ancestor of what is drawn lies on the view's footprint
-  (`d` = 0) and is scored against the finest level drawn under it — **the need at that
-  place**: a grazing view's far ground is drawn coarse, and its ancestors score `a0` against
-  that coarse need, above a refinement under the eye (`a↓`). The neighbourhood's tiles are
-  placed from `F`. The ring is isotropic (any direction is possible); where the view is going
-  is the predictions' to say (the views ahead, step C), never an extrapolation here.
-- A tile that leaves the neighbourhood keeps its last `P`, and its release key ages as
+- A tile that no pose names any more keeps its last `P`, and its release key ages as
   GreedyDual-Size's does (`L + P·R/bytes`, `L` the time it was last needed): nothing drops
   from one score to zero.
+- The reasons a tile is held are published per held tile: `tuile_budget::score::WantReason`
+  `{Present, Ancestor, Floor, Predicted, Exact, Reachable, Refresh}`, `HeldTile.why`.
+- Score bands are deadline bands: `DUE_BANDS`, labelled "now", "0.25s", "0.5s", "1s",
+  "later".
 
 Everything is in integers: `P` in 1/32 000ths (`value::CERTAIN`, a multiple of 1 000 so a
-probability in ‰ is exact; fifteen halvings reach one unit), `d` in sixteenths of a tile,
-times in µs. No float reaches a decision; the same on wasm. Sixteenths, not quarters: one
-step of `D` near `F` is then `(1 + 1/(16ρ))²`, 1.06 at ρ = 2, under the margin's 1.25, so
-two tiles of one level cannot trade places for an infinitesimal move of `F` (the proof
-notebook's finding: with quarters, `(1 + 1/8)²` = 1.27 at ρ = 2 exceeded it).
+probability in ‰ is exact; fifteen halvings reach one unit), times in µs. No float reaches a
+decision; the same on wasm.
 
 ### Constants as implemented
 
 | Constant | Value | Where |
 |---|---|---|
 | pinned floor `F` | levels `0..=2`, mesh and drape, loaded first, never released (absolute law) | `Profile::pinned_level` (`TUILE_PIN_LEVEL` overrides) |
-| graded coarse | from `ℓc` = 3, `A` ≥ 0.95 × 2^−(ℓ−3): level 3 0.95, level 4 0.475, level 5 0.24…: under pressure the fine go first, then the intermediate levels, level 4, level 3 last | `Params::progressive.coarse_from`, `coarse_boost_permille` (`coarse_from=`, `coarse_boost=`) |
-| `a0` | 800 ‰ | `Params::progressive.a0_permille` (`a0=` in a query) |
-| `a↓` | 200 ‰ | `Params::progressive.descend_permille` (`a_desc=`) |
-| `ρ` | desktop and desktop page 4, phone and phone page 2, film 0 | `BudgetConfig::reach_tiles` |
-| `K(ρ)` | `⌊π(ρ+1)²⌋` tiles per level: 78 at ρ = 4, 28 at ρ = 2 | `tuile-core` runtime |
+| `reach_gap` (`G`) | levels the reachable floor may sit under its need | `Params::reach_gap` |
 | `m` | 25 % (interactive, known path), 15 % (FPV), 0 (film) | `Params::margin_permille` |
 | `R` | decoded 2 ms, stored 6 ms, browser cache 15 ms, network 150 ms | `Params::restore` |
 | `H` | 1 s interactive, 8 s known path, 2 s FPV | `Params::horizon` |
@@ -96,11 +97,12 @@ notebook's finding: with quarters, `(1 + 1/8)²` = 1.27 at ρ = 2 exceeded it).
 
 ### Where the tiles come from
 
-The geometry server lists them (`crates/tuile-core/src/neighbourhood.rs`): the chain of every
+The geometry server lists them (`crates/tuile-core/src/runtime.rs`): the chain of every
 drawn tile stays the **ancestors** list (the fallback of what is drawn, protected as it was),
-each placed against the need; every other tile of the neighbourhood goes in the **ring** list
-(urgency `Ring`): wanted, scored, released by the score, never protected. A preload's drapes
-take the preload's own urgency and score, never the present need's.
+each placed against the need; every tile a pose beyond the present one selects goes in the
+**candidates** list (urgency `Candidate`): wanted, scored, released by the score, never
+protected. A preload's drapes take the preload's own urgency and score, never the present
+need's.
 
 ## 3. Above the score: the absolute laws
 
@@ -117,13 +119,13 @@ The score orders the value band only. Before it, in this order and whatever the 
 
 **Release keeps a headroom, and lets go of what is no longer worth holding.**
 
-- **Headroom.** Speculation (the ring, a refresh) is delivered only under
+- **Headroom.** Speculation (the candidates, a refresh) is delivered only under
   `target × (1 − headroom)` (`headroom_permille`, default 0), never by evicting to make that
   room; the chain of ancestors of what is drawn is coverage and takes the room the present
   need takes. The dynamic headroom — the measured upload rate (bytes delivered a second,
   smoothed over 0.5 s) over the horizon, plus the bytes in transit — is measured and reported
   (`ScoreStats::headroom_bytes`: 0 at rest, 84 MB on the test's pan at 512 MiB): gating the
-  ring on it delayed the views ahead in the simulation (a slow zoom-in missed its 2 s bound),
+  the candidates on it delayed the views ahead in the simulation (a slow zoom-in missed its 2 s bound),
   so it informs and does not gate yet. A GPU class (or the pool) over its target is swept down
   to its low watermark, lowest scores first, not bounded per step, so need never waits while
   low scores hold the pools; the decoded tier over its target is released down to it (a turn
@@ -132,7 +134,7 @@ The score orders the value band only. Before it, in this order and whatever the 
   `tuile_budget::sweep`). A class (or the pool) over its high watermark — its target — is
   swept in the one order, in two parts. Under the target, down to the low watermark, the
   sweep is proactive: it runs ahead of any delivery, and it never takes a copy the need wants
-  this step, at any urgency — the ring is the need's own prediction of what comes next — nor
+  this step, at any urgency — the candidates are the need's own prediction of what comes next — nor
   one it wanted within the horizon, its last camera poses (`sweep_keep_poses`, 300: a pose is a
   step of the decider, one camera handed to it — the law counts steps and reads no clock;
   300 poses are the 5 s it was in time at the viewers' 60 steps a second). What the law keeps stays; a
@@ -144,10 +146,10 @@ The score orders the value band only. Before it, in this order and whatever the 
   the filed copies alone and passes over at most `release_visits` kept copies a step: a
   still view's step does not grow with what it holds. A memory signal is not bound by the
   law (reason `pressure`). Before the law, a view swinging east–west every second under a
-  budget its need and ring overfill had 335 copies swept as headroom, every one of a tile
+  budget its need and candidates overfill had 335 copies swept as headroom, every one of a tile
   listed that very step, every one loaded again; with it, none as headroom, and 192 still go
   back within the target — that need does not fit 24 MiB. Ten seconds of horizon kept so much
-  of a settled headset's recent past that its ring could not load (a 20° flick found ground
+  of a settled headset's recent past that its candidates could not load (a 20° flick found ground
   eight levels up, P4.1); two and five seconds keep it within three.
 - **What left the need goes.** A copy that leaves the need keeps a 64th of its probability
   (a copy drawn without being wanted — a stand-in for another tile — counts as certain while
@@ -158,7 +160,7 @@ The score orders the value band only. Before it, in this order and whatever the 
   whatever it was). A copy drawn a moment ago at the need's level stays as the cache a revisit
   finds (1.6 %): the simulation's revisits (soak I6, turn and back, newly visible ground)
   need it — releasing every left copy after 10 s was tried and broke those four invariants.
-  At rest the pools hold the need, its ring, the coarse stack and the recent cache, not old
+  At rest the pools hold the need, its candidates, the coarse stack and the recent cache, not old
   fine levels. Laurent's Bordeaux capture scripted (a
   dive to level 19, out to 12, still): levels 14–19 held 406 tiles → 0 after 11 s, decoded
   124 MB → 76 MB (`at_rest_the_fine_levels_left_behind_are_released_in_both_tiers`). The pass
@@ -178,13 +180,13 @@ The score orders the value band only. Before it, in this order and whatever the 
 - Never released: what is drawn, a swap, the pinned floor, the chain of what is drawn, what
   is in transit; never released by the sweep under the target: what is wanted this step or
   was within the last `sweep_keep_poses` poses. The window and the metrics count the releases per step
-  by reason — `headroom`, `below_floor_value`, `make_room` — by level × distance
-  (`released_by_level_distance{level,distance,reason}`, `released_total{reason}`), GPU and
+  by reason — `headroom`, `below_floor_value`, `make_room` — by level × due
+  (`released_by_level_due{level,due,reason}`, `released_total{reason}`), GPU and
   decoded (`side` evict | decoded), and the dynamic headroom (`ScoreStats::headroom_bytes`).
 
 Every number here is the specification's (`Params`, bounded, in the digest, recorded with
-the step, re-specifiable at run time by `tuile://budget?…` and the config file): `a0`,
-`a_desc`, `rho` (0: the profile's), `margin`, `headroom`, `floor_value`, `release_visits`,
+the step, re-specifiable at run time by `tuile://budget?…` and the config file): `reach_gap`,
+`margin`, `headroom`, `floor_value`, `release_visits`,
 `finer_gap` (#277's over-need weight), `restore_*_ms` (until measured), `horizon_ms`. The
 floor level stays the profile's (`BudgetConfig::pinned_level`, `TUILE_PIN_LEVEL`): the
 geometry server lists the floor from it.
@@ -195,59 +197,39 @@ places at every step).
 
 ## 4. The bound
 
-The runtime lists, per level `ℓ` from `F + 1` to `n + 1`, the `K(ρ) = ⌊π(ρ+1)²⌋` tiles of
-level `ℓ` nearest `F` among those with `d ≤ ρ` (nearest first, ties by tile id). So
-
-```
-preloaded tiles ≤ |floor| + (n + 1 − F) × ⌊π(ρ+1)²⌋
-```
-
-by construction, whatever the tree. With `n = 13`, `F = 3`: 11 levels; at ρ = 4, 858 tiles;
-at ρ = 2, 308. A level-3 floor is 85 tiles on a 4ˡ pyramid. At ≈ 340 KiB a tile (drape and
-its mipmaps, as `TUILE_PIN_LEVEL`'s note measures it) plus its mesh: about 300 MiB on a
-desktop (target ≥ 1 GiB) and 105 MiB on a phone (target 160–768 MiB), the floor 28 MiB more.
-Beyond what fits under the low watermark the lowest scores are simply not delivered: the
-bound is on what is *asked*, the target on what is *held*.
+What is *asked* is bounded by the poses, not by a radius: the candidates are the tiles that
+the predicted and exact poses select (each pass bounded by `max_visits`, a truncated pose
+dropped whole), plus the reachable floor, whose size per level `m` is bounded by the ground
+disc the gesture envelope can uncover (`budget-preload-by-expected-value.md` §2.2). Beyond
+what fits under the low watermark the lowest scores are simply not delivered: the bound is
+on what is *asked*, the target on what is *held*.
 
 ## 5. Coverage
 
-On a locally square grid of side `s_ℓ`, the tiles meeting a disc of radius `r` around `F` lie
-inside the disc of radius `r + √2` (a tile's diagonal is `√2`), so there are at most
-`π(r + √2)²` of them. They are also the nearest to `F`: any tile not meeting the disc is
-farther. Keeping the `K = ⌊π(ρ+1)²⌋` nearest therefore keeps every tile meeting the disc of
+The coverage guarantee is the reachable floor's (law 2b): for any gesture of the envelope
+inside the time a load takes, every place it uncovers has a resident tile at most
+`G = reach_gap` levels under its need, so a zoom-out or a rotation finds ground under it and
+never a hole. Beyond the floor's disc, the pinned floor covers the globe. The floor is priced
+in the one currency, never protected: the protection stays the pinned floor and the
+ancestors' chain. Where the view is going is the predicted poses' to say, never an
+extrapolation of the listing.
 
-```
-r_ℓ = (ρ + 1 − √2) × s_ℓ          ≈ 3.59 s_ℓ at ρ = 4, 1.59 s_ℓ at ρ = 2
-```
-
-and `s_ℓ` doubles per level up. Once those tiles are resident, **any zoom-out or rotation
-whose new view stays within `r_ℓ` of `F` finds level-`ℓ` ground under it**, for every `ℓ`
-between the floor and `n`; beyond the coarsest listed level's disc, the floor covers the
-globe. With `s_13` ≈ 4.9 km (a 4ˡ pyramid on the equator), the level-12 disc reaches 35 km,
-level 10 140 km, level 7 1 100 km, level 4 9 000 km — a zoom-out from level 13 to the whole
-globe crosses only resident ground. On a geographic grid near a pole a tile is narrower than
-it is tall: the count `K` stays the bound, and the disc shrinks by `cos φ` in longitude.
-
-Order of arrival: at equal distance a level `n−1` tile scores `a0 = 0.8` of a drawn one,
-`n−2` 0.4, and the intermediate levels halve again each step up — they are loaded last and
-released first, after every tile nearer the present need. Neighbours of the present level
-come before the far coarse ones by `D`: at `d = ρ` a level-`n` tile scores ¼.
+Order of arrival: anticipation loads coarse first, then by deadline band; a candidate whose
+pose is due sooner is served first. The ancestors of a drawn tile come before any candidate,
+being coverage.
 
 ## 6. The work
 
-- The neighbourhood is walked again only when `n`, the level-`n` tile under `F`, or `ρ`
-  change: a still or slowly moving camera costs nothing. The walk visits at most
-  `4 K` tiles per level (the children of the tiles within `ρ/2`).
-- The budget reads it as part of the need's delta, tile by tile: a tile's `P` changes only
-  when its `d` or `n` did, for the wants the need named (`ScoreStats::places`). A wanted
-  resource is in no persistent index (the step's room sorts the wanted ones under pressure,
-  as before); a held resource no longer wanted keeps its last `P` and ages by `L`. So a
-  re-key of the persistent release index (`ScoreStats::rekeys`, O(log N) each) happens only
-  for a filed resource whose probability moved — bounded by what the step named, never by
-  what is held (`a_turn_re_keys_what_it_names_not_what_is_held`: the same with 4 000 and
-  40 000 copies held).
-- `d` is quantised in sixteenths of a tile; `F` is a tile's centre, so the distances move
-  only when the eye crosses a tile of its level.
+- The candidate passes run at most every `AHEAD_EVERY` steps or when the poses move: a still
+  or slowly moving camera costs nothing.
+- The budget reads the need as a delta, tile by tile: a tile's `P` changes only when a pose
+  that names it did, for the wants the need named (`ScoreStats::places`). A wanted resource
+  is in no persistent index (the step's room sorts the wanted ones under pressure, as
+  before); a held resource no longer wanted keeps its last `P` and ages by `L`. So a re-key
+  of the persistent release index (`ScoreStats::rekeys`, O(log N) each) happens only for a
+  filed resource whose probability moved — bounded by what the step named, never by what is
+  held (`a_turn_re_keys_what_it_names_not_what_is_held`: the same with 4 000 and 40 000
+  copies held).
 - The decision stays pure CPU and never waits on I/O; preloads are started with free slots
   only, at most three quarters of them (the last quarter stays free for the present need), and a hole preempts a preload in flight.
 
@@ -257,42 +239,42 @@ The budget fills the numbers while it decides; the window, the metrics and the l
 read them and never compute their own (`crates/tuile-budget/src/score.rs`).
 
 - **Per decision** (`Decisions::scores`): every preload started and every GPU copy evicted,
-  with its terms `A`, `D`, `P`, `R`, `bytes`, `score`, its level, distance band, side and
+  with its terms `P`, `R`, `bytes`, `score`, its level, deadline band, side and
   reason (`preload`, `admission`, `swap`, `sweep`, `pressure`, `recycled`).
-- **Per step** (`BudgetStats::score`): preloads in flight and evictions by level × distance
+- **Per step** (`BudgetStats::score`): preloads in flight and evictions by level × due
   band, and the parameters in force.
 - **The held set** (`Budget::held_report`, taken by the geometry server at each publish,
   every 0.5 s, never in a step): per level × band the count, sum, min and max of each term,
   and the 32 lowest and 32 highest scored GPU copies outside the floor, with their state
   (`kept`: drawn or in a swap; `wanted`; `left`).
 
-Units, the same everywhere: `A`, `D`, `P` in 1/32 000ths (`CERTAIN`; the window prints them
+Units, the same everywhere: `P` in 1/32 000ths (`CERTAIN`; the window prints them
 as fractions), `R` in µs, bytes in bytes (the window in MiB), the **score in µflouz per
 reference byte** — `P × R × ref_bytes / bytes`, µs at certainty for a 256 KiB resource: the
 unit of the release key's credit.
 
-Metrics (`tuile_budget_` prefix; labels `level`, `distance` ∈ {0, 1, 2, 3, 4+}, `side` ∈
-{preload, evict, held}, `term` ∈ {score, a, d, r_us, bytes}, `name`; never a tile):
+Metrics (`tuile_budget_` prefix; labels `level`, `due` ∈ {now, 0.25s, 0.5s, 1s, later}, `side` ∈
+{preload, evict, held}, `term` ∈ {score, p, r_us, bytes}, `name`; never a tile):
 
 | Series | Kind | Meaning |
 |---|---|---|
-| `param{name}` | gauge | `a0_permille`, `a_desc_permille`, `rho_tiles`, `margin_permille`, `floor_level`, `preload_slots_permille`, `need_level` |
+| `param{name}` | gauge | `reach_gap`, `margin_permille`, `floor_level`, `preload_slots_permille`, `need_level` |
 | `need_level` | gauge | `n` |
-| `preload_by_level_distance{level,distance}` | gauge | preloads in flight |
-| `evictions_by_level_distance{level,distance}` | gauge | the last step's evictions |
-| `score_decisions_total{level,distance,side}` | counter | preloads started, copies evicted |
-| `score_sum_total{level,distance,side,term}` | counter | each term summed over them (mean = sum / decisions) |
-| `score_min`, `score_max{level,distance,side,term}` | gauge | over the last publish period |
-| `score_held_tiles{level,distance,side="held"}` | gauge | GPU copies held |
-| `score_held_sum`, `score_held_min`, `score_held_max{level,distance,side,term}` | gauge | their terms |
+| `preload_by_level_due{level,due}` | gauge | preloads in flight |
+| `evictions_by_level_due{level,due}` | gauge | the last step's evictions |
+| `score_decisions_total{level,due,side}` | counter | preloads started, copies evicted |
+| `score_sum_total{level,due,side,term}` | counter | each term summed over them (mean = sum / decisions) |
+| `score_min`, `score_max{level,due,side,term}` | gauge | over the last publish period |
+| `score_held_tiles{level,due,side="held"}` | gauge | GPU copies held |
+| `score_held_sum`, `score_held_min`, `score_held_max{level,due,side,term}` | gauge | their terms |
 | `score_events_dropped_total` | counter | decisions beyond the log records' rate limit |
 | `exchange_threshold` | gauge | λ: the highest score released to make room or keep the target since the last publish — held under it would go, a candidate over it would load |
 | `score_quantile{side,q,level}` | gauge | the 10th, 50th, 90th percentiles of the scores of the preloads started and the copies evicted since the last publish, and of the copies held (`side` preload, evict, held; `q` 0.1, 0.5, 0.9), from the cells' doubling histograms: no sort |
 
 Log records (OTLP `/v1/logs` → Loki), one per decision (`body` `tuile.budget.decision`) and
 one per listed held copy (`tuile.budget.held`, `end` lowest | highest, `rank`), attributes
-`tile` (`level/x/y`), `resource`, `class`, `level`, `distance`, `side`, `reason` or `state`,
-`a`, `d`, `p`, `r_us`, `bytes`, `score`; at most 2 000 decisions a push, the rest counted.
+`tile` (`level/x/y`), `resource`, `class`, `level`, `due`, `side`, `reason` or `state`,
+`p`, `r_us`, `bytes`, `score`; at most 2 000 decisions a push, the rest counted.
 **A tile's address leaves the process here and only here**, as a log attribute, at
 Laurent's request (2026-11-23); it is never a metric label.
 
@@ -318,13 +300,13 @@ value, room made, or the rest (an epoch's recycling).
 **What the soak's reloads are** (measured 2026-11-24 on #289). In the last window (the
 tour's orbit again: a full turn a minute at full detail) 812 of 1 753 mesh waits are
 reloads, about half after the sweep, half after admission. Every mesh the sweep took there
-had last been wanted — by any list of the need, ring and ancestors included — 30 to 120 s
+had last been wanted — by any list of the need, candidates and ancestors included — 30 to 120 s
 before; none was wanted that step or within the horizon (an in-engine trace: 656 of 656).
 The orbit's own working set (290 MB of meshes and at least 650 MB of drapes drawn over the turn) does not fit
 beside what the view holds now in the pool's 1.27 GB: the oldest copies are the next to come
 back, the textbook worst case of a least-recently-needed order on a loop longer than the
-cache. Nothing in the need predicts their return — the ring is around the footprint, not
-along the turn — so no law on the present need keeps them; the sweep's law leaves the
+cache. Nothing in the need predicts their return — the candidates follow the predicted poses, not
+the turn's loop — so no law on the present need keeps them; the sweep's law leaves the
 soak's numbers unchanged (identical waits at a horizon of 0, 2 and 5 s). What moves them,
 measured on a7a4f720 and not kept: the low watermark at 100 % instead of 90 % (no proactive band) —
 reloads 812 → 568; sweeping only down to the dynamic headroom — 812 → 861. The step that
@@ -372,19 +354,19 @@ reasons, the most tiles first, each with the oldest one's age.
   "panels": [
     {"type": "stat", "title": "Parameters",
      "targets": [{"expr": "max by (name) (tuile_budget_param)", "legendFormat": "{{name}}"}]},
-    {"type": "heatmap", "title": "Preloads in flight, level × distance",
-     "targets": [{"expr": "sum by (level, distance) (tuile_budget_preload_by_level_distance)", "format": "table"}]},
-    {"type": "heatmap", "title": "Evictions /s, level × distance",
-     "targets": [{"expr": "sum by (level, distance) (rate(tuile_budget_score_decisions_total{side=\"evict\"}[1m]))", "format": "table"}]},
+    {"type": "heatmap", "title": "Preloads in flight, level × due",
+     "targets": [{"expr": "sum by (level, due) (tuile_budget_preload_by_level_due)", "format": "table"}]},
+    {"type": "heatmap", "title": "Evictions /s, level × due",
+     "targets": [{"expr": "sum by (level, due) (rate(tuile_budget_score_decisions_total{side=\"evict\"}[1m]))", "format": "table"}]},
     {"type": "timeseries", "title": "Mean score by level and side",
      "targets": [{"expr": "sum by (level, side) (rate(tuile_budget_score_sum_total{term=\"score\"}[5m])) / sum by (level, side) (rate(tuile_budget_score_decisions_total[5m]))", "legendFormat": "{{side}} z{{level}}"}]},
     {"type": "timeseries", "title": "Held score range by level",
      "targets": [{"expr": "min by (level) (tuile_budget_score_held_min{term=\"score\"})", "legendFormat": "min z{{level}}"},
                  {"expr": "max by (level) (tuile_budget_score_held_max{term=\"score\"})", "legendFormat": "max z{{level}}"}]},
-    {"type": "timeseries", "title": "Mean A and D of evictions",
-     "targets": [{"expr": "sum by (term) (rate(tuile_budget_score_sum_total{side=\"evict\",term=~\"a|d\"}[5m])) / ignoring(term) group_left sum(rate(tuile_budget_score_decisions_total{side=\"evict\"}[5m])) / 32000", "legendFormat": "{{term}}"}]},
+    {"type": "timeseries", "title": "Mean P of evictions",
+     "targets": [{"expr": "sum by (term) (rate(tuile_budget_score_sum_total{side=\"evict\",term=\"p\"}[5m])) / ignoring(term) group_left sum(rate(tuile_budget_score_decisions_total{side=\"evict\"}[5m])) / 32000", "legendFormat": "{{term}}"}]},
     {"type": "table", "title": "Next released (Loki)", "datasource": "Loki",
-     "targets": [{"expr": "{service_name=\"tuile-viewer\"} | json | body=\"tuile.budget.held\" | end=\"lowest\" | line_format \"{{.tile}} z{{.level}} d{{.distance}} score {{.score}}\""}]},
+     "targets": [{"expr": "{service_name=\"tuile-viewer\"} | json | body=\"tuile.budget.held\" | end=\"lowest\" | line_format \"{{.tile}} z{{.level}} due {{.due}} score {{.score}}\""}]},
     {"type": "logs", "title": "Evictions by tile (Loki)", "datasource": "Loki",
      "targets": [{"expr": "{service_name=\"tuile-viewer\"} | json | side=\"evict\""}]}
   ]
@@ -394,7 +376,7 @@ reasons, the most tiles first, each with the oldest one's age.
 ## 8. Tests
 
 `crates/tuile-budget/tests/budget_progressive.rs`, the need built as the geometry server
-lists it (each red with the neighbourhood left out of the need, or with the probability
+lists it (each red with the candidates left out of the need, or with the probability
 taken out of the release key):
 
 1. `the_floor_through_level_three_stays_under_pressure` — a budget cut to a twentieth evicts
@@ -406,16 +388,15 @@ taken out of the release key):
    west at level 13 and draws exactly at once;
 4. `the_release_order_follows_the_score` — property: under a random cut, every preload
    evicted scores at most the least preload kept;
-5. `the_preloads_are_bounded_per_profile` — at most `⌊π(ρ+1)²⌋` a level, and `A`, `D` as
-   written in §2;
+5. `the_preloads_are_bounded_per_profile` — preloads stay within what the poses name, and
+   `P` as written in §2;
 6. `preloads_continue_when_idle_and_never_delay_the_present_need` — a still view keeps
-   starting preloads until its neighbourhood is in; a hole opening then starts on the step it
+   starting preloads until its candidates are in; a hole opening then starts on the step it
    opens;
 7. `a_preload_worth_more_by_the_margin_takes_a_weaker_ones_place` — a zoom-in with the room
    full: the levels above the new need replace the coarse ones by swaps.
 
-Beside them: `tuile-core`'s `neighbourhood::tests` (on a flat quadtree: the per-level bound,
-the levels listed, every tile meeting the disc of radius `(ρ + 1 − √2) s_ℓ` listed, no walk
-while nothing moved), `budget_signals::the_score_series_are_the_decisions_terms` (the series
+Beside them: `tuile-core`'s candidate-listing tests (on a flat quadtree: the reachable floor's
+per-level bound, every tile a pose selects listed, no pass while nothing moved), `budget_signals::the_score_series_are_the_decisions_terms` (the series
 are the decisions' terms, one source), the window's `the_score_rows_are_the_series_numbers`
 and the log records' `a_decision_record_carries_its_terms`.

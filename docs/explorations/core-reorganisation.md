@@ -71,7 +71,7 @@ progress (see Status at the end). The survey it rests on is
 | Layer | Crates | Contents |
 |---|---|---|
 | 0 foundations | `tuile-budget` (exists); inside `tuile-core` for now: `geo`, `math`, `determinism`, `fetch`, `storage`, `offload`, the metrics primitives | f64 geodesy, bounding volumes, clock and determinism, I/O seam, store seam, CPU off-load |
-| 1 the seam = reduced `tuile-core` | `tuile-core` | `source` (`TileTree`, `TileLoader`, `Composite`, `Refine`), `traversal`, `runtime` (residency), `protocol` (`GeometryStream`), `drive`, `report`, `neighbourhood`, `content` (the container types: `DecodedTileContent`, `DecodedMesh`, `DecodedTexture`, `MaterialDesc`, `TileContent`), `texels` (the texture payload) |
+| 1 the seam = reduced `tuile-core` | `tuile-core` | `source` (`TileTree`, `TileLoader`, `Composite`, `Refine`), `traversal`, `runtime` (residency), `protocol` (`GeometryStream`), `drive`, `report`, `content` (the container types: `DecodedTileContent`, `DecodedMesh`, `DecodedTexture`, `MaterialDesc`, `TileContent`), `texels` (the texture payload) |
 | 2 contents | `tuile-terrain`, `tuile-planetary` (exist; **no `tuile-globe`**), a new 3D Tiles crate, later `tuile-volume` | each a source on the seam |
 | 3 renderers | `tuile-wgpu`, `tuile-bevy`, `tuile-film*`, `tuile-usd`, `tuile-hydra` | |
 | 4 hosts | `tuile-viewer`, `tuile-web`, `tuile-bake`, `tuile-tile-server`, examples | |
@@ -222,7 +222,7 @@ else:
 - `TileTree::covers_ground` → the runtime takes a list of need shapers
   given by the host; `cover::Cover` becomes the planetary's shaper. That is
   the change that lets `cover` leave the core.
-- `is_ground()` (CPU copy kept, steepest measured, prefetch neighbourhood)
+- `is_ground()` (CPU copy kept, steepest measured)
   → the class descriptor's coverage kind (`Hole`), per
   `budget-extensible-resource-classes.md` §0.3.
 - What does not leave: `ResourceId::Drape`, `ImageryNeed`, `Class::Drape`

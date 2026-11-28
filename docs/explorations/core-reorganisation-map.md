@@ -23,12 +23,11 @@ out.
 | Module | Prod / test lines | Depends on (inside the crate, production code) | Kind |
 |---|---|---|---|
 | `traversal` | 1548 / 2134 | `budget`, `det!`/`determinism`, `math`, `source`, `tileset` (**`Refine` only**) | **generic seam** |
-| `runtime` | 2307 / 2664 | `budget`, `content`, `cover`, `fetch`, `metrics`, `neighbourhood`, `offload`, `protocol`, `source`, `tiles3d`, `tileset`, `traversal` | **seam, globe-shaped** |
+| `runtime` | 2307 / 2664 | `budget`, `content`, `cover`, `fetch`, `metrics`, `offload`, `protocol`, `source`, `tiles3d`, `tileset`, `traversal` | **seam, globe-shaped** |
 | `source` | 1076 / 417 | `budget`, `content`, `math`, `tileset` (**`Refine` only**) | **seam, globe hooks in the traits** |
 | `protocol` | 365 / 48 | `budget`, `content`, `source`, `traversal` | seam (wire messages) |
 | `drive` | 344 / 277 | `budget`, `content`, `protocol`, `source`, `traversal` | seam (bulk driver) |
 | `report` | 184 / 49 | `content`, `source` | seam (tooling) |
-| `neighbourhood` | 229 / 126 | `math`, `source` | seam, with one `is_ground()` filter |
 | `offload` | 407 / 274 | `budget` (`ResourceId`) | foundation (CPU off-loading) |
 | `fetch` | 322 / 110 | — | foundation (I/O seam: `TileFetcher`) |
 | `storage` | 168 / 48 | `budget`, `fetch` | foundation (`ContentStore`) |
@@ -106,7 +105,6 @@ code. That is phase 1.5, not a move.
 | `tileset.rs` `impl TileTree for Tileset` | `Class::Tiles3dMesh` |
 | `tiles3d.rs` `impl TileTree for TilesetTree` | `Class::Tiles3dMesh` |
 | `runtime.rs` | `Class::Drape` ×4, `Class::Tiles3dMesh` ×3, `Class::ALL` ×1, `is_ground()` ×3 |
-| `neighbourhood.rs` | `mesh_class(t).is_ground()` ×2 (the prefetch neighbourhood is ground-only) |
 | `protocol.rs` | `PerClass<Bytes>` (`hard_limit`), fixed-size array |
 | `tuile-budget` itself | `Class::is_ground() = !Tiles3dMesh`, `ResourceId::{Mesh, Drape{tile,layer,level}}`, `ImageryNeed`, `GeoRect`, `DrapeCandidate` |
 
@@ -178,7 +176,7 @@ Config, ViewState, …}`) are counted separately below.
 | `report` | 1 | globe-bulk |
 | `cover`, `implicit`, `stored`, `tiles3d` | 0 | — |
 
-(`neighbourhood` and `traversal` also show up in `tuile-budget`, in doc
+(`traversal` also shows up in `tuile-budget`, in doc
 comments only: `tuile-budget` cannot depend on the core.)
 
 ### 4.1 The 3D Tiles surface, outside the core

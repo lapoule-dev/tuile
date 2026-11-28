@@ -161,10 +161,10 @@ devices.
 | L1 | `protection::a_drawn_tile_is_never_evicted_even_far_over_budget` | P4.2 | D | exists: core | — | violations I11 |
 | L1 | `protection::the_ancestor_drape_a_tile_wears_is_never_evicted` | P4.2, drapes | D | exists: core | — | violations I11 |
 | L1 | `protection::eviction_takes_the_longest_unneeded_first_then_the_deepest` | P4.3 | D | exists: core | — | `evictions_total` |
-| L1 | `requests::a_hole_outranks_a_blocker_which_outranks_the_ring_then_ancestors` | P4.1 (c) | D | exists: core | — | — |
+| L1 | `requests::a_hole_outranks_a_blocker_which_outranks_a_candidate_then_ancestors` | P4.1 (c) | D | exists: core | — | — |
 | L1 | `cancellation::a_load_whose_tile_returns_within_the_grace_is_kept` | P4.3 (b) | D | exists: core | — | `cancels_total` |
 | L1 | `stats::evict_then_request_is_counted_as_thrash` | P4.3 (c) | D | exists: core | — | `thrash_total` |
-| L1 | `requests::a_ring_tile_entering_the_view_is_requested_as_a_hole` | P4.1 (c) | D | new | 3 | `starts_total` |
+| L1 | `requests::a_candidate_entering_the_view_is_requested_as_a_hole` | P4.1 (c) | D | new | 3 | `starts_total` |
 | L2 | `a_rotation_never_evicts_a_visible_tile` | P4.2, over generated yaws, orbits and tilts | D, H, Hl | new | 3 | `evictions_total` |
 | L2 | `rotating_back_within_ten_seconds_fetches_nothing_again` | P4.3 (c) | D | new | 3 | `thrash_total` |
 | L3 | `a_half_turn_in_one_second_converges` | P4.5 | D | exists: sim | — | `converged_seconds` |
@@ -534,7 +534,7 @@ Read against this plan:
 | M30 | the lens ignored (the fixed focal back) | `the_footprint_follows_the_lens_not_a_fixed_focal`, `a_portrait_landscape_rotation_never_shows_a_hole` |
 | M31 | the scale factor counted (physical pixels) | `the_need_is_invariant_under_a_scale_change` |
 | M32 | pitch ignored by the frustum | `an_asymmetric_view_culls_by_its_four_angles`, `a_tilt_to_the_horizon_converges_without_a_hole` |
-| M33 | the ring not listed | `newly_visible_ground_is_covered_the_step_it_appears` |
+| M33 | the candidates not listed | `newly_visible_ground_is_covered_the_step_it_appears` |
 | M34 | `decide` rescans everything it tracks | `decide_work_grows_with_changes_not_with_the_view` |
 | M35 | a held child dropped before its parent is dressed | `draw::held_children_go_only_once_the_parent_is_drawable_and_dressed` |
 | M36 | a layer falls back on another layer's drape | `draw::each_layer_falls_back_on_its_own` |

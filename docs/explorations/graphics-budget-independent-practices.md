@@ -454,7 +454,7 @@ anywhere on the globe. That floor is the levels 0–N of terrain and imagery, a 
   1. **Blocking/urgent:** the missing item forces either a hole or over-detail; this is
      CesiumJS's High queue and cesium-native's `Urgent`.
   2. **Visible at desired LOD.**
-  3. **Preload:** ancestors, siblings, prefetch ring, flight destination.
+  3. **Preload:** ancestors, siblings, tiles a predicted pose selects, flight destination.
 - **Within a tier, use a continuous score.** Typical terms:
   - SSE excess (`sse / target`);
   - the fovea term `(1 - cos(angle to view axis)) * distance` (CesiumJS globe);
@@ -568,7 +568,7 @@ anywhere on the globe. That floor is the levels 0–N of terrain and imagery, a 
 
 ### 3.8 Prefetch, rotation, zoom-out
 
-- **Prefetch ring.** Load the tiles one ring outside the frustum at the *coarse* level only (for
+- **Prefetch margin.** Load the tiles just outside the frustum at the *coarse* level only (for
   example desired level −2), as preload tier.
 - **Rotation.**
   - Predict the frustum at t + latency from angular velocity, and prefetch along the motion
@@ -860,7 +860,7 @@ resources first, then raise the bias. Only then shed non-ground classes.
 7. **Refusing to show a loaded finer tile because its siblings are not ready**, without showing
    the parent either. That combines with a missing parent into "coarse or hole".
 8. **Cancelled-then-refetched tiles on every small rotation.** This happens when the cancellation
-   grace is 1 frame and the prefetch ring is missing.
+   grace is 1 frame and the prefetch margin is missing.
 
 ### Symptom D: unpredictable behaviour
 
@@ -918,7 +918,7 @@ resources first, then raise the bias. Only then shed non-ground classes.
 16. Are there per-class concurrency quotas, so that 3D Tiles cannot starve ground (terrain +
     imagery)?
 17. Do failed loads have back-off and a negative cache, and do they release every pin?
-18. Is there motion-aware prefetch (predicted frustum, a coarse prefetch ring) for rotation?
+18. Is there motion-aware prefetch (predicted frustum, a coarse prefetch margin) for rotation?
 
 **Swaps and rendering**
 
