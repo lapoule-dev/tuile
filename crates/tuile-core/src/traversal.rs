@@ -1067,6 +1067,8 @@ struct Ahead<'a> {
     /// view's: the most and the least of their ratios.
     gain: (f64, f64),
     cone: Option<Cone>,
+    /// Each envelope's eye against the occluder they were last read for.
+    horizons: (Option<Occluder>, Vec<crate::math::Horizon>),
     max_visits: u32,
     needs: &'a mut AheadNeeds,
 }
@@ -1122,6 +1124,10 @@ fn sort_views(
     }
     (finer, chosen)
 }
+
+/// A volume as the occluder's test reads it, once for every envelope: a
+/// box's corners (none for a sphere), its bounding sphere.
+type VolumeRead = (Option<[DVec3; 8]>, (DVec3, f64));
 
 impl Ahead<'_> {
     /// Lists `tile` for the `frames` and `envelopes` that want it, priced on
@@ -1208,21 +1214,44 @@ impl Ahead<'_> {
     }
 
     /// Which envelopes of `mask` see the tile, tested exactly in their
-    /// widened fields — whether they see it, nothing of how finely.
+    /// widened fields — whether they see it, nothing of how finely. The
+    /// volume's corners and sphere are read once for all of them, each
+    /// envelope's eye against the occluder once a pass.
     fn seen(&mut self, scene: Scene<'_>, props: &crate::source::TileProperties, mask: u64) -> u64 {
         let volume = &props.bounding_volume;
+        if let Some(o) = scene.occluder {
+            if self.horizons.0 != Some(*o) {
+                self.horizons = (
+                    Some(*o),
+                    self.envelopes
+                        .iter()
+                        .map(|e| o.horizon(e.view.position()))
+                        .collect(),
+                );
+            }
+        }
+        let mut read: Option<VolumeRead> = None;
         let mut seen = 0u64;
         let mut bits = mask;
         while bits != 0 {
             let k = bits.trailing_zeros() as usize;
             bits &= bits - 1;
             self.needs.tests += 1;
-            let e = &self.envelopes[k];
-            if (!scene.config.cull || volume.intersects_frustum(e.wide.frustum()))
-                && !scene
-                    .occluder
-                    .is_some_and(|o| o.hides(volume, e.view.position()))
-            {
+            if scene.config.cull && !volume.intersects_frustum(self.envelopes[k].wide.frustum()) {
+                continue;
+            }
+            let hidden = scene.occluder.is_some_and(|o| {
+                let h = &self.horizons.1[k];
+                let (corners, sphere) = read.get_or_insert_with(|| {
+                    let corners = match volume {
+                        crate::math::BoundingVolume::Obb(b) => Some(b.corners()),
+                        crate::math::BoundingVolume::Sphere(_) => None,
+                    };
+                    (corners, volume.bounding_sphere())
+                });
+                corners.as_ref().is_some_and(|c| h.hides_corners(c)) || o.hides_sphere(h, *sphere)
+            });
+            if !hidden {
                 seen |= 1 << k;
             }
         }
@@ -1472,6 +1501,7 @@ pub fn traverse_ahead(
         gain,
         cone: Cone::of(eye, views[0].direction(), &prepared, &widen),
         envelopes: prepared,
+        horizons: (None, Vec::new()),
         eye,
         max_visits: config.max_visits / AHEAD_VISITS_DIVISOR,
         needs,
