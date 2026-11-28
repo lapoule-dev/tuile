@@ -827,6 +827,19 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// A menu line stays a title, a pointer and a key: what it asks for is
+    /// boxed, so a command that grows (the prediction's numbers) never
+    /// makes every separator as large as itself.
+    #[test]
+    fn a_menu_line_stays_small() {
+        assert!(
+            std::mem::size_of::<Entry>() <= 48,
+            "Entry is {} bytes (Ask {})",
+            std::mem::size_of::<Entry>(),
+            std::mem::size_of::<Ask>()
+        );
+    }
+
     fn three() -> Vec<ImageryChoice> {
         vec![
             ImageryChoice::new("aerial", "Aerial", 2, ""),
