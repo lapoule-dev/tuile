@@ -576,6 +576,8 @@ fn main() {
         // whole step (predictor, the one pass, the chances) with the union
         // of the envelopes alone and with each of them.
         let (mut present_ms, mut union_ms, mut step_ms) = (Vec::new(), Vec::new(), Vec::new());
+        let mut chances_ms = Vec::new();
+        let mut present_rounds: [Vec<f64>; ROUNDS] = Default::default();
         let (mut present_visits, mut union_work, mut work) =
             (0u64, Work::default(), Work::default());
         let n = traj.poses.len();
@@ -590,33 +592,12 @@ fn main() {
             if i % traj.every != 0 {
                 continue;
             }
-            // The present pass alone (the reference), then the one pass
-            // with the views ahead: what it draws must be the same.
+            // The present pass alone (the reference), the step with each
+            // envelope, the step with their union alone: alternated, ROUNDS
+            // times, each frame's fastest kept — another run on the machine
+            // slows a round, never all of them. What the views ahead draw
+            // must be the present pass's.
             let present = [camera.view_state(VIEWPORT)];
-            let mut alone = TraversalOutput::default();
-            let present_started = Instant::now();
-            traverse_with(
-                &tree,
-                &Everything,
-                &present,
-                &config,
-                0,
-                &HashSet::new(),
-                &HashSet::new(),
-                &mut NearestContent::default(),
-                &mut alone,
-            );
-            present_ms.push(present_started.elapsed().as_secs_f64() * 1e3);
-            // The step: the envelopes in the present pass, then each pose's
-            // chance of holding each tile it lists.
-            let step_started = Instant::now();
-            let envelopes: Vec<Envelope> = predicted
-                .iter()
-                .map(|p| {
-                    let v = p.camera.view_state(VIEWPORT);
-                    tuile_core::pose::envelope(&v, &spread_of(p), height_of(&v))
-                })
-                .collect();
             let poses: Vec<(ViewState, Spread, u16)> = predicted
                 .iter()
                 .map(|p| {
@@ -627,70 +608,88 @@ fn main() {
                     )
                 })
                 .collect();
-            let (mut present_out, mut needs) = (TraversalOutput::default(), AheadNeeds::default());
-            traverse_ahead(
-                &tree,
-                &Everything,
-                &present,
-                &[],
-                &envelopes,
-                &config,
-                0,
-                &HashSet::new(),
-                &HashSet::new(),
-                &mut NearestContent::default(),
-                &mut present_out,
-                &mut needs,
-            );
-            let wants = chances(&poses, &needs);
-            step_ms.push(step_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
-            assert_eq!(
-                present_out.selected, alone.selected,
-                "the views ahead changed what is drawn"
-            );
+            let run_present = || {
+                let mut out = TraversalOutput::default();
+                let started = Instant::now();
+                traverse_with(
+                    &tree,
+                    &Everything,
+                    &present,
+                    &config,
+                    0,
+                    &HashSet::new(),
+                    &HashSet::new(),
+                    &mut NearestContent::default(),
+                    &mut out,
+                );
+                (started.elapsed().as_secs_f64() * 1e3, out)
+            };
+            // The step: the envelopes, the one pass, then each pose's chance
+            // of holding each tile it lists; `union`, their union alone,
+            // priced as the farthest horizon's pose.
+            let run_step = |union: bool| {
+                let started = Instant::now();
+                let mut envelopes: Vec<Envelope> = poses
+                    .iter()
+                    .map(|(v, spread, _)| tuile_core::pose::envelope(v, spread, height_of(v)))
+                    .collect();
+                if union {
+                    envelopes = union_of(&envelopes).into_iter().collect();
+                }
+                let (mut out, mut needs) = (TraversalOutput::default(), AheadNeeds::default());
+                traverse_ahead(
+                    &tree,
+                    &Everything,
+                    &present,
+                    &[],
+                    &envelopes,
+                    &config,
+                    0,
+                    &HashSet::new(),
+                    &HashSet::new(),
+                    &mut NearestContent::default(),
+                    &mut out,
+                    &mut needs,
+                );
+                let passed = started.elapsed().as_secs_f64() * 1e3;
+                let priced = if union {
+                    &poses[poses.len().saturating_sub(1)..]
+                } else {
+                    &poses[..]
+                };
+                let wants = chances(priced, &needs);
+                let ms = started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3;
+                (ms, ms - passed, out, needs, wants)
+            };
+            let (mut p_ms, mut s_ms, mut u_ms, mut c_ms) =
+                (f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+            let mut kept = None;
+            for round in 0..ROUNDS {
+                let (ms, alone) = run_present();
+                p_ms = p_ms.min(ms);
+                present_rounds[round].push(ms);
+                let (ms, priced_ms, out, needs, wants) = run_step(false);
+                assert_eq!(
+                    out.selected, alone.selected,
+                    "the views ahead changed what is drawn"
+                );
+                s_ms = s_ms.min(ms);
+                c_ms = c_ms.min(priced_ms);
+                let (ms, _, union_out, union_needs, union_wants) = run_step(true);
+                assert_eq!(union_out.selected, alone.selected);
+                u_ms = u_ms.min(ms);
+                if kept.is_none() {
+                    kept = Some((alone, out, needs, wants, union_needs, union_wants));
+                }
+            }
+            let (alone, present_out, needs, wants, union_needs, union_wants) =
+                kept.expect("at least one round");
+            present_ms.push(p_ms);
+            step_ms.push(s_ms);
+            union_ms.push(u_ms);
+            chances_ms.push(c_ms);
             work.add(&needs, wants.iter().map(Vec::len).sum());
-            // The union of the envelopes alone, priced as the farthest
-            // horizon's pose.
-            let union_started = Instant::now();
-            let union: Vec<Envelope> = union_of(&envelopes).into_iter().collect();
-            let (mut union_out, mut union_needs) =
-                (TraversalOutput::default(), AheadNeeds::default());
-            traverse_ahead(
-                &tree,
-                &Everything,
-                &present,
-                &[],
-                &union,
-                &config,
-                0,
-                &HashSet::new(),
-                &HashSet::new(),
-                &mut NearestContent::default(),
-                &mut union_out,
-                &mut union_needs,
-            );
-            let union_wants = chances(&poses[poses.len().saturating_sub(1)..], &union_needs);
-            union_ms.push(union_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
-            assert_eq!(union_out.selected, alone.selected);
             union_work.add(&union_needs, union_wants.iter().map(Vec::len).sum());
-            // The present pass alone again, after the others: the reference
-            // is the faster of its two runs, so that a warm cache never
-            // counts for the views ahead.
-            let mut again = TraversalOutput::default();
-            let again_started = Instant::now();
-            traverse_with(
-                &tree,
-                &Everything,
-                &present,
-                &config,
-                0,
-                &HashSet::new(),
-                &HashSet::new(),
-                &mut NearestContent::default(),
-                &mut again,
-            );
-            let last = present_ms.len() - 1;
-            present_ms[last] = present_ms[last].min(again_started.elapsed().as_secs_f64() * 1e3);
             walked += 1;
             conflated += needs.tests + needs.checks;
             visited += u64::from(present_out.stats.visited) + u64::from(needs.visited);
@@ -825,6 +824,8 @@ fn main() {
             present_ms,
             union_ms,
             step_ms,
+            chances_ms,
+            present_rounds,
             present_visits,
             union: union_work,
             work,
@@ -848,6 +849,10 @@ struct Cost {
     union_ms: Vec<f64>,
     /// The whole step with each envelope.
     step_ms: Vec<f64>,
+    /// Its part pricing the chances.
+    chances_ms: Vec<f64>,
+    /// The present pass alone, each round apart: the machine's noise.
+    present_rounds: [Vec<f64>; ROUNDS],
     present_visits: u64,
     union: Work,
     work: Work,
@@ -857,6 +862,10 @@ struct Cost {
 /// whole step with the union of the envelopes alone and with each of
 /// them; the tiles each visits, the tests and checks per tile, the tiles
 /// listed and priced. Printed and written as Parquet.
+/// Each frame is timed this many times, alternating the variants; its
+/// fastest run of each is kept.
+const ROUNDS: usize = 5;
+
 fn print_costs(path: &Path, costs: &[Cost]) {
     struct Row {
         name: String,
@@ -924,6 +933,38 @@ fn print_costs(path: &Path, costs: &[Cost]) {
             s[1],
             pct(s[0], p[0]),
             pct(s[1], p[1]),
+        );
+    }
+    println!();
+    println!(
+        "| trajectory | chances priced ms p50 | p99 | present p50 per round, ms | noise (max/min − 1) |"
+    );
+    println!("|---|---|---|---|---|");
+    for (name, group) in std::iter::once(("all", costs.iter().collect::<Vec<_>>()))
+        .chain(costs.iter().map(|c| (c.name.as_str(), vec![c])))
+    {
+        let mut c: Vec<f64> = group
+            .iter()
+            .flat_map(|g| g.chances_ms.iter().copied())
+            .collect();
+        let (c50, c99) = (quantile(&mut c, 0.5), quantile(&mut c, 0.99));
+        let rounds: Vec<f64> = (0..ROUNDS)
+            .map(|r| {
+                let mut v: Vec<f64> = group
+                    .iter()
+                    .flat_map(|g| g.present_rounds[r].iter().copied())
+                    .collect();
+                quantile(&mut v, 0.5)
+            })
+            .collect();
+        let (lo, hi) = rounds
+            .iter()
+            .fold((f64::INFINITY, 0.0f64), |(l, h), r| (l.min(*r), h.max(*r)));
+        let listed: Vec<String> = rounds.iter().map(|r| format!("{r:.3}")).collect();
+        println!(
+            "| {name} | {c50:.3} | {c99:.3} | {} | {:+.1} % |",
+            listed.join(" / "),
+            pct(hi, lo)
         );
     }
     println!();
