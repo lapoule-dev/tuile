@@ -112,6 +112,27 @@ pub struct Outcome {
     pub under_tile_steps: u64,
     /// The motion model's error per horizon ([`Ahead::Model`] only).
     pub ahead_errors: Vec<HorizonError>,
+    /// The measures of the score's before/after
+    /// (`docs/explorations/budget-preload-by-expected-value.md` §7bis.9).
+    pub measures: Measures,
+}
+
+/// What the score's before/after compares, summed over a run's steps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Measures {
+    /// Meshes drawn, tile·steps.
+    pub drawn_tile_steps: u64,
+    /// Meshes drawn that no eye sees (no culling margin), tile·steps.
+    pub drawn_off_view_tile_steps: u64,
+    /// Loads started for a tile the present view does not list (its
+    /// drawn, blockers and ancestors): what anticipation started.
+    pub starts_beyond_present: u64,
+    /// Entries of the need beyond the present view's lists, entry·steps.
+    pub beyond_present_entry_steps: u64,
+    /// Loads cancelled as preempted once the motion had stopped.
+    pub preempted_at_rest: u64,
+    /// `decide`'s wall time, µs: median, 99th percentile, greatest.
+    pub decide_us: [f64; 3],
 }
 
 /// Whether `t` is covered by the draw set for `views`: drawn, under a
@@ -330,8 +351,36 @@ fn score(
             }
         };
         let views = sim.views(cam);
-        let (_, d) = sim.step(cam);
+        let (need, d) = sim.step(cam);
         o.steps += 1;
+        {
+            let m = &mut o.measures;
+            let present: std::collections::BTreeSet<TileId> = need
+                .drawn
+                .iter()
+                .chain(&need.blockers)
+                .chain(&need.ancestors)
+                .map(|(t, _)| *t)
+                .collect();
+            m.beyond_present_entry_steps +=
+                (need.len() - need.drawn.len() - need.blockers.len() - need.ancestors.len()) as u64;
+            m.starts_beyond_present += d
+                .start
+                .iter()
+                .filter(|s| !present.contains(&s.resource.tile()))
+                .count() as u64;
+            for i in &d.draw.items {
+                let t = i.mesh.tile();
+                m.drawn_tile_steps += 1;
+                if !views.iter().any(|v| sight(v, t, 0.0).visible) {
+                    m.drawn_off_view_tile_steps += 1;
+                }
+            }
+            if sim.now >= end_move {
+                m.preempted_at_rest +=
+                    u64::from(d.stats.cancels[tuile_budget::CancelReason::Preempted as usize]);
+            }
+        }
         drawn.push_back(d.clone());
         if drawn.len() > lag + 1 {
             drawn.pop_front();
@@ -396,6 +445,14 @@ fn score(
                 }
             })
             .collect();
+    }
+    {
+        let mut us: Vec<f64> = sim.decide_us.iter().map(|(_, u)| *u).collect();
+        us.sort_by(f64::total_cmp);
+        if !us.is_empty() {
+            let at = |q: f64| us[((us.len() - 1) as f64 * q).round() as usize];
+            o.measures.decide_us = [at(0.5), at(0.99), at(1.0)];
+        }
     }
     o.settle_seconds = settled_at.map(|at| at.since(end_move).0 as f64 / 1e6);
     o.j = if o.hole_tile_steps > 0 {
