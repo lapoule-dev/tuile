@@ -4937,7 +4937,7 @@ mod ahead_tests {
         let residency = half_resident(&tree);
         let present = [down(0.0, 2000.0)];
         let envelopes = [
-            envelope(down(0.0, 6000.0), 0.0),
+            envelope(down(0.0, 20000.0), 0.0),
             envelope(down(0.0, 20.0), 0.0),
         ];
         let (out, needs) = pass(
@@ -4957,6 +4957,18 @@ mod ahead_tests {
             outward.iter().all(|l| *l < present_coarsest.max(1)),
             "zooming out: {outward:?} against {present_coarsest}"
         );
+        // Zooming out, a tile an envelope chooses ends its descent: none of
+        // its children is listed for it.
+        for t in needs.tiles.iter().filter(|t| t.envelopes & 1 != 0) {
+            let parent = tree.parent(t.tile);
+            assert!(
+                !needs
+                    .tiles
+                    .iter()
+                    .any(|p| Some(p.tile) == parent && p.envelopes & 1 != 0),
+                "{t:?} under a tile the envelope chooses"
+            );
+        }
         let deepest = inward.iter().copied().max().unwrap_or(0);
         assert_eq!(deepest, present_deepest + 1, "{inward:?}");
         for t in needs.tiles.iter().filter(|t| t.envelopes & 2 != 0) {
@@ -4992,12 +5004,9 @@ mod ahead_tests {
             .count();
         assert!(beyond > 0, "{:?}", needs.tiles);
         assert!(out.stats.culled > 0);
-        assert!(
-            needs.tests < u64::from(out.stats.culled),
-            "{} tests for {} culled tiles",
-            needs.tests,
-            out.stats.culled
-        );
+        let o = needs.outcomes;
+        assert!(o.culled_out > 0, "{o:?}");
+        assert_eq!(needs.tests, u64::from(o.culled_band), "{o:?}");
     }
 
     /// The union of the envelopes is checked first: where it agrees with
