@@ -1044,4 +1044,25 @@ impl P64 {
 }
 
 // The tests of this module that record: all the bless runs.
-super::reference::recorders![];
+super::reference::recorders![
+    decide_work_grows_with_changes_not_with_the_view,
+    decide_work_grows_with_changes_not_with_the_view_on_the_flight,
+    a_stereo_head_never_shows_a_hole_in_either_eye,
+    ten_rotations_fetch_nothing_after_the_first,
+    hyperstereo_costs_its_union_and_covers_both_eyes,
+    a_stereo_pair_costs_its_union,
+    a_stereo_head_converges_after_it_stops,
+    a_stereo_film_is_exact_in_both_eyes,
+    a_scale_change_alone_decides_nothing_new,
+    a_change_of_pressure_reads_again_only_the_wants_that_read_it,
+    uploads_fit_the_refresh_deadline_at_72_90_and_120_hz,
+    a_web_resize_and_a_device_pixel_ratio_change,
+    ten_rotations_without_a_store_thrash_nothing,
+    a_resize_starts_nothing_outside_the_new_need,
+    a_resize_decides_on_the_new_viewport_the_same_step,
+    a_cold_start_draws_no_bare_ground,
+    a_portrait_landscape_rotation_never_shows_a_hole,
+    a_split_screen_shrink_comes_back_under_target_without_a_hole,
+    a_portrait_landscape_rotation_never_shows_a_hole_at_the_low_clamp,
+    a_web_cold_start_converges_one_message_late,
+];

@@ -110,4 +110,7 @@ fn under_pressure_compression_spares_evictions() {
 }
 
 // The tests of this module that record: all the bless runs.
-super::reference::recorders![];
+super::reference::recorders![
+    under_pressure_compression_spares_evictions,
+    a_still_view_compresses_what_survives,
+];

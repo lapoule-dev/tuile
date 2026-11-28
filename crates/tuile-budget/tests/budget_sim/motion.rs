@@ -1118,4 +1118,26 @@ fn compressed_clients_hold_blocks_and_their_fallbacks_are_counted() {
 }
 
 // The tests of this module that record: all the bless runs.
-super::reference::recorders![];
+super::reference::recorders![
+    pattern_goldens_hold,
+    a_head_rate_yaw_never_shows_a_hole,
+    a_turn_and_back_flaps_nothing_and_refetches_nothing,
+    an_orbit_keeps_its_target_exact,
+    a_slow_zoom_in_converges_at_the_deepest_level,
+    newly_visible_ground_is_covered_the_step_it_appears,
+    a_fast_zoom_out_returns_under_target_within_the_bound,
+    a_tilt_to_the_horizon_converges_without_a_hole,
+    a_rotation_never_evicts_what_is_still_in_view,
+    a_cold_fast_zoom_in_to_the_deepest_level_never_shows_a_hole,
+    a_film_dive_is_exact_every_frame,
+    a_warm_start_converges_no_later_than_a_cold_one,
+    a_cold_climb_never_shows_a_hole,
+    compressed_clients_hold_blocks_and_their_fallbacks_are_counted,
+    a_zoom_out_on_a_headset_never_shows_a_hole_in_either_eye,
+    a_still_camera_never_coarsens_what_it_drew,
+    over_the_plain_imagery_keeps_sharpening_after_terrain_stops,
+    a_slow_zoom_in_converges_at_the_deepest_level_on_a_phone,
+    the_floor_is_in_within_its_bound,
+    a_cold_start_covers_the_view_before_it_refines_any_of_it,
+    a_fast_zoom_in_starts_nothing_the_view_has_left,
+];

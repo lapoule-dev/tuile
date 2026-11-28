@@ -103,13 +103,27 @@ jobs:
           export TMPDIR="$parts"
           suites=(-p tuile-budget --test budget_sim --test budget_properties)
           pass compile cargo nextest run --profile ci --cargo-profile release "${suites[@]}" --no-run
+          # Only the tests that record run: each module's `recorders!`
+          # (tests/reference/mod.rs), listed by the suites themselves. A test
+          # that records but is not listed fails every other run, its runs
+          # missing from the reference.
+          pass list cargo nextest run --profile ci --cargo-profile release "${suites[@]}" \
+            --run-ignored only -E 'test(=list_the_recorders)' --no-capture
+          filter=$(grep -E '^RECORDER ' "$out/list.log" | sed -E 's/^RECORDER //' \
+            | awk '{ printf "%stest(=%s)", (NR > 1 ? " | " : ""), $0 }')
+          echo "$filter" | tr '|' '\n' | wc -l | xargs echo "recorders:"
           pass record cargo nextest run --profile ci --cargo-profile release "${suites[@]}" \
-            --status-level all --final-status-level fail
+            -E "$filter" --status-level all --final-status-level fail
           pass assemble cargo nextest run --profile ci --cargo-profile release \
             -p tuile-budget --test budget_sim --run-ignored only \
             -E 'test(=assemble_the_recorded_reference)' \
             --status-level all --final-status-level fail
           kill "$heartbeat" 2>/dev/null || true
+          # What was recorded, file by file: two runs compare by these lines.
+          sha256sum crates/tuile-budget/tests/reference/recorded.txt \
+            crates/tuile-budget/tests/budget_sim/goldens.txt \
+            crates/tuile-budget/tests/budget_sim/pattern_goldens.txt \
+            crates/tuile-budget/tests/budget_sim/alloc_ratchets.txt | tee "$out/sha256.txt"
           grep -E "FAIL \[|panicked at|^  *(left|right):|diverge|golden|ratchet" \
             "$out/record.log" > "$out/failures.txt" || true
           git add -A
@@ -127,6 +141,9 @@ jobs:
             echo "Recorded parts: $(find "$recorded" -type f 2>/dev/null | wc -l)"
             echo
             echo '```'
+            cat "$out/sha256.txt"
+            echo '```'
+            echo '```'
             cat "$out/changes.stat"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -142,6 +159,7 @@ jobs:
           echo "PATCH-END"
           echo "::endgroup::"
           test "$(cat "$out/compile.exit")" = 0
+          test "$(cat "$out/list.exit")" = 0
           test "$(cat "$out/assemble.exit")" = 0
       # The patch is in the log as well: an artifact that cannot be stored
       # (the account's storage quota) does not fail the recording.

@@ -327,4 +327,7 @@ fn one_simulated_hour_keeps_flat_latency_and_bounded_state() {
 }
 
 // The tests of this module that record: all the bless runs.
-super::reference::recorders![];
+super::reference::recorders![
+    five_simulated_minutes_keep_flat_latency_and_bounded_state,
+    the_tour_under_pressure_keeps_its_tracked_state_bounded,
+];

@@ -1054,7 +1054,10 @@ proptest! {
 }
 
 // The tests of this binary that record: all the bless runs.
-reference::recorders![];
+reference::recorders![
+    decide_agrees_with_the_reference_on_a_fixed_corpus,
+    a_cycle_of_parents_prunes_as_the_walk_does,
+];
 
 /// This binary's runs of the recorded reference (its corpus, and its
 /// tests' runs, named without a module) are its recorders'.

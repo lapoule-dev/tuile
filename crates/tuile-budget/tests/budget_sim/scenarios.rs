@@ -1341,4 +1341,31 @@ fn the_screen_centre_through_a_nadir_flight() {
 }
 
 // The tests of this module that record: all the bless runs.
-super::reference::recorders![];
+super::reference::recorders![
+    ten_still_minutes_cancel_nothing_flap_nothing_and_hold_the_digest,
+    a_lost_network_is_probed_gently_and_its_return_loads_the_view_promptly,
+    the_globe_and_a_city_share_one_budget,
+    a_network_outage_leaves_the_tracked_state_bounded_and_recovers,
+    a_300_frame_film_is_exact_every_frame,
+    golden_decision_digests_hold,
+    the_arena_gives_its_room_back_on_the_flight_that_shrinks_the_tracked_set,
+    a_film_does_not_depend_on_the_network,
+    a_film_does_not_depend_on_how_frames_are_split,
+    back_and_forth_reuses_what_is_held,
+    after_a_zoom_out_and_back_the_drapes_are_sharp_again,
+    the_screen_centre_through_a_nadir_flight,
+    a_zoom_out_to_200_km_and_back_never_shows_a_hole,
+    a_lossy_stalling_network_never_blocks_the_view,
+    after_a_zoom_out_then_still_every_tile_wears_its_own_imagery_level,
+    a_relaunch_fills_the_view_from_the_store_without_network,
+    backgrounding_and_foregrounding_refill_without_a_hole,
+    over_the_plain_imagery_is_deeper_than_terrain,
+    a_lying_store_index_costs_one_miss_per_lie,
+    a_half_turn_in_one_second_converges,
+    a_zoom_out_at_the_hard_ceiling_never_deadlocks,
+    a_still_camera_converges_within_two_seconds_on_desktop,
+    a_memory_warning_mid_flight_trims_without_a_hole,
+    thermal_serious_halves_uploads_without_a_hole,
+    a_still_camera_converges_at_the_handheld_low_clamp,
+    a_still_camera_converges_within_four_and_a_half_seconds_on_a_phone,
+];

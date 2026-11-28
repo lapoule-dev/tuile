@@ -355,4 +355,8 @@ fn the_arena_of_a_tracked_set_that_shrinks_gives_its_room_back() {
 }
 
 // The tests of this module that record: all the bless runs.
-super::reference::recorders![];
+super::reference::recorders![
+    allocation_ratchets_hold,
+    the_arena_of_a_tracked_set_that_shrinks_gives_its_room_back,
+    the_pressure_scenario_stays_over_target,
+];
