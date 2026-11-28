@@ -849,6 +849,7 @@ pub fn traverse_with(
         residency,
         views,
         &[],
+        0,
         config,
         frame,
         rendered_last,
@@ -947,6 +948,9 @@ impl FootprintKey {
 /// The views ahead, carried through one pass.
 struct Ahead<'a> {
     views: &'a [ViewState],
+    /// The views certain to come (a film's frames): they refine to the
+    /// end, not [`AHEAD_EXTRA_LEVELS`] past the present frontier.
+    exact: u64,
     max_visits: u32,
     needs: &'a mut AheadNeeds,
 }
@@ -1045,7 +1049,19 @@ impl Ahead<'_> {
             if finer | chosen == 0 {
                 continue;
             }
-            let grandchildren = if finer != 0 && depth < limit {
+            // Past the limit, only the views certain to come descend; the
+            // others choose this tile.
+            let descending = if depth < limit {
+                finer
+            } else {
+                finer & self.exact
+            };
+            let stopped = if props.has_content {
+                finer & !descending
+            } else {
+                0
+            };
+            let grandchildren = if descending != 0 {
                 scene.tree.children(child)
             } else {
                 Vec::new()
@@ -1055,7 +1071,7 @@ impl Ahead<'_> {
                 child,
                 props.has_content,
                 !grandchildren.is_empty(),
-                (finer, chosen),
+                (descending, chosen | stopped),
             );
             self.below(scene, &grandchildren, finer, depth + 1, limit);
         }
@@ -1064,7 +1080,8 @@ impl Ahead<'_> {
 
 /// [`traverse_with`], with views ahead: the same one pass over the tree,
 /// which also lists what each of `ahead` (at most [`MAX_AHEAD_VIEWS`])
-/// would choose, into `needs`.
+/// would choose, into `needs`. The views of `exact` (bit `j`: `ahead[j]`)
+/// are certain to come, a film's frames: they refine to the end.
 ///
 /// **What is drawn is the present views' alone.** `out` is exactly what
 /// [`traverse_with`] writes for `views`, bit for bit: the views ahead are
@@ -1082,6 +1099,7 @@ pub fn traverse_ahead(
     residency: &dyn Residency,
     views: &[ViewState],
     ahead: &[ViewState],
+    exact: u64,
     config: &Config,
     _frame: FrameNumber,
     rendered_last: &HashSet<TileId>,
@@ -1102,11 +1120,20 @@ pub fn traverse_ahead(
     let ahead = &ahead[..ahead.len().min(MAX_AHEAD_VIEWS)];
     let (mut unique, mut keys, mut groups): (Vec<ViewState>, Vec<FootprintKey>, Vec<u64>) =
         (Vec::new(), Vec::new(), Vec::new());
+    let mut exact_unique = 0u64;
     for (j, v) in ahead.iter().enumerate() {
         let key = FootprintKey::of(tree, &roots, v);
         match keys.iter().position(|k| *k == key) {
-            Some(k) => groups[k] |= 1 << j,
+            Some(k) => {
+                groups[k] |= 1 << j;
+                if exact & (1 << j) != 0 {
+                    exact_unique |= 1 << k;
+                }
+            }
             None => {
+                if exact & (1 << j) != 0 {
+                    exact_unique |= 1 << unique.len();
+                }
                 keys.push(key);
                 unique.push(*v);
                 groups.push(1 << j);
@@ -1120,6 +1147,7 @@ pub fn traverse_ahead(
     };
     let mut ahead = Ahead {
         views: &unique,
+        exact: exact_unique,
         max_visits: config.max_visits / AHEAD_VISITS_DIVISOR,
         needs,
     };
@@ -4401,6 +4429,7 @@ mod ahead_tests {
             residency,
             present,
             ahead,
+            0,
             config,
             0,
             &drawn,
@@ -4472,6 +4501,7 @@ mod ahead_tests {
             &residency,
             &present,
             &present,
+            0,
             &Config::default(),
             0,
             &HashSet::new(),
