@@ -1125,6 +1125,10 @@ fn sort_views(
     (finer, chosen)
 }
 
+/// A volume as the occluder's test reads it, once for every envelope: a
+/// box's corners (none for a sphere), its bounding sphere.
+type VolumeRead = (Option<[DVec3; 8]>, (DVec3, f64));
+
 impl Ahead<'_> {
     /// Lists `tile` for the `frames` and `envelopes` that want it, priced on
     /// the volume of `on`.
@@ -1226,7 +1230,7 @@ impl Ahead<'_> {
                 );
             }
         }
-        let mut read: Option<(Option<[DVec3; 8]>, (DVec3, f64))> = None;
+        let mut read: Option<VolumeRead> = None;
         let mut seen = 0u64;
         let mut bits = mask;
         while bits != 0 {
@@ -4992,7 +4996,7 @@ mod ahead_tests {
         let residency = half_resident(&tree);
         let present = [down(0.0, 2000.0)];
         let envelopes = [
-            envelope(down(0.0, 6000.0), 0.0),
+            envelope(down(0.0, 20000.0), 0.0),
             envelope(down(0.0, 20.0), 0.0),
         ];
         let (out, needs) = pass(
