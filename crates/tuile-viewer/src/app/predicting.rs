@@ -445,10 +445,7 @@ mod tests {
                 .map(|a| (a.at.0 / 1000, a.weight_permille))
                 .collect()
         };
-        assert_eq!(
-            sent(&mut p, 0.0),
-            vec![(200, 967), (500, 920), (1000, 846)]
-        );
+        assert_eq!(sent(&mut p, 0.0), vec![(200, 967), (500, 920), (1000, 846)]);
         let Ok(asked) = crate::steer::parse_url("tuile://budget?horizons=100,3000&interrupt_s=2")
         else {
             panic!("refused");
