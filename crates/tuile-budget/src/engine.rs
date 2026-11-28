@@ -2879,12 +2879,19 @@ impl Budget {
                         continue;
                     }
                     if self.in_flight[class] >= eff.quota[class] {
-                        if w.urgency > Urgency::Hole {
+                        // A prediction never delays the present need: a
+                        // hole takes the slot of any preload in flight, a
+                        // swap's blocker or a drawn tile's drape the slot of
+                        // a candidate's (a pose's prediction); nothing else
+                        // preempts.
+                        let present = w.urgency <= Urgency::Drape;
+                        if !present {
                             if key.tier == Tier::Stored {
                                 skipped_stored += 1;
                             }
                             continue;
                         }
+                        let hole = w.urgency <= Urgency::Hole;
                         // Preempt the least urgent in-flight preload. Every
                         // load is indexed in `active` (`start`).
                         st.work = st.work.saturating_add(sat_u32(self.arena.active().len()));
@@ -2904,8 +2911,9 @@ impl Budget {
                                         }
                                     )
                                     && (wants.get(&vr).is_some_and(|vw| {
-                                        matches!(vw.urgency, Urgency::Candidate | Urgency::Ancestor)
-                                    }) || a.urgency(vs) == Some(Urgency::Refresh)))
+                                        vw.urgency == Urgency::Candidate
+                                            || (hole && vw.urgency == Urgency::Ancestor)
+                                    }) || (hole && a.urgency(vs) == Some(Urgency::Refresh))))
                                 .then_some(vr)
                             })
                             .filter_map(|vr| key_now(self, vr).map(|k| (k, vr)))

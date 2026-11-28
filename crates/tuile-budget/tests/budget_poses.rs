@@ -380,3 +380,39 @@ fn under_a_tight_budget_the_coarsest_survives_last() {
     }
     assert!(evicted > 0, "nothing released: the test proves nothing");
 }
+
+/// A prediction never delays the present need: with every slot of the
+/// class taken by a candidate's load, a swap's blocker preempts it (and a
+/// hole preempts any preload), even while a pose still names the
+/// candidate.
+#[test]
+fn a_blocker_preempts_a_predicted_load_in_flight() {
+    let mut c = Rig::interactive_config();
+    c.max_in_flight[tuile_budget::Class::TerrainMesh] = 1;
+    let mut r = Rig::new(c);
+    let (g, b) = (t(3, 1, 1), t(3, 6, 6));
+    let ahead = NeedSet {
+        candidates: vec![(g, posed(need(g)))],
+        ..NeedSet::new()
+    };
+    let d = r.step(&ahead);
+    assert_eq!(
+        d.start.iter().map(|s| s.resource).collect::<Vec<_>>(),
+        vec![ResourceId::Mesh(g)],
+        "the fixture: the candidate takes the only slot"
+    );
+    let swap = NeedSet {
+        blockers: vec![(b, need(b))],
+        candidates: vec![(g, posed(need(g)))],
+        ..NeedSet::new()
+    };
+    let d = r.step(&swap);
+    assert!(
+        d.cancel.iter().any(|(x, _)| *x == ResourceId::Mesh(g)),
+        "the predicted load kept its slot against a blocker"
+    );
+    assert!(
+        d.start.iter().any(|s| s.resource == ResourceId::Mesh(b)),
+        "the blocker did not start"
+    );
+}
