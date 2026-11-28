@@ -25,8 +25,8 @@
 //! same digests from it, and compares them with the recorded ones at every
 //! checkpoint and at the run's end; the first difference panics with the
 //! run, the steps between the last matching checkpoint and this one, and
-//! the parts that differ. A run whose key is not in the file (a test added
-//! since) is not checked. Recording again from the real engine
+//! the parts that differ. A run whose key is not in the file fails: its
+//! test records without being recorded (`recorders!`). Recording again from the real engine
 //! (`TUILE_BLESS_REFERENCE=1` here) is for a deliberate, documented change
 //! of behaviour only, reviewed as such.
 
@@ -85,7 +85,17 @@ impl Run {
             "a run's key is one field"
         );
         let expected = recorded().get(&key).map(Vec::as_slice);
-        (expected.is_some() || blessing()).then(|| Run {
+        // A checked run the reference does not hold is a test that records
+        // without being recorded: one left out of its module's
+        // `recorders!`, which is all the bless runs, or one added since the
+        // last recording.
+        assert!(
+            expected.is_some() || blessing(),
+            "reference: run {key} is not in the recorded reference: list its test in its \
+             module's `recorders!` and record the reference again \
+             (bless-budget-references)"
+        );
+        Some(Run {
             key,
             chains: Chains::default(),
             expected: if blessing() { None } else { expected },
@@ -194,6 +204,71 @@ pub fn thread_key(prefix: &str) -> String {
         n
     });
     format!("{prefix}/{name}#{n}")
+}
+
+/// A test that records: the module it is in (`module_path!()`), its name,
+/// and the test itself.
+pub type Recorder = (&'static str, &'static str, fn());
+
+/// Declares the tests of a module that record (a run of the reference
+/// through `Lockstep::new` or `Lockstep::keyed`, a golden, a ratchet) as
+/// its `RECORDERS`: what the bless runs, and nothing else. A test that
+/// records but is left out fails in every other run, its runs missing from
+/// the reference ([`Run::new`]); a test listed that records nothing fails
+/// [`every_recorded_run_is_registered`].
+macro_rules! recorders {
+    ($($test:ident),* $(,)?) => {
+        /// The tests of this module that record (`reference::recorders!`).
+        #[cfg(test)]
+        pub(crate) const RECORDERS: &[crate::reference::Recorder] =
+            &[$((module_path!(), stringify!($test), $test as fn())),*];
+    };
+}
+pub(crate) use recorders;
+
+/// A recorder's test name, as libtest names the test and its thread: its
+/// module path without the binary's name, then its own name.
+pub fn test_name(&(module, name, _): &Recorder) -> String {
+    match module.split_once("::") {
+        Some((_, path)) => format!("{path}::{name}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Checks a binary's recorders against the recorded reference: every test
+/// of this binary that recorded a run (`owner` names it from the run's key,
+/// `None` for another binary's run) is one of `recorders`, and every one of
+/// `recorders` recorded a run.
+pub fn every_recorded_run_is_registered(
+    recorders: &[&[Recorder]],
+    owner: impl Fn(&str) -> Option<String>,
+) {
+    let registered: std::collections::BTreeSet<String> = recorders
+        .iter()
+        .flat_map(|m| m.iter().map(test_name))
+        .collect();
+    let recorded: std::collections::BTreeSet<String> =
+        recorded().keys().filter_map(|k| owner(k)).collect();
+    let unlisted: Vec<&String> = recorded.difference(&registered).collect();
+    assert!(
+        unlisted.is_empty(),
+        "reference: these tests record runs but are in no `recorders!`, so the bless \
+         would not run them: {unlisted:?}"
+    );
+    let idle: Vec<&String> = registered.difference(&recorded).collect();
+    assert!(
+        idle.is_empty(),
+        "reference: these tests are in a `recorders!` but no run of theirs is recorded: \
+         {idle:?}"
+    );
+}
+
+/// The test that recorded a `sim/` key ([`thread_key`]): its name, before
+/// the run's number.
+pub fn sim_owner(key: &str) -> Option<&str> {
+    key.strip_prefix("sim/")
+        .and_then(|k| k.rsplit_once('#'))
+        .map(|(name, _)| name)
 }
 
 /// Joins every run's lines, by key, into the recorded reference.

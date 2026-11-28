@@ -1042,3 +1042,6 @@ impl P64 {
         );
     }
 }
+
+// The tests of this module that record: all the bless runs.
+super::reference::recorders![];

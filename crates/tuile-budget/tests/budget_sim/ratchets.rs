@@ -353,3 +353,6 @@ fn the_arena_of_a_tracked_set_that_shrinks_gives_its_room_back() {
          {tracked}, against {steady} on a steady view: its room is kept"
     );
 }
+
+// The tests of this module that record: all the bless runs.
+super::reference::recorders![];

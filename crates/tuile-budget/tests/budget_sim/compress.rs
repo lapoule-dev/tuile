@@ -108,3 +108,6 @@ fn under_pressure_compression_spares_evictions() {
         "evictions: {gpu} compressing, {rgba8} held RGBA8"
     );
 }
+
+// The tests of this module that record: all the bless runs.
+super::reference::recorders![];

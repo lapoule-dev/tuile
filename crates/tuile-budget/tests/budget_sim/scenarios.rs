@@ -1339,3 +1339,6 @@ fn the_screen_centre_through_a_nadir_flight() {
         assert_eq!(lost, 0, "{RED}: {name}: ground lost");
     }
 }
+
+// The tests of this module that record: all the bless runs.
+super::reference::recorders![];

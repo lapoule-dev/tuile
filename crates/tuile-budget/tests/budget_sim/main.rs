@@ -49,3 +49,33 @@ fn assemble_the_recorded_reference() {
         reference::recorded_path().display()
     );
 }
+
+/// Every module's tests that record (`reference::recorders!`).
+const RECORDERS: &[&[reference::Recorder]] = &[
+    scenarios::RECORDERS,
+    soak::RECORDERS,
+    ratchets::RECORDERS,
+    patterns::RECORDERS,
+    motion::RECORDERS,
+    compress::RECORDERS,
+];
+
+/// This binary's runs of the recorded reference (its tests', each in a
+/// module) are its recorders'.
+#[test]
+fn every_recorded_run_is_registered() {
+    reference::every_recorded_run_is_registered(RECORDERS, |key| {
+        reference::sim_owner(key)
+            .filter(|name| name.contains("::"))
+            .map(str::to_owned)
+    });
+}
+
+/// The recorders, one `RECORDER <test>` line each: the bless's filter.
+#[test]
+#[ignore = "lists the recorders for the bless (bless-budget-references)"]
+fn list_the_recorders() {
+    for r in RECORDERS.iter().copied().flatten() {
+        println!("RECORDER {}", reference::test_name(r));
+    }
+}

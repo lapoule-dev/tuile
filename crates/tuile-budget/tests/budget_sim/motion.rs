@@ -1116,3 +1116,6 @@ fn compressed_clients_hold_blocks_and_their_fallbacks_are_counted() {
         assert!(gpu_plan || fell == 0, "{name}: fallbacks {fell}");
     }
 }
+
+// The tests of this module that record: all the bless runs.
+super::reference::recorders![];

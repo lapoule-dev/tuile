@@ -325,3 +325,6 @@ fn five_simulated_minutes_keep_flat_latency_and_bounded_state() {
 fn one_simulated_hour_keeps_flat_latency_and_bounded_state() {
     soak(60);
 }
+
+// The tests of this module that record: all the bless runs.
+super::reference::recorders![];
