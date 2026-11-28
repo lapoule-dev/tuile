@@ -162,16 +162,17 @@ impl BudgetAsk {
 /// (`tuile_camera::predict::QUERY_KEYS`): each set one replaces the use
 /// context's (`PredictConfig::for_context`), and stays until asked again or
 /// cleared (`prediction=context`). Small and fixed-size, so a command stays
-/// a copy: horizons in milliseconds, the other numbers in millionths
-/// (`u64::MAX` infinite).
+/// a copy: horizons in milliseconds, the other numbers as `f32` (seven
+/// significant digits, given back as typed: the shortest text that reads
+/// back as the same `f32`; `inf` infinite).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct PredictAsk {
     /// The horizons, milliseconds, and how many (`Some` with 0: none).
     pub horizons: Option<([u16; 16], u8)>,
     /// Which of the other keys are set, a bit each in `QUERY_KEYS[1..]`'s
-    /// order, and their values in millionths.
+    /// order, and their values.
     pub set: u32,
-    pub millionths: [u64; tuile_camera::predict::QUERY_KEYS.len() - 1],
+    pub values: [f32; tuile_camera::predict::QUERY_KEYS.len() - 1],
 }
 
 impl PredictAsk {
@@ -192,12 +193,9 @@ impl PredictAsk {
             .skip(1)
             .position(|k| *k == key)
             .ok_or_else(|| format!("not a prediction key: {key:?}"))?;
-        self.millionths[i] = if text == "inf" {
-            u64::MAX
-        } else {
-            let v: f64 = text.parse().map_err(|_| format!("{key} is a number"))?;
-            (v * 1e6).round() as u64
-        };
+        self.values[i] = text
+            .parse()
+            .map_err(|_| format!("{key} is a number"))?;
         self.set |= 1 << i;
         Ok(())
     }
@@ -213,9 +211,9 @@ impl PredictAsk {
         if self.horizons.is_some() {
             out.horizons = self.horizons;
         }
-        for i in 0..out.millionths.len() {
+        for i in 0..out.values.len() {
             if self.set & (1 << i) != 0 {
-                out.millionths[i] = self.millionths[i];
+                out.values[i] = self.values[i];
                 out.set |= 1 << i;
             }
         }
@@ -234,18 +232,9 @@ impl PredictAsk {
             if self.set & (1 << i) == 0 {
                 continue;
             }
-            let v = self.millionths[i];
-            pairs.push(if v == u64::MAX {
-                format!("{k}=inf")
-            } else {
-                let frac = format!("{:06}", v % 1_000_000);
-                let frac = frac.trim_end_matches('0');
-                if frac.is_empty() {
-                    format!("{k}={}", v / 1_000_000)
-                } else {
-                    format!("{k}={}.{frac}", v / 1_000_000)
-                }
-            });
+            // `f32`'s Display: the shortest text that reads back as it,
+            // `inf` for the infinite.
+            pairs.push(format!("{k}={}", self.values[i]));
         }
         pairs.join("&")
     }
