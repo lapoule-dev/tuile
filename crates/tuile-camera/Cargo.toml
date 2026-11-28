@@ -17,5 +17,15 @@ workspace = true
 [dependencies]
 biquad = { workspace = true }
 glam = { workspace = true }
+# erfc with the same bits on every target: the fan's normal masses.
+libm = { workspace = true }
 nalgebra = { workspace = true }
 tuile-core = { version = "0.18.0", path = "../tuile-core" }
+
+[dev-dependencies]
+# What one frame of the forecast costs (`benches/forecast.rs`).
+criterion = { workspace = true }
+
+[[bench]]
+name = "forecast"
+harness = false

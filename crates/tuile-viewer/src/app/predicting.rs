@@ -8,13 +8,15 @@
 //! The frame's future, in order of what is known (`tuile_camera::predict`):
 //! a replay's next frames (certain), a glide's path or a fling's coast
 //! (known, until a hand interrupts), or the motion model's extrapolation of
-//! a hand on the globe. Nothing moving, nothing is sent ahead — once, the
-//! empty list that clears the views given before.
+//! a hand on the globe: the fan of the poses it may hold at each horizon,
+//! a still camera's included (the gestures a hand can start from there).
+//! With no horizon, nothing is sent ahead — once, the empty list that
+//! clears the views given before.
 //!
 //! The same code on a desktop and in a page: the prediction is the camera
 //! crate's, the message the protocol's.
 
-use tuile_camera::predict::{Ahead, Future, PredictConfig, Predictor, Source};
+use tuile_camera::predict::{Future, PosePrediction, PredictConfig, Predictor, Source};
 use tuile_camera::GlobeCamera;
 use tuile_core::protocol::{AheadView, ClientMessage, GeometryStream, Reach};
 use web_time::Instant;
@@ -177,14 +179,21 @@ impl App {
             .iter()
             .map(|a| {
                 let view = a.camera.view_state(viewport).with_scale(scale);
-                let in_us = (a.in_s * 1e6).round() as u64;
-                // The camera's forecast gives no spread yet: each view is
-                // its pose's mean, its weight the forecast's.
-                AheadView::predicted(
-                    view,
-                    in_us,
-                    a.p_permille,
-                    tuile_core::pose::Spread::default(),
+                if a.exact {
+                    return AheadView::certain(view, a.at.0);
+                }
+                let [east_m, north_m, log_height, heading_rad, pitch_rad] =
+                    a.sigma.map(|s| s as f32);
+                let spread = tuile_core::pose::Spread {
+                    east_m,
+                    north_m,
+                    log_height,
+                    heading_rad,
+                    pitch_rad,
+                };
+                AheadView::predicted(view, a.at.0, a.weight_permille, spread).of_motion(
+                    tuile_core::pose::Motion::of_label(a.motion),
+                    a.amplitude as f32,
                 )
             })
             .collect();
@@ -230,7 +239,7 @@ pub(super) fn views_ahead(
     t: f64,
     camera: &GlobeCamera,
     futures: &Futures,
-) -> Vec<Ahead> {
+) -> Vec<PosePrediction> {
     let horizons = predictor.config().horizons_s.clone();
     let exact = |list: &[(f64, GlobeCamera)], tau: f64| {
         list.iter()
@@ -272,7 +281,7 @@ pub(super) fn prediction_rows(p: &Predictor) -> Vec<Vec<String>> {
     let mut out = vec![vec![format!(
         "Prediction — {} · candidates predicted: {} used, {} unused ({:.0} % used)",
         match p.source() {
-            Source::Still => "still, nothing ahead",
+            Source::Still => "still, the gestures it can start",
             Source::Known => "known path (glide, coast)",
             Source::Certain => "replay",
             Source::Interactive => "motion model",
@@ -349,18 +358,18 @@ mod tests {
             ..Futures::default()
         };
         let ahead = views_ahead(&mut p, 0.0, &here, &futures);
-        assert_eq!(ahead.len(), 4);
+        assert_eq!(ahead.len(), 3);
         assert_eq!(p.source(), Source::Known);
         for a in &ahead {
             let due = flight
-                .at(now + std::time::Duration::from_secs_f64(a.in_s))
+                .at(now + std::time::Duration::from_secs_f64(a.in_s()))
                 .0
                 .camera();
             assert_eq!(a.camera.position.to_array(), due.position.to_array());
             assert!(
-                a.p_permille < 1000 && a.p_permille > 500,
+                a.weight_permille < 1000 && a.weight_permille > 500,
                 "{}",
-                a.p_permille
+                a.weight_permille
             );
         }
     }
@@ -370,7 +379,7 @@ mod tests {
     fn a_replay_sends_its_next_frames_ahead() {
         let mut p = Predictor::new(PredictConfig::default());
         let here = view(6.86, 45.83, 6_000.0).camera();
-        let frames: Vec<(f64, GlobeCamera)> = [0.25, 0.5, 1.0, 2.0]
+        let frames: Vec<(f64, GlobeCamera)> = [0.2, 0.5, 1.0]
             .iter()
             .map(|t| (*t, view(6.86 + t * 0.01, 45.83, 6_000.0).camera()))
             .collect();
@@ -381,8 +390,8 @@ mod tests {
         let ahead = views_ahead(&mut p, 0.0, &here, &futures);
         assert_eq!(p.source(), Source::Certain);
         assert_eq!(
-            ahead.iter().map(|a| a.p_permille).collect::<Vec<_>>(),
-            vec![1000; 4]
+            ahead.iter().map(|a| a.weight_permille).collect::<Vec<_>>(),
+            vec![1000; 3]
         );
         for (a, (_, c)) in ahead.iter().zip(&frames) {
             assert_eq!(a.camera.position.to_array(), c.position.to_array());
@@ -403,7 +412,7 @@ mod tests {
         };
         let ahead = views_ahead(&mut p, 0.0, &here, &futures);
         assert_eq!(ahead.len(), 1);
-        assert!((ahead[0].in_s - 1.0).abs() < 1e-12);
+        assert!((ahead[0].in_s() - 1.0).abs() < 1e-12);
         assert_eq!(
             ahead[0].camera.position.to_array(),
             there.position.to_array()
@@ -433,12 +442,12 @@ mod tests {
         let sent = |p: &mut Predictor, t: f64| -> Vec<(u64, u16)> {
             views_ahead(p, t, &here, &futures)
                 .iter()
-                .map(|a| ((a.in_s * 1000.0).round() as u64, a.p_permille))
+                .map(|a| (a.at.0 / 1000, a.weight_permille))
                 .collect()
         };
         assert_eq!(
             sent(&mut p, 0.0),
-            vec![(250, 959), (500, 920), (1000, 846), (2000, 717)]
+            vec![(200, 967), (500, 920), (1000, 846)]
         );
         let Ok(asked) = crate::steer::parse_url("tuile://budget?horizons=100,3000&interrupt_s=2")
         else {
@@ -456,19 +465,29 @@ mod tests {
         let film = configured("film", &crate::steer::PredictAsk::default());
         assert_ne!(film.digest(), digest);
         p.reconfigure(film);
-        assert_eq!(sent(&mut p, 0.2)[3], (2000, 936));
+        // e^(−1/30).
+        assert_eq!(sent(&mut p, 0.2)[2], (1000, 967));
     }
 
-    /// Nothing moving and nothing known, nothing ahead.
+    /// Nothing moving and nothing known: the gestures a hand can start,
+    /// at every horizon; no horizon, nothing.
     #[test]
-    fn a_still_camera_sends_nothing_ahead() {
+    fn a_still_camera_sends_the_gestures_it_can_start() {
         let mut p = Predictor::new(PredictConfig::default());
         let here = view(6.86, 45.83, 6_000.0).camera();
+        let mut last = Vec::new();
         for i in 0..30 {
-            assert!(
-                views_ahead(&mut p, f64::from(i) / 60.0, &here, &Futures::default()).is_empty()
-            );
+            last = views_ahead(&mut p, f64::from(i) / 60.0, &here, &Futures::default());
         }
+        assert_eq!(p.source(), Source::Still);
+        assert!(last.iter().any(|a| a.motion == "hold"));
+        assert!(last.iter().any(|a| a.motion == "zoom_out"));
+        assert!(last.iter().all(|a| !a.exact));
+        let mut none = Predictor::new(PredictConfig {
+            horizons_s: Vec::new(),
+            ..PredictConfig::default()
+        });
+        assert!(views_ahead(&mut none, 0.0, &here, &Futures::default()).is_empty());
     }
 
     /// The section has its header, its columns and a row per horizon.
@@ -477,8 +496,8 @@ mod tests {
         let p = Predictor::new(PredictConfig::default());
         let rows = prediction_rows(&p);
         assert!(rows[0][0].starts_with("Prediction"));
-        assert_eq!(rows.len(), 3 + 4);
-        assert!(rows[1][0].starts_with("numbers: horizons=250,500,1000,2000&"));
-        assert_eq!(rows[3][0], "0.25 s");
+        assert_eq!(rows.len(), 3 + 3);
+        assert!(rows[1][0].starts_with("numbers: horizons=200,500,1000&"));
+        assert_eq!(rows[3][0], "0.20 s");
     }
 }

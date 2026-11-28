@@ -3,6 +3,7 @@
 
 #![doc = include_str!("../README.md")]
 
+pub mod forecast;
 pub mod inertia;
 pub mod path;
 pub mod predict;
