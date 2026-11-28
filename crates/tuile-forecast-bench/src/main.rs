@@ -699,23 +699,46 @@ fn main() {
                 (f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::INFINITY);
             let mut e_ms = f64::INFINITY;
             let mut kept = None;
-            for round in 0..ROUNDS {
-                let (ms, alone) = run_present();
-                p_ms = p_ms.min(ms);
-                present_rounds[round].push(ms);
-                let (ms, priced_ms, out, needs, wants) = run_step(false);
+            // Each round runs the four in a turned order, so that none is
+            // always first (after the predictor's work) or always last.
+            for (round, this_round) in present_rounds.iter_mut().enumerate() {
+                let (mut alone, mut step, mut union, mut empty) = (None, None, None, None);
+                for slot in 0..4 {
+                    match (round + slot) % 4 {
+                        0 => {
+                            let (ms, out) = run_present();
+                            p_ms = p_ms.min(ms);
+                            this_round.push(ms);
+                            alone = Some(out);
+                        }
+                        1 => {
+                            let (ms, priced_ms, out, needs, wants) = run_step(false);
+                            s_ms = s_ms.min(ms);
+                            c_ms = c_ms.min(priced_ms);
+                            step = Some((out, needs, wants));
+                        }
+                        2 => {
+                            let (ms, _, out, needs, wants) = run_step(true);
+                            u_ms = u_ms.min(ms);
+                            union = Some((out, needs, wants));
+                        }
+                        _ => {
+                            let (ms, out) = run_empty();
+                            e_ms = e_ms.min(ms);
+                            empty = Some(out);
+                        }
+                    }
+                }
+                let alone = alone.expect("the present pass ran");
+                let (out, needs, wants) = step.expect("the step ran");
+                let (union_out, union_needs, union_wants) = union.expect("the union ran");
+                let empty_out = empty.expect("the empty pass ran");
                 assert_eq!(
                     out.selected, alone.selected,
                     "the views ahead changed what is drawn"
                 );
-                s_ms = s_ms.min(ms);
-                c_ms = c_ms.min(priced_ms);
-                let (ms, _, union_out, union_needs, union_wants) = run_step(true);
                 assert_eq!(union_out.selected, alone.selected);
-                u_ms = u_ms.min(ms);
-                let (ms, empty_out) = run_empty();
                 assert_eq!(empty_out.selected, alone.selected);
-                e_ms = e_ms.min(ms);
                 if kept.is_none() {
                     kept = Some((alone, out, needs, wants, union_needs, union_wants));
                 }
@@ -904,9 +927,9 @@ struct Cost {
 /// whole step with the union of the envelopes alone and with each of
 /// them; the tiles each visits, the tests and checks per tile, the tiles
 /// listed and priced. Printed and written as Parquet.
-/// Each frame is timed this many times, alternating the variants; its
-/// fastest run of each is kept.
-const ROUNDS: usize = 5;
+/// Each frame is timed this many times, alternating the variants in a
+/// turned order (each first twice); its fastest run of each is kept.
+const ROUNDS: usize = 8;
 
 fn print_costs(path: &Path, costs: &[Cost]) {
     struct Row {
