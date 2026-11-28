@@ -197,6 +197,30 @@ fn scripted() -> Vec<Trajectory> {
         poses,
         every: 6,
     });
+    // A mountain view: low over the Mont-Blanc massif, looking near the
+    // horizon (the view that sees the most ground), flying forward and
+    // turning slowly (10 s).
+    let n = (10.0 / dt) as usize;
+    let mut poses = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f64 * dt;
+        let heading = 0.3 + 0.15 * t;
+        let d = 120.0 * t;
+        let g = offset(start, d * heading.sin(), d * heading.cos());
+        poses.push(Pose {
+            lat: g.lat,
+            lon: g.lon,
+            height: 2_500.0,
+            heading: heading.rem_euclid(TAU),
+            pitch: 0.12,
+        });
+    }
+    out.push(Trajectory {
+        name: "mountain".to_owned(),
+        dt,
+        poses,
+        every: 6,
+    });
     out
 }
 
@@ -438,6 +462,7 @@ fn main() {
     let mut evals: Vec<Eval> = Vec::new();
     let mut timings: BTreeMap<String, (Vec<f64>, u64, u64, u64)> = BTreeMap::new();
     let mut clock_ns: u64 = 0;
+    let mut costs: Vec<(String, Vec<f64>, Vec<f64>)> = Vec::new();
     for traj in &trajectories {
         let c = after_config.clone();
         let horizons = c.horizons_s.clone();
@@ -449,6 +474,9 @@ fn main() {
         let mut truth_cache: HashMap<usize, HashSet<TileId>> = HashMap::new();
         let mut micros = Vec::new();
         let (mut walked, mut conflated, mut visited) = (0u64, 0u64, 0u64);
+        // Milliseconds, per evaluated frame: the present pass alone, and the
+        // whole step (predictor, present pass, the forecast's traversals).
+        let (mut present_ms, mut step_ms) = (Vec::new(), Vec::new());
         let n = traj.poses.len();
         for i in 0..n {
             let t = i as f64 * traj.dt;
@@ -465,6 +493,7 @@ fn main() {
             // a session.
             let present = [camera.view_state(VIEWPORT)];
             let mut present_out = TraversalOutput::default();
+            let step_started = Instant::now();
             traverse_with(
                 &tree,
                 &Everything,
@@ -476,6 +505,7 @@ fn main() {
                 &mut NearestContent::default(),
                 &mut present_out,
             );
+            let present_s = step_started.elapsed().as_secs_f64();
             let fposes: Vec<ForecastPose> = predicted
                 .iter()
                 .map(|p| ForecastPose {
@@ -496,6 +526,8 @@ fn main() {
                 usize::MAX,
                 i as u64,
             );
+            present_ms.push(present_s * 1e3);
+            step_ms.push(step_started.elapsed().as_secs_f64() * 1e3 + micros[i] * 1e-3);
             walked += s.walked as u64;
             conflated += s.conflated as u64;
             visited += s.visited;
@@ -626,12 +658,72 @@ fn main() {
             }
         }
         timings.insert(traj.name.clone(), (micros, walked, conflated, visited));
+        costs.push((traj.name.clone(), present_ms, step_ms));
     }
     w.mcap.finish().expect("the mcap closed");
     write_parquet(&out.join("evaluations.parquet"), &evals);
     let summary = summarise(&evals, &timings);
     write_summary(&out.join("summary.parquet"), &summary);
     print_summary(&summary);
+    print_costs(&out.join("cost.parquet"), &costs);
+}
+
+/// What a step costs, in milliseconds: the present pass alone, and the
+/// whole step with the forecast. Printed and written as Parquet.
+fn print_costs(path: &Path, costs: &[(String, Vec<f64>, Vec<f64>)]) {
+    let mut rows: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+    let mut all = (Vec::new(), Vec::new());
+    let mut recorded = (Vec::new(), Vec::new());
+    for (name, p, s) in costs {
+        all.0.extend_from_slice(p);
+        all.1.extend_from_slice(s);
+        if name.starts_with("recorded") {
+            recorded.0.extend_from_slice(p);
+            recorded.1.extend_from_slice(s);
+        }
+        let (mut p, mut s) = (p.clone(), s.clone());
+        rows.push((
+            name.clone(),
+            quantile(&mut p, 0.5),
+            quantile(&mut p, 0.99),
+            quantile(&mut s, 0.5),
+            quantile(&mut s, 0.99),
+        ));
+    }
+    for (name, (mut p, mut s)) in [("recorded (all six)", recorded), ("all", all)] {
+        rows.push((
+            name.to_owned(),
+            quantile(&mut p, 0.5),
+            quantile(&mut p, 0.99),
+            quantile(&mut s, 0.5),
+            quantile(&mut s, 0.99),
+        ));
+    }
+    println!();
+    println!("| trajectory | present pass ms p50 | p99 | step ms p50 | p99 |");
+    println!("|---|---|---|---|---|");
+    for r in &rows {
+        println!(
+            "| {} | {:.2} | {:.2} | {:.2} | {:.2} |",
+            r.0, r.1, r.2, r.3, r.4
+        );
+    }
+    let x = |f: &dyn Fn(&(String, f64, f64, f64, f64)) -> f64| -> ArrayRef {
+        Arc::new(Float64Array::from(rows.iter().map(f).collect::<Vec<_>>()))
+    };
+    let (schema, b) = batch(vec![
+        (
+            "trajectory",
+            Arc::new(StringArray::from(
+                rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(),
+            )) as ArrayRef,
+        ),
+        ("present_ms_p50", x(&|r| r.1)),
+        ("present_ms_p99", x(&|r| r.2)),
+        ("step_ms_p50", x(&|r| r.3)),
+        ("step_ms_p99", x(&|r| r.4)),
+    ]);
+    write(path, schema, &b);
 }
 
 /// #282's numbers: the filter's noise as it shipped.
