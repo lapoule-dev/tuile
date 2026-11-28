@@ -169,6 +169,9 @@ pub fn parts_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("tuile-budget-reference-parts")
 }
 
+/// Recorded checkpoints, by run: each run's, in order.
+type Runs = BTreeMap<String, Vec<(String, Chains)>>;
+
 /// What to do when a reference no longer holds, in every message that
 /// says so.
 pub const RECORD_AGAIN: &str = "if the change of behaviour is deliberate, record the \
@@ -194,7 +197,7 @@ thread_local! {
     /// the self-test injects (`the_reference_check_finds_a_divergence`).
     static INJECT: Cell<Option<u64>> = const { Cell::new(None) };
     /// The reference a self-test checks against, in place of the file.
-    static EXPECTED: RefCell<Option<BTreeMap<String, Vec<(String, Chains)>>>> =
+    static EXPECTED: RefCell<Option<Runs>> =
         const { RefCell::new(None) };
     /// Where a self-test's recording goes, in place of the parts directory.
     static CAPTURED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
@@ -230,8 +233,8 @@ fn expected_of(key: &str) -> Option<Vec<(String, Chains)>> {
 }
 
 /// Parses recorded lines, by run: each run's checkpoints, in order.
-fn parse(text: &str) -> BTreeMap<String, Vec<(String, Chains)>> {
-    let mut runs: BTreeMap<String, Vec<(String, Chains)>> = BTreeMap::new();
+fn parse(text: &str) -> Runs {
+    let mut runs: Runs = BTreeMap::new();
     for line in text.lines() {
         let mut f = line.split('\t');
         let (Some(key), Some(at), Some(c)) = (f.next(), f.next(), f.next()) else {
@@ -253,8 +256,8 @@ fn parse(text: &str) -> BTreeMap<String, Vec<(String, Chains)>> {
 }
 
 /// The recorded reference, by run: each run's checkpoints, in order.
-fn recorded() -> &'static BTreeMap<String, Vec<(String, Chains)>> {
-    static RECORDED: OnceLock<BTreeMap<String, Vec<(String, Chains)>>> = OnceLock::new();
+fn recorded() -> &'static Runs {
+    static RECORDED: OnceLock<Runs> = OnceLock::new();
     RECORDED.get_or_init(|| parse(&std::fs::read_to_string(recorded_path()).unwrap_or_default()))
 }
 
