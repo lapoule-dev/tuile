@@ -134,7 +134,10 @@ impl Prof {
         slice.map_async(wgpu::MapMode::Read, |_| {});
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         {
-            let bytes = slice.get_mapped_range();
+            let Ok(bytes) = slice.get_mapped_range() else {
+                gpu.read.unmap();
+                return;
+            };
             let stamps: &[u64] = bytemuck::cast_slice(&bytes);
             let mut totals = self.gpu_totals.borrow_mut();
             for (i, label) in labels.iter().enumerate() {
