@@ -319,9 +319,16 @@ fn levels(picture: &image::RgbaImage) -> (f64, f64, f64) {
 }
 
 /// From 30 000 km over the night side — 10° E, 30° N at 23:00 UTC in June,
-/// the sun out of the frame, 126° from the ground under the eye — a camera
-/// shows space dark, does not saturate, and brightens as its exposure is
-/// raised.
+/// the sun out of the frame, 54° off its axis and not behind the planet —
+/// a camera shows space dark and does not saturate at its own exposure,
+/// and brightens as its exposure is raised. The glare of a lens is the
+/// light of the image it forms spread about: a sun outside the field forms
+/// none.
+///
+/// Measured on lavapipe with the glare of the sun out of the frame drawn
+/// whole: 92.5 % of the frame at white at exposures 0 and +3, space at 251
+/// levels, the frame unmoved by the exposure; without any glare, a mean
+/// luma of 28, space at 8, none at white.
 #[test]
 fn the_night_side_from_far_is_dark_space_and_answers_its_exposure() {
     let to_sun = unit_towards(-165.0, 23.44).as_vec3();
@@ -366,7 +373,7 @@ fn the_night_side_from_far_is_dark_space_and_answers_its_exposure() {
         );
         drawn.push((glare, exposure, mean, space, white));
     }
-    for &(glare, exposure, mean, space, white) in &drawn {
+    for &(glare, exposure, mean, space, white) in drawn.iter().filter(|d| d.1 == 0.0) {
         assert!(
             space < 40.0 && white < 0.01,
             "glare {glare}, exposure {exposure:+}: space at {space:.1}, {:.1} % of the \
@@ -385,4 +392,98 @@ fn the_night_side_from_far_is_dark_space_and_answers_its_exposure() {
             pair[1].2
         );
     }
+}
+
+/// From 30 000 km, looking away from the Earth, the sun led across the
+/// frame's right edge two pixels a frame: its glare fades as its disc leaves
+/// the picture, by no more a frame than the share of the disc a step is —
+/// its pixels over the disc's width in pixels, `2 ρ / θ` for a disc of angular
+/// radius ρ and pixels θ across — and once the disc is out, nothing of it
+/// is left. Read where the glare is, a quarter of the frame across.
+#[test]
+fn a_sun_leaving_the_frame_takes_its_glare_with_it_continuously() {
+    let eye = geodetic_to_ecef(Geodetic {
+        lon: 10f64.to_radians(),
+        lat: 15f64.to_radians(),
+        height: EYE_HEIGHT_M,
+    });
+    let fwd = eye.normalize();
+    let up = (DVec3::Z - fwd * DVec3::Z.dot(fwd)).normalize();
+    let right = fwd.cross(up);
+    let half_tan = (FOVY_RAD / 2.0).tan();
+    let aspect = f64::from(WIDTH) / f64::from(HEIGHT);
+    let view = BakedView {
+        position: eye.to_array(),
+        direction: fwd.to_array(),
+        up: up.to_array(),
+        viewport_px: [f64::from(WIDTH), f64::from(HEIGHT)],
+        fovy_rad: FOVY_RAD,
+    };
+    // The sun `k` pixels right of the frame's right edge, on its middle row.
+    let sun_at = |k: f64| {
+        let x = 1.0 + 2.0 * k / f64::from(WIDTH);
+        (fwd + right * (x * half_tan * aspect))
+            .normalize()
+            .as_vec3()
+    };
+    let read = |glare: f32, k: f64| -> Option<f64> {
+        let (device, queue) = device()?;
+        let look = Look {
+            to_sun: sun_at(k),
+            atmosphere: Some(AtmosphereParams::default()),
+            glare,
+            ..Look::default()
+        };
+        let mut film = FilmGpu::new(
+            device,
+            queue,
+            Settings {
+                width: WIDTH,
+                height: HEIGHT,
+                supersample: 1,
+                look,
+            },
+        );
+        let picture = draw(&mut film, &view, &[]);
+        let [r, g, b, _] = picture
+            .get_pixel(3 * WIDTH / 4, HEIGHT / 2)
+            .0
+            .map(f64::from);
+        Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
+    };
+    let Some(none) = read(0.0, 0.0) else {
+        return;
+    };
+    let steps: Vec<f64> = (-3..=4).map(|k| f64::from(2 * k)).collect();
+    let mut levels = Vec::new();
+    for &k in &steps {
+        let level = read(1.0, k).expect("an adapter");
+        eprintln!("sun {k:+} px past the edge: {level:.1} levels (no glare: {none:.1})");
+        levels.push(level);
+    }
+    let inside = levels[0];
+    assert!(
+        inside > none + 5.0,
+        "the glare of a sun in the frame shows: {inside:.1} against {none:.1}"
+    );
+    // The sun's disc in pixels across, at the frame's middle.
+    let pixel = 2.0 * (FOVY_RAD / 2.0).tan() / f64::from(HEIGHT);
+    let across = (2.0 * 0.004_652 / pixel).max(1.0);
+    // The display's curve steepens a linear step by at most twice over the
+    // range read here; and a level of rounding.
+    let step = steps[1] - steps[0];
+    let most = (inside - none) * 2.0 * step / across + 1.0;
+    for (pair, k) in levels.windows(2).zip(&steps) {
+        assert!(
+            (pair[1] - pair[0]).abs() <= most,
+            "from {k:+} px a step on: {:.1} → {:.1} levels, more than {most:.1}",
+            pair[0],
+            pair[1]
+        );
+    }
+    let out = *levels.last().expect("levels");
+    assert!(
+        (out - none).abs() <= 1.0,
+        "a sun out of the frame leaves no glare: {out:.1} against {none:.1}"
+    );
 }
