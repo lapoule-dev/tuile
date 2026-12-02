@@ -285,6 +285,10 @@ pub struct Args {
     /// The luminance its contrast turns about, linear (default 0.18).
     #[arg(long, requires = "tileset")]
     tileset_pivot: Option<f32>,
+    /// A probe: each frame's tileset selection printed, a tile a line —
+    /// level, errors, triangles, the box its vertices span.
+    #[arg(long, requires = "tileset")]
+    probe_tiles: bool,
     /// For two eyes, packed into one picture: `side-by-side` or `top-bottom`.
     #[arg(long, value_parser = ["side-by-side", "top-bottom"])]
     stereo: Option<String>,
@@ -661,6 +665,7 @@ fn spec(args: &Args, made: &Picture, tape_clock: Option<tuile_tape::Clock>) -> R
         tileset_brightness: args.tileset_brightness,
         tileset_contrast: args.tileset_contrast,
         tileset_pivot: args.tileset_pivot,
+        probe_tiles: args.probe_tiles,
         stereo: args.stereo.as_deref().map(|packing| StereoSpec {
             packing: if packing == "top-bottom" {
                 StereoPacking::TopBottom
