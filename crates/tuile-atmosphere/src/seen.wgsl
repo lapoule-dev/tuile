@@ -226,10 +226,7 @@ fn ground_seen_through(
 ) -> vec3f {
     // The lights over the point, read once: its facing's light and level
     // ground's, the veil's bound, are both made of them.
-    let x = ground - atmosphere.centre.xyz;
-    let r = length(x);
-    let up = x / r;
-    let lights = ground_lights(r - atmosphere.centre.w, up);
+    let lights = lights_at(ground);
     var radiance = vec3f(0.0);
     {
         let light = ground_light_of(lights, normal, ambient, lit);
@@ -237,6 +234,82 @@ fn ground_seen_through(
             / (ATMOSPHERE_PI * max(atmosphere.ground.y, 1e-30));
         radiance = max(base, vec3f(texel_floor)) * light + city_light(p, light);
     }
+    let up = normalize(ground - atmosphere.centre.xyz);
+    return through_the_air(radiance, base, lights, up, ambient, veil_in, through);
+}
+
+// The lights over the ground point `ground`.
+fn lights_at(ground: vec3f) -> GroundLights {
+    let x = ground - atmosphere.centre.xyz;
+    let r = length(x);
+    return ground_lights(r - atmosphere.centre.w, x / r);
+}
+
+// A surface whose colour carries its light (`KHR_materials_unlit`: a
+// photograph of the place, its day's sun, sky and shadows in it) as the
+// eye sees it: `texel` its colour, linear, shown as it is under the
+// reference light — a clear day, the sun 45° up, the light the imagery is
+// calibrated under — and moved from there with the light on level ground
+// where it is (`baked_light`), then seen through the air between as the
+// ground is. Never lit by its facets, never shadowed again: its own
+// shadows are in it. The CPU twin is `tuile_atmosphere::baked`.
+fn baked_seen(texel: vec3f, ground: vec3f, ambient: vec3f) -> vec3f {
+    let air = air_between(ground);
+    return baked_seen_through(
+        texel, ground, ambient, air.inscattered * atmosphere.illuminance.xyz, air.transmittance,
+    );
+}
+
+// `baked_seen`, the air between the eye and the surface given (as
+// `ground_seen_through` takes it).
+fn baked_seen_through(
+    texel: vec3f, ground: vec3f, ambient: vec3f, veil_in: vec3f, through: vec3f,
+) -> vec3f {
+    let lights = lights_at(ground);
+    let up = normalize(ground - atmosphere.centre.xyz);
+    let level = ground_light_of(lights, up, ambient, 1.0);
+    var direct = lights.sun * max(dot(up, atmosphere.sun.xyz), 0.0);
+    if (atmosphere.moon.w > 0.0) {
+        direct += lights.moon * max(dot(up, atmosphere.moon.xyz), 0.0);
+    }
+    let radiance = baked_light(texel, level, direct);
+    return through_the_air(radiance, texel, lights, up, ambient, veil_in, through);
+}
+
+// The filter on a baked surface's colour (`tuile_atmosphere::baked`):
+// under `level`, the light on level ground where it is, of which `direct`
+// is the beams. Its brightness is that light's luminance over the
+// reference's, its colour that light's; its contrast a power on the
+// texel's luminance about a pivot, hue kept, following the share of the
+// light that is direct against the reference's. A number the dataset
+// states is taken as it is: weights of 0 or 1, the law's or the stated.
+fn baked_light(texel: vec3f, level: vec3f, direct: vec3f) -> vec3f {
+    let luma = vec3f(0.2126, 0.7152, 0.0722);
+    let lit = max(dot(level, luma), 1e-30);
+    let share = clamp(dot(direct, luma) / lit, 0.0, 1.0);
+    let law_k = (1.0 + share) / (1.0 + clamp(atmosphere.baked.y, 0.0, 1.0));
+    let k = mix(law_k, atmosphere.baked_stated.z, atmosphere.baked_stated.w);
+    let pivot = max(atmosphere.baked.z, 1e-6);
+    let y = max(dot(texel, luma), 1e-6);
+    let shaped = texel * pow(y / pivot, k - 1.0);
+    // The law's brightness is the light there over the reference's, both
+    // as the picture shows them (`level` is pre-exposed, `baked.x` holds
+    // the picture's gain under the reference): what the meter and a shot's
+    // compensation make of the light moves it as it moves everything. A
+    // stated brightness is the picture's own, taken as it is.
+    let gain = mix(lit * atmosphere.baked.x, atmosphere.baked_stated.x, atmosphere.baked_stated.y);
+    return shaped * gain * (level / lit);
+}
+
+// A surface's own light, `radiance`, as the eye sees it through the air:
+// what the air lets through of it, the light it scatters towards the eye —
+// bounded — and the night's least. `base` the surface's colour, `lights`
+// the lights over it, `up` the vertical there.
+fn through_the_air(
+    radiance_in: vec3f, base: vec3f, lights: GroundLights, up: vec3f, ambient: vec3f,
+    veil_in: vec3f, through: vec3f,
+) -> vec3f {
+    var radiance = radiance_in;
     var veil = veil_in;
     {
         // The veil bounded: never more than a few times the light of the

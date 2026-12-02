@@ -283,8 +283,14 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
             // The ground's own light and the air between the eye and it
             // (`ground_seen`, the viewer's too). Under a physical
             // atmosphere there is no closed-form haze: the block below is
-            // not reached.
-            radiance = ground_seen(base, p, ground, normal, ambient, lit);
+            // not reached. A surface whose colour carries its light is its
+            // photograph moved by the light there (`baked_seen`), never lit
+            // as a reflectance: lit so, it is lit twice.
+            if (unlit) {
+                radiance = baked_seen(base, ground, ambient);
+            } else {
+                radiance = ground_seen(base, p, ground, normal, ambient, lit);
+            }
         }
         if (known && frame.haze.w != 0.0) {
             // What the air leaves of the ground, and its own light for the

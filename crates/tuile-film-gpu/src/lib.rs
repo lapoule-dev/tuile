@@ -403,6 +403,9 @@ pub struct FilmGpu {
     light_key: Option<atmosphere::LightKey>,
     /// Whether night lights were given ([`Self::set_night_lights`]).
     night_lights: bool,
+    /// What the covering surfaces' dataset states of the filter on a
+    /// colour that carries its light: the law's numbers for the rest.
+    baked: tuile_atmosphere::baked::BakedFilter,
     /// The picture's light for an instrument ([`Self::write_linear`]),
     /// made the first time one asks: a film no instrument measures never
     /// pays for it.
@@ -1546,6 +1549,7 @@ impl FilmGpu {
             light_pending: false,
             light_key: None,
             night_lights: false,
+            baked: tuile_atmosphere::baked::BakedFilter::default(),
             linear: None,
             linear_bgl,
             device,
@@ -1851,6 +1855,17 @@ impl FilmGpu {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// What the dataset of the surfaces whose colour carries its light
+    /// states of their filter (`tuile_atmosphere::baked`): each number it
+    /// gives is taken as it is, the law's for the others. Read from the
+    /// next frame whose light is laid.
+    pub fn set_baked_filter(&mut self, stated: tuile_atmosphere::baked::BakedFilter) {
+        if self.baked != stated {
+            self.baked = stated;
+            self.light_key = None;
+        }
     }
 
     /// Lights what is drawn from now on by `light`: the sun's place and
@@ -3351,7 +3366,8 @@ impl FilmGpu {
         let stars = tuile_atmosphere::stars::j2000_to_ecef(instant).transpose();
         self.atmosphere.frame_uniform = inputs
             .uniform(&params, frame.eye, stars, &atmosphere::sky_look(&base))
-            .with_planets(&tuile_atmosphere::planets::lights_at(instant));
+            .with_planets(&tuile_atmosphere::planets::lights_at(instant))
+            .with_baked(&self.baked);
         self.atmosphere.frame_uniform.earth[3] = f32::from(u8::from(self.night_lights));
         // Written now for the light and the sky-view, placed from each eye
         // when drawn.

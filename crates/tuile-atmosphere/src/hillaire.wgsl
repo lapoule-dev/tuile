@@ -114,6 +114,14 @@ struct Atmosphere {
     // what orders the discs near to far; z: the share of the air's grade
     // the veil over the ground takes (`SkyLook::air_veil`); w: nothing.
     bodies: vec4f,
+    // A surface whose colour carries its light (`baked_light`): x one over
+    // the luminance of the reference light on level ground times the
+    // picture's gain under it, y its direct share, z the contrast's pivot;
+    // and what its dataset states: x the
+    // brightness, y its weight (1 stated, 0 the law's), z the contrast, w
+    // its weight.
+    baked: vec4f,
+    baked_stated: vec4f,
 }
 
 const ATMOSPHERE_PI: f32 = 3.14159265358979;

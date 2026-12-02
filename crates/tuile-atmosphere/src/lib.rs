@@ -4,6 +4,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod aerial;
+pub mod baked;
 pub mod clock;
 #[cfg(feature = "wgpu")]
 pub mod frame_light;
