@@ -1517,6 +1517,12 @@ pub async fn render(
                     }
                     let eye = DVec3::from_array(diff.view.position);
                     let frame = covering.enter(&mut gpu, &selected, eye)?;
+                    if order.probe_tiles {
+                        let clearance = frame
+                            .clearance
+                            .map_or("none".to_string(), |d| format!("{d:.3} m"));
+                        println!("tileset frame {}: clearance {clearance}", diff.frame);
+                    }
                     Some((selected, frame))
                 }
                 None => None,
