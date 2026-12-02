@@ -56,8 +56,25 @@ fn hidden(s: vec3f) -> bool {
     return textureLoad(vis, vec2u(at), 0).x != 0u;
 }
 
+// The share of a disc along the unit `s`, of angular radius `rho` as it is
+// drawn (its true one times the look's scale), that the picture holds: the lens spreads the light of the image it forms, and
+// a source outside its field forms none. Across each edge of the picture a
+// ramp as wide as the disc's image, so that a source leaving the frame
+// takes its glare with it continuously; nothing for a source behind the
+// camera.
+fn framed(s: vec3f, rho: f32) -> f32 {
+    let at = on_picture(s);
+    if (at.x == -1.0 && at.y == -1.0) { return 0.0; }
+    let size = vec2f(frame.size.xy);
+    let radius = max(rho / sample_angle(), 0.5);
+    let inside = clamp((at + radius) / (2.0 * radius), vec2f(0.0), vec2f(1.0))
+        * clamp((size - at + radius) / (2.0 * radius), vec2f(0.0), vec2f(1.0));
+    return inside.x * inside.y;
+}
+
 // The camera's glare about the sun's disc and the Moon's along `d`, in
-// the renderer's units: their light, spread by the lens.
+// the renderer's units: their light, spread by the lens — the light of
+// the share of each disc the picture holds and no tile hides.
 fn glare(d: vec3f) -> vec3f {
     if (atmosphere.shape.w == 0.0 || atmosphere.discs.z == 0.0) { return vec3f(0.0); }
     let n = normalize(d);
@@ -66,15 +83,17 @@ fn glare(d: vec3f) -> vec3f {
     let h = atmosphere.sun.w;
     var light = vec3f(0.0);
     let s = atmosphere.sun.xyz;
-    if (!hidden(s)) {
-        light += glare_of(n, s, sunlight(h, dot(atmosphere.up.xyz, s)), right, up);
+    let sun_framed = framed(s, atmosphere.sun_disc.x * max(atmosphere.discs.x, 0.0));
+    if (sun_framed > 0.0 && !hidden(s)) {
+        light += glare_of(n, s, sunlight(h, dot(atmosphere.up.xyz, s)), right, up) * sun_framed;
     }
     let m = atmosphere.moon.xyz;
-    if (atmosphere.moon.w > 0.0 && !hidden(m)) {
+    let moon_framed = framed(m, atmosphere.moon_disc.w * max(atmosphere.discs.y, 0.0));
+    if (atmosphere.moon.w > 0.0 && moon_framed > 0.0 && !hidden(m)) {
         // A fifth of the sun's: the Moon's disc, exposed for the night it
         // lights, keeps its phase readable under its own glow.
         light += glare_of(n, m, body_light(h, dot(atmosphere.up.xyz, m), atmosphere.moon_disc.w)
-            * atmosphere.moon.w, right, up) * 0.2;
+            * atmosphere.moon.w, right, up) * 0.2 * moon_framed;
     }
     return light * atmosphere.illuminance.xyz;
 }
