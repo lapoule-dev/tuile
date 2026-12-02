@@ -1788,15 +1788,17 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
             Ok((served, texture)) => {
                 // The floor covers the whole tile on its own, so there is no
                 // neighbour to share an edge with and `placed` is the right
-                // call: it derives the one rectangle it needs.
+                // call: it derives the one rectangle it needs — the served
+                // tile's, which is the floor's own or, where the floor is
+                // absent, the ancestor it stood on.
                 let layer = raster::ImageryLayer::placed(
                     served,
                     texture,
                     rect,
                     &to_the_pole(
-                        floor_scheme.tile_rect(floor),
-                        floor,
-                        floor_scheme.tiles_at(floor.level).1,
+                        floor_scheme.tile_rect(served),
+                        served,
+                        floor_scheme.tiles_at(served.level).1,
                     ),
                 );
                 if layer.is_visible() {
@@ -3961,6 +3963,50 @@ mod tests {
         layer: LayerId,
     ) -> Result<DrapeContent, LoadError> {
         futures_executor::block_on(loader.load_drape(ground_id(), layer, 9))
+    }
+
+    /// **A floor its source lacks is placed where the ancestor that stands
+    /// in for it lies**: its texture spans the ancestor's rectangle, and is
+    /// placed by that rectangle — not by the floor's own, which would
+    /// stretch a texture four times the floor's area over the floor's.
+    #[test]
+    fn a_floor_served_by_its_ancestor_is_placed_where_the_ancestor_lies() {
+        let source = Arc::new(Logged {
+            shade: 200,
+            absent_from: FLOOR_LEVEL,
+            unreachable: false,
+            asked: Mutex::new(Vec::new()),
+        });
+        let loader = lane_loader(&source, None);
+        let drape = drape_of(&loader, LayerId(0)).expect("a drape");
+        assert_eq!(drape.floor_tiles, 1);
+        let floor = &drape.tiles[0];
+        assert_eq!(floor.coord.level, FLOOR_LEVEL - 1, "its parent stood in");
+        let scheme = raster::TilingScheme::geographic();
+        let rect_of =
+            |c: ImageryCoord| to_the_pole(scheme.tile_rect(c), c, scheme.tiles_at(c.level).1);
+        let ground = loader.georect(GROUND);
+        let placed = |c| {
+            raster::ImageryLayer::placed(
+                floor.coord,
+                Arc::clone(&floor.texture),
+                &ground,
+                &rect_of(c),
+            )
+        };
+        let served = placed(floor.coord);
+        assert_eq!(
+            (floor.translation, floor.scale),
+            (served.translation, served.scale),
+            "placed by the rectangle of the tile served"
+        );
+        let own = fixed_floor(&scheme, &ground);
+        assert_eq!(own.level, FLOOR_LEVEL, "the floor asked for");
+        assert_ne!(
+            (served.translation, served.scale),
+            (placed(own).translation, placed(own).scale),
+            "the two rectangles place it apart"
+        );
     }
 
     /// **A substitute drape is its own picture**: its mosaic asked of the
