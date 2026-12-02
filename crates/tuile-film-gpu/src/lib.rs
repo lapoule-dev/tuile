@@ -770,7 +770,9 @@ impl FilmGpu {
                 storage(1, wgpu::ShaderStages::VERTEX, true),
             ],
         });
-        let rq = device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+        let rq = device
+            .features()
+            .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
             && std::env::var("ROPP_RAYQUERY").is_ok_and(|v| v == "1");
         let rq_tlas = rq.then(|| {
             device.create_tlas(&wgpu::CreateTlasDescriptor {
@@ -829,7 +831,9 @@ impl FilmGpu {
             .chain(rq.then_some(wgpu::BindGroupLayoutEntry {
                 binding: 12,
                 visibility: compute_only,
-                ty: wgpu::BindingType::AccelerationStructure { vertex_return: false },
+                ty: wgpu::BindingType::AccelerationStructure {
+                    vertex_return: false,
+                },
                 count: None,
             }))
             .collect::<Vec<_>>(),
@@ -1583,7 +1587,11 @@ impl FilmGpu {
             prof: prof::Prof::new(&device, &queue),
             rq_tlas,
             rq_blas: std::collections::HashMap::new(),
-            rq_usage: if rq { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() },
+            rq_usage: if rq {
+                wgpu::BufferUsages::BLAS_INPUT
+            } else {
+                wgpu::BufferUsages::empty()
+            },
             rq_instances: 0,
             rq_cone: std::env::var("ROPP_RQ_CONE").is_ok_and(|v| v == "1"),
             light: FrameLight::of(&settings.look),
@@ -2612,7 +2620,11 @@ impl FilmGpu {
     /// LAB PROBE: the BLAS of every drawn tile whose positions moved or
     /// that has none, then the TLAS of the drawn tiles as this camera
     /// places them — each in a submission of its own (wgpu#9215 on Metal).
-    fn rq_build(&mut self, camera: &FrameCamera, selection: &[TileKey]) -> Result<(), FilmGpuError> {
+    fn rq_build(
+        &mut self,
+        camera: &FrameCamera,
+        selection: &[TileKey],
+    ) -> Result<(), FilmGpuError> {
         // The displaced positions first.
         let mut pending = self.device.create_command_encoder(&Default::default());
         self.record_pending(&mut pending);
@@ -2620,11 +2632,17 @@ impl FilmGpu {
         let mut built = Vec::new();
         let mut sizes = Vec::new();
         for key in selection {
-            let r = self.resident.get(key).ok_or(FilmGpuError::NotResident(*key))?;
+            let r = self
+                .resident
+                .get(key)
+                .ok_or(FilmGpuError::NotResident(*key))?;
             if r.index_count == 0 || r.vertices == 0 {
                 continue;
             }
-            let fresh = self.rq_blas.get(key).is_some_and(|(_, b)| *b == r.buffers[0]);
+            let fresh = self
+                .rq_blas
+                .get(key)
+                .is_some_and(|(_, b)| *b == r.buffers[0]);
             if fresh {
                 continue;
             }
@@ -2641,7 +2659,9 @@ impl FilmGpu {
                     flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
                     update_mode: wgpu::AccelerationStructureUpdateMode::Build,
                 },
-                wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size.clone()] },
+                wgpu::BlasGeometrySizeDescriptors::Triangles {
+                    descriptors: vec![size.clone()],
+                },
             );
             built.push((*key, blas, r.buffers[0].clone(), r.buffers[3].clone()));
             sizes.push(size);
@@ -2673,7 +2693,8 @@ impl FilmGpu {
                     geometry: wgpu::BlasGeometries::TriangleGeometries(g),
                 })
                 .collect();
-            encoder.build_acceleration_structures(entries.iter(), std::iter::empty::<&wgpu::Tlas>());
+            encoder
+                .build_acceleration_structures(entries.iter(), std::iter::empty::<&wgpu::Tlas>());
             drop(entries);
             self.queue.submit([encoder.finish()]);
             {
@@ -2706,7 +2727,10 @@ impl FilmGpu {
         }
         self.rq_instances = n;
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.build_acceleration_structures(std::iter::empty::<&wgpu::BlasBuildEntry<'_>>(), [&*tlas]);
+        encoder.build_acceleration_structures(
+            std::iter::empty::<&wgpu::BlasBuildEntry<'_>>(),
+            [&*tlas],
+        );
         self.queue.submit([encoder.finish()]);
         Ok(())
     }
@@ -3430,7 +3454,10 @@ impl FilmGpu {
 
         {
             let groups = (w.div_ceil(8), h.div_ceil(8));
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("bin"), timestamp_writes: self.prof.compute("bin (count/scan/scatter)") });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("bin"),
+                timestamp_writes: self.prof.compute("bin (count/scan/scatter)"),
+            });
             pass.set_pipeline(&self.pipelines.count);
             pass.set_bind_group(0, &self.targets.count_bg, &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
@@ -3441,7 +3468,10 @@ impl FilmGpu {
             pass.set_bind_group(0, &self.targets.scatter_bg, &[]);
             pass.dispatch_workgroups(groups.0, groups.1, 1);
             drop(pass);
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("resolve"), timestamp_writes: self.prof.compute("resolve (shade+air)") });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("resolve"),
+                timestamp_writes: self.prof.compute("resolve (shade+air)"),
+            });
 
             pass.set_pipeline(&self.pipelines.resolve);
             pass.set_bind_group(0, &self.targets.resolve_bg, &[]);
@@ -3452,7 +3482,10 @@ impl FilmGpu {
                 pass.dispatch_workgroups_indirect(&self.args, u64::from(r.slot) * 12);
             }
             drop(pass);
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("present"), timestamp_writes: self.prof.compute("present (sky+filter)") });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("present"),
+                timestamp_writes: self.prof.compute("present (sky+filter)"),
+            });
 
             pass.set_pipeline(&self.pipelines.present);
             pass.set_bind_group(0, &self.targets.present_bg, &[]);
@@ -3554,7 +3587,8 @@ impl FilmGpu {
             base.white_balance.to_array(),
             [1.0, base.contrast, base.highlight_knee],
         );
-        self.prof.cpu("light: frame light inputs (metering)", probe_t);
+        self.prof
+            .cpu("light: frame light inputs (metering)", probe_t);
         let sky = inputs.light;
         // The look's sun and ordered exposure; its light — the sky, the sun's
         // strength, the exposure and the white balance the meter calls for —
