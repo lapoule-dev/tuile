@@ -5,8 +5,10 @@
 
 pub mod ahead;
 pub mod av1;
+pub mod composite;
 pub mod compress;
 pub mod credits;
+pub mod decode;
 pub mod discs;
 pub mod encode;
 pub mod engine;
