@@ -57,19 +57,24 @@ use tuile_film::ground::Ground;
 /// become about 120, the deepest level 19 becomes 16, the pack 247 472
 /// bytes becomes 81 384; the selections, the pack and every frame's ground
 /// (read from coarser tiles) move. The same line came out of every run.
+/// And again once smoothing set each new vertex on the ground its edge
+/// means — the height its ends stand at, over the ellipsoid under the
+/// chord's middle — rather than on the chord: on these fine tiles the two
+/// differ by the chord's sag, millimetres, so every frame's ground moves in
+/// its last bits; the selections, the pack and its size are the same.
 const RECORDED: &str = concat!(
-    "{\"frames\":12,\"viewport\":[960,540],\"scene\":\"cb6dbb6b0f25b499\",\"pack_sha256\":\"4",
-    "4aa812ad2bd9ad44f23062a635a9936e183f58f7cee0a1542ea61aece93fbf2\",\"pack_bytes\":81384,\"",
-    "survey_selections\":[\"695dfb50e1629ca4\",\"fa2ea7dfb3590923\",\"d67c0f3a55b4823b\",\"d6",
-    "7c0f3a55b4823b\",\"d87843c3f9c106a3\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a4\",\"40a650",
-    "076e0f2011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",\"107f35b921",
-    "999aaf\"],\"grounds\":[\"caf4264263cf1ea6\",\"461d5c14c2b2ffd9\",\"43358125717c151f\",\"",
-    "fb3990667f2e2b51\",\"546e2e370b959614\",\"09cec59def24161f\",\"8519c892c66071de\",\"3165",
-    "263121bb4880\",\"8437f7cd2e296373\",\"ff6cbf5dd127a039\",\"ccc00947a070c350\",\"91ec0424",
-    "3af1a96c\"],\"bake_selections\":[\"d230e4cf0d49dd86\",\"792210c85473191b\",\"dbc11687c65",
-    "471cb\",\"dbc11687c65471cb\",\"0577ebb7dd71ddfc\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a",
-    "4\",\"40a650076e0f2011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",",
-    "\"107f35b921999aaf\"]}",
+    "{\"frames\":12,\"viewport\":[960,540],\"scene\":\"cb6dbb6b0f25b499\",\"pack_sha256\":",
+    "\"44aa812ad2bd9ad44f23062a635a9936e183f58f7cee0a1542ea61aece93fbf2\",\"pack_bytes\":813",
+    "84,\"survey_selections\":[\"695dfb50e1629ca4\",\"fa2ea7dfb3590923\",\"d67c0f3a55b4823b",
+    "\",\"d67c0f3a55b4823b\",\"d87843c3f9c106a3\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a4\"",
+    ",\"40a650076e0f2011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",",
+    "\"107f35b921999aaf\"],\"grounds\":[\"c93b4e8147764ae8\",\"894418f16404c066\",\"2615b44a",
+    "f9c25de4\",\"da48350e2e6a3d51\",\"dda74725f55ef3e6\",\"506d483bc18e8f9d\",\"090bff74a1",
+    "5ccf92\",\"6b6f0f5482736e5e\",\"e85b4c2f9bf2378e\",\"5e3fe2ded297bdb1\",\"6df18d42fa9c",
+    "bb2e\",\"0d3f5207223c63ca\"],\"bake_selections\":[\"d230e4cf0d49dd86\",\"792210c854731",
+    "91b\",\"dbc11687c65471cb\",\"dbc11687c65471cb\",\"0577ebb7dd71ddfc\",\"0577ebb7dd71ddf",
+    "c\",\"d665b9a09809e3a4\",\"40a650076e0f2011\",\"40a650076e0f2011\",\"3aa047c5e32091d5",
+    "\",\"107f35b921999aaf\",\"107f35b921999aaf\"]}",
 );
 
 /// Places a side the ground's height is read at, each frame.

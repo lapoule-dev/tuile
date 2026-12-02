@@ -8,11 +8,15 @@
 //! - **Shading** gives a mesh a normal a vertex — the mean of the faces
 //!   round it, weighed by their area — for the resolve to interpolate. No
 //!   vertex moves: 0 m from the source's surface.
-//! - **Geometry** cuts every triangle in four and lifts the new vertices off
-//!   their chords onto the curved patch the vertex normals describe (a
-//!   point-normal triangle's edge). The source's vertices stay where they
-//!   are; a new one moves by no more than a bound, in metres; an edge on the
-//!   tile's border stays straight, so that two tiles still meet on a line.
+//! - **Geometry** cuts every triangle in four. A new vertex stands on the
+//!   ground its edge means — its ends' heights over the ellipsoid carried to
+//!   its middle, not the chord between them, which on a coarse tile runs
+//!   kilometres under the ground — then is lifted towards the curved patch
+//!   the vertex normals describe (a point-normal triangle's edge) by no more
+//!   than a bound, in metres. The source's vertices stay where they are; an
+//!   edge on the tile's border is not lifted, so that two tiles still meet
+//!   on one line: the ground it means is its two ends' alone, the same for
+//!   both tiles.
 //!
 //! Both are a step at tile load, on the CPU: a draw-time shader cannot add
 //! triangles on this renderer's targets, which have no tessellation stage.
@@ -21,10 +25,11 @@ use std::collections::HashMap;
 
 use glam::{DVec3, Vec3};
 use tuile_core::content::DecodedMesh;
+use tuile_core::geo::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
 use tuile_core::stitch;
 
-/// How far, in metres, geometry smoothing lifts a new vertex off its chord at
-/// most, unless told otherwise: what a camera kept over the ground must
+/// How far, in metres, geometry smoothing lifts a new vertex off the ground
+/// its edge means at most, unless told otherwise: what a camera kept over the ground must
 /// allow for, since the ground it sees is the smoothed one.
 pub const DEFAULT_BOUND_M: f32 = 2.0;
 
@@ -109,6 +114,33 @@ fn on_the_border(a: [f32; 2], b: [f32; 2]) -> bool {
         || (a[1] > 1.0 - ON && b[1] > 1.0 - ON)
 }
 
+/// Each of `positions`' heights over the ellipsoid, in metres: the
+/// positions are relative to `origin` (ECEF).
+fn heights_over_the_ellipsoid(positions: &[[f32; 3]], origin: DVec3) -> Vec<f64> {
+    positions
+        .iter()
+        .map(|p| ecef_to_geodetic(origin + Vec3::from(*p).as_dvec3()).height)
+        .collect()
+}
+
+/// The ground an edge from `pa` to `pb` means at its middle, relative to
+/// `origin`: the place under the middle of its chord, at `height` over the
+/// ellipsoid — its ends' mean, as a terrain tile's heights run linearly
+/// between its vertices. Worked out in f64, narrowed once.
+///
+/// The chord itself lies under that ground by about `L² / 8R` for an edge
+/// `L` long on a planet of radius `R`: four millimetres for an edge of
+/// 600 m, 7.6 km for a side of a quad of 5.6° — a root tile's. Whatever
+/// reads the air at the ground the triangles mean took a vertex on the
+/// chord for ground, and the whole Earth seen from far wore a lattice of
+/// haze, kilometres of sea-level air under every edge.
+fn meant_middle(origin: DVec3, pa: Vec3, pb: Vec3, height: f64) -> Vec3 {
+    let chord = origin + (pa.as_dvec3() + pb.as_dvec3()) / 2.0;
+    let under = ecef_to_geodetic(chord);
+    let meant = geodetic_to_ecef(Geodetic { height, ..under });
+    (meant - origin).as_vec3()
+}
+
 /// Smooths `mesh`; the mesh a renderer is handed, and what was done.
 pub fn smooth(mesh: &DecodedMesh, origin: DVec3, how: Smooth) -> (DecodedMesh, Smoothed) {
     let mut done = Smoothed {
@@ -130,6 +162,7 @@ pub fn smooth(mesh: &DecodedMesh, origin: DVec3, how: Smooth) -> (DecodedMesh, S
     };
     let mut normals = normals;
     let mut uvs = uvs;
+    let heights = heights_over_the_ellipsoid(&mesh.positions, origin);
     // Skirts are left as they are: only the surface is cut.
     let surface = stitch::without_skirts(mesh, origin);
     let is_surface: std::collections::HashSet<[u32; 3]> =
@@ -152,7 +185,12 @@ pub fn smooth(mesh: &DecodedMesh, origin: DVec3, how: Smooth) -> (DecodedMesh, S
                     Vec3::from(normals[a as usize]),
                     Vec3::from(normals[b as usize]),
                 );
-                let chord = (pa + pb) / 2.0;
+                let meant = meant_middle(
+                    origin,
+                    pa,
+                    pb,
+                    (heights[a as usize] + heights[b as usize]) / 2.0,
+                );
                 // The middle of the patch's edge: a cubic through the two
                 // ends, leaving each in its tangent plane.
                 let near_a = (2.0 * pa + pb - (pb - pa).dot(na) * na) / 3.0;
@@ -161,11 +199,11 @@ pub fn smooth(mesh: &DecodedMesh, origin: DVec3, how: Smooth) -> (DecodedMesh, S
                 let lift = if on_the_border(uvs[a as usize], uvs[b as usize]) {
                     Vec3::ZERO
                 } else {
-                    (curve - chord).clamp_length_max(bound)
+                    (curve - meant).clamp_length_max(bound)
                 };
                 moved.push(lift.length());
                 let index = out.positions.len() as u32;
-                out.positions.push((chord + lift).to_array());
+                out.positions.push((meant + lift).to_array());
                 normals.push((na + nb).normalize_or_zero().to_array());
                 let (ua, ub) = (uvs[a as usize], uvs[b as usize]);
                 uvs.push([(ua[0] + ub[0]) / 2.0, (ua[1] + ub[1]) / 2.0]);
