@@ -248,6 +248,130 @@ mod tests {
         assert!(normals[3][0] < -0.2, "{:?}", normals[3]);
     }
 
+    /// The ellipsoid's eastern root tile as ground — 32 × 32 quads of 5.6°,
+    /// every vertex at height 0 — and its origin.
+    fn ellipsoid_root() -> (DecodedMesh, DVec3) {
+        use tuile_terrain::{Ellipsoid, GeographicTilingScheme, TileCoord};
+        let coord = TileCoord::new(0, 1, 0);
+        let quantized = tuile_terrain::decode(&Ellipsoid::tile(coord)).expect("decode");
+        let rect = GeographicTilingScheme::default().tile_rect(coord);
+        let content = tuile_terrain::to_ground(&quantized, &rect);
+        (content.meshes[0].clone(), content.local_origin_ecef)
+    }
+
+    /// A new vertex of coarse ground stands on the ground its edge means —
+    /// its ends' heights over the ellipsoid carried to its middle — not on
+    /// the chord between them, which runs 7.6 km under the ground at the
+    /// middle of a quad's side of 5.6°. The air reads every vertex as
+    /// ground: a vertex kilometres under it put kilometres of sea-level air
+    /// under the middle of every side, and the whole Earth seen from far
+    /// came out veiled in a lattice of the quads.
+    #[test]
+    fn geometry_cuts_coarse_ground_on_the_ground_its_edges_mean() {
+        use tuile_core::geo::ecef_to_geodetic;
+        let (mesh, origin) = ellipsoid_root();
+        let bound = DEFAULT_BOUND_M;
+        let (round, done) = smooth(&mesh, origin, Smooth::Geometry { bound });
+        let height = |p: &[f32; 3]| ecef_to_geodetic(origin + Vec3::from(*p).as_dvec3()).height;
+        let (mut new, mut furthest) = (0usize, 0.0f64);
+        for p in &round.positions[mesh.positions.len()..] {
+            new += 1;
+            furthest = furthest.max(height(p).abs());
+        }
+        assert!(new > 1000, "{new} vertices added");
+        // The bound, and a metre of f32 at the tile's scale (its vertices
+        // are up to 9 000 km from its origin).
+        assert!(
+            furthest <= f64::from(bound) + 1.0,
+            "a new vertex {furthest:.1} m off the ground its edge means ({done:?})"
+        );
+        assert!(done.furthest <= bound + 1.0e-3, "{done:?}");
+    }
+
+    /// The ellipsoid's tile `coord` as ground, skirts hung, and its origin.
+    fn ellipsoid_tile(coord: tuile_terrain::TileCoord) -> (DecodedMesh, DVec3) {
+        use tuile_terrain::{Ellipsoid, GeographicTilingScheme};
+        let quantized = tuile_terrain::decode(&Ellipsoid::tile(coord)).expect("decode");
+        let rect = GeographicTilingScheme::default().tile_rect(coord);
+        let content = tuile_terrain::to_ground(&quantized, &rect);
+        (content.meshes[0].clone(), content.local_origin_ecef)
+    }
+
+    /// A mesh's surface border — the edges of one surface triangle only —
+    /// and its skirts' tops — the edges of a skirt's triangle between two
+    /// of the surface's vertices — each edge its two ends, lower first.
+    fn border_and_skirt_tops(
+        mesh: &DecodedMesh,
+        origin: DVec3,
+    ) -> (
+        std::collections::BTreeSet<(u32, u32)>,
+        std::collections::BTreeSet<(u32, u32)>,
+    ) {
+        let surface = stitch::without_skirts(mesh, origin);
+        let triangles = |indices: &[u32]| indices.as_chunks::<3>().0.to_vec();
+        let on_surface: std::collections::HashSet<[u32; 3]> =
+            triangles(&surface.indices).into_iter().collect();
+        let vertices: std::collections::HashSet<u32> = surface.indices.iter().copied().collect();
+        let edges = |t: [u32; 3]| {
+            (0..3).map(move |k| {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                (a.min(b), a.max(b))
+            })
+        };
+        let mut uses: HashMap<(u32, u32), usize> = HashMap::new();
+        for t in &on_surface {
+            for e in edges(*t) {
+                *uses.entry(e).or_default() += 1;
+            }
+        }
+        let border = uses
+            .into_iter()
+            .filter(|(_, n)| *n == 1)
+            .map(|(e, _)| e)
+            .collect();
+        let tops = triangles(&mesh.indices)
+            .into_iter()
+            .filter(|t| !on_surface.contains(t))
+            .flat_map(edges)
+            .filter(|(a, b)| vertices.contains(a) && vertices.contains(b))
+            .collect();
+        (border, tops)
+    }
+
+    /// Smoothed into geometry, a tile's skirts hang from its border vertex
+    /// for vertex: every edge of the surface's border is the top of a skirt
+    /// and every top of a skirt an edge of the border — the same vertices,
+    /// so bit for bit the same places. A border cut and raised over a
+    /// skirt left on its chord would open a slit under the tile, kilometres
+    /// tall on a root tile, with nothing behind it. At a root tile and at a
+    /// tile a few kilometres across.
+    #[test]
+    fn geometry_hangs_the_skirts_from_the_border_as_it_is_cut() {
+        use tuile_terrain::TileCoord;
+        for coord in [TileCoord::new(0, 1, 0), TileCoord::new(12, 4_300, 1_500)] {
+            let (mesh, origin) = ellipsoid_tile(coord);
+            let (round, _) = smooth(
+                &mesh,
+                origin,
+                Smooth::Geometry {
+                    bound: DEFAULT_BOUND_M,
+                },
+            );
+            let (border, tops) = border_and_skirt_tops(&round, origin);
+            assert!(
+                border.len() >= 4 * 64,
+                "{coord:?}: {} border edges",
+                border.len()
+            );
+            let bare: Vec<_> = border.difference(&tops).take(3).collect();
+            let loose: Vec<_> = tops.difference(&border).take(3).collect();
+            assert!(
+                bare.is_empty() && loose.is_empty(),
+                "{coord:?}: border edges with no skirt {bare:?}, skirt tops off the border {loose:?}"
+            );
+        }
+    }
+
     #[test]
     fn geometry_keeps_the_sources_vertices_and_its_bound() {
         let mesh = ridge();
