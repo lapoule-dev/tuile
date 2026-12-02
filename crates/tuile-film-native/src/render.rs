@@ -559,6 +559,9 @@ pub async fn render(
     let mut stitching = order.stitch.then(Stitching::default);
     // The tileset over the globe, its root fetched before the first frame;
     // its credits laid along the bottom of every picture.
+    if let Some(tileset) = &order.tileset {
+        gpu.set_baked_filter(tileset.filter);
+    }
     let mut covering = match &order.tileset {
         Some(tileset) => Some(Covering::open(tileset).await?),
         None => None,

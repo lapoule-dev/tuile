@@ -114,6 +114,10 @@ pub struct TilesetOrder {
     pub tries: u32,
     /// Tiles asked for at once.
     pub at_once: usize,
+    /// What the order states of the filter on its colour, when its
+    /// material carries its light (`tuile_atmosphere::baked`): each number
+    /// the law's unless stated here.
+    pub filter: tuile_atmosphere::baked::BakedFilter,
 }
 
 impl TilesetOrder {
@@ -124,6 +128,7 @@ impl TilesetOrder {
             sse: TILESET_ERROR_PX,
             tries: TILESET_TRIES,
             at_once: TILESET_FETCHES_AT_ONCE,
+            filter: tuile_atmosphere::baked::BakedFilter::default(),
         }
     }
 

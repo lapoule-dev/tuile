@@ -199,6 +199,18 @@ struct Args {
     /// (default 16, the error 3D Tiles authors choose for).
     #[arg(long, requires = "tileset")]
     tileset_sse: Option<f64>,
+    /// The tileset's brightness, when its material carries its light: its
+    /// texels' luminance multiplied by this whatever the light (default:
+    /// the light there over the reference light's).
+    #[arg(long, requires = "tileset")]
+    tileset_brightness: Option<f32>,
+    /// Its contrast, a power on its texels' luminance about the pivot
+    /// (default: following the share of the light that is a direct beam).
+    #[arg(long, requires = "tileset")]
+    tileset_contrast: Option<f32>,
+    /// The luminance its contrast turns about, linear (default 0.18).
+    #[arg(long, requires = "tileset")]
+    tileset_pivot: Option<f32>,
     /// For two eyes, packed into one picture: `side-by-side` or `top-bottom`.
     #[arg(long, value_parser = ["side-by-side", "top-bottom"])]
     stereo: Option<String>,
@@ -374,6 +386,9 @@ fn rendering(args: &Args, tape_clock: Option<tuile_tape::Clock>) -> Result<Rende
         read_ahead_bytes: args.read_ahead_mib.map(|mib| mib << 20),
         tileset: args.tileset.clone(),
         tileset_sse: args.tileset_sse,
+        tileset_brightness: args.tileset_brightness,
+        tileset_contrast: args.tileset_contrast,
+        tileset_pivot: args.tileset_pivot,
         stereo: args.stereo.as_deref().map(|packing| StereoSpec {
             packing: if packing == "top-bottom" {
                 StereoPacking::TopBottom
