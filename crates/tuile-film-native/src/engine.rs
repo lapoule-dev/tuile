@@ -154,6 +154,9 @@ pub struct RenderSpec {
     /// The luminance its contrast turns about, linear; absent, middle grey.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tileset_pivot: Option<f32>,
+    /// A probe: each frame's tileset selection printed, a tile a line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub probe_tiles: bool,
 }
 
 /// A film for two eyes, as a caller writes it: see [`tuile_film::Stereo`].
@@ -272,6 +275,7 @@ impl Default for RenderSpec {
             tileset_brightness: None,
             tileset_contrast: None,
             tileset_pivot: None,
+            probe_tiles: false,
         }
     }
 }
@@ -339,6 +343,7 @@ impl RenderSpec {
             order.night.texels = texels;
         }
         self.towns_over(&mut order.look.towns);
+        order.probe_tiles = self.probe_tiles;
         if let Some(scale) = self.sun_scale {
             order.look.sun_scale = scale;
         }
@@ -495,6 +500,8 @@ const LATER_FIELDS: [&str; 14] = [
     ", tileset: None",
     // How towns are drawn: today's law at its defaults.
     ", towns: TownLook { level: 0.0, level_rounding: 1.0, floor_share: 0.8, passage: TownPassage { centre: 15.0, width: 6.0 }, colour_kelvin: 4130.0, lights_exponent: 2.2 }",
+    // The probe of tiles, which changes no pixel: never in a name.
+    ", probe_tiles: false",
 ];
 
 /// How a tileset's filter that states nothing prints in a rendering's text.
@@ -519,6 +526,7 @@ fn applied_filter() -> String {
 fn canonical(rendering: &Rendering) -> String {
     let mut rendering = rendering.clone();
     rendering.order.frames = None;
+    rendering.order.probe_tiles = false;
     rendering.order.ahead = crate::ReadAhead::default();
     rendering.order.night_plan = None;
     let mut text = format!("{rendering:?}")
@@ -1252,5 +1260,26 @@ mod tests {
 
         let bare = RenderSpec::default().rendering().expect("rendering");
         assert!(!canonical(&bare).contains("filter"), "{}", canonical(&bare));
+    }
+
+    /// The probe of tiles changes no pixel, so no film's name: with it or
+    /// without, a film is the same film.
+    #[test]
+    fn the_probe_of_tiles_names_no_film() {
+        let spec = |probe_tiles| RenderSpec {
+            tileset: Some("ion:42".into()),
+            probe_tiles,
+            ..RenderSpec::default()
+        };
+        let with = spec(true).rendering().expect("rendering");
+        assert!(with.order.probe_tiles);
+        assert_eq!(
+            film_prefix("packs/abc.references", &with),
+            film_prefix(
+                "packs/abc.references",
+                &spec(false).rendering().expect("rendering")
+            )
+        );
+        assert!(!canonical(&with).contains("probe"), "{}", canonical(&with));
     }
 }

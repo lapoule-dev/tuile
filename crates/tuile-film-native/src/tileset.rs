@@ -29,6 +29,7 @@ use std::sync::{Arc, RwLock};
 use glam::{DVec2, DVec3};
 use tuile_core::content::DecodedTileContent;
 use tuile_core::fetch::TileFetcher;
+use tuile_core::source::TileTree;
 use tuile_core::source::{Loaded, TileId, TileLoader};
 use tuile_core::tileset::Tileset;
 use tuile_core::traversal::{
@@ -190,6 +191,9 @@ pub struct Covering {
     /// What was decoded of the tiles fetched, in bytes, for the render's
     /// account.
     pub decoded: u64,
+    /// The last frame's selection, each tile with the screen-space error it
+    /// was selected at.
+    last: Vec<(TileId, f64)>,
 }
 
 impl Covering {
@@ -219,6 +223,7 @@ impl Covering {
             held: HashMap::new(),
             entered: HashMap::new(),
             decoded: 0,
+            last: Vec::new(),
         })
     }
 
@@ -235,10 +240,44 @@ impl Covering {
             self.select(&views, &mut out);
             let wanted = wanted(&out);
             if wanted.is_empty() {
+                self.last.clone_from(&out.selected);
                 return Ok(out.selected.iter().map(|(id, _)| *id).collect());
             }
             self.fetch_all(&wanted).await?;
         }
+    }
+
+    /// The last frame's selection, one line a tile: its id, its level, its
+    /// geometric error, the screen-space error it was selected at, its
+    /// triangles, the ECEF box its vertices span, and its bounding volume —
+    /// what the probe of tiles prints.
+    pub fn listing(&self) -> Vec<String> {
+        self.last
+            .iter()
+            .map(|&(id, sse)| {
+                let tile = self.tree.properties(id);
+                let extent = match self.held.get(&id) {
+                    Some(Kept::Content(content)) => extent_ecef(content)
+                        .map_or("none".to_string(), |(lo, hi)| {
+                            format!("{:.3?} {:.3?}", lo.to_array(), hi.to_array())
+                        }),
+                    _ => "not held".to_string(),
+                };
+                format!(
+                    "tile {} level {} error {:.4} m sse {:.3} px triangles {} extent {extent} volume {:?}",
+                    id.0,
+                    self.tree.level(id),
+                    tile.geometric_error,
+                    sse,
+                    match self.held.get(&id) {
+                        Some(Kept::Content(c)) =>
+                            c.meshes.iter().map(|m| m.indices.len() / 3).sum::<usize>(),
+                        _ => 0,
+                    },
+                    tile.bounding_volume
+                )
+            })
+            .collect()
     }
 
     /// One pass of the traversal, over what is held, with no history.
@@ -509,6 +548,17 @@ fn near_meshes(content: &DecodedTileContent) -> impl Iterator<Item = NearMesh<'_
             radius,
         }
     })
+}
+
+/// The box, ECEF axes, its vertices span: the corners least and most.
+fn extent_ecef(content: &DecodedTileContent) -> Option<(DVec3, DVec3)> {
+    let mut points = content
+        .meshes
+        .iter()
+        .flat_map(|m| m.positions.iter())
+        .map(|p| content.local_origin_ecef + DVec3::from_array(p.map(f64::from)));
+    let first = points.next()?;
+    Some(points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
 }
 
 /// What `content` holds decoded: its meshes and textures.

@@ -88,6 +88,10 @@ pub struct Order {
     pub smooth: Smooth,
     pub smooth_strength: f32,
     pub wire: bool,
+    /// A probe: each frame's tileset selection printed, a tile a line —
+    /// level, errors, triangles, the box its vertices span. Changes no
+    /// pixel, and no film's name.
+    pub probe_tiles: bool,
     /// Two eyes, packed into one picture: see [`tuile_film::Stereo`]. Each
     /// frame is drawn twice, from the eyes its camera gives, out of the
     /// tiles the pack selected for that camera.
@@ -176,6 +180,7 @@ impl Default for Order {
             },
             smooth_strength: 1.0,
             wire: false,
+            probe_tiles: false,
             stereo: None,
             clock: None,
             ahead: ReadAhead::default(),
@@ -1500,6 +1505,11 @@ pub async fn render(
             let covered = match covering.as_mut() {
                 Some(covering) => {
                     let selected = covering.settle(&diff.view, (width, height)).await?;
+                    if order.probe_tiles {
+                        for line in covering.listing() {
+                            println!("tileset frame {}: {line}", diff.frame);
+                        }
+                    }
                     let eye = DVec3::from_array(diff.view.position);
                     let frame = covering.enter(&mut gpu, &selected, eye)?;
                     Some((selected, frame))
