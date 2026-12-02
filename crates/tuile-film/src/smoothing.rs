@@ -16,7 +16,8 @@
 //!   than a bound, in metres. The source's vertices stay where they are; an
 //!   edge on the tile's border is not lifted, so that two tiles still meet
 //!   on one line: the ground it means is its two ends' alone, the same for
-//!   both tiles.
+//!   both tiles. A skirt is cut where its border is, at the same vertex, so
+//!   that it still hangs from the border with no opening between.
 //!
 //! Both are a step at tile load, on the CPU: a draw-time shader cannot add
 //! triangles on this renderer's targets, which have no tessellation stage.
@@ -114,6 +115,23 @@ fn on_the_border(a: [f32; 2], b: [f32; 2]) -> bool {
         || (a[1] > 1.0 - ON && b[1] > 1.0 - ON)
 }
 
+/// A triangle of a skirt, `t`, hung from the border as it is cut: where
+/// two of its vertices are a border edge the surface was cut at (`middles`,
+/// keyed by the edge's ends, lower index first), it is cut there too, into
+/// two triangles of the same winding that share that very vertex. The
+/// skirt's top is then the border itself, vertex for vertex — no opening
+/// between the two, and no wall standing over the surface. Any other
+/// triangle is as it was.
+fn hung_from_the_border(t: [u32; 3], middles: &HashMap<(u32, u32), u32>) -> Vec<u32> {
+    for k in 0..3 {
+        let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        if let Some(&m) = middles.get(&(a.min(b), a.max(b))) {
+            return vec![a, m, c, m, b, c];
+        }
+    }
+    t.to_vec()
+}
+
 /// Each of `positions`' heights over the ellipsoid, in metres: the
 /// positions are relative to `origin` (ECEF).
 fn heights_over_the_ellipsoid(positions: &[[f32; 3]], origin: DVec3) -> Vec<f64> {
@@ -168,11 +186,13 @@ pub fn smooth(mesh: &DecodedMesh, origin: DVec3, how: Smooth) -> (DecodedMesh, S
     let is_surface: std::collections::HashSet<[u32; 3]> =
         surface.indices.as_chunks::<3>().0.iter().copied().collect();
     let mut middles: HashMap<(u32, u32), u32> = HashMap::new();
+    // The skirts' triangles, cut once the surface's border is.
+    let mut walls: Vec<[u32; 3]> = Vec::new();
     let mut moved: Vec<f32> = Vec::new();
     let mut indices = Vec::with_capacity(mesh.indices.len() * 4);
     for t in mesh.indices.as_chunks::<3>().0 {
         if !is_surface.contains(t) {
-            indices.extend_from_slice(t);
+            walls.push(*t);
             continue;
         }
         let mut middle = |a: u32, b: u32| -> u32 {
@@ -212,6 +232,9 @@ pub fn smooth(mesh: &DecodedMesh, origin: DVec3, how: Smooth) -> (DecodedMesh, S
         };
         let (ab, bc, ca) = (middle(t[0], t[1]), middle(t[1], t[2]), middle(t[2], t[0]));
         indices.extend_from_slice(&[t[0], ab, ca, ab, t[1], bc, ca, bc, t[2], ab, bc, ca]);
+    }
+    for t in &walls {
+        indices.extend(hung_from_the_border(*t, &middles));
     }
     done.triangles_after = indices.len() / 3;
     done.furthest = moved.iter().copied().fold(0.0, f32::max);
@@ -335,16 +358,13 @@ mod tests {
         (content.meshes[0].clone(), content.local_origin_ecef)
     }
 
+    /// Edges, each its two ends, lower first.
+    type Edges = std::collections::BTreeSet<(u32, u32)>;
+
     /// A mesh's surface border — the edges of one surface triangle only —
     /// and its skirts' tops — the edges of a skirt's triangle between two
-    /// of the surface's vertices — each edge its two ends, lower first.
-    fn border_and_skirt_tops(
-        mesh: &DecodedMesh,
-        origin: DVec3,
-    ) -> (
-        std::collections::BTreeSet<(u32, u32)>,
-        std::collections::BTreeSet<(u32, u32)>,
-    ) {
+    /// of the surface's vertices.
+    fn border_and_skirt_tops(mesh: &DecodedMesh, origin: DVec3) -> (Edges, Edges) {
         let surface = stitch::without_skirts(mesh, origin);
         let triangles = |indices: &[u32]| indices.as_chunks::<3>().0.to_vec();
         let on_surface: std::collections::HashSet<[u32; 3]> =
