@@ -27,6 +27,9 @@ pub enum Surface {
 /// `common.wgsl`.
 pub(crate) const COVERS: u32 = 16;
 pub(crate) const UNLIT: u32 = 32;
+/// The probe of the base level: a covering tile's texture sampled at its
+/// finest level, never a coarser one ([`crate::FilmGpu::probe_base_level`]).
+pub(crate) const BASE_LEVEL: u32 = 64;
 
 impl Surface {
     /// Its flags in the tile frame.

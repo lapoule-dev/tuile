@@ -223,7 +223,11 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
             let fp = max(length(bx.x * e1 + bx.y * e2), length(by.x * e1 + by.y * e2));
             wider = exp2(sea_bed_bias(textureSampleLevel(sea_tex, samp, uv, 0.0).a, textureSampleLevel(sea_tex, samp, uv, 1.0).a, fp));
         }
-        base *= textureSampleGrad(albedo, samp, uv, ddx * wider, ddy * wider).rgb;
+        if ((tile.flags & BASE_LEVEL) != 0u) {
+            base *= textureSampleLevel(albedo, samp, uv, 0.0).rgb;
+        } else {
+            base *= textureSampleGrad(albedo, samp, uv, ddx * wider, ddy * wider).rgb;
+        }
     }
 
     // PROTOTYPE (terrain smoothing): the mesh, drawn — a pale ground with
