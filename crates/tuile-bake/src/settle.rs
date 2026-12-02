@@ -294,6 +294,12 @@ pub struct Drawn {
 /// never of what the session holds by then (its loads, the heights they
 /// record), which those very loads change.
 ///
+/// Past those, up to a lead, a session opened with a tile store has scouts
+/// ([`Session::scout`]) converging the farther frames' views on sessions of
+/// their own, so that the store holds their tiles by the time they are
+/// announced: `views` is asked for those frames earlier still, and has to
+/// answer the same then too.
+///
 /// Stops at the first frame that does not converge; what was settled before
 /// it is then dropped.
 pub fn settle_each<T, V, R, K>(
@@ -321,6 +327,7 @@ where
     let holding = Mutex::new(Holding::default());
     let holding_ref = &holding;
     let settled_ref = &settled;
+    let scout = session.scout(numbers.len());
     let failed = std::thread::scope(|scope| {
         let (frozen, thawed) = std::sync::mpsc::sync_channel::<Frozen>(LEAD);
         let builder = scope.spawn(move || {
@@ -368,6 +375,16 @@ where
         });
         let mut failed = None;
         for (index, &number) in numbers.iter().enumerate() {
+            if let Some(scout) = &scout {
+                let wanted = scout.reached(index);
+                if !wanted.is_empty() {
+                    let farther: Vec<Vec<ViewStateParams>> = numbers[wanted.clone()]
+                        .iter()
+                        .map(|&n| views(n, session))
+                        .collect();
+                    scout.give(wanted.start, farther);
+                }
+            }
             if let Some(coming) = crate::session::announced(index, numbers.len()) {
                 let coming: Vec<ViewStateParams> = numbers[coming]
                     .iter()
@@ -400,6 +417,7 @@ where
             }
         }
         drop(frozen);
+        drop(scout);
         // Nothing ahead any more: what was announced is settled.
         if failed.is_none() {
             let _ = session.ahead(Vec::new());
