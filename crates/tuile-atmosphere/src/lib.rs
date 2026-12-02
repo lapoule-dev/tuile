@@ -6,6 +6,7 @@
 pub mod aerial;
 pub mod baked;
 pub mod clock;
+pub mod disc;
 #[cfg(feature = "wgpu")]
 pub mod frame_light;
 #[cfg(feature = "wgpu")]

@@ -133,3 +133,93 @@ impl SkyLook {
         [0, 1, 2].map(|c| self.white_balance[c] * w[c])
     }
 }
+
+/// Rec. 709 luminance weights, as the shaders' `luma`.
+pub const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
+
+/// The luminance of a linear colour.
+pub fn luminance(c: [f64; 3]) -> f64 {
+    LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2]
+}
+
+/// `roll_off` in `seen.wgsl`, on the CPU: past `knee`, a colour's luminance
+/// is bent towards one by a `tanh`, its channels keeping their ratios —
+/// nothing is clipped here; a display clips each channel at one after it.
+/// Below the knee, the identity. Held to the shader by
+/// `tests/disc_seen.rs`.
+pub fn roll_off(linear: [f64; 3], knee: f64) -> [f64; 3] {
+    let lit = luminance(linear);
+    if lit <= knee {
+        return linear;
+    }
+    let bent = knee + (1.0 - knee) * ((lit - knee) / (1.0 - knee)).min(10.0).tanh();
+    linear.map(|v| v * bent / lit)
+}
+
+/// What a display shows of a linear, pre-exposed colour under `look`'s
+/// grade, before the transfer curve: the white balance `white`, the
+/// roll-off of highlights at the look's knee, each channel cut at one —
+/// the viewer's `graded` and a film's `present` without its contrast,
+/// saturation and lens glare, which are one, one and an addition.
+pub fn displayed(linear: [f64; 3], white: [f32; 3], knee: f32) -> [f64; 3] {
+    let balanced = [0, 1, 2].map(|c| linear[c] * f64::from(white[c]));
+    roll_off(balanced, f64::from(knee)).map(|v| v.clamp(0.0, 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The roll-off at a knee of one half, each channel cut at one, against
+    /// a table generated once from it. Its other copy is
+    /// `film::tests::the_roll_off_is_the_renderers` in tuile-radiometry,
+    /// which holds its film model to the same numbers without depending on
+    /// this crate — the two change together.
+    #[test]
+    fn the_roll_off_meets_its_reference_table() {
+        let table: [([f64; 3], [f64; 3]); 5] = [
+            ([0.1, 0.2, 0.05], [0.1, 0.2, 0.05]),
+            (
+                [0.6, 0.5, 0.4],
+                [0.5999956941644066, 0.49999641180367216, 0.39999712944293775],
+            ),
+            (
+                [3.0, 0.8, 0.1],
+                [1.0, 0.6219479883003514, 0.07774349853754392],
+            ),
+            (
+                [1.2, 1.0, 0.6],
+                [1.0, 0.8744796683928173, 0.5246878010356903],
+            ),
+            (
+                [9e3, 2e3, 1e2],
+                [1.0, 0.5968332017945857, 0.029841660089729286],
+            ),
+        ];
+        for (c, want) in table {
+            let got = roll_off(c, 0.5).map(|v| v.clamp(0.0, 1.0));
+            for k in 0..3 {
+                assert!((got[k] - want[k]).abs() < 1e-12, "{c:?} {k}: {got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn under_the_knee_the_roll_off_is_the_identity() {
+        let c = [0.3, 0.45, 0.2];
+        assert!(luminance(c) < 0.5);
+        assert_eq!(roll_off(c, 0.5), c);
+    }
+
+    #[test]
+    fn past_the_knee_luminance_bends_towards_one_and_hue_is_kept() {
+        let c = [6.0, 3.0, 0.5];
+        let r = roll_off(c, 0.5);
+        let y = luminance(r);
+        assert!(y < 1.0 && y > 0.99, "{y}");
+        assert!((r[0] / r[1] - 2.0).abs() < 1e-12);
+        // A sun thousands of times white: one, to a part in a hundred
+        // million (the shader's f32 rounds it to one).
+        assert!((luminance(roll_off([1e4; 3], 0.5)) - 1.0).abs() < 1e-8);
+    }
+}

@@ -747,6 +747,46 @@ mod tests {
     use crate::tiles::{TileSeen, GRID};
     use crate::{FieldBounds, Measure};
 
+    /// What is foretold here is shown as the renderer shows it: the
+    /// renderer's roll-off (`tuile_atmosphere::look::roll_off`, held to the
+    /// shader) at a knee of one half, then each channel cut at one. The
+    /// table is generated once from that roll-off; its other copy is
+    /// `look::tests::the_roll_off_meets_its_reference_table` in
+    /// tuile-atmosphere — the two change together.
+    #[test]
+    fn the_roll_off_is_the_renderers() {
+        let table: [([f32; 3], [f64; 3]); 5] = [
+            ([0.1, 0.2, 0.05], [0.1, 0.2, 0.05]),
+            (
+                [0.6, 0.5, 0.4],
+                [0.5999956941644066, 0.49999641180367216, 0.39999712944293775],
+            ),
+            (
+                [3.0, 0.8, 0.1],
+                [1.0, 0.6219479883003514, 0.07774349853754392],
+            ),
+            (
+                [1.2, 1.0, 0.6],
+                [1.0, 0.8744796683928173, 0.5246878010356903],
+            ),
+            (
+                [9e3, 2e3, 1e2],
+                [1.0, 0.5968332017945857, 0.029841660089729286],
+            ),
+        ];
+        for (c, theirs) in table {
+            let ours = shown(c, 1.0, 1.0);
+            for k in 0..3 {
+                assert!(
+                    (f64::from(ours[k]) - theirs[k]).abs() < 1e-5,
+                    "{c:?} channel {k}: {} against the renderer's {}",
+                    ours[k],
+                    theirs[k]
+                );
+            }
+        }
+    }
+
     /// A film of `wide` × 4 tiles of level 13 about `tone`, of varied tone
     /// and colour, whose first `dark` columns are a capture `stops` darker
     /// — over a reference level that shows the same ground as one picture.

@@ -180,16 +180,9 @@ pub struct AtmosphereUniform {
     pub moon_body: [[f32; 4]; 3],
 }
 
-/// The sun's linear limb darkening, `1 − u (1 − μ)`: grey, `u = 0.6`.
-pub const SUN_LIMB_DARKENING: f64 = 0.6;
-
-/// The solid angle of a disc of angular radius `rho`, radians: `2π (1 −
-/// cos ρ)`, written as `4π sin²(ρ/2)` — the same in f64, and a disc a
-/// quarter of a degree across keeps its digits.
-pub fn disc_solid_angle(rho: f64) -> f64 {
-    let s = (0.5 * rho).sin();
-    4.0 * std::f64::consts::PI * s * s
-}
+// Where the disc is drawn on the CPU too (`crate::disc`), and read from
+// here as before.
+pub use crate::disc::{disc_solid_angle, SUN_LIMB_DARKENING};
 
 impl AtmosphereUniform {
     /// `params` as the shaders read them, lit by `light`, from the frame's
