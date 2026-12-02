@@ -7,8 +7,12 @@
 //! ```text
 //! cargo run -p tuile-tape --bin tuile-tape -- travel travel.mcap \
 //!     <from lon,lat,height> <to lon,lat,height> <seconds> <fps> <look> \
-//!     [ease-seconds] [fovy-deg] [start-utc]
+//!     [ease-seconds | arrive:<power>] [fovy-deg] [start-utc]
 //! ```
+//!
+//! The pace is an ease at each end, in seconds, or `arrive:<power>`: fastest
+//! on the first frame, slowing all along to rest on the last
+//! ([`tuile_tape::travel::Pace`]).
 //!
 //! Heights are metres over the WGS84 ellipsoid. The look is `ahead:<pitch>`
 //! (along the travel), `heading:<heading>,<pitch>` (degrees from north
@@ -18,7 +22,7 @@
 //! ([`tuile_tape::Clock`]), a second of sky for each second of film, and
 //! the film is lit by its hour.
 
-use tuile_tape::travel::{Look, Place, Travel};
+use tuile_tape::travel::{Look, Pace, Place, Travel};
 use tuile_tape::Tape;
 
 /// Seconds to gather speed and to come to rest, unless the command line
@@ -29,7 +33,8 @@ const EASE_OF_TRAVEL: f64 = 0.2;
 const FOVY_DEG: f64 = 45.0;
 
 const USAGE: &str = "usage: tuile-tape travel <path> <from lon,lat,height> <to lon,lat,height> \
-                     <seconds> <fps> <look> [ease-seconds] [fovy-deg] [start-utc]";
+                     <seconds> <fps> <look> [ease-seconds | arrive:<power>] [fovy-deg] \
+                     [start-utc]";
 
 /// `args` are the arguments after the subcommand's name.
 pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -43,8 +48,8 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let written = tape.finish()?;
     println!(
-        "{path}: {written} frames, {} s at {} fps, easing {} s at each end",
-        travel.seconds, travel.fps, travel.ease_s
+        "{path}: {written} frames, {} s at {} fps, {:?}",
+        travel.seconds, travel.fps, travel.pace
     );
     Ok(())
 }
@@ -81,7 +86,16 @@ fn parse(args: &[String]) -> Result<(String, Travel), String> {
         seconds,
         fps: number(4, "the frames a second")?.ok_or_else(|| USAGE.to_owned())?,
         look: Look::parse(needed(5)?)?,
-        ease_s: number(6, "the ease")?.unwrap_or(seconds * EASE_OF_TRAVEL),
+        pace: match word(6).and_then(|w| w.strip_prefix("arrive:")) {
+            Some(power) => Pace::Arriving {
+                power: power
+                    .parse()
+                    .map_err(|_| format!("the arrival's power is not a number: {power}"))?,
+            },
+            None => Pace::Eased {
+                ease_s: number(6, "the ease")?.unwrap_or(seconds * EASE_OF_TRAVEL),
+            },
+        },
         fovy_deg: number(7, "the field of view")?.unwrap_or(FOVY_DEG),
         start_utc,
     };
@@ -104,16 +118,23 @@ mod tests {
             parse(&words("t.mcap 1,45,300 1.01,45,200 20 30 ahead:-10")).expect("parsed");
         assert_eq!(path, "t.mcap");
         assert_eq!(t.to.height_m, 200.0);
-        assert_eq!(t.ease_s, 4.0);
+        assert_eq!(t.pace, Pace::Eased { ease_s: 4.0 });
         assert_eq!(t.fovy_deg, FOVY_DEG);
         assert_eq!(t.start_utc, None);
         let (_, t) = parse(&words(
             "t.mcap 1,45,300 1.01,45,200 20 30 heading:90,0 2 60 2026-06-21T10:00:00Z",
         ))
         .expect("parsed");
-        assert_eq!((t.ease_s, t.fovy_deg), (2.0, 60.0));
+        assert_eq!((t.pace, t.fovy_deg), (Pace::Eased { ease_s: 2.0 }, 60.0));
         assert!(t.clock().is_some());
+        let (_, t) = parse(&words(
+            "t.mcap 1,45,300 1.01,45,200 20 30 at:1.02,45,100 arrive:4 60",
+        ))
+        .expect("parsed");
+        assert_eq!(t.pace, Pace::Arriving { power: 4.0 });
         for wrong in [
+            "t.mcap 1,45,300 1.01,45,200 20 30 ahead:0 arrive:1",
+            "t.mcap 1,45,300 1.01,45,200 20 30 ahead:0 arrive:x",
             "t.mcap 1,45,300 1.01,45,200 20",
             "t.mcap 1,45,300 1.01,45,200 20 30 sideways:3",
             "t.mcap 1,45,300 1.01,45,200 20 30 ahead:0 15",

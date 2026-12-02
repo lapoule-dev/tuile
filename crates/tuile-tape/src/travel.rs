@@ -14,10 +14,12 @@
 //! Heights are over the WGS84 ellipsoid, as every tape of this crate states
 //! them: a tape knows no terrain.
 //!
-//! The camera starts at rest, gathers speed over [`Travel::ease_s`],
-//! travels at a constant speed, and slows to rest over the same time at
-//! the end: its speed follows half a cosine up and down, so that neither
-//! the speed nor the position jumps anywhere along the way.
+//! How it moves along is its [`Pace`]: either it starts at rest, gathers
+//! speed over an ease, travels at a constant speed, and slows to rest over
+//! the same time at the end, its speed following half a cosine up and
+//! down; or it arrives — fastest on its first frame, slowing all along to
+//! rest on its last, by one law. Either way neither the speed nor the
+//! position jumps anywhere along the way.
 //!
 //! The frames are `1 / fps` apart, so that the tape's clock is exact, and a
 //! travelling lasts a whole number of them: its duration is rounded to
@@ -152,9 +154,8 @@ pub struct Travel {
     pub seconds: f64,
     /// Frames a second of film.
     pub fps: f64,
-    /// Seconds to gather speed at the start, and to come to rest at the
-    /// end; at most half of [`Self::seconds`].
-    pub ease_s: f64,
+    /// How it moves along the line.
+    pub pace: Pace,
     /// The vertical field of view, degrees.
     pub fovy_deg: f64,
     /// The first frame's instant, Unix seconds UTC, if the film is to be
@@ -204,11 +205,22 @@ impl Travel {
                 self.fps
             ));
         }
-        if !(self.ease_s.is_finite() && (0.0..=self.seconds / 2.0).contains(&self.ease_s)) {
-            return Err(format!(
-                "a travelling eases over at most half its {} s, not {}",
-                self.seconds, self.ease_s
-            ));
+        match self.pace {
+            Pace::Eased { ease_s } => {
+                if !(ease_s.is_finite() && (0.0..=self.seconds / 2.0).contains(&ease_s)) {
+                    return Err(format!(
+                        "a travelling eases over at most half its {} s, not {ease_s}",
+                        self.seconds
+                    ));
+                }
+            }
+            Pace::Arriving { power } => {
+                if !(power.is_finite() && power > 1.0) {
+                    return Err(format!(
+                        "an arrival slows by a power above one, not {power}"
+                    ));
+                }
+            }
         }
         if !(self.fovy_deg > 0.0 && self.fovy_deg < 180.0) {
             return Err(format!("not a field of view: {}°", self.fovy_deg));
@@ -272,7 +284,7 @@ impl Travel {
     /// The camera `t` seconds into the film.
     pub fn camera(&self, t: f64) -> Frame {
         let total = self.duration_s();
-        let along = eased(t.clamp(0.0, total), total, self.ease_s);
+        let along = self.pace.along(t.clamp(0.0, total), total);
         let eye = self.at(along);
         let zenith = up_at(eye);
         let ahead = horizontal(self.to.ecef() - self.from.ecef(), zenith);
@@ -303,6 +315,36 @@ impl Travel {
             ..ground
         })
     }
+}
+
+/// How a travelling moves along its line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pace {
+    /// At rest at both ends: it gathers speed over `ease_s` seconds,
+    /// holds it, and comes to rest over as many ([`eased`]).
+    Eased { ease_s: f64 },
+    /// An arrival: fastest on the first frame, then slowing all along, by
+    /// one law, to rest on the last ([`arriving`]). The higher the power,
+    /// the more of the way is covered early and the longer the slow end.
+    Arriving { power: f64 },
+}
+
+impl Pace {
+    /// The fraction of the way covered `t` seconds into `total`.
+    pub fn along(self, t: f64, total: f64) -> f64 {
+        match self {
+            Pace::Eased { ease_s } => eased(t, total, ease_s),
+            Pace::Arriving { power } => arriving(t, total, power),
+        }
+    }
+}
+
+/// The fraction of the way covered `t` seconds into an arrival of `total`
+/// seconds: `1 − (1 − t/total)^power`. Its speed, `power/total ·
+/// (1 − t/total)^(power − 1)` of the way a second, is highest at the start
+/// and falls continuously to nought at the end.
+pub fn arriving(t: f64, total: f64, power: f64) -> f64 {
+    1.0 - (1.0 - (t / total).clamp(0.0, 1.0)).powf(power)
 }
 
 /// The fraction of the way covered `t` seconds into a travel of `total`
@@ -417,7 +459,7 @@ mod tests {
             look,
             seconds: 20.0,
             fps: 30.0,
-            ease_s: 4.0,
+            pace: Pace::Eased { ease_s: 4.0 },
             fovy_deg: 50.0,
             start_utc: None,
         }
@@ -600,7 +642,7 @@ mod tests {
                 lat_deg: 0.0,
                 height_m: 0.0,
             },
-            ease_s: 0.0,
+            pace: Pace::Eased { ease_s: 0.0 },
             ..travel(Look::Ahead { pitch_deg: -30.0 })
         };
         assert!(at(9.0).check().is_ok());
@@ -642,7 +684,9 @@ mod tests {
         for (seconds, frames) in [(7.76, 234), (20.01, 601)] {
             let ride = Travel {
                 seconds,
-                ease_s: seconds * 0.2,
+                pace: Pace::Eased {
+                    ease_s: seconds * 0.2,
+                },
                 ..t
             };
             let cameras = ride.cameras().expect("accepted");
@@ -665,7 +709,7 @@ mod tests {
         for wrong in [
             Travel {
                 seconds: 0.01,
-                ease_s: 0.0,
+                pace: Pace::Eased { ease_s: 0.0 },
                 ..t
             },
             Travel { seconds: 1e12, ..t },
@@ -751,7 +795,14 @@ mod tests {
         assert!((clock.instant(31) - 1_750_000_001.0).abs() < 1e-9);
         assert!(t.check().is_ok());
         for wrong in [
-            Travel { ease_s: 11.0, ..t },
+            Travel {
+                pace: Pace::Eased { ease_s: 11.0 },
+                ..t
+            },
+            Travel {
+                pace: Pace::Arriving { power: 1.0 },
+                ..t
+            },
             Travel { seconds: 0.0, ..t },
             Travel { fps: -1.0, ..t },
             Travel {
@@ -761,6 +812,31 @@ mod tests {
         ] {
             assert!(wrong.check().is_err(), "{wrong:?}");
         }
+    }
+
+    /// An arrival starts at its first point and ends at rest on its last;
+    /// its speed is highest at the start and falls all along, never
+    /// stepping.
+    #[test]
+    fn an_arrival_is_fastest_at_the_start_and_comes_to_rest() {
+        let (total, power) = (11.64, 4.0);
+        let speed = |t: f64| (arriving(t + 1e-6, total, power) - arriving(t, total, power)) / 1e-6;
+        assert_eq!(arriving(0.0, total, power), 0.0);
+        assert!((arriving(total, total, power) - 1.0).abs() < 1e-12);
+        assert!((speed(0.0) - power / total).abs() < 1e-4, "{}", speed(0.0));
+        assert!(speed(total - 1e-5) < 1e-9);
+        let mut last = speed(0.0);
+        for n in 1..2000 {
+            let v = speed(f64::from(n) * total / 2000.0);
+            assert!(v <= last + 1e-9, "faster at {n}: {last} -> {v}");
+            assert!(
+                last - v < 0.01 * power / total,
+                "a step at {n}: {last} -> {v}"
+            );
+            last = v;
+        }
+        // Most of the way early: two thirds of it in the first quarter.
+        assert!(arriving(total / 4.0, total, power) > 0.66);
     }
 
     /// The words a command line uses.

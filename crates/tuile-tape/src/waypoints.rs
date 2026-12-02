@@ -742,7 +742,7 @@ impl Curve {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::travel::{Look, Travel};
+    use crate::travel::{Look, Pace, Travel};
     use crate::Tape;
 
     const ORIGIN: (f64, f64) = (1.4430399, 43.6043468);
@@ -850,7 +850,7 @@ mod tests {
             },
             seconds: 20.0,
             fps: 30.0,
-            ease_s: 0.0,
+            pace: Pace::Eased { ease_s: 0.0 },
             fovy_deg: 50.0,
             start_utc: None,
         };
@@ -907,12 +907,12 @@ mod tests {
             },
             seconds: 20.0,
             fps: 30.0,
-            ease_s: 4.0,
+            pace: Pace::Eased { ease_s: 4.0 },
             fovy_deg: 50.0,
             start_utc: None,
         };
         // The share of the chord covered once the ease is over.
-        let eased = (travel.ease_s / 2.0) / (travel.seconds - travel.ease_s);
+        let eased = (4.0 / 2.0) / (travel.seconds - 4.0);
         let place = |along: f64| {
             let g = ecef_to_geodetic(travel.at(along));
             Place {
