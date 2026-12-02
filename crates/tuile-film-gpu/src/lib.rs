@@ -322,8 +322,6 @@ pub struct FilmGpu {
     rq_blas: std::collections::HashMap<TileKey, (wgpu::Blas, wgpu::Buffer)>,
     rq_usage: wgpu::BufferUsages,
     rq_instances: usize,
-    /// LAB PROBE: one jittered sun ray a sample, within the disc (`ROPP_RQ_CONE`).
-    rq_cone: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     settings: Settings,
@@ -1593,7 +1591,6 @@ impl FilmGpu {
                 wgpu::BufferUsages::empty()
             },
             rq_instances: 0,
-            rq_cone: std::env::var("ROPP_RQ_CONE").is_ok_and(|v| v == "1"),
             light: FrameLight::of(&settings.look),
             lit: settings.look,
             sea: None,
