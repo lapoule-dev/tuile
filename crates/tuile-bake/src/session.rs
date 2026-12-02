@@ -688,6 +688,9 @@ pub(crate) struct Live {
     /// The ground last drawn, tile by tile, prepared and held for
     /// stitching: a tile selected again is not prepared again.
     drawer: crate::drawer::GroundDrawer,
+    /// What the session was opened on, when it is a globe: what a bake's
+    /// scouts open their own sessions on ([`Session::scout`]).
+    globe: Option<Box<crate::globe::GlobeConfig>>,
     /// Kept alive for as long as the session: dropping it ends the server.
     _server: std::thread::JoinHandle<()>,
 }
@@ -819,6 +822,25 @@ impl Session {
         Ok(Self(Source::Live(Box::new(Live::from_parts(
             runtime, tree, loader, config,
         )?))))
+    }
+
+    /// Notes what the session was opened on, for its scouts
+    /// ([`Self::scout`]).
+    pub(crate) fn set_globe(&mut self, config: crate::globe::GlobeConfig) {
+        if let Source::Live(live) = &mut self.0 {
+            live.globe = Some(Box::new(config));
+        }
+    }
+
+    /// Scouts for a bake of `len` frames on this session's globe, fetching
+    /// into its tile store the tiles of the frames past those the bake
+    /// announces ([`crate::scout`]). `None` for a session that is not a
+    /// globe opened with a tile store.
+    pub fn scout(&self, len: usize) -> Option<crate::scout::Scout> {
+        match &self.0 {
+            Source::Live(live) => crate::scout::Scout::start(live.globe.as_deref()?, len),
+            Source::Packed(_) => None,
+        }
     }
 
     pub(crate) fn set_heights(&mut self, heights: Arc<tuile_terrain::TerrainHeights>) {
@@ -1399,6 +1421,7 @@ impl Live {
             grounds: None,
             shedding,
             drawer: crate::drawer::GroundDrawer::new(),
+            globe: None,
             _server: server_thread,
         })
     }

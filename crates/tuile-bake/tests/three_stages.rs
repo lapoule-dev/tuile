@@ -17,7 +17,10 @@
 //!   tiles loading beside the current one: the same selection every frame,
 //!   the same heights read off every ground, bit for bit;
 //! - baking ([`tuile_bake::bake::bake_frames`]), the poses ahead announced:
-//!   the same pack, byte for byte, and the same selections.
+//!   the same pack, byte for byte, and the same selections;
+//! - both through a tile store, with scouts fetching the frames past the
+//!   announced ones into it ([`tuile_bake::scout::Scout`]): the same
+//!   selections, the same heights, the same pack.
 //!
 //! The views a frame is settled on are a function of the frame alone: what
 //! the session holds — its residency, the heights its loads record — is
@@ -323,9 +326,9 @@ fn heights(i: u32, ground: &Ground) -> Vec<Option<u64>> {
 }
 
 /// Settling, frame after frame, on one thread: the reference.
-fn settled_in_turn(session: &mut Session) -> Vec<(u64, Vec<Option<u64>>)> {
+fn settled_in_turn(session: &mut Session, frames: u32) -> Vec<(u64, Vec<Option<u64>>)> {
     session.keep_ground();
-    (0..FRAMES)
+    (0..frames)
         .map(|i| {
             let v = views(i, session);
             session.frame(v).expect("a frame");
@@ -337,9 +340,9 @@ fn settled_in_turn(session: &mut Session) -> Vec<(u64, Vec<Option<u64>>)> {
 }
 
 /// Settling in stages, as a bake does.
-fn settled_in_stages(session: &mut Session) -> Vec<(u64, Vec<Option<u64>>)> {
+fn settled_in_stages(session: &mut Session, frames: u32) -> Vec<(u64, Vec<Option<u64>>)> {
     session.keep_ground();
-    let numbers: Vec<u32> = (0..FRAMES).collect();
+    let numbers: Vec<u32> = (0..frames).collect();
     settle_each(
         session,
         &mut GroundDrawer::new(),
@@ -364,9 +367,14 @@ fn read(settled: &[(u64, Vec<Option<u64>>)]) -> usize {
 
 #[test]
 fn settling_in_stages_is_settling_frame_after_frame() {
-    let in_turn = settled_in_turn(&mut Session::globe(config(Finish::Identity)).expect("a globe"));
-    let in_stages =
-        settled_in_stages(&mut Session::globe(config(Finish::Identity)).expect("a globe"));
+    let in_turn = settled_in_turn(
+        &mut Session::globe(config(Finish::Identity)).expect("a globe"),
+        FRAMES,
+    );
+    let in_stages = settled_in_stages(
+        &mut Session::globe(config(Finish::Identity)).expect("a globe"),
+        FRAMES,
+    );
     assert!(
         read(&in_turn) > (FRAMES * GRID * GRID / 2) as usize,
         "the ground answered"
@@ -501,6 +509,72 @@ fn a_bake_in_stages_writes_the_pack_a_bake_frame_after_frame_writes() {
     assert!(stages == turn, "the packs differ");
 }
 
+/// Frames enough for scouts to work past the ones announced: the bake
+/// announces 8 ahead, and the scouts take the frames after those.
+const SCOUTED: u32 = 24;
+
+/// The frames scouts converged so far, in this process.
+fn scouted() -> u64 {
+    tuile_core::metrics::metrics().scout_frames.get()
+}
+
+/// A session over the made-up globe through a tile store of its own.
+fn through_a_store(finish: Finish) -> Session {
+    let config = config_over(
+        finish,
+        MadeUp::new(Latency::QUICK),
+        Some(Arc::new(Memory::default())),
+    );
+    Session::globe(config).expect("a globe")
+}
+
+#[test]
+fn settling_with_scouts_is_settling_frame_after_frame() {
+    let in_turn = settled_in_turn(&mut through_a_store(Finish::Identity), SCOUTED);
+    let before = scouted();
+    let in_stages = settled_in_stages(&mut through_a_store(Finish::Identity), SCOUTED);
+    assert!(scouted() > before, "the scouts converged frames");
+    assert!(
+        read(&in_turn) > (SCOUTED * GRID * GRID / 2) as usize,
+        "the ground answered"
+    );
+    assert_eq!(in_stages.len(), in_turn.len());
+    for (i, (stages, turn)) in in_stages.iter().zip(&in_turn).enumerate() {
+        assert_eq!(stages.0, turn.0, "frame {i}: another selection");
+        assert!(stages.1 == turn.1, "frame {i}: other heights");
+    }
+}
+
+#[test]
+fn a_bake_with_scouts_writes_the_pack_a_bake_frame_after_frame_writes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = || Some(Arc::new(Memory::default()));
+    let (turn, turn_selections) = {
+        let (mut session, packed) = baking_over(MadeUp::new(Latency::QUICK), store());
+        baked_in_turn(
+            &mut session,
+            &packed,
+            &dir.path().join("in-turn.tuilepack"),
+            SCOUTED,
+        )
+    };
+    let before = scouted();
+    let (stages, stage_selections) = {
+        let (mut session, packed) = baking_over(MadeUp::new(Latency::QUICK), store());
+        let poses: Vec<tuile_tape::Frame> = (0..SCOUTED).map(pose).collect();
+        baked_in_stages(
+            &mut session,
+            &packed,
+            &dir.path().join("in-stages.tuilepack"),
+            SCOUTED,
+            &mut Poses(&poses),
+        )
+    };
+    assert!(scouted() > before, "the scouts converged frames");
+    assert_eq!(stage_selections, turn_selections, "another selection");
+    assert!(stages == turn, "the packs differ");
+}
+
 /// The frames of the measured bake: twice the frames ahead a bake can
 /// fetch for, and more.
 const MEASURED_FRAMES: u32 = 48;
@@ -561,6 +635,7 @@ fn a_cold_bake_through_a_store_measured() {
         m.store_bytes_served.get(),
     ];
     let waits_before = m.bake_frame_seconds.count();
+    let scouts_before = [m.scout_frames.get(), m.scout_frames_given_up.get()];
     let poses: Vec<tuile_tape::Frame> = (0..MEASURED_FRAMES).map(pose).collect();
     let mut noted = Noted {
         tape: Poses(&poses),
@@ -615,6 +690,11 @@ fn a_cold_bake_through_a_store_measured() {
         store[1],
         store[2] as f64 / 1024.0,
         store[3] as f64 / 1024.0,
+    );
+    println!(
+        "MEASURED scouts converged {} frames, gave up {}",
+        m.scout_frames.get() - scouts_before[0],
+        m.scout_frames_given_up.get() - scouts_before[1],
     );
 
     assert_eq!(selections, reference_selections, "another selection");

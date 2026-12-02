@@ -16,6 +16,7 @@ pub mod open;
 
 pub mod packed;
 pub mod progress;
+pub mod scout;
 mod session;
 pub mod settle;
 mod shed;
