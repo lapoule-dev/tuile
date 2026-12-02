@@ -10,7 +10,7 @@ mod sources;
 mod store_log;
 mod switch;
 
-pub use provenance::{digest, Provenance, TerrainOrigin};
+pub use provenance::{digest, ImagerySet, Provenance, TerrainOrigin};
 pub use reach::{DeferredImagery, DeferredTerrain, Memory, Patience};
 pub use sources::{credit_line, Credit, Held, Sources, TilesetSource};
 pub use switch::SwitchableImagery;
@@ -581,9 +581,15 @@ pub struct GlobeOptions {
     /// specification says so. `None` by default: no substitute is ever
     /// asked for, and nothing changes.
     pub substitute: Option<SubstituteImagery>,
+    /// The night layer: a source of the lights the ground gives at night,
+    /// draped above the imagery as layer [`NIGHT_LAYER`] by the same rule —
+    /// each tile at the level the budget gives it — from its own tiles and
+    /// its own floor. `None` by default: no night layer is declared, asked
+    /// for or counted, and nothing changes.
+    pub night: Option<NightImagery>,
     /// How many decoded, reprojected imagery tiles the loader remembers for
-    /// the terrain tiles that share them (each lane: the imagery and its
-    /// substitute). 512 by default: 128 MiB of RGBA8 256-pixel tiles held
+    /// the terrain tiles that share them (each lane: the imagery, its
+    /// substitute, the night layer). 512 by default: 128 MiB of RGBA8 256-pixel tiles held
     /// outside the budget, which a phone may want smaller.
     pub imagery_cache_tiles: usize,
     /// How many decoded terrain meshes the loader remembers. 512 by default.
@@ -605,6 +611,7 @@ impl Default for GlobeOptions {
             stored_imagery: tuile_core::texels::StoredPlan::default(),
             decode_normals: true,
             substitute: None,
+            night: None,
             imagery_cache_tiles: DEFAULT_CACHE_TILES,
             mesh_cache_tiles: DEFAULT_CACHE_TILES,
         }
@@ -732,45 +739,145 @@ impl std::fmt::Debug for HeldDrape {
     }
 }
 
-/// Which imagery a fetch is of: the source layer, or its substitute
-/// ([`GlobeOptions::substitute`]).
+/// Which imagery a fetch is of: the source layer, its substitute
+/// ([`GlobeOptions::substitute`]), or the night layer above them
+/// ([`GlobeOptions::night`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lane {
     Source,
     Substitute,
+    Night,
 }
 
 impl Lane {
-    /// The lane of a drape of `layer`, for a loader that has a substitute
-    /// or not: a substitute layer asked of a loader without one is drawn
-    /// from the source.
-    fn of(layer: LayerId, has_substitute: bool) -> Self {
-        if layer.is_substitute() && has_substitute {
-            Lane::Substitute
-        } else {
-            Lane::Source
-        }
-    }
-
     fn role(self) -> tuile_core::metrics::LayerRole {
         match self {
             Lane::Source => tuile_core::metrics::LayerRole::Source,
             Lane::Substitute => tuile_core::metrics::LayerRole::Substitute,
+            Lane::Night => tuile_core::metrics::LayerRole::Upper,
+        }
+    }
+
+    /// The imagery set its tiles are noted under.
+    fn set(self) -> ImagerySet {
+        match self {
+            Lane::Source => ImagerySet::Source,
+            Lane::Substitute => ImagerySet::Substitute,
+            Lane::Night => ImagerySet::Night,
+        }
+    }
+
+    /// The lane a drape's floor is drawn from: the source's under a
+    /// substitute drape — the pinned floor is one set of tiles, and the
+    /// guarantee against black ground is not the substitute's — and its
+    /// own for every other lane: the night layer stands on its own coarse
+    /// tiles, never on the ground's picture.
+    fn floor(self) -> Lane {
+        match self {
+            Lane::Substitute => Lane::Source,
+            own => own,
+        }
+    }
+
+    /// Whether a tile of it absent at every level is left out of its drape
+    /// rather than failing it: the substitute's, which the source floor
+    /// covers, and the night's, where absent is no light at all. The
+    /// source's ground would be bare: its absence is an error.
+    fn leaves_out_absent(self) -> bool {
+        !matches!(self, Lane::Source)
+    }
+
+    /// Whether its drape is the ground's picture, which bare or short
+    /// coverage leaves showing the uncovered colour: the source's and the
+    /// substitute's. A night drape with no tile over it is unlit ground.
+    fn is_ground(self) -> bool {
+        !matches!(self, Lane::Night)
+    }
+
+    /// What a drape of it is identified by ([`DrapeContent::identity`]).
+    fn identified_by(self) -> Identified {
+        match self {
+            Lane::Night => Identified::Asked,
+            Lane::Source | Lane::Substitute => Identified::Served,
+        }
+    }
+
+    /// The [`ImageryLayer::source`](raster::ImageryLayer::source) of a tile
+    /// of its drape: the imagery's generation, `generation`; under a
+    /// substitute drape, its mosaic (not its `floor`) with the substitute's
+    /// bit over the lane's generation; every tile of a night drape with
+    /// the upper layer's bit over the night's.
+    fn stamp(self, floor: bool, generation: u64, lane_generation: u64) -> u32 {
+        // Truncated on purpose: an identity among the imagery sets one
+        // session holds at once, of which there are a handful.
+        match self {
+            Lane::Substitute if !floor => {
+                (lane_generation as u32 & !raster::SUBSTITUTE_SOURCE) | raster::SUBSTITUTE_SOURCE
+            }
+            Lane::Night => {
+                (lane_generation as u32 & !(raster::SUBSTITUTE_SOURCE | raster::UPPER_SOURCE))
+                    | raster::UPPER_SOURCE
+            }
+            _ => generation as u32,
         }
     }
 }
 
-/// The substitute's half of the loader: its provider, its decoded tiles,
-/// its fetches in flight — the source's, again, for another imagery set.
-struct SubstituteLane {
+/// What a drape's identity is taken over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Identified {
+    /// The tiles served, an ancestor where one stood in: the ground's, as
+    /// a consumer recomputes it from the layers it composed.
+    Served,
+    /// The tiles asked for — the identity a consumer that holds the drape
+    /// is asked about ([`GlobeOptions::held_drape`]) — so that a drape the
+    /// consumer recorded under its identity is withheld whatever stood in
+    /// for its tiles. The night layer's: where its absences are the rule, an
+    /// identity of what was served would never be the one asked about.
+    Asked,
+}
+
+/// A lane of the loader beside the source's: its provider, its decoded
+/// tiles, its fetches in flight — the source's, again, for another imagery
+/// set (the substitute, the night layer).
+struct SideLane {
     provider: Arc<dyn ImageryProvider>,
     cache: Mutex<ImageryCache>,
     fetching: ImageryInFlight,
 }
 
-/// Why a substitute tile has no picture: absent at its level and at every
-/// level above. Its drape leaves it out, and the source floor covers.
-const ABSENT_EVERYWHERE: &str = "absent at every level of the substitute";
+impl SideLane {
+    fn of(provider: Arc<dyn ImageryProvider>, opts: &GlobeOptions) -> Self {
+        Self {
+            provider,
+            cache: Mutex::new(opts.imagery_cache()),
+            fetching: ImageryInFlight::default(),
+        }
+    }
+}
+
+/// Why a tile of a side lane has no picture: absent at its level and at
+/// every level above. Its drape leaves it out: the source floor covers a
+/// substitute's ground; a night tile's ground has no light.
+const ABSENT_EVERYWHERE: &str = "absent at every level of the layer";
+
+/// The layer the night lights are draped as: an upper ground layer, above
+/// the base imagery (`LayerId(0)`) and ground as much as it is, its level
+/// chosen per tile by the budget like any layer's ([`GlobeOptions::night`]).
+pub const NIGHT_LAYER: LayerId = LayerId(1);
+
+/// A source of the lights the ground gives at night, draped as
+/// [`NIGHT_LAYER`]: any provider — a URL template, a repository source, a
+/// tile store's layer. Where it has no tile at any level, there is no
+/// light.
+#[derive(Clone)]
+pub struct NightImagery(pub Arc<dyn ImageryProvider>);
+
+impl std::fmt::Debug for NightImagery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NightImagery(..)")
+    }
+}
 
 /// An imagery source to draw a layer's far tiles from, in its place: any
 /// provider — a URL template, a catalog entry, a repository source. What
@@ -905,7 +1012,9 @@ pub struct PlanetaryLoader<T: TerrainSource, I: ImageryProvider> {
     /// at once is fetched once: see [`ImageryInFlight`].
     fetching: ImageryInFlight,
     /// The substitute layer's lane, when the host gave one.
-    substitute: Option<SubstituteLane>,
+    substitute: Option<SideLane>,
+    /// The night layer's lane, when the host gave one.
+    night: Option<SideLane>,
     /// The terrain tiles being fetched or built, likewise.
     building: TerrainInFlight,
     /// What changed in what [`TileLoader::holds`] reads, as it changed: the
@@ -938,31 +1047,48 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         cache
     }
 
-    /// The provider of `lane`: the source's, or the substitute's when there
+    /// The lane a drape of `layer` is drawn from: the night layer's, the
+    /// substitute's, each when the loader has one, else the source's. A
+    /// layer asked of a loader without its lane is the source: the loader
+    /// never declares one it cannot drape ([`TileLoader::drapes`]).
+    fn lane_of(&self, layer: LayerId) -> Lane {
+        if layer == NIGHT_LAYER && self.night.is_some() {
+            Lane::Night
+        } else if layer.is_substitute() && self.substitute.is_some() {
+            Lane::Substitute
+        } else {
+            Lane::Source
+        }
+    }
+
+    /// The side lane `lane` is, when the loader has it.
+    fn side(&self, lane: Lane) -> Option<&SideLane> {
+        match lane {
+            Lane::Source => None,
+            Lane::Substitute => self.substitute.as_ref(),
+            Lane::Night => self.night.as_ref(),
+        }
+    }
+
+    /// The provider of `lane`: the source's, or the side lane's when there
     /// is one.
     fn provider(&self, lane: Lane) -> &dyn ImageryProvider {
-        match (&self.substitute, lane) {
-            (Some(s), Lane::Substitute) => s.provider.as_ref(),
-            _ => &self.imagery,
+        match self.side(lane) {
+            Some(s) => s.provider.as_ref(),
+            None => &self.imagery,
         }
     }
 
     fn cache_of(&self, lane: Lane) -> &Mutex<ImageryCache> {
-        match (&self.substitute, lane) {
-            (Some(s), Lane::Substitute) => &s.cache,
-            _ => &self.cache,
-        }
+        self.side(lane).map_or(&self.cache, |s| &s.cache)
     }
 
     fn flights(&self, lane: Lane) -> &ImageryInFlight {
-        match (&self.substitute, lane) {
-            (Some(s), Lane::Substitute) => &s.fetching,
-            _ => &self.fetching,
-        }
+        self.side(lane).map_or(&self.fetching, |s| &s.fetching)
     }
 
     /// Keeps a decoded tile of `lane`: the source's as
-    /// [`Self::keep_imagery`] does, the substitute's in its own cache (its
+    /// [`Self::keep_imagery`] does, a side lane's in its own cache (its
     /// store's presence is not followed by the store log: see the design).
     fn keep_of(
         &self,
@@ -974,7 +1100,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
     ) {
         match lane {
             Lane::Source => self.keep_imagery(cache, scheme, c, tex),
-            Lane::Substitute => cache.put(c, tex, &mut |_, _| {}),
+            Lane::Substitute | Lane::Night => cache.put(c, tex, &mut |_, _| {}),
         }
     }
 
@@ -1106,9 +1232,9 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         self.availability.add_descendant_ranges(c.level, ranges);
     }
 
-    /// One imagery tile, decoded and reprojected onto geographic spacing over
-    /// its own rectangle — the form that can be shared, because it depends on
-    /// the imagery tile and nothing else.
+    /// One imagery tile of `lane`, decoded and reprojected onto geographic
+    /// spacing over its own rectangle — the form that can be shared, because
+    /// it depends on the imagery tile and nothing else.
     ///
     /// Returns the coord **actually served**, which is not always the one asked
     /// for: where a provider has no tile at this zoom, the nearest available
@@ -1121,16 +1247,9 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
     /// The small in-process cache spares the decode *and* the resample for the
     /// many terrain tiles that share a tile; persistence across runs is the
     /// provider's business, not this one's.
-    async fn fetch_imagery(
-        &self,
-        c: ImageryCoord,
-    ) -> Result<(ImageryCoord, Arc<DecodedTexture>), LoadError> {
-        self.fetch_imagery_in(Lane::Source, c).await
-    }
-
-    /// [`Self::fetch_imagery`], of the source or of the substitute. An
-    /// absent substitute stands on its own ancestors, exactly as the source
-    /// does, never on the source.
+    ///
+    /// Every lane alike: an absent tile of a side lane stands on its own
+    /// ancestors, exactly as the source's does, never on the source.
     async fn fetch_imagery_in(
         &self,
         lane: Lane,
@@ -1168,14 +1287,22 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         }
     }
 
-    /// [`Self::fetch_imagery`], for the one asker that fetches.
+    /// [`Self::fetch_imagery_in`], of the source: the tests' shorthand.
+    #[cfg(test)]
+    async fn fetch_imagery(
+        &self,
+        c: ImageryCoord,
+    ) -> Result<(ImageryCoord, Arc<DecodedTexture>), LoadError> {
+        self.fetch_imagery_in(Lane::Source, c).await
+    }
+
+    /// [`Self::fetch_imagery_in`], for the one asker that fetches.
     async fn fetch_imagery_once(
         &self,
         lane: Lane,
         c: ImageryCoord,
     ) -> Result<(ImageryCoord, Arc<DecodedTexture>), LoadError> {
         let provider = self.provider(lane);
-        let sub = lane == Lane::Substitute;
         // An absent tile stood on its parent, counted by layer role.
         let stand_on_parent = || {
             tuile_core::metrics::metrics()
@@ -1204,7 +1331,8 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                     return stand_on_parent().await;
                 }
                 tuile_core::storage::Stamp::Present(stamp) => {
-                    self.provenance.stamped_imagery_of(sub, c, stamp.digest);
+                    self.provenance
+                        .stamped_imagery_of(lane.set(), c, stamp.digest);
                     // The size the bytes would have decoded to — reprojection
                     // keeps it — and no pixels: nothing composes this drape.
                     let tex = Arc::new(DecodedTexture::from_rgba8(
@@ -1255,7 +1383,8 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
             }
             Ok(fetched) => {
                 tracing::debug!(z = c.level, x = c.x, y = c.y, "imagery tile");
-                self.provenance.fetched_imagery_of(sub, c, &fetched.value);
+                self.provenance
+                    .fetched_imagery_of(lane.set(), c, &fetched.value);
                 // Decode, resample and inspect in a single offloaded job. All
                 // three are pure CPU over the same buffer, so splitting them
                 // would only pay the hop three times and undo the locality.
@@ -1279,6 +1408,18 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                 // black image. Draped on good geometry that is a clean black
                 // quad with sharp edges — visually identical to a rendering
                 // fault, and argued about as one. Named at the source instead.
+                // Black night is no light, the night layer's commonest
+                // answer: nothing to warn of. It stands over like an
+                // absence, and at the coarsest level is one: left out, from
+                // the bytes as from a store that keeps it as an absence once
+                // written, so that a cold store and a warm one drape the same.
+                if black && lane == Lane::Night {
+                    return if stands_over {
+                        stand_on_parent().await
+                    } else {
+                        Err(LoadError::Failed(ABSENT_EVERYWHERE.to_owned()))
+                    };
+                }
                 if black {
                     tracing::warn!(
                         z = c.level,
@@ -1311,10 +1452,11 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                 );
                 stand_on_parent().await
             }
-            // A substitute absent all the way up: its drape leaves the tile
-            // out and the source floor covers the ground. Not an error — an
-            // answer — so it never backs the substitute off.
-            Err(RasterError::Fetch(FetchError::NotFound(_))) if sub => {
+            // A side lane's tile absent all the way up: its drape leaves it
+            // out — the source floor covers a substitute's ground, a night
+            // tile's ground has no light. Not an error — an answer — so it
+            // never backs the substitute off.
+            Err(RasterError::Fetch(FetchError::NotFound(_))) if lane.leaves_out_absent() => {
                 Err(LoadError::Failed(ABSENT_EVERYWHERE.to_owned()))
             }
             Err(e) => Err(LoadError::Failed(format!("imagery {c:?}: {e}"))),
@@ -1597,9 +1739,10 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
     }
 
     /// The imagery tiles `id`'s drape of `lane` at the budget's `level`
-    /// would be made of, without fetching any: the floor (always the
-    /// source's), and the tiles to hold — for the source the floor first,
-    /// then the mosaic; for the substitute its mosaic alone.
+    /// would be made of, without fetching any: the floor (of
+    /// [`Lane::floor`]'s lane), and the tiles to hold of `lane` — the floor
+    /// first when it is the lane's own, then the mosaic; for the substitute
+    /// its mosaic alone.
     fn drape_coords_of(
         &self,
         lane: Lane,
@@ -1608,7 +1751,8 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
     ) -> (ImageryCoord, Vec<ImageryCoord>) {
         let (z, x, y) = id.terrain_coord();
         let rect = self.georect(TileCoord::new(z, x, y));
-        let floor_scheme = self.imagery.tiling_scheme();
+        let floor_lane = lane.floor();
+        let floor_scheme = self.provider(floor_lane).tiling_scheme();
         let scheme = self.provider(lane).tiling_scheme();
         let lat = 0.5 * (rect.south + rect.north);
         let mosaic = scheme.mosaic_at_level(
@@ -1616,15 +1760,24 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
             self.provider_level(&scheme, level, lat),
             self.opts.mosaic_layers(),
         );
-        let floor = self.opts.floor_under(&floor_scheme, &rect, &self.cache);
-        match lane {
-            Lane::Source => {
-                let mut coords = vec![floor];
-                coords.extend(mosaic.tiles());
-                (floor, coords)
-            }
-            Lane::Substitute => (floor, mosaic.tiles()),
+        let floor = self
+            .opts
+            .floor_under(&floor_scheme, &rect, self.cache_of(floor_lane));
+        if floor_lane == lane {
+            let mut coords = vec![floor];
+            coords.extend(mosaic.tiles());
+            (floor, coords)
+        } else {
+            (floor, mosaic.tiles())
         }
+    }
+
+    /// Whether every tile of `coords`, of `lane`, is decoded or held by the
+    /// lane's store: asked of the index, never read.
+    fn lane_holds(&self, lane: Lane, coords: &[ImageryCoord]) -> bool {
+        let cache = self.decoded_of(lane);
+        let provider = self.provider(lane);
+        coords.iter().all(|c| cache.has(c) || provider.holds(*c))
     }
 
     /// Composes `id`'s drape of `layer` at the budget's imagery `level`,
@@ -1645,7 +1798,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
     ) -> Result<DrapeContent, LoadError> {
         let (z, x, y) = id.terrain_coord();
         let rect = self.georect(TileCoord::new(z, x, y));
-        let lane = Lane::of(layer, self.substitute.is_some());
+        let lane = self.lane_of(layer);
         loop {
             let generation = self.imagery.generation();
             let lane_generation = self.provider(lane).generation();
@@ -1654,17 +1807,10 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                 && self.provider(lane).generation() == lane_generation
             {
                 let floor_tiles = drape.floor_tiles;
+                // A side lane's tiles carry its bit: another picture of the
+                // same coords (a substitute's floor is the source's).
                 for (i, tile) in drape.tiles.iter_mut().enumerate() {
-                    // Truncated on purpose: an identity among the imagery sets
-                    // one session holds at once, of which there are two. A
-                    // substitute's tiles carry its bit: another picture of
-                    // the same coords (the floor is the source's).
-                    tile.source = if lane == Lane::Substitute && i >= floor_tiles {
-                        (lane_generation as u32 & !raster::SUBSTITUTE_SOURCE)
-                            | raster::SUBSTITUTE_SOURCE
-                    } else {
-                        generation as u32
-                    };
+                    tile.source = lane.stamp(i < floor_tiles, generation, lane_generation);
                 }
                 return Ok(drape);
             }
@@ -1684,9 +1830,11 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // A drape of the substitute layer: its mosaic from the substitute,
         // its floor from the source — the pinned floor is one set of tiles,
         // and the guarantee against black ground is not the substitute's.
-        let lane = Lane::of(layer, self.substitute.is_some());
+        // A drape of the night layer: mosaic and floor its own.
+        let lane = self.lane_of(layer);
         drop(self.decoded_of(lane));
-        let floor_scheme = self.imagery.tiling_scheme();
+        let floor_lane = lane.floor();
+        let floor_scheme = self.provider(floor_lane).tiling_scheme();
         let scheme = self.provider(lane).tiling_scheme();
         // The level the budget asked for, on the provider's grid: chosen per
         // tile from how large a texel looks on screen, independently of the
@@ -1731,7 +1879,9 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // which was fine while every layer was going to be fetched anyway. It
         // has to move up here because it is part of what identifies the drape,
         // and the identity has to exist before the first request.
-        let floor = self.opts.floor_under(&floor_scheme, rect, &self.cache);
+        let floor = self
+            .opts
+            .floor_under(&floor_scheme, rect, self.cache_of(floor_lane));
 
         // Already composed by the consumer: fetch nothing, decode nothing.
         //
@@ -1740,13 +1890,13 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // because that is the order the consumer hashed them in when it
         // composed the drape it is holding. See `raster::drape_identity` for
         // why the two agree, and for the one direction in which they may not.
+        let asked = tuile_core::raster::drape_identity_of(
+            layer,
+            std::iter::once(floor).chain(coords.iter().copied()),
+            self.opts.composed_at,
+        );
         if let Some(held) = &self.opts.held_drape {
-            let identity = tuile_core::raster::drape_identity_of(
-                layer,
-                std::iter::once(floor).chain(coords.iter().copied()),
-                self.opts.composed_at,
-            );
-            if held.holds(id.0, identity) {
+            if held.holds(id.0, asked) {
                 // `withheld` is what stops an empty drape from being read as
                 // "this ground has no picture". The consumer must resolve it;
                 // there is no fallback here, deliberately.
@@ -1756,7 +1906,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                     level: budget_level,
                     tiles: Vec::new(),
                     floor_tiles: 0,
-                    identity,
+                    identity: asked,
                     withheld: true,
                 });
             }
@@ -1784,7 +1934,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // spanning a whole region is shared by every terrain tile inside it, so
         // it is fetched once and drawn by hundreds. It is also, for the same
         // reason, the tile most likely to be resident already.
-        match self.fetch_imagery(floor).await {
+        match self.fetch_imagery_in(floor_lane, floor).await {
             Ok((served, texture)) => {
                 // The floor covers the whole tile on its own, so there is no
                 // neighbour to share an edge with and `placed` is the right
@@ -1805,6 +1955,9 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                     layers.push(layer);
                 }
             }
+            // A night floor absent all the way up: no light under this tile,
+            // which is an answer and nothing to warn of.
+            Err(LoadError::Failed(why)) if why == ABSENT_EVERYWHERE => {}
             // Not fatal: the sharp mosaic may well cover everything, and
             // failing the whole tile because its safety net is missing would
             // trade a soft patch for no patch at all.
@@ -1838,10 +1991,11 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         }
         for (got, covers) in fetched.into_iter().zip(coverage) {
             let (served, texture) = match got {
-                // A substitute absent all the way up: left out, the source
-                // floor covers its ground. Never the source retried for it.
+                // A side lane's tile absent all the way up: left out — the
+                // source floor covers a substitute's ground, a night tile's
+                // has no light. Never the source retried for it.
                 Err(LoadError::Failed(why))
-                    if lane == Lane::Substitute && why == ABSENT_EVERYWHERE =>
+                    if lane.leaves_out_absent() && why == ABSENT_EVERYWHERE =>
                 {
                     dropped += 1;
                     continue;
@@ -1892,7 +2046,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // rect the mosaic was built from — so reaching here at all says the
         // geometry tile's rectangle is degenerate or crosses the antimeridian,
         // which `rectangle_from_obb` states is out of scope.
-        if layers.len() == floor_layers {
+        if lane.is_ground() && layers.len() == floor_layers {
             tracing::warn!(
                 z = terrain_level,
                 west = rect.west,
@@ -1926,7 +2080,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // contains says instead: *this tile was drawn, and nothing covered it*.
         // Which is a different fault from a tile that was never selected, and
         // the two were impossible to tell apart on screen.
-        if layers.is_empty() {
+        if lane.is_ground() && layers.is_empty() {
             tracing::warn!(
                 z = terrain_level,
                 west = rect.west,
@@ -1954,7 +2108,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // The union must reach both corners. `placed` gives the floor the whole
         // tile with `EDGE_REACH` past each side, so this can only fail if the
         // floor is missing *and* the mosaic's own rectangles fall short.
-        if !layers.is_empty() {
+        if lane.is_ground() && !layers.is_empty() {
             let (mut umin, mut vmin) = (f32::INFINITY, f32::INFINITY);
             let (mut umax, mut vmax) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
             for l in &layers {
@@ -1976,11 +2130,14 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                 );
             }
         }
-        let identity = tuile_core::raster::drape_identity_of(
-            layer,
-            layers.iter().map(|l| l.coord),
-            self.opts.composed_at,
-        );
+        let identity = match lane.identified_by() {
+            Identified::Asked => asked,
+            Identified::Served => tuile_core::raster::drape_identity_of(
+                layer,
+                layers.iter().map(|l| l.coord),
+                self.opts.composed_at,
+            ),
+        };
         Ok(DrapeContent {
             layer,
             level: budget_level,
@@ -2014,19 +2171,20 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> TileLoader
     /// every tile's content is, which is exactly what an epoch says.
     ///
     /// Read by the server every step, so it is also where the decoded tiles
-    /// of an imagery switched away from — the source's or the substitute's —
+    /// of an imagery switched away from — the source's or a side lane's —
     /// are let go: at once, not at the next drape asked for.
     fn epoch(&self) -> u64 {
         drop(self.decoded_of(Lane::Source));
-        if self.substitute.is_some() {
-            drop(self.decoded_of(Lane::Substitute));
+        let mut epoch = self.imagery.generation();
+        // A switch of a side lane's imagery is a change of what its drapes
+        // are too.
+        for lane in [Lane::Substitute, Lane::Night] {
+            if let Some(side) = self.side(lane) {
+                drop(self.decoded_of(lane));
+                epoch = epoch.wrapping_add(side.provider.generation());
+            }
         }
-        // A switch of the substitute is a change of what its drapes are too.
-        self.imagery.generation().wrapping_add(
-            self.substitute
-                .as_ref()
-                .map_or(0, |s| s.provider.generation()),
-        )
+        epoch
     }
 
     async fn warm_up(&self, through_level: u32) {
@@ -2116,18 +2274,28 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> TileLoader
         Ok(Loaded::Content(content))
     }
 
-    /// The imagery that drapes a terrain tile: one layer, the provider's,
-    /// reaching as deep as it serves over the tile's latitude.
+    /// The imagery that drapes a terrain tile: the provider's layer, and
+    /// the night layer above it when there is one, each reaching as deep as
+    /// its source serves over the tile's latitude.
     fn drapes(&self, id: TileId) -> Option<DrapeReach> {
         if self.opts.no_imagery {
             return None;
         }
         let (z, x, y) = id.terrain_coord();
         let rect = self.georect(TileCoord::new(z, x, y));
-        let scheme = self.imagery.tiling_scheme();
         let lat = 0.5 * (rect.south + rect.north);
-        let deepest =
-            (i64::from(scheme.maximum_level) - self.level_offset(&scheme, lat)).max(0) as u32;
+        let reach = |lane: Lane, layer: LayerId| {
+            let scheme = self.provider(lane).tiling_scheme();
+            LayerReach {
+                layer,
+                max_level: (i64::from(scheme.maximum_level) - self.level_offset(&scheme, lat))
+                    .max(0) as u32,
+            }
+        };
+        let mut layers = vec![reach(Lane::Source, LayerId(0))];
+        if self.night.is_some() {
+            layers.push(reach(Lane::Night, NIGHT_LAYER));
+        }
         Some(DrapeReach {
             texel_l0_m: self.texel_l0(),
             rect: tuile_core::budget::GeoRect {
@@ -2136,23 +2304,12 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> TileLoader
                 east: rect.east,
                 north: rect.north,
             },
-            layers: vec![LayerReach {
-                layer: LayerId(0),
-                max_level: deepest,
-            }],
+            layers,
             // The substitute's reach, on its own grid, when there is one.
             substitutes: self
                 .substitute
                 .as_ref()
-                .map(|sub| {
-                    let scheme = sub.provider.tiling_scheme();
-                    LayerReach {
-                        layer: LayerId(0).substitute(),
-                        max_level: (i64::from(scheme.maximum_level)
-                            - self.level_offset(&scheme, lat))
-                        .max(0) as u32,
-                    }
-                })
+                .map(|_| reach(Lane::Substitute, LayerId(0).substitute()))
                 .into_iter()
                 .collect(),
         })
@@ -2183,29 +2340,14 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> TileLoader
             }
             ResourceId::Drape { tile, layer, level } => {
                 // The coords first: choosing the floor reads the cache under
-                // its own lock, which must not be held here yet.
-                let lane = Lane::of(layer, self.substitute.is_some());
+                // its own lock, which must not be held here yet. A floor of
+                // another lane's (a substitute drape's) is asked of that
+                // lane, one lock at a time.
+                let lane = self.lane_of(layer);
                 let (floor, coords) = self.drape_coords_of(lane, tile, level);
-                match lane {
-                    Lane::Source => {
-                        let cache = self.decoded();
-                        coords
-                            .into_iter()
-                            .all(|c| cache.has(&c) || self.imagery.holds(c))
-                    }
-                    Lane::Substitute => {
-                        let floor_held = {
-                            let source = self.decoded();
-                            source.has(&floor) || self.imagery.holds(floor)
-                        };
-                        let cache = self.decoded_of(lane);
-                        let provider = self.provider(lane);
-                        floor_held
-                            && coords
-                                .into_iter()
-                                .all(|c| cache.has(&c) || provider.holds(c))
-                    }
-                }
+                let floor_lane = lane.floor();
+                (floor_lane == lane || self.lane_holds(floor_lane, &[floor]))
+                    && self.lane_holds(lane, &coords)
             }
             // A sea is derived on the GPU: no store holds one.
             ResourceId::Sea { .. } => false,
@@ -2244,7 +2386,8 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> TileLoader
     }
 
     /// The terrain store's meshes; the imagery store's tiles of the layer
-    /// served (layer 0) and of its substitute, by imagery level.
+    /// served (layer 0), of its substitute and of the night layer, by
+    /// imagery level.
     fn stored(&self, out: &mut tuile_core::budget::DiskTiers) -> bool {
         use tuile_core::budget::{layer_index, ByLevel, Class};
         let mut by = ByLevel::default();
@@ -2253,14 +2396,15 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> TileLoader
         let mut by = ByLevel::default();
         known |= self.imagery.stored(&mut by);
         out.add(Class::Drape, Some(layer_index(LayerId(0))), &by);
-        if let Some(s) = &self.substitute {
-            let mut by = ByLevel::default();
-            known |= s.provider.stored(&mut by);
-            out.add(
-                Class::Drape,
-                Some(layer_index(LayerId(0).substitute())),
-                &by,
-            );
+        for (side, layer) in [
+            (&self.substitute, LayerId(0).substitute()),
+            (&self.night, NIGHT_LAYER),
+        ] {
+            if let Some(s) = side {
+                let mut by = ByLevel::default();
+                known |= s.provider.stored(&mut by);
+                out.add(Class::Drape, Some(layer_index(layer)), &by);
+            }
         }
         known
     }
@@ -2403,11 +2547,8 @@ where
             .with_heights(Arc::clone(&heights)),
     );
     let (cache, meshes) = (opts.imagery_cache(), opts.mesh_cache());
-    let substitute = opts.substitute.clone().map(|s| SubstituteLane {
-        provider: s.0,
-        cache: Mutex::new(opts.imagery_cache()),
-        fetching: ImageryInFlight::default(),
-    });
+    let substitute = opts.substitute.clone().map(|s| SideLane::of(s.0, &opts));
+    let night = opts.night.clone().map(|n| SideLane::of(n.0, &opts));
     let loader: Arc<dyn TileLoader> = Arc::new(PlanetaryLoader {
         terrain,
         imagery,
@@ -2417,6 +2558,7 @@ where
         meshes: Mutex::new(meshes),
         fetching: ImageryInFlight::default(),
         substitute,
+        night,
         building: TerrainInFlight::default(),
         changes: store_log::StoreLog::default(),
         availability,
@@ -2605,6 +2747,7 @@ mod tests {
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
             substitute: None,
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -2784,6 +2927,7 @@ mod tests {
                     meshes: Mutex::new(MeshCache::new(8)),
                     fetching: ImageryInFlight::default(),
                     substitute: None,
+                    night: None,
                     building: TerrainInFlight::default(),
                     changes: store_log::StoreLog::default(),
                     availability,
@@ -2846,6 +2990,7 @@ mod tests {
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
             substitute: None,
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -2935,6 +3080,7 @@ mod tests {
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
             substitute: None,
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -3089,6 +3235,7 @@ mod tests {
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
             substitute: None,
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -3447,6 +3594,7 @@ mod tests {
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
             substitute: None,
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -3674,6 +3822,7 @@ mod tests {
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
             substitute: None,
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -3792,6 +3941,7 @@ mod tests {
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
             substitute: None,
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -3944,11 +4094,12 @@ mod tests {
             cache: Mutex::new(ImageryCache::new(64)),
             meshes: Mutex::new(MeshCache::new(8)),
             fetching: ImageryInFlight::default(),
-            substitute: sub.map(|s| SubstituteLane {
+            substitute: sub.map(|s| SideLane {
                 provider: s.0,
                 cache: Mutex::new(ImageryCache::new(64)),
                 fetching: ImageryInFlight::default(),
             }),
+            night: None,
             building: TerrainInFlight::default(),
             changes: store_log::StoreLog::default(),
             availability: Arc::new(tuile_terrain::Availability::default()),
@@ -4109,5 +4260,408 @@ mod tests {
             .layer
             .of(tuile_core::metrics::LayerRole::Substitute);
         assert!(m.errors.get() > 0, "the substitute's errors counted");
+    }
+
+    /// Night lights on a geographic grid of 320-texel tiles, levels 3 to 7,
+    /// as a store keeps them: each tile one shade of grey its coord names
+    /// (never black), black everywhere when `black`, absent at and below
+    /// level `absent_from`; every tile asked logged.
+    struct NightTiles {
+        base: u8,
+        black: bool,
+        absent_from: u32,
+        asked: Mutex<Vec<ImageryCoord>>,
+    }
+
+    /// The finest level [`NightTiles`] serves.
+    const NIGHT_FINEST: u32 = 7;
+
+    impl NightTiles {
+        fn new(base: u8) -> Arc<Self> {
+            Self::with(base, false, u32::MAX)
+        }
+
+        fn with(base: u8, black: bool, absent_from: u32) -> Arc<Self> {
+            Arc::new(NightTiles {
+                base,
+                black,
+                absent_from,
+                asked: Mutex::new(Vec::new()),
+            })
+        }
+
+        /// The shade of tile `c`: its own, so a texel says which tile it is
+        /// from.
+        fn shade(&self, c: ImageryCoord) -> u8 {
+            let n = u64::from(self.base) + u64::from(c.level) * 31 + c.x * 7 + c.y * 3;
+            4 + (n % 240) as u8
+        }
+
+        fn asked(&self) -> Vec<ImageryCoord> {
+            self.asked.lock().expect("asked").clone()
+        }
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    impl raster::ImageryProvider for NightTiles {
+        fn tiling_scheme(&self) -> raster::TilingScheme {
+            raster::TilingScheme {
+                tile_size: 320,
+                minimum_level: 3,
+                maximum_level: NIGHT_FINEST,
+                ..raster::TilingScheme::geographic()
+            }
+        }
+
+        async fn fetch_tile_bytes(
+            &self,
+            coord: ImageryCoord,
+        ) -> Result<tuile_core::fetch::Fetched<bytes::Bytes>, raster::RasterError> {
+            self.asked.lock().expect("asked").push(coord);
+            if coord.level >= self.absent_from {
+                return Err(RasterError::Fetch(FetchError::NotFound(
+                    url::Url::parse(&format!("https://night.invalid/{}", coord.level))
+                        .expect("a url"),
+                )));
+            }
+            let shade = if self.black { 0 } else { self.shade(coord) };
+            let picture = image::GrayImage::from_pixel(8, 8, image::Luma([shade]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            picture
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("a png");
+            Ok(tuile_core::fetch::Fetched::undated(bytes::Bytes::from(
+                png.into_inner(),
+            )))
+        }
+    }
+
+    /// A loader over `source`, with `night` as its night lane.
+    fn night_loader(
+        source: &Arc<Logged>,
+        night: Option<Arc<dyn ImageryProvider>>,
+    ) -> PlanetaryLoader<NoTerrain, Held<dyn ImageryProvider>> {
+        night_loader_held(source, night, None)
+    }
+
+    /// [`night_loader`], asking `held` what a consumer holds.
+    fn night_loader_held(
+        source: &Arc<Logged>,
+        night: Option<Arc<dyn ImageryProvider>>,
+        held: Option<HeldDrape>,
+    ) -> PlanetaryLoader<NoTerrain, Held<dyn ImageryProvider>> {
+        let scheme = GeographicTilingScheme::default();
+        let source: Arc<dyn ImageryProvider> = Arc::clone(source) as Arc<dyn ImageryProvider>;
+        let night = night.map(NightImagery);
+        let opts = GlobeOptions {
+            night: night.clone(),
+            deterministic_floor: true,
+            held_drape: held,
+            ..GlobeOptions::default()
+        };
+        PlanetaryLoader {
+            terrain: NoTerrain,
+            imagery: Held(source),
+            scheme,
+            cache: Mutex::new(ImageryCache::new(64)),
+            meshes: Mutex::new(MeshCache::new(8)),
+            fetching: ImageryInFlight::default(),
+            substitute: None,
+            night: night.map(|n| SideLane::of(n.0, &opts)),
+            building: TerrainInFlight::default(),
+            changes: store_log::StoreLog::default(),
+            availability: Arc::new(tuile_terrain::Availability::default()),
+            provenance: Arc::default(),
+            heights: Arc::new(TerrainHeights::new(scheme)),
+            offload: offload::inline(),
+            opts,
+        }
+    }
+
+    fn night_drape(
+        loader: &PlanetaryLoader<NoTerrain, Held<dyn ImageryProvider>>,
+        level: u32,
+    ) -> DrapeContent {
+        futures_executor::block_on(loader.load_drape(ground_id(), NIGHT_LAYER, level))
+            .expect("a night drape, never an error")
+    }
+
+    /// The tiles of the night grid's `level` over `GROUND`, as the tiling
+    /// scheme counts them: at the finer levels an edge of the ground falls
+    /// on a tile's edge, and the tile beyond it is counted too.
+    fn tiles_over_ground(
+        loader: &PlanetaryLoader<NoTerrain, Held<dyn ImageryProvider>>,
+        level: u32,
+    ) -> Vec<ImageryCoord> {
+        NightTiles::new(0)
+            .tiling_scheme()
+            .tiles_in_rectangle(&loader.georect(GROUND), level)
+    }
+
+    /// The one tile of the night grid's coarse `level` over `GROUND`.
+    fn over_ground(
+        loader: &PlanetaryLoader<NoTerrain, Held<dyn ImageryProvider>>,
+        level: u32,
+    ) -> ImageryCoord {
+        let tiles = tiles_over_ground(loader, level);
+        assert_eq!(tiles.len(), 1, "one tile of level {level} over the ground");
+        tiles[0]
+    }
+
+    /// **A night drape is the night layer's tiles at the level the standard
+    /// rule gives the tile**: asked at the budget's imagery level `L`, its
+    /// mosaic is the night source's tiles of level `min(L, 7)` over the
+    /// ground — past the source's last level, the tile of its last level —
+    /// each the source's own texels (8 of them across, its shade), never
+    /// resampled; its floor is the night layer's own coarse tile; every
+    /// tile carries the upper layer's bit; the imagery is asked nothing.
+    #[test]
+    fn a_night_drape_is_the_night_tiles_at_the_level_the_budget_gives() {
+        let source = Logged::new(200);
+        let night = NightTiles::new(0);
+        let loader = night_loader(
+            &source,
+            Some(Arc::clone(&night) as Arc<dyn ImageryProvider>),
+        );
+        for level in [3, 5, 7, 8, 9, 12] {
+            let drape = night_drape(&loader, level);
+            assert_eq!(drape.layer, NIGHT_LAYER);
+            assert_eq!(drape.floor_tiles, 1, "level {level}: its own floor");
+            let floor = &drape.tiles[0];
+            assert_eq!(
+                floor.coord,
+                over_ground(&loader, FLOOR_LEVEL),
+                "level {level}"
+            );
+            let mosaic = &drape.tiles[drape.floor_tiles..];
+            assert!(!mosaic.is_empty(), "level {level}: no mosaic");
+            let wanted = tiles_over_ground(&loader, level.min(NIGHT_FINEST));
+            for tile in mosaic {
+                assert!(
+                    wanted.contains(&tile.coord),
+                    "level {level}: {:?} is not over the ground",
+                    tile.coord
+                );
+            }
+            for tile in &drape.tiles {
+                let texels = tile.texture.rgba8().expect("rgba8");
+                assert_eq!(
+                    (tile.texture.width, tile.texture.height),
+                    (8, 8),
+                    "level {level}: {:?} resampled",
+                    tile.coord
+                );
+                assert!(
+                    texels.chunks(4).all(|t| t[0] == night.shade(tile.coord)),
+                    "level {level}: {:?} is not the source's texels",
+                    tile.coord
+                );
+                assert!(tile.source & raster::UPPER_SOURCE != 0);
+                assert_eq!(tile.source & raster::SUBSTITUTE_SOURCE, 0);
+            }
+        }
+        assert!(source.asked().is_empty(), "a night drape asked the imagery");
+        let plain = futures_executor::block_on(loader.load_drape(ground_id(), LayerId(0), 9))
+            .expect("the imagery's drape");
+        assert!(plain.tiles.iter().all(|t| t.source == 0));
+        assert_ne!(
+            plain.identity,
+            night_drape(&loader, 9).identity,
+            "two drapes of one tile at one level share no identity"
+        );
+    }
+
+    /// **The night layer is declared above the imagery**, reaching the
+    /// source's last level (its 320-texel tiles' texel is the budget's
+    /// level-0 texel's, within the rounding of a level); without one,
+    /// the imagery alone is declared, as it always was.
+    #[test]
+    fn the_night_layer_is_declared_above_the_imagery_to_its_last_level() {
+        let source = Logged::new(200);
+        let with = night_loader(
+            &source,
+            Some(NightTiles::new(0) as Arc<dyn ImageryProvider>),
+        );
+        let reach = with.drapes(ground_id()).expect("draped");
+        assert_eq!(reach.layers.len(), 2);
+        assert_eq!(reach.layers[0].layer, LayerId(0));
+        assert_eq!(
+            reach.layers[1],
+            LayerReach {
+                layer: NIGHT_LAYER,
+                max_level: NIGHT_FINEST,
+            }
+        );
+        let without = night_loader(&source, None);
+        let alone = without.drapes(ground_id()).expect("draped");
+        assert_eq!(alone.layers, vec![reach.layers[0]]);
+        assert!(alone.substitutes.is_empty());
+    }
+
+    /// **Whether a night drape is held is asked of the night lane**: its
+    /// tiles decoded there make it held, whatever the imagery holds.
+    #[test]
+    fn a_night_drape_is_held_by_the_night_lane() {
+        let source = Logged::new(200);
+        let loader = night_loader(
+            &source,
+            Some(NightTiles::new(0) as Arc<dyn ImageryProvider>),
+        );
+        let drape = ResourceId::drape(ground_id(), NIGHT_LAYER, 9);
+        assert_eq!(loader.holds(drape), Presence::Absent);
+        night_drape(&loader, 9);
+        assert_eq!(loader.holds(drape), Presence::Stored);
+        assert_eq!(
+            loader.holds(ResourceId::drape(ground_id(), LayerId(0), 9)),
+            Presence::Absent,
+            "the imagery holds nothing: the answer above was the night lane's"
+        );
+    }
+
+    /// **An absent night tile stands on its own ancestor**, never on the
+    /// imagery, never on nothing; absent at every level, the ground has no
+    /// light: a drape with no tile, not an error.
+    #[test]
+    fn an_absent_night_tile_stands_on_its_ancestor_and_absent_everywhere_is_no_light() {
+        let source = Logged::new(200);
+        let sparse = NightTiles::with(0, false, 6);
+        let loader = night_loader(
+            &source,
+            Some(Arc::clone(&sparse) as Arc<dyn ImageryProvider>),
+        );
+        let drape = night_drape(&loader, 9);
+        let mosaic = &drape.tiles[drape.floor_tiles..];
+        assert!(!mosaic.is_empty(), "its ancestor, never nothing");
+        assert!(mosaic.iter().all(|t| t.coord == over_ground(&loader, 5)));
+        assert!(
+            tiles_over_ground(&loader, NIGHT_FINEST)
+                .iter()
+                .all(|t| sparse.asked().contains(t)),
+            "the tile of the level asked was asked first"
+        );
+        let nowhere = NightTiles::with(0, false, 0);
+        let loader = night_loader(&source, Some(nowhere as Arc<dyn ImageryProvider>));
+        let drape = night_drape(&loader, 9);
+        assert!(drape.tiles.is_empty(), "no light, and no stand-in for it");
+        assert!(
+            source.asked().is_empty(),
+            "the imagery stood in for the night"
+        );
+    }
+
+    /// **A night drape is identified by the tiles asked for**, so that one a
+    /// consumer recorded under its identity is withheld the next time, even
+    /// where its tiles stood on ancestors — most of the night, where dark
+    /// ground is absent from the store.
+    #[test]
+    fn a_night_drape_held_under_its_identity_is_withheld_whatever_stood_in() {
+        let source = Logged::new(200);
+        let held: Arc<Mutex<std::collections::HashSet<(u64, u64)>>> = Arc::default();
+        let holds = Arc::clone(&held);
+        let loader = night_loader_held(
+            &source,
+            Some(NightTiles::with(0, false, 6) as Arc<dyn ImageryProvider>),
+            Some(HeldDrape::new(move |tile, drape| {
+                holds.lock().expect("held").contains(&(tile, drape))
+            })),
+        );
+        let first = night_drape(&loader, 9);
+        assert!(!first.withheld);
+        assert!(
+            first.tiles.iter().any(|t| t.coord.level == 5),
+            "its tiles stood on ancestors"
+        );
+        held.lock()
+            .expect("held")
+            .insert((ground_id().0, first.identity));
+        let again = night_drape(&loader, 9);
+        assert!(again.withheld, "composed again");
+        assert_eq!(again.identity, first.identity);
+        assert!(again.tiles.is_empty());
+    }
+
+    /// **Black at the night layer's coarsest level is no light**, as its
+    /// absence is: a store keeps a black tile as an absence once written,
+    /// so the bytes and the store must drape the same.
+    #[test]
+    fn a_black_night_tile_is_draped_as_its_absence_is() {
+        let source = Logged::new(200);
+        let black = NightTiles::with(0, true, u32::MAX);
+        let absent = NightTiles::with(0, false, 0);
+        let from_bytes = night_drape(
+            &night_loader(&source, Some(black as Arc<dyn ImageryProvider>)),
+            9,
+        );
+        let from_store = night_drape(
+            &night_loader(&source, Some(absent as Arc<dyn ImageryProvider>)),
+            9,
+        );
+        assert!(from_bytes.tiles.is_empty(), "black kept as light");
+        assert_eq!(from_bytes.identity, from_store.identity);
+    }
+
+    /// A night set that, the first time it is asked, switches the night
+    /// lane to `next` — and answers with its own picture all the same.
+    struct SwitchingNight {
+        own: Arc<NightTiles>,
+        switch: SwitchableImagery,
+        next: Arc<NightTiles>,
+        switched: std::sync::atomic::AtomicBool,
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    impl raster::ImageryProvider for SwitchingNight {
+        fn tiling_scheme(&self) -> raster::TilingScheme {
+            self.own.tiling_scheme()
+        }
+
+        async fn fetch_tile_bytes(
+            &self,
+            coord: ImageryCoord,
+        ) -> Result<tuile_core::fetch::Fetched<bytes::Bytes>, raster::RasterError> {
+            if !self
+                .switched
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                self.switch
+                    .switch_to(Arc::clone(&self.next) as Arc<dyn ImageryProvider>);
+            }
+            self.own.fetch_tile_bytes(coord).await
+        }
+    }
+
+    /// **A night drape is of one night imagery set**: one that straddled a
+    /// switch of the night layer is thrown away and built again, every tile
+    /// of the new set, stamped with the new generation and the upper
+    /// layer's bit; and the loader's epoch moves with the night's generation.
+    #[test]
+    fn a_night_drape_that_straddles_a_switch_is_built_again_from_the_new_set() {
+        let source = Logged::new(200);
+        let (old, new) = (NightTiles::new(0), NightTiles::new(100));
+        let switch = SwitchableImagery::new(Arc::clone(&old) as Arc<dyn ImageryProvider>);
+        let loader = night_loader(
+            &source,
+            Some(Arc::new(switch.clone()) as Arc<dyn ImageryProvider>),
+        );
+        let epoch = TileLoader::epoch(&loader);
+        switch.switch_to(Arc::new(SwitchingNight {
+            own: Arc::clone(&old),
+            switch: switch.clone(),
+            next: Arc::clone(&new),
+            switched: std::sync::atomic::AtomicBool::new(false),
+        }));
+        let drape = night_drape(&loader, 9);
+        assert!(!drape.tiles.is_empty());
+        for tile in &drape.tiles {
+            let shade = tile.texture.rgba8().expect("rgba8")[0];
+            assert_eq!(
+                shade,
+                new.shade(tile.coord),
+                "{:?} is of the set switched away from",
+                tile.coord
+            );
+            assert_eq!(tile.source, 2 | raster::UPPER_SOURCE);
+        }
+        assert_eq!(TileLoader::epoch(&loader), epoch + 2);
     }
 }

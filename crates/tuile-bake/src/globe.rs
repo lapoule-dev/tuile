@@ -105,7 +105,28 @@ pub struct GlobeConfig {
     /// default, has no substitute. See
     /// `docs/explorations/imagery-layer-substitution.md`.
     pub substitute_asset_id: Option<i64>,
+    /// The night layer's source, draped above the imagery as one more
+    /// layer, each tile at the level the budget gives it
+    /// ([`tuile_planetary::GlobeOptions::night`]), and cached under its own
+    /// namespace. `None`, the default, has no night layer.
+    pub night: Option<NightSource>,
     pub session: SessionConfig,
+}
+
+/// A night layer's source as a config carries it: its asset, which names
+/// its namespace in the tile cache, and the provider of its tiles.
+#[derive(Clone)]
+pub struct NightSource {
+    pub asset: i64,
+    pub provider: Arc<dyn tuile_core::raster::ImageryProvider>,
+}
+
+impl std::fmt::Debug for NightSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NightSource")
+            .field("asset", &self.asset)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A [`Sources`] a config can carry.
@@ -155,6 +176,7 @@ impl GlobeConfig {
             sources: None,
             imagery_sources: None,
             substitute_asset_id: None,
+            night: None,
             session: SessionConfig::default(),
         }
     }
@@ -409,6 +431,18 @@ async fn substitute_of(
     Ok(Some(tuile_planetary::SubstituteImagery(Arc::new(cached))))
 }
 
+/// The night layer of `config`, through the tile cache under its own
+/// namespace, or `None` when it names none.
+fn night_of(config: &GlobeConfig) -> Option<tuile_planetary::NightImagery> {
+    let night = config.night.as_ref()?;
+    let cached = Cached::wrap_imagery(
+        Held(Arc::clone(&night.provider)),
+        config.tile_cache.clone().map(|c| c.0),
+        night.asset,
+    );
+    Some(tuile_planetary::NightImagery(Arc::new(cached)))
+}
+
 /// Resolves terrain and imagery into the two seams the core consumes.
 ///
 /// A near-transcription of what the example apps do, and deliberately so: the
@@ -477,6 +511,7 @@ async fn resolve(
             stored_imagery: StoredPlan::OFF,
             decode_normals: !names_only(config),
             substitute: None,
+            night: None,
             imagery_draws: tuile_planetary::DEFAULT_IMAGERY_PASSES,
             imagery_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,
             mesh_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,
@@ -492,6 +527,7 @@ async fn resolve(
                 let imagery = Cached::wrap_imagery(Held(imagery), cache(), asset);
                 let mut options = options(false);
                 options.substitute = substitute_of(config, &sources.0).await?;
+                options.night = night_of(config);
                 globe_with_provenance(terrain, imagery, layer, options, decode_pool())
             }
         });
@@ -551,6 +587,8 @@ async fn resolve(
                 stored_imagery: StoredPlan::OFF,
                 decode_normals: !names_only(config),
                 substitute: None,
+                // No imagery, no drape: nothing for a night layer to lie on.
+                night: None,
                 imagery_draws: tuile_planetary::DEFAULT_IMAGERY_PASSES,
                 imagery_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,
                 mesh_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,
@@ -588,6 +626,7 @@ async fn resolve(
             stored_imagery: StoredPlan::OFF,
             decode_normals: !names_only(config),
             substitute,
+            night: night_of(config),
             imagery_draws: tuile_planetary::DEFAULT_IMAGERY_PASSES,
             imagery_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,
             mesh_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,
@@ -633,6 +672,7 @@ async fn resolve(
         decode_normals: !names_only(config),
         // ion's own imagery: a substitute is a host's (refused above).
         substitute: None,
+        night: night_of(config),
         imagery_draws: tuile_planetary::DEFAULT_IMAGERY_PASSES,
         imagery_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,
         mesh_cache_tiles: tuile_planetary::DEFAULT_CACHE_TILES,

@@ -127,6 +127,18 @@ impl TapeBake {
         if self.content == tuile_pack::Content::References {
             config.session.finish = Finish::Identity;
         }
+        // The night lights, draped as a layer of their own: each tile's at
+        // the level the budget gives it, read through the tile store.
+        config.night = self
+            .night_lights
+            .as_ref()
+            .map(|night| crate::globe::NightSource {
+                asset: crate::open::BLACK_MARBLE,
+                provider: std::sync::Arc::new(crate::open::BlackMarble::from_source(
+                    night,
+                    self.cache_dir.clone(),
+                )),
+            });
         config
     }
 
@@ -155,11 +167,16 @@ impl TapeBake {
 
     /// What the pack is the bake of, beyond its cameras: the night layer
     /// added only when there is one, so that a scene without names what it
-    /// always named.
+    /// always named. A pack with one names each tile's night drape, as the
+    /// layer it is draped as.
     fn settings(&self, config: &GlobeConfig, resolved: &tuile_core::traversal::Config) -> String {
         let settings = bake_settings(config, resolved);
         match self.night_layer() {
-            Some(layer) => format!("{settings}\nnight={layer} texels={}", self.night.texels),
+            Some(layer) => format!(
+                "{settings}\nnight={layer} texels={} draped=layer-{}",
+                self.night.texels,
+                tuile_planetary::NIGHT_LAYER.0
+            ),
             None => settings,
         }
     }
@@ -213,6 +230,7 @@ impl TapeBake {
         if let Some(tiles) = tiles {
             let mut namespaces = vec![layers.0.clone()];
             namespaces.extend(layers.1.clone());
+            namespaces.extend(self.night_layer());
             tiles.check(&namespaces);
             // The scene's slice of the store, local before the first frame,
             // as far as this traversal reads at this picture's height.
@@ -435,6 +453,68 @@ mod tests {
         names.push(scene);
         let distinct: std::collections::HashSet<&String> = names.iter().collect();
         assert_eq!(distinct.len(), names.len(), "{names:?}");
+    }
+
+    /// **The night lights are a layer of the globe**: a bake with them
+    /// declares a night source under the night layer's own namespace, and
+    /// its scene is another — its packs name each tile's night drape; one
+    /// without declares none and keeps the name it always had.
+    #[test]
+    fn night_lights_are_a_layer_of_the_globe_and_of_the_scenes_name() {
+        let dark = bake();
+        assert!(dark.config().night.is_none());
+        let lit = lit();
+        let night = lit.config().night.expect("a night layer");
+        assert_eq!(night.asset, crate::open::BLACK_MARBLE);
+        assert_eq!(
+            tuile_core::raster::ImageryProvider::tiling_scheme(night.provider.as_ref())
+                .maximum_level,
+            crate::open::NIGHT_FINEST
+        );
+        assert_ne!(lit.scene(), dark.scene());
+        assert_eq!(dark.scene(), bake().scene());
+    }
+
+    /// [`bake`], with night lights of texels in hand.
+    fn lit() -> TapeBake {
+        TapeBake {
+            night_lights: Some(crate::open::NightLightsSource::Given(std::sync::Arc::new(
+                |_: u32, _: u32, _: u32| {
+                    vec![0; (crate::open::NIGHT_SIDE * crate::open::NIGHT_SIDE) as usize]
+                },
+            ))),
+            ..bake()
+        }
+    }
+
+    /// **A night scene is named for the layer its night is draped as**: its
+    /// packs name each tile's night drape, which a pack of the same scene
+    /// baked before the night was a layer does not. So its name is not the
+    /// one that scene had then — the night line as it was written before,
+    /// layer, texels and nothing else — and a pack of then is never taken
+    /// for one of now.
+    #[test]
+    fn a_night_scene_is_named_for_the_layer_its_night_is_draped_as() {
+        let lit = lit();
+        let config = lit.config();
+        let resolved = exact_traversal(config.session.traversal.clone());
+        let layer = lit.night_layer().expect("a night layer");
+        let before = format!(
+            "{}\nnight={layer} texels={}",
+            bake_settings(&config, &resolved),
+            lit.night.texels
+        );
+        let now = lit.settings(&config, &resolved);
+        assert_eq!(
+            now,
+            format!("{before} draped=layer-{}", tuile_planetary::NIGHT_LAYER.0)
+        );
+        assert_eq!(lit.scene(), digest_of_scene(&lit.poses, lit.viewport, &now));
+        assert_ne!(
+            lit.scene(),
+            digest_of_scene(&lit.poses, lit.viewport, &before),
+            "a pack baked before the night was a layer"
+        );
     }
 
     #[test]

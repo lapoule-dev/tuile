@@ -224,6 +224,35 @@ pub struct TileGeometry {
     /// ([`Finish::Identity`]): its counts, which a pack by reference records
     /// beside each tile. `None` for a tile that still has its mesh.
     pub(crate) shape: Option<Shape>,
+    /// The night drape it wears ([`tuile_planetary::NIGHT_LAYER`]), kept
+    /// apart from its ground: `None` for none.
+    pub(crate) night: Option<TileNight>,
+}
+
+/// A finished tile's night drape, as a pack records it: on its own, by its
+/// identity, beside the tile's ground ([`tuile_pack::NightWorn`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TileNight {
+    /// Withheld by the loader: the pack holds it under this identity.
+    Held(u64),
+    /// Its tiles, named in the night layer's store, under this identity.
+    Placed {
+        drape: u64,
+        placements: Vec<tuile_pack::ImageryPlacement>,
+    },
+    /// Its tiles, which the source noted nothing of: there is nothing to
+    /// refer to, and a pack must refuse it.
+    Unnamed(u64),
+}
+
+impl TileNight {
+    /// The identity it is recorded under.
+    pub(crate) fn drape(&self) -> u64 {
+        match self {
+            TileNight::Held(drape) | TileNight::Unnamed(drape) => *drape,
+            TileNight::Placed { drape, .. } => *drape,
+        }
+    }
 }
 
 /// The size of a mesh that was let go, and its base colour.
@@ -263,7 +292,13 @@ impl TileGeometry {
             memoized,
             refs: None,
             shape: None,
+            night: None,
         }
+    }
+
+    /// The identity of the night drape it wears, when it wears one.
+    pub(crate) fn night_drape(&self) -> Option<u64> {
+        self.night.as_ref().map(TileNight::drape)
     }
 
     /// What the baked mosaic on this tile was composed from, or `0` when the
@@ -1718,12 +1753,8 @@ fn start_finish(
                     .first()
                     .map(|first| KeptTile::of(tile, mesh.local_origin_ecef, first, keep_meshes)),
             };
-            // A tile only named is dressed without a copy of its meshes.
-            let dressed = match finish {
-                Finish::Identity => tuile_core::drive::dress_named(&mesh, &item, &drapes),
-                Finish::Pictures => tuile_core::drive::dress(&mesh, &item, &drapes),
-            };
-            let geometry = finish_tile_as(
+            let dressed = dress_for(&mesh, &item, &drapes, finish);
+            let geometry = finish_dressed_as(
                 &memo,
                 &dataset,
                 tile,
@@ -1737,6 +1768,80 @@ fn start_finish(
         let (geometry, kept) = result.await.expect("a tile finish panicked");
         (tile, dressing, geometry, kept)
     });
+}
+
+/// A tile dressed for a bake: the ground's drapes worn on its content as
+/// [`tuile_core::drive::dress`] wears them, and the night layer's
+/// ([`tuile_planetary::NIGHT_LAYER`]) kept apart — not the ground's
+/// picture, never composed into it, recorded on its own
+/// ([`tuile_pack::NightWorn`]).
+pub(crate) struct Dressed {
+    pub(crate) content: DecodedTileContent,
+    pub(crate) night: Option<NightDressed>,
+}
+
+/// The night drape a tile wears, as it was delivered.
+pub(crate) enum NightDressed {
+    /// Withheld: the pack holds it under this identity.
+    Held(u64),
+    /// Its tiles, placed in the tile's uv square — an ancestor's through
+    /// the uv the budget chose it with — under this identity.
+    Worn {
+        drape: u64,
+        layers: Vec<tuile_core::raster::ImageryLayer>,
+    },
+}
+
+/// The identity a night drape is recorded under, worn through `uv`: the
+/// drape's own — the very number the loader asks the pack about before it
+/// composes the drape ([`tuile_planetary::GlobeOptions::held_drape`]) — for
+/// a tile's own drape; mixed with `uv` for an ancestor's, whose placements
+/// are another tile's.
+fn night_key(identity: u64, uv: tuile_core::budget::UvTransform) -> u64 {
+    if uv == tuile_core::budget::UvTransform::IDENTITY {
+        return identity;
+    }
+    uv.scale.iter().chain(&uv.offset).fold(identity, |h, v| {
+        (h ^ v.to_bits()).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// `item`'s drapes on `mesh`, as [`Dressed`]: a tile only named is dressed
+/// without a copy of its meshes.
+pub(crate) fn dress_for(
+    mesh: &DecodedTileContent,
+    item: &DrawItem,
+    drapes: &HashMap<ResourceId, Arc<DrapeContent>>,
+    finish: Finish,
+) -> Dressed {
+    let is_night = |r: &ResourceId| r.layer() == Some(tuile_planetary::NIGHT_LAYER);
+    let ground: HashMap<ResourceId, Arc<DrapeContent>> = drapes
+        .iter()
+        .filter(|&(r, _)| !is_night(r))
+        .map(|(r, d)| (*r, Arc::clone(d)))
+        .collect();
+    let content = match finish {
+        Finish::Identity => tuile_core::drive::dress_named(mesh, item, &ground),
+        Finish::Pictures => tuile_core::drive::dress(mesh, item, &ground),
+    };
+    // One night layer, so one night drape at most.
+    let night = item
+        .drapes
+        .iter()
+        .filter(|choice| is_night(&choice.resource))
+        .find_map(|choice| drapes.get(&choice.resource).map(|d| (choice.uv, d)))
+        .map(|(uv, drape)| {
+            let key = night_key(drape.identity, uv);
+            if drape.withheld {
+                NightDressed::Held(key)
+            } else {
+                NightDressed::Worn {
+                    drape: key,
+                    layers: drape.tiles.iter().filter_map(|l| l.through(uv)).collect(),
+                }
+            }
+        });
+    Dressed { content, night }
 }
 
 /// Where a finished tile's ground comes from.
@@ -1936,7 +2041,8 @@ fn refs_of(
     decoded: &DecodedTileContent,
     bake_max_size: u32,
 ) -> Option<tuile_pack::TileRefs> {
-    use tuile_pack::{ImageryPlacement, StoreTile, TileRefs};
+    use tuile_pack::{StoreTile, TileRefs};
+    use tuile_planetary::ImagerySet;
     let (level, x, y) = tile.terrain_coord();
     // By the tile and by the centre of this mesh: a tile can be built twice
     // in a session, from two places, and this is one of the two.
@@ -1950,25 +2056,12 @@ fn refs_of(
         .map(|layer| {
             // A substitute's tile is named in the substitute's store: the
             // level's top bit, the digest its lane noted.
-            let substitute = layer.source & tuile_core::raster::SUBSTITUTE_SOURCE != 0;
-            let level = u8::try_from(layer.coord.level)
-                .ok()
-                .filter(|l| *l < StoreTile::SUBSTITUTE)?;
-            Some(ImageryPlacement {
-                tile: StoreTile {
-                    level: if substitute {
-                        level | StoreTile::SUBSTITUTE
-                    } else {
-                        level
-                    },
-                    x: u32::try_from(layer.coord.x).ok()?,
-                    y: u32::try_from(layer.coord.y).ok()?,
-                    digest: provenance.imagery_of(substitute, layer.coord)?,
-                },
-                coverage: layer.coverage,
-                translation: layer.translation,
-                scale: layer.scale,
-            })
+            let set = if layer.source & tuile_core::raster::SUBSTITUTE_SOURCE != 0 {
+                ImagerySet::Substitute
+            } else {
+                ImagerySet::Source
+            };
+            placement_of(provenance, set, layer)
         })
         .collect::<Option<Vec<_>>>()?;
     Some(TileRefs {
@@ -1981,6 +2074,56 @@ fn refs_of(
         skirt_height: origin.skirt_height as f32,
         composed_side: tuile_core::raster::composed_side(&decoded.imagery, bake_max_size),
         imagery,
+    })
+}
+
+/// A tile's night drape as a pack records it: its tiles named in the night
+/// layer's store, as they lie.
+fn night_of(
+    provenance: Option<&tuile_planetary::Provenance>,
+    dressed: Option<NightDressed>,
+) -> Option<TileNight> {
+    Some(match dressed? {
+        NightDressed::Held(drape) => TileNight::Held(drape),
+        NightDressed::Worn { drape, layers } => provenance
+            .and_then(|p| {
+                layers
+                    .iter()
+                    .map(|l| placement_of(p, tuile_planetary::ImagerySet::Night, l))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .map_or(TileNight::Unnamed(drape), |placements| TileNight::Placed {
+                drape,
+                placements,
+            }),
+    })
+}
+
+/// Where `layer`, a tile of the imagery set `set`, lies on its terrain tile
+/// and what it is in its store: `None` when its lane noted nothing of it.
+/// A substitute's level carries [`tuile_pack::StoreTile::SUBSTITUTE`].
+fn placement_of(
+    provenance: &tuile_planetary::Provenance,
+    set: tuile_planetary::ImagerySet,
+    layer: &tuile_core::raster::ImageryLayer,
+) -> Option<tuile_pack::ImageryPlacement> {
+    use tuile_pack::StoreTile;
+    let level = u8::try_from(layer.coord.level)
+        .ok()
+        .filter(|l| *l < StoreTile::SUBSTITUTE)?;
+    Some(tuile_pack::ImageryPlacement {
+        tile: StoreTile {
+            level: match set {
+                tuile_planetary::ImagerySet::Substitute => level | StoreTile::SUBSTITUTE,
+                _ => level,
+            },
+            x: u32::try_from(layer.coord.x).ok()?,
+            y: u32::try_from(layer.coord.y).ok()?,
+            digest: provenance.imagery_of(set, layer.coord)?,
+        },
+        coverage: layer.coverage,
+        translation: layer.translation,
+        scale: layer.scale,
     })
 }
 
@@ -2005,11 +2148,8 @@ fn finish_tile_from(
     )
 }
 
-/// A tile as the session keeps it, finished as `finish` says.
-///
-/// Timed whatever the mode, into `finish_seconds`: an identity finish is the
-/// cheap end of the same series, and a pack by reference reading near zero
-/// there is the measurement, not a gap in it.
+/// [`finish_dressed_as`] of a tile wearing no night drape.
+#[cfg(test)]
 pub(crate) fn finish_tile_as(
     memo: &TextureMemo,
     dataset: &str,
@@ -2019,12 +2159,41 @@ pub(crate) fn finish_tile_as(
     provenance: Option<&tuile_planetary::Provenance>,
     finish: Finish,
 ) -> TileGeometry {
+    finish_dressed_as(
+        memo,
+        dataset,
+        tile,
+        Dressed {
+            content: decoded,
+            night: None,
+        },
+        bake_max_size,
+        provenance,
+        finish,
+    )
+}
+
+/// A tile as the session keeps it, dressed with a night drape or not,
+/// finished as `finish` says.
+///
+/// Timed whatever the mode, into `finish_seconds`: an identity finish is the
+/// cheap end of the same series, and a pack by reference reading near zero
+/// there is the measurement, not a gap in it.
+pub(crate) fn finish_dressed_as(
+    memo: &TextureMemo,
+    dataset: &str,
+    tile: TileId,
+    dressed: Dressed,
+    bake_max_size: u32,
+    provenance: Option<&tuile_planetary::Provenance>,
+    finish: Finish,
+) -> TileGeometry {
     tuile_core::metrics::metrics().finish_seconds.time(|| {
         finished_as(
             memo,
             dataset,
             tile,
-            decoded,
+            dressed,
             bake_max_size,
             provenance,
             finish,
@@ -2032,19 +2201,24 @@ pub(crate) fn finish_tile_as(
     })
 }
 
-/// [`finish_tile_as`], untimed.
+/// [`finish_dressed_as`], untimed.
 fn finished_as(
     memo: &TextureMemo,
     dataset: &str,
     tile: TileId,
-    mut decoded: DecodedTileContent,
+    dressed: Dressed,
     bake_max_size: u32,
     provenance: Option<&tuile_planetary::Provenance>,
     finish: Finish,
 ) -> TileGeometry {
+    let Dressed {
+        content: mut decoded,
+        night,
+    } = dressed;
     // Before the layers are composed and gone: they are what a reference
     // into the tile store is made of.
     let refs = provenance.and_then(|p| refs_of(p, tile, &decoded, bake_max_size));
+    let night = night_of(provenance, night);
     if tracing::enabled!(tracing::Level::DEBUG) && !decoded.imagery.is_empty() {
         let mut levels: Vec<u32> = decoded.imagery.iter().map(|l| l.coord.level).collect();
         levels.sort_unstable();
@@ -2099,6 +2273,7 @@ fn finished_as(
             memoized: None,
             refs,
             shape,
+            night,
         };
     }
     // A frame handed to a host renderer is drawn as given, with no stitch
@@ -2158,6 +2333,7 @@ fn finished_as(
         memoized,
         refs,
         shape: None,
+        night,
     }
 }
 
@@ -2213,6 +2389,8 @@ fn encode_baked(
 /// tile must own no texture of its own, so the baked mosaic is unambiguously
 /// texture 0 — which is what lets a memo hit stand in for content that was
 /// never composed at all.
+///
+/// The ground's alone: a night drape is recorded apart ([`TileNight`]).
 fn drape_key(tile: TileId, content: &DecodedTileContent, bake_max_size: u32) -> Option<TextureKey> {
     if content.imagery.is_empty()
         || !content.textures.is_empty()
@@ -2276,6 +2454,7 @@ pub(crate) mod tests {
                 memoized: None,
                 refs: None,
                 shape: None,
+                night: None,
             })],
         )
     }

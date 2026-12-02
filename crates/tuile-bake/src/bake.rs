@@ -25,7 +25,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use tuile_pack::{BakedTile, PackWriter, TextureFormat};
+use tuile_pack::{BakedTile, NightWorn, PackWriter, TextureFormat};
 
 use crate::progress::{Lane, Phase};
 use crate::{Frame, GlobeConfig, HeldDrape, Session, TileGeometry};
@@ -170,10 +170,47 @@ pub struct BakeOutcome {
 const WRITE_LEAD: usize = 8;
 
 /// One tile of a frame as the writer takes it: one the pack will already
-/// hold by then, or one to add.
+/// hold by then, or one to add — each with the night drape it wears, held
+/// or to add on its own.
 enum Entry {
-    Known { id: u64, drape: u64 },
-    New(Box<BakedTile>),
+    Known {
+        id: u64,
+        drape: u64,
+        night: Option<NightWorn>,
+    },
+    New(Box<BakedTile>, Option<NightWorn>),
+}
+
+/// What of a tile the pack will hold by the time its frame is written: its
+/// ground's record, its night drape's.
+#[derive(Clone, Copy)]
+struct Fresh {
+    ground: bool,
+    night: bool,
+}
+
+/// The night drape `tile` wears as its frame's writer takes it: held by the
+/// pack already unless `fresh`. A fresh one the source noted nothing of is
+/// refused: there is nothing to refer to.
+fn night_entry(tile: &TileGeometry, fresh: bool) -> Result<Option<NightWorn>, String> {
+    use crate::session::TileNight;
+    Ok(match &tile.night {
+        None => None,
+        Some(TileNight::Placed { drape, placements }) if fresh => Some(NightWorn::New {
+            drape: *drape,
+            placements: placements.clone(),
+        }),
+        Some(TileNight::Unnamed(_)) if fresh => {
+            return Err(format!(
+                "tile {} wears a night drape its source noted nothing of: there is \
+                 nothing to refer to",
+                tile.tile.0
+            ))
+        }
+        Some(night) => Some(NightWorn::Known {
+            drape: night.drape(),
+        }),
+    })
 }
 
 /// A frame, made ready for the writer.
@@ -248,6 +285,8 @@ pub fn bake_frames(
         // What the pack will hold once every frame selected so far is
         // written: the writer's index, ahead of it.
         let mut will_hold: HashSet<(u64, u64)> = HashSet::new();
+        // The night drapes the pack will hold: a pool of their own.
+        let mut will_hold_night: HashSet<(u64, u64)> = HashSet::new();
         for number in job.first..=job.last {
             let progress = crate::progress::progress();
             progress.begin_frame(number, (number - job.first) as usize, frames);
@@ -296,19 +335,27 @@ pub fn bake_frames(
             selections.push(tuile_core::determinism::digest(
                 frame.tiles.iter().map(|t| t.tile.0),
             ));
-            let new: Vec<bool> = frame
+            // The loader is told of each record as soon as it is chosen, by
+            // the identity it asks about before it composes the drape again:
+            // the ground's, and the night drape's.
+            let hold = |set: &mut HashSet<(u64, u64)>, key: (u64, u64)| {
+                let new = set.insert(key);
+                if new {
+                    job.packed.hold(key.0, key.1);
+                }
+                new
+            };
+            let new: Vec<Fresh> = frame
                 .tiles
                 .iter()
-                .map(|tile| {
-                    let key = (tile.tile.0, tile.drape());
-                    let new = will_hold.insert(key);
-                    if new {
-                        job.packed.hold(key.0, key.1);
-                    }
-                    new
+                .map(|tile| Fresh {
+                    ground: hold(&mut will_hold, (tile.tile.0, tile.drape())),
+                    night: tile
+                        .night_drape()
+                        .is_some_and(|n| hold(&mut will_hold_night, (tile.tile.0, n))),
                 })
                 .collect();
-            let reused = new.iter().filter(|new| !**new).count();
+            let reused = new.iter().filter(|new| !new.ground).count();
             let origin = poses
                 .first()
                 .map_or(pose.position, |p: &tuile_tape::Frame| p.position);
@@ -338,13 +385,15 @@ pub fn bake_frames(
                     .zip(new)
                     .enumerate()
                     .map(|(index, (tile, new))| {
-                        if new {
+                        let night = night_entry(tile, new.night)?;
+                        if new.ground {
                             packed_tile(&frame, index, tile, content)
-                                .map(|t| Entry::New(Box::new(t)))
+                                .map(|t| Entry::New(Box::new(t), night))
                         } else {
                             Ok(Entry::Known {
                                 id: tile.tile.0,
                                 drape: tile.drape(),
+                                night,
                             })
                         }
                     })
@@ -455,16 +504,25 @@ fn write_in_order(
             let mut open = writer.begin_frame(ready.number, ready.view);
             for entry in entries {
                 match entry {
-                    Entry::Known { id, drape } => {
-                        if !open.push_known(id, drape) {
+                    Entry::Known { id, drape, night } => {
+                        if !open.push_known_wearing(id, drape, night) {
                             return Err(format!(
-                                "frame {}: tile {id} with drape {drape:016x} was to be in \
-                                 the pack by now, and is not",
+                                "frame {}: tile {id} with drape {drape:016x}, or its night \
+                                 drape, was to be in the pack by now, and is not",
                                 ready.number
                             ));
                         }
                     }
-                    Entry::New(tile) => open.push(*tile),
+                    Entry::New(tile, night) => {
+                        let id = tile.id;
+                        if !open.push_wearing(*tile, night) {
+                            return Err(format!(
+                                "frame {}: tile {id}'s night drape was to be in the pack by \
+                                 now, and is not",
+                                ready.number
+                            ));
+                        }
+                    }
                 }
             }
             open.end();
@@ -893,11 +951,12 @@ mod tests {
             refs: None,
             texture: None,
         };
-        let mut entries = vec![Entry::New(Box::new(tile(u64::from(number))))];
+        let mut entries = vec![Entry::New(Box::new(tile(u64::from(number))), None)];
         if number > 1 {
             entries.push(Entry::Known {
                 id: u64::from(number - 1),
                 drape: 0,
+                night: None,
             });
         }
         Ready {

@@ -68,6 +68,21 @@ pub struct Provenance {
     /// The same, for the tiles of the substitute layer
     /// (`GlobeOptions::substitute`): another store, the same coords.
     substitute: Mutex<HashMap<ImageryCoord, u64>>,
+    /// The same, for the tiles of the night layer (`GlobeOptions::night`):
+    /// another store, another grid.
+    night: Mutex<HashMap<ImageryCoord, u64>>,
+}
+
+/// Which of a loader's imagery sets a tile is of: each is its own store,
+/// and one coord names a different tile in each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImagerySet {
+    /// The imagery layer the ground is draped with.
+    Source,
+    /// Its substitute (`GlobeOptions::substitute`).
+    Substitute,
+    /// The night layer above it (`GlobeOptions::night`).
+    Night,
 }
 
 impl Provenance {
@@ -89,33 +104,29 @@ impl Provenance {
         self.imagery.lock().ok()?.get(&tile).copied()
     }
 
-    /// [`Self::imagery`], of the source layer or of its substitute.
-    pub fn imagery_of(&self, substitute: bool, tile: ImageryCoord) -> Option<u64> {
-        if substitute {
-            self.substitute.lock().ok()?.get(&tile).copied()
-        } else {
-            self.imagery(tile)
+    /// [`Self::imagery`], of the imagery set `set`.
+    pub fn imagery_of(&self, set: ImagerySet, tile: ImageryCoord) -> Option<u64> {
+        self.map(set).lock().ok()?.get(&tile).copied()
+    }
+
+    fn map(&self, set: ImagerySet) -> &Mutex<HashMap<ImageryCoord, u64>> {
+        match set {
+            ImagerySet::Source => &self.imagery,
+            ImagerySet::Substitute => &self.substitute,
+            ImagerySet::Night => &self.night,
         }
     }
 
-    fn map(&self, substitute: bool) -> &Mutex<HashMap<ImageryCoord, u64>> {
-        if substitute {
-            &self.substitute
-        } else {
-            &self.imagery
-        }
-    }
-
-    /// [`Self::fetched_imagery`], of the source layer or of its substitute.
-    pub fn fetched_imagery_of(&self, substitute: bool, tile: ImageryCoord, bytes: &[u8]) {
-        if let Ok(mut imagery) = self.map(substitute).lock() {
+    /// [`Self::fetched_imagery`], of the imagery set `set`.
+    pub fn fetched_imagery_of(&self, set: ImagerySet, tile: ImageryCoord, bytes: &[u8]) {
+        if let Ok(mut imagery) = self.map(set).lock() {
             imagery.insert(tile, digest(bytes));
         }
     }
 
-    /// [`Self::stamped_imagery`], of the source layer or of its substitute.
-    pub fn stamped_imagery_of(&self, substitute: bool, tile: ImageryCoord, digest: u64) {
-        if let Ok(mut imagery) = self.map(substitute).lock() {
+    /// [`Self::stamped_imagery`], of the imagery set `set`.
+    pub fn stamped_imagery_of(&self, set: ImagerySet, tile: ImageryCoord, digest: u64) {
+        if let Ok(mut imagery) = self.map(set).lock() {
             imagery.insert(tile, digest);
         }
     }
@@ -203,6 +214,32 @@ mod tests {
         noted.fetched_terrain(tile, of_tile, 2);
         assert_eq!(noted.terrain(tile, of_parent).expect("cut").source, parent);
         assert_eq!(noted.terrain(tile, of_tile).expect("own").source, tile);
+    }
+
+    /// Each imagery set is its own store: one coord, noted in one, names
+    /// nothing in the others.
+    #[test]
+    fn each_imagery_set_keeps_its_own_digests() {
+        let noted = Provenance::default();
+        let tile = ImageryCoord {
+            level: 5,
+            x: 40,
+            y: 12,
+        };
+        noted.fetched_imagery_of(ImagerySet::Night, tile, b"night bytes");
+        assert_eq!(
+            noted.imagery_of(ImagerySet::Night, tile),
+            Some(digest(b"night bytes"))
+        );
+        assert_eq!(noted.imagery_of(ImagerySet::Source, tile), None);
+        assert_eq!(noted.imagery_of(ImagerySet::Substitute, tile), None);
+        noted.stamped_imagery_of(ImagerySet::Source, tile, 7);
+        assert_eq!(noted.imagery(tile), Some(7));
+        assert_eq!(
+            noted.imagery_of(ImagerySet::Night, tile),
+            Some(digest(b"night bytes")),
+            "the source's note left the night's alone"
+        );
     }
 
     #[test]

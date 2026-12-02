@@ -1831,6 +1831,144 @@ impl ::core::fmt::Debug for Tile<'_> {
       ds.finish()
   }
 }
+pub enum NightDrapeOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+/// One tile's night drape: the tiles of the night layer's store
+/// (`Pack.night_layer`) it wears, placed as `Tile.imagery` places the
+/// ground's — an ancestor's through the part of it the tile is — bottom
+/// first. Never part of the composed texture.
+///
+/// Deduplicated on its own, by `(id, drape)` as a `Tile` is: a tile's
+/// ground and its night change at their own pace, and each is stored once
+/// per state it is seen in.
+pub struct NightDrape<'a> {
+  pub _tab: ::flatbuffers::Table<'a>,
+}
+
+impl<'a> ::flatbuffers::Follow<'a> for NightDrape<'a> {
+  type Inner = NightDrape<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
+  }
+}
+
+impl<'a> NightDrape<'a> {
+  pub const VT_ID: ::flatbuffers::VOffsetT = 4;
+  pub const VT_DRAPE: ::flatbuffers::VOffsetT = 6;
+  pub const VT_PLACEMENTS: ::flatbuffers::VOffsetT = 8;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
+    NightDrape { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args NightDrapeArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<NightDrape<'bldr>> {
+    let mut builder = NightDrapeBuilder::new(_fbb);
+    builder.add_drape(args.drape);
+    builder.add_id(args.id);
+    if let Some(x) = args.placements { builder.add_placements(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(NightDrape::VT_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn drape(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(NightDrape::VT_DRAPE, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn placements(&self) -> Option<::flatbuffers::Vector<'a, ImageryRef>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ImageryRef>>>(NightDrape::VT_PLACEMENTS, None)}
+  }
+}
+
+impl ::flatbuffers::Verifiable for NightDrape<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut ::flatbuffers::Verifier, pos: usize
+  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+    v.visit_table(pos)?
+     .visit_field::<u64>("id", Self::VT_ID, false)?
+     .visit_field::<u64>("drape", Self::VT_DRAPE, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ImageryRef>>>("placements", Self::VT_PLACEMENTS, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct NightDrapeArgs<'a> {
+    pub id: u64,
+    pub drape: u64,
+    pub placements: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ImageryRef>>>,
+}
+impl<'a> Default for NightDrapeArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    NightDrapeArgs {
+      id: 0,
+      drape: 0,
+      placements: None,
+    }
+  }
+}
+
+pub struct NightDrapeBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> NightDrapeBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_id(&mut self, id: u64) {
+    self.fbb_.push_slot::<u64>(NightDrape::VT_ID, id, 0);
+  }
+  #[inline]
+  pub fn add_drape(&mut self, drape: u64) {
+    self.fbb_.push_slot::<u64>(NightDrape::VT_DRAPE, drape, 0);
+  }
+  #[inline]
+  pub fn add_placements(&mut self, placements: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ImageryRef>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(NightDrape::VT_PLACEMENTS, placements);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> NightDrapeBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    NightDrapeBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<NightDrape<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    ::flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl ::core::fmt::Debug for NightDrape<'_> {
+  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+    let mut ds = f.debug_struct("NightDrape");
+      ds.field("id", &self.id());
+      ds.field("drape", &self.drape());
+      ds.field("placements", &self.placements());
+      ds.finish()
+  }
+}
 pub enum FrameOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -1851,6 +1989,7 @@ impl<'a> Frame<'a> {
   pub const VT_FRAME: ::flatbuffers::VOffsetT = 4;
   pub const VT_TILES: ::flatbuffers::VOffsetT = 6;
   pub const VT_VIEW: ::flatbuffers::VOffsetT = 8;
+  pub const VT_NIGHT: ::flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1862,6 +2001,7 @@ impl<'a> Frame<'a> {
     args: &'args FrameArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Frame<'bldr>> {
     let mut builder = FrameBuilder::new(_fbb);
+    if let Some(x) = args.night { builder.add_night(x); }
     if let Some(x) = args.view { builder.add_view(x); }
     if let Some(x) = args.tiles { builder.add_tiles(x); }
     builder.add_frame(args.frame);
@@ -1890,6 +2030,15 @@ impl<'a> Frame<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<View>(Frame::VT_VIEW, None)}
   }
+  /// For each of `tiles`, the index of its night drape in
+  /// `Pack.night_drapes`, or 0xFFFFFFFF for none.
+  #[inline]
+  pub fn night(&self) -> Option<::flatbuffers::Vector<'a, u32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, u32>>>(Frame::VT_NIGHT, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Frame<'_> {
@@ -1901,6 +2050,7 @@ impl ::flatbuffers::Verifiable for Frame<'_> {
      .visit_field::<u32>("frame", Self::VT_FRAME, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, u32>>>("tiles", Self::VT_TILES, false)?
      .visit_field::<View>("view", Self::VT_VIEW, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, u32>>>("night", Self::VT_NIGHT, false)?
      .finish();
     Ok(())
   }
@@ -1909,6 +2059,7 @@ pub struct FrameArgs<'a> {
     pub frame: u32,
     pub tiles: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, u32>>>,
     pub view: Option<&'a View>,
+    pub night: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, u32>>>,
 }
 impl<'a> Default for FrameArgs<'a> {
   #[inline]
@@ -1917,6 +2068,7 @@ impl<'a> Default for FrameArgs<'a> {
       frame: 0,
       tiles: None,
       view: None,
+      night: None,
     }
   }
 }
@@ -1939,6 +2091,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> FrameBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<&View>(Frame::VT_VIEW, view);
   }
   #[inline]
+  pub fn add_night(&mut self, night: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , u32>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Frame::VT_NIGHT, night);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> FrameBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     FrameBuilder {
@@ -1959,6 +2115,7 @@ impl ::core::fmt::Debug for Frame<'_> {
       ds.field("frame", &self.frame());
       ds.field("tiles", &self.tiles());
       ds.field("view", &self.view());
+      ds.field("night", &self.night());
       ds.finish()
   }
 }
@@ -1991,6 +2148,7 @@ impl<'a> Pack<'a> {
   pub const VT_TERRAIN_LAYER: ::flatbuffers::VOffsetT = 24;
   pub const VT_IMAGERY_LAYER: ::flatbuffers::VOffsetT = 26;
   pub const VT_NIGHT_LAYER: ::flatbuffers::VOffsetT = 28;
+  pub const VT_NIGHT_DRAPES: ::flatbuffers::VOffsetT = 30;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -2003,6 +2161,7 @@ impl<'a> Pack<'a> {
   ) -> ::flatbuffers::WIPOffset<Pack<'bldr>> {
     let mut builder = PackBuilder::new(_fbb);
     builder.add_blob_digest(args.blob_digest);
+    if let Some(x) = args.night_drapes { builder.add_night_drapes(x); }
     if let Some(x) = args.night_layer { builder.add_night_layer(x); }
     if let Some(x) = args.imagery_layer { builder.add_imagery_layer(x); }
     if let Some(x) = args.terrain_layer { builder.add_terrain_layer(x); }
@@ -2134,6 +2293,14 @@ impl<'a> Pack<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Pack::VT_NIGHT_LAYER, None)}
   }
+  /// The deduplicated pool of night drapes, in insertion order.
+  #[inline]
+  pub fn night_drapes(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<NightDrape<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<NightDrape>>>>(Pack::VT_NIGHT_DRAPES, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Pack<'_> {
@@ -2155,6 +2322,7 @@ impl ::flatbuffers::Verifiable for Pack<'_> {
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("terrain_layer", Self::VT_TERRAIN_LAYER, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("imagery_layer", Self::VT_IMAGERY_LAYER, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("night_layer", Self::VT_NIGHT_LAYER, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<NightDrape>>>>("night_drapes", Self::VT_NIGHT_DRAPES, false)?
      .finish();
     Ok(())
   }
@@ -2173,6 +2341,7 @@ pub struct PackArgs<'a> {
     pub terrain_layer: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub imagery_layer: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub night_layer: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub night_drapes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<NightDrape<'a>>>>>,
 }
 impl<'a> Default for PackArgs<'a> {
   #[inline]
@@ -2191,6 +2360,7 @@ impl<'a> Default for PackArgs<'a> {
       terrain_layer: None,
       imagery_layer: None,
       night_layer: None,
+      night_drapes: None,
     }
   }
 }
@@ -2253,6 +2423,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> PackBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Pack::VT_NIGHT_LAYER, night_layer);
   }
   #[inline]
+  pub fn add_night_drapes(&mut self, night_drapes: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<NightDrape<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Pack::VT_NIGHT_DRAPES, night_drapes);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> PackBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     PackBuilder {
@@ -2283,6 +2457,7 @@ impl ::core::fmt::Debug for Pack<'_> {
       ds.field("terrain_layer", &self.terrain_layer());
       ds.field("imagery_layer", &self.imagery_layer());
       ds.field("night_layer", &self.night_layer());
+      ds.field("night_drapes", &self.night_drapes());
       ds.finish()
   }
 }

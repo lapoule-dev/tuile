@@ -112,6 +112,33 @@ pub struct TileRefs {
     pub composed_side: u32,
 }
 
+/// A tile's night drape as a frame takes it: one the pack holds already, or
+/// one to add. Its identity is the drape's, as the loader that composed it
+/// gives it: the same number the loader asks the pack about before it
+/// composes the drape again.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NightWorn {
+    /// Held by the pack already, under this identity.
+    Known { drape: u64 },
+    /// To add: its identity, and where its tiles lie on the terrain tile.
+    New {
+        drape: u64,
+        placements: Vec<ImageryPlacement>,
+    },
+}
+
+impl NightWorn {
+    /// Its identity.
+    pub fn drape(&self) -> u64 {
+        match self {
+            NightWorn::Known { drape } | NightWorn::New { drape, .. } => *drape,
+        }
+    }
+}
+
+/// The index a frame writes for a tile with no night drape.
+const NO_NIGHT: u32 = u32::MAX;
+
 #[derive(Debug, thiserror::Error)]
 pub enum PackError {
     #[error("not a tuile pack (bad magic)")]
@@ -277,6 +304,12 @@ pub struct PackWriter {
     tiles: Vec<StoredTile>,
     index: std::collections::HashMap<(u64, u64), u32>,
     frames: Vec<(u32, BakedView, Vec<u32>)>,
+    /// Each frame's night drapes, beside `frames`: one index a tile into
+    /// `night_drapes`, or [`NO_NIGHT`].
+    frame_night: Vec<Vec<u32>>,
+    /// The deduplicated pool of night drapes, by `(id, drape)` as `tiles`.
+    night_drapes: Vec<(u64, u64, Vec<ImageryPlacement>)>,
+    night_index: std::collections::HashMap<(u64, u64), u32>,
     blob: BlobSink,
     /// La première erreur d'écriture du blob, gardée pour être rendue par
     /// `finish_to`. Voir [`PackWriter::put`].
@@ -434,6 +467,9 @@ impl PackWriter {
             tiles: Vec::new(),
             index: std::collections::HashMap::new(),
             frames: Vec::new(),
+            frame_night: Vec::new(),
+            night_drapes: Vec::new(),
+            night_index: std::collections::HashMap::new(),
             blob: BlobSink::create(blob_path.into())?,
             spill_error: None,
             content: Content::Embedded,
@@ -495,7 +531,25 @@ impl PackWriter {
             frame,
             view,
             refs: Vec::new(),
+            night: Vec::new(),
         }
+    }
+
+    /// Where tile `id`'s night drape `night` is in the pool: added when it
+    /// is new, found when it is known. `None` for a known one the pool does
+    /// not hold.
+    fn intern_night(&mut self, id: u64, night: NightWorn) -> Option<u32> {
+        let key = (id, night.drape());
+        if let Some(&at) = self.night_index.get(&key) {
+            return Some(at);
+        }
+        let NightWorn::New { drape, placements } = night else {
+            return None;
+        };
+        let at = self.night_drapes.len() as u32;
+        self.night_index.insert(key, at);
+        self.night_drapes.push((id, drape, placements));
+        Some(at)
     }
 
     /// Makes this a pack of references into the tile store's `terrain` and
@@ -654,6 +708,8 @@ pub struct FrameWriter<'a> {
     frame: u32,
     view: BakedView,
     refs: Vec<u32>,
+    /// One a tile of `refs`: its night drape's index, or [`NO_NIGHT`].
+    night: Vec<u32>,
 }
 
 impl FrameWriter<'_> {
@@ -670,24 +726,57 @@ impl FrameWriter<'_> {
     /// of ground, so the caller is told.
     #[must_use]
     pub fn push_known(&mut self, id: u64, drape: u64) -> bool {
-        match self.writer.index.get(&(id, drape)) {
-            Some(&at) => {
-                self.refs.push(at);
-                true
-            }
-            None => false,
-        }
+        self.push_known_wearing(id, drape, None)
+    }
+
+    /// [`Self::push_known`], the tile wearing `night`. Returns `false`, and
+    /// records nothing, when the tile or a known night drape is not there.
+    #[must_use]
+    pub fn push_known_wearing(&mut self, id: u64, drape: u64, night: Option<NightWorn>) -> bool {
+        let Some(&at) = self.writer.index.get(&(id, drape)) else {
+            return false;
+        };
+        let Some(night) = self.night_of(id, night) else {
+            return false;
+        };
+        self.refs.push(at);
+        self.night.push(night);
+        true
     }
 
     /// Adds one tile, compressing and spilling it now.
     pub fn push(&mut self, tile: BakedTile) {
         let at = self.writer.intern(tile);
         self.refs.push(at);
+        self.night.push(NO_NIGHT);
+    }
+
+    /// [`Self::push`], the tile wearing `night`. Returns `false`, and
+    /// records nothing of the frame, when a known night drape is not there.
+    #[must_use]
+    pub fn push_wearing(&mut self, tile: BakedTile, night: Option<NightWorn>) -> bool {
+        let Some(night) = self.night_of(tile.id, night) else {
+            return false;
+        };
+        let at = self.writer.intern(tile);
+        self.refs.push(at);
+        self.night.push(night);
+        true
+    }
+
+    /// The index tile `id` records for `night`: [`NO_NIGHT`] for none,
+    /// `None` for a known one the pack does not hold.
+    fn night_of(&mut self, id: u64, night: Option<NightWorn>) -> Option<u32> {
+        match night {
+            None => Some(NO_NIGHT),
+            Some(night) => self.writer.intern_night(id, night),
+        }
     }
 
     /// Closes the frame and records it.
     pub fn end(self) {
         self.writer.frames.push((self.frame, self.view, self.refs));
+        self.writer.frame_night.push(self.night);
     }
 }
 
@@ -755,20 +844,45 @@ impl PackWriter {
             .collect();
         let tiles = fbb.create_vector(&tiles);
 
+        // Night drapes are written only by a pack that has one: a pack
+        // without is, byte for byte, what it was before they existed.
+        let has_night = self.content != Content::Embedded && !self.night_drapes.is_empty();
         let frames: Vec<_> = self
             .frames
             .iter()
-            .map(|(n, view, refs)| {
+            .zip(&self.frame_night)
+            .map(|((n, view, refs), night)| {
                 let refs = fbb.create_vector(refs);
+                let night = has_night.then(|| fbb.create_vector(night));
                 let view = view.to_fb();
                 let mut b = fb::FrameBuilder::new(&mut fbb);
                 b.add_frame(*n);
                 b.add_tiles(refs);
                 b.add_view(&view);
+                if let Some(night) = night {
+                    b.add_night(night);
+                }
                 b.finish()
             })
             .collect();
         let frames = fbb.create_vector(&frames);
+        let night_drapes = has_night.then(|| {
+            let drapes: Vec<_> = self
+                .night_drapes
+                .iter()
+                .map(|(id, drape, placements)| {
+                    let placed: Vec<fb::ImageryRef> =
+                        placements.iter().map(placement_to_fb).collect();
+                    let placed = fbb.create_vector(&placed);
+                    let mut b = fb::NightDrapeBuilder::new(&mut fbb);
+                    b.add_id(*id);
+                    b.add_drape(*drape);
+                    b.add_placements(placed);
+                    b.finish()
+                })
+                .collect();
+            fbb.create_vector(&drapes)
+        });
 
         let blob_digest = self.blob.digest();
         let digest = fbb.create_string(&self.scene_digest);
@@ -796,6 +910,9 @@ impl PackWriter {
             b.add_imagery_layer(imagery_layer);
             if let Some(night) = night_layer {
                 b.add_night_layer(night);
+            }
+            if let Some(drapes) = night_drapes {
+                b.add_night_drapes(drapes);
             }
         }
         let root = b.finish();
@@ -842,27 +959,31 @@ pub fn refs_of(tile: &fb::Tile<'_>) -> Option<TileRefs> {
             digest: terrain.digest(),
         },
         skirt_height: tile.skirt_height(),
-        imagery: tile
-            .imagery()
-            .map(|placed| {
-                placed
-                    .iter()
-                    .map(|p| ImageryPlacement {
-                        tile: StoreTile {
-                            level: p.level(),
-                            x: p.x(),
-                            y: p.y(),
-                            digest: p.digest(),
-                        },
-                        coverage: [p.cover_w(), p.cover_s(), p.cover_e(), p.cover_n()],
-                        translation: [p.translate_u(), p.translate_v()],
-                        scale: [p.scale_u(), p.scale_v()],
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        imagery: placements_of(tile.imagery()),
         composed_side: tile.composed_side(),
     })
+}
+
+/// The placements of a vector of [`fb::ImageryRef`]; none when it is absent.
+fn placements_of(placed: Option<flatbuffers::Vector<'_, fb::ImageryRef>>) -> Vec<ImageryPlacement> {
+    placed
+        .map(|placed| {
+            placed
+                .iter()
+                .map(|p| ImageryPlacement {
+                    tile: StoreTile {
+                        level: p.level(),
+                        x: p.x(),
+                        y: p.y(),
+                        digest: p.digest(),
+                    },
+                    coverage: [p.cover_w(), p.cover_s(), p.cover_e(), p.cover_n()],
+                    translation: [p.translate_u(), p.translate_v()],
+                    scale: [p.scale_u(), p.scale_v()],
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A pack, read in place.
@@ -1198,6 +1319,48 @@ impl<'a> Pack<'a> {
             out.push(tiles.get(at));
         }
         Ok(out)
+    }
+
+    /// The night drape each tile of [`Self::frame`]`(frame)` wears, in the
+    /// same order: its placements, or `None` for a tile that wears none —
+    /// every tile of a pack written without night drapes, or before there
+    /// were any.
+    pub fn night_of(&self, frame: u32) -> Result<Vec<Option<Vec<ImageryPlacement>>>, PackError> {
+        let frames = self
+            .root
+            .frames()
+            .ok_or_else(|| PackError::Malformed("no frames".into()))?;
+        let entry = frames
+            .iter()
+            .find(|f| f.frame() == frame)
+            .ok_or(PackError::NoSuchFrame(frame))?;
+        let count = entry.tiles().map_or(0, |t| t.len());
+        let Some(night) = entry.night() else {
+            return Ok(vec![None; count]);
+        };
+        if night.len() != count {
+            return Err(PackError::Malformed(format!(
+                "frame {frame} names {} night drapes for {count} tiles",
+                night.len()
+            )));
+        }
+        let drapes = self.root.night_drapes();
+        night
+            .iter()
+            .map(|at| {
+                if at == NO_NIGHT {
+                    return Ok(None);
+                }
+                let drape = drapes
+                    .as_ref()
+                    .filter(|d| (at as usize) < d.len())
+                    .map(|d| d.get(at as usize))
+                    .ok_or_else(|| {
+                        PackError::Malformed(format!("frame {frame} names night drape {at}"))
+                    })?;
+                Ok(Some(placements_of(drape.placements())))
+            })
+            .collect()
     }
 
     /// The frame baked for this camera, and what it selected.
@@ -1939,6 +2102,132 @@ mod tests {
         w.frame(1, a_view(0.0), [a_tile(7, 100)]);
         let embedded = w.finish();
         assert_eq!(Pack::open(&embedded).expect("open").night_layer(), None);
+    }
+
+    /// Two night drapes with values no default would produce: an own one,
+    /// and an ancestor's through the quarter of it the tile is.
+    fn some_night(seed: u32) -> Vec<ImageryPlacement> {
+        vec![
+            ImageryPlacement {
+                tile: StoreTile {
+                    level: 4,
+                    x: 20 + seed,
+                    y: 6,
+                    digest: 21,
+                },
+                coverage: [0.0, 0.0, 1.0, 1.0],
+                translation: [0.125, 0.375],
+                scale: [0.0625, 0.0625],
+            },
+            ImageryPlacement {
+                tile: StoreTile {
+                    level: 7,
+                    x: 161,
+                    y: 49 + seed,
+                    digest: 22,
+                },
+                coverage: [0.0, 0.5, 0.5, 1.0],
+                translation: [0.5, 0.0],
+                scale: [0.5, 0.5],
+            },
+        ]
+    }
+
+    /// A pack of references with a night layer, of `frames`, each a list of
+    /// tiles and the night drape each wears.
+    fn lit_pack(frames: &[Vec<(BakedTile, Option<NightWorn>)>]) -> Result<Vec<u8>, String> {
+        let mut w = Bake::new("s", [0.0; 3]).with(|w| {
+            w.with_content(Content::References, "terrain", "imagery")
+                .with_night_layer("night")
+        });
+        for (n, tiles) in frames.iter().enumerate() {
+            let mut open = w.writer().begin_frame(n as u32 + 1, a_view(n as f64));
+            for (tile, night) in tiles {
+                if !open.push_wearing(tile.clone(), night.clone()) {
+                    return Err(format!("frame {}: tile {} refused", n + 1, tile.id));
+                }
+            }
+            open.end();
+        }
+        Ok(w.finish())
+    }
+
+    /// **A tile's night drape is stored on its own, beside its ground**:
+    /// read back per frame in the order of the frame's tiles, every
+    /// placement as written; a tile that wears none reads none.
+    #[test]
+    fn a_tiles_night_drape_is_read_back_beside_its_ground() {
+        let lit = with_refs(a_tile(7, 100), 1);
+        let dark = with_refs(a_tile(9, 200), 2);
+        let night = NightWorn::New {
+            drape: 0xa11,
+            placements: some_night(0),
+        };
+        let bytes =
+            lit_pack(&[vec![(lit.clone(), Some(night)), (dark.clone(), None)]]).expect("written");
+        let pack = Pack::open(&bytes).expect("open");
+        let tiles = pack.frame(1).expect("frame");
+        assert_eq!(refs_of(&tiles[0]), lit.refs);
+        assert_eq!(refs_of(&tiles[1]), dark.refs);
+        assert_eq!(
+            pack.night_of(1).expect("night"),
+            vec![Some(some_night(0)), None]
+        );
+    }
+
+    /// **A night drape is stored once per state, apart from the ground's
+    /// record**: the same ground under two nights is one tile record and two
+    /// night drapes; the same night again is known by its identity, and a
+    /// known one the pack does not hold is refused, never recorded as none.
+    #[test]
+    fn night_drapes_are_deduplicated_apart_from_the_ground() {
+        let tile = with_refs(a_tile(7, 100), 1);
+        let first = NightWorn::New {
+            drape: 1,
+            placements: some_night(0),
+        };
+        let second = NightWorn::New {
+            drape: 2,
+            placements: some_night(1),
+        };
+        let bytes = lit_pack(&[
+            vec![(tile.clone(), Some(first))],
+            vec![(tile.clone(), Some(second))],
+            vec![(tile.clone(), Some(NightWorn::Known { drape: 1 }))],
+        ])
+        .expect("written");
+        let pack = Pack::open(&bytes).expect("open");
+        assert_eq!(pack.tile_count(), 1, "one ground record");
+        let night = |n| pack.night_of(n).expect("night");
+        assert_eq!(night(1), vec![Some(some_night(0))]);
+        assert_eq!(night(2), vec![Some(some_night(1))]);
+        assert_eq!(night(3), night(1), "known by its identity");
+        assert!(
+            lit_pack(&[vec![(tile, Some(NightWorn::Known { drape: 9 }))]]).is_err(),
+            "a known night drape the pack does not hold"
+        );
+    }
+
+    /// **A pack without night drapes is the pack written before they
+    /// existed**: nothing of them is written, and every tile reads none.
+    #[test]
+    fn a_pack_without_night_drapes_writes_nothing_of_them() {
+        let tile = with_refs(a_tile(7, 100), 1);
+        let bytes = lit_pack(&[vec![(tile.clone(), None)]]).expect("written");
+        let mut w = Bake::new("s", [0.0; 3]).with(|w| {
+            w.with_content(Content::References, "terrain", "imagery")
+                .with_night_layer("night")
+        });
+        w.frame(1, a_view(0.0), [tile]);
+        assert_eq!(
+            bytes,
+            w.finish(),
+            "the same bytes as a writer told of no night"
+        );
+        let pack = Pack::open(&bytes).expect("open");
+        assert!(pack.root.night_drapes().is_none());
+        assert!(pack.root.frames().expect("frames").get(0).night().is_none());
+        assert_eq!(pack.night_of(1).expect("night"), vec![None]);
     }
 
     #[test]

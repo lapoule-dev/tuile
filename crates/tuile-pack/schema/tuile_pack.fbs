@@ -122,6 +122,20 @@ table Tile {
   composed_side: uint32;
 }
 
+/// One tile's night drape: the tiles of the night layer's store
+/// (`Pack.night_layer`) it wears, placed as `Tile.imagery` places the
+/// ground's — an ancestor's through the part of it the tile is — bottom
+/// first. Never part of the composed texture.
+///
+/// Deduplicated on its own, by `(id, drape)` as a `Tile` is: a tile's
+/// ground and its night change at their own pace, and each is stored once
+/// per state it is seen in.
+table NightDrape {
+  id: uint64;
+  drape: uint64;
+  placements: [ImageryRef];
+}
+
 /// The camera one frame was baked for. Twelve doubles, exactly the shape the
 /// ABI's `TuileViewState` carries.
 ///
@@ -142,6 +156,10 @@ table Frame {
   frame: uint32;
   tiles: [uint32];
   view: View;
+  // ── a pack with night drapes only; absent from every other ───────────
+  /// For each of `tiles`, the index of its night drape in
+  /// `Pack.night_drapes`, or 0xFFFFFFFF for none.
+  night: [uint32];
 }
 
 table Pack {
@@ -184,6 +202,9 @@ table Pack {
   /// The tile store's layer of the lights a town gives at night, read
   /// whole by a render under a physical atmosphere. Absent: no lights.
   night_layer: string;
+  // ── a pack with night drapes only; absent from every other ───────────
+  /// The deduplicated pool of night drapes, in insertion order.
+  night_drapes: [NightDrape];
 }
 
 root_type Pack;
