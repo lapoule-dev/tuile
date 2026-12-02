@@ -557,11 +557,12 @@ pub async fn render(
     gpu.probe_holes(order.holes);
     gpu.smoothing_probe(order.smooth_strength, order.wire);
     let mut stitching = order.stitch.then(Stitching::default);
-    // The tileset over the globe, its root fetched before the first frame;
-    // its credits laid along the bottom of every picture.
+    // A tileset whose material carries its light, drawn through its filter.
     if let Some(tileset) = &order.tileset {
         gpu.set_baked_filter(tileset.filter);
     }
+    // The tileset over the globe, its root fetched before the first frame;
+    // its credits laid along the bottom of every picture.
     let mut covering = match &order.tileset {
         Some(tileset) => Some(Covering::open(tileset).await?),
         None => None,

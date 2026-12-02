@@ -34,6 +34,11 @@
 //! brightness or contrast is honoured exactly; the pivot is the middle grey
 //! the picture's own contrast turns about unless the dataset's is stated.
 
+/// The revision of the law above. A film drawn with a dataset whose filter
+/// states nothing is named by it, so that a revised law names new films
+/// instead of handing back pictures made under the old one.
+pub const LAW_REVISION: u32 = 1;
+
 /// The luminance weights the renderer uses (Rec. 709).
 pub const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
 

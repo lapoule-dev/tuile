@@ -417,7 +417,7 @@ pub fn film_prefix(packs: &str, rendering: &Rendering) -> String {
 #[cfg(test)]
 const FROZEN_DEFAULT_LOOK: &str = "ff9e7af3dbfa95e5";
 
-const LATER_FIELDS: [&str; 12] = [
+const LATER_FIELDS: [&str; 11] = [
     ", clock: None",
     ", sun_scale: 1.0",
     ", moon_scale: 1.0",
@@ -432,9 +432,22 @@ const LATER_FIELDS: [&str; 12] = [
     ", highlight_knee: 0.5",
     // A tileset over the globe: none, the films there were.
     ", tileset: None",
-    // A tileset's filter at the law's: the films there were.
-    ", filter: BakedFilter { brightness: None, contrast: None, pivot: None }",
 ];
+
+/// How a tileset's filter that states nothing prints in a rendering's text.
+const UNSTATED_FILTER: &str =
+    ", filter: BakedFilter { brightness: None, contrast: None, pivot: None }";
+
+/// The name a tileset's filter that states nothing is given in a film's
+/// name: the law it is drawn with, and that law's revision. A film with a
+/// tileset therefore changes name with the law; a film without one has no
+/// filter in its text and keeps its name.
+fn applied_filter() -> String {
+    format!(
+        ", filter: BakedLaw({})",
+        tuile_atmosphere::baked::LAW_REVISION
+    )
+}
 
 /// The text a rendering is named by: everything but which frames are
 /// rendered and how far ahead the store is read — neither changes a
@@ -451,7 +464,7 @@ fn canonical(rendering: &Rendering) -> String {
     for field in LATER_FIELDS {
         text = text.replacen(field, "", 1);
     }
-    text
+    text.replacen(UNSTATED_FILTER, &applied_filter(), 1)
 }
 
 /// What owns a tokio runtime of its own — the shared tile store does, to
@@ -912,8 +925,8 @@ mod tests {
         );
     }
 
-    /// A tileset's filter stated is a film of its own; at the law's it
-    /// names the film as before it could be stated.
+    /// A tileset's filter stated is a film of its own, apart from the
+    /// law's.
     #[test]
     fn a_tileset_filter_stated_names_its_own_film() {
         let spec = |brightness: Option<f32>| RenderSpec {
@@ -927,10 +940,33 @@ mod tests {
             stated.order.tileset.as_ref().map(|t| t.filter.brightness),
             Some(Some(0.8))
         );
-        assert!(!canonical(&law).contains("filter"), "{}", canonical(&law));
+        assert!(canonical(&law).contains("BakedLaw"), "{}", canonical(&law));
         assert_ne!(
             film_prefix("packs/abc.references", &law),
             film_prefix("packs/abc.references", &stated)
         );
+    }
+
+    /// A film with a tileset draws it through the filter, so its name is
+    /// no longer the one it had before the filter — the store would hand
+    /// back the pictures lit twice — and names the law it is drawn with. A
+    /// film without a tileset keeps its name.
+    #[test]
+    fn a_tileset_film_names_the_law_its_filter_is_drawn_with() {
+        let tileset = RenderSpec {
+            tileset: Some("ion:42".into()),
+            ..RenderSpec::default()
+        }
+        .rendering()
+        .expect("rendering");
+        let text = canonical(&tileset);
+        // Its name before the filter: the same text, the filter unnamed.
+        let before = text.replacen(&applied_filter(), "", 1);
+        assert!(!before.contains("filter"), "{before}");
+        assert_ne!(text, before, "the filter is not in the film's name");
+        assert!(text.contains("BakedLaw(1)"), "{text}");
+
+        let bare = RenderSpec::default().rendering().expect("rendering");
+        assert!(!canonical(&bare).contains("filter"), "{}", canonical(&bare));
     }
 }
