@@ -92,6 +92,9 @@ pub struct Order {
     /// level, errors, triangles, the box its vertices span. Changes no
     /// pixel, and no film's name.
     pub probe_tiles: bool,
+    /// A probe: the tileset's textures sampled at their finest level
+    /// ([`FilmGpu::probe_base_level`]). It changes pixels: a film of its own.
+    pub probe_base_level: bool,
     /// Two eyes, packed into one picture: see [`tuile_film::Stereo`]. Each
     /// frame is drawn twice, from the eyes its camera gives, out of the
     /// tiles the pack selected for that camera.
@@ -181,6 +184,7 @@ impl Default for Order {
             smooth_strength: 1.0,
             wire: false,
             probe_tiles: false,
+            probe_base_level: false,
             stereo: None,
             clock: None,
             ahead: ReadAhead::default(),
@@ -691,6 +695,7 @@ pub async fn render(
     if let Some(tileset) = &order.tileset {
         gpu.set_baked_filter(tileset.filter);
     }
+    gpu.probe_base_level(order.probe_base_level);
     // The tileset over the globe, its root fetched before the first frame;
     // its credits laid along the bottom of every picture.
     let mut covering = match &order.tileset {

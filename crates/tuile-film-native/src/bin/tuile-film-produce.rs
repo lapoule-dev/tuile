@@ -260,6 +260,10 @@ struct Args {
     /// level, errors, triangles, the box its vertices span.
     #[arg(long, requires = "tileset")]
     probe_tiles: bool,
+    /// A probe: the tileset's textures sampled at their finest level, not
+    /// the level their gradients ask for. A film of its own.
+    #[arg(long, requires = "tileset")]
+    probe_base_level: bool,
     /// For two eyes, packed into one picture: `side-by-side` or `top-bottom`.
     #[arg(long, value_parser = ["side-by-side", "top-bottom"])]
     stereo: Option<String>,
@@ -447,6 +451,7 @@ fn rendering(args: &Args, tape_clock: Option<tuile_tape::Clock>) -> Result<Rende
         tileset_contrast: args.tileset_contrast,
         tileset_pivot: args.tileset_pivot,
         probe_tiles: args.probe_tiles,
+        probe_base_level: args.probe_base_level,
         stereo: args.stereo.as_deref().map(|packing| StereoSpec {
             packing: if packing == "top-bottom" {
                 StereoPacking::TopBottom

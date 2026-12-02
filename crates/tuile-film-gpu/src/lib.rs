@@ -362,6 +362,9 @@ pub struct FilmGpu {
     pending_stitches: Vec<(wgpu::BindGroup, u32)>,
     /// Paint what shows through a gap: see [`Self::probe_holes`].
     probe_holes: bool,
+    /// Covering textures at their finest level: see
+    /// [`Self::probe_base_level`].
+    probe_base_level: bool,
     /// PROTOTYPE (terrain smoothing): how much of the vertices' normals a
     /// face takes (1 as before), and whether the mesh is drawn as lines.
     normal_strength: f32,
@@ -1620,6 +1623,7 @@ impl FilmGpu {
             empty,
             pending_stitches: Vec::new(),
             probe_holes: false,
+            probe_base_level: false,
             normal_strength: 1.0,
             wire: false,
             tiles: vec![TileFrame::default(); MAX_SLOTS as usize],
@@ -2503,6 +2507,15 @@ impl FilmGpu {
         self.probe_holes = on;
     }
 
+    /// A probe: a covering surface's texture sampled at its finest level
+    /// whatever its footprint on the screen, instead of the level the
+    /// texture coordinates' gradients ask for. Set before its tiles are
+    /// entered. It tells a texture coarsened by its gradients from one whose
+    /// texels are what is seen.
+    pub fn probe_base_level(&mut self, on: bool) {
+        self.probe_base_level = on;
+    }
+
     /// Makes a tile resident. Its buffers are created now; it is drawn by any
     /// later `render` whose selection names it.
     pub fn enter(
@@ -2620,6 +2633,9 @@ impl FilmGpu {
         self.enter_with_sea(key, mesh, albedo, None)?;
         if let Some(r) = self.resident.get_mut(&key) {
             r.flags |= surface.flags();
+            if self.probe_base_level && cover::covers(r.flags) {
+                r.flags |= cover::BASE_LEVEL;
+            }
         }
         Ok(())
     }

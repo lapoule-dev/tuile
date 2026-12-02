@@ -157,6 +157,10 @@ pub struct RenderSpec {
     /// A probe: each frame's tileset selection printed, a tile a line.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub probe_tiles: bool,
+    /// A probe: the tileset's textures sampled at their finest level. It
+    /// changes pixels, so it names a film of its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub probe_base_level: bool,
 }
 
 /// A film for two eyes, as a caller writes it: see [`tuile_film::Stereo`].
@@ -276,6 +280,7 @@ impl Default for RenderSpec {
             tileset_contrast: None,
             tileset_pivot: None,
             probe_tiles: false,
+            probe_base_level: false,
         }
     }
 }
@@ -344,6 +349,7 @@ impl RenderSpec {
         }
         self.towns_over(&mut order.look.towns);
         order.probe_tiles = self.probe_tiles;
+        order.probe_base_level = self.probe_base_level;
         if let Some(scale) = self.sun_scale {
             order.look.sun_scale = scale;
         }
@@ -502,6 +508,8 @@ const LATER_FIELDS: [&str; 14] = [
     ", towns: TownLook { level: 0.0, level_rounding: 1.0, floor_share: 0.8, passage: TownPassage { centre: 15.0, width: 6.0 }, colour_kelvin: 4130.0, lights_exponent: 2.2 }",
     // The probe of tiles, which changes no pixel: never in a name.
     ", probe_tiles: false",
+    // The probe of the base level off: the films there were.
+    ", probe_base_level: false",
 ];
 
 /// How a tileset's filter that states nothing prints in a rendering's text.
@@ -1281,5 +1289,28 @@ mod tests {
             )
         );
         assert!(!canonical(&with).contains("probe"), "{}", canonical(&with));
+    }
+
+    /// The probe of the base level changes pixels: a film of its own. Off,
+    /// a film keeps the name it had before the probe.
+    #[test]
+    fn the_probe_of_the_base_level_names_its_own_film() {
+        let spec = |probe_base_level| RenderSpec {
+            tileset: Some("ion:42".into()),
+            probe_base_level,
+            ..RenderSpec::default()
+        };
+        let off = spec(false).rendering().expect("rendering");
+        let on = spec(true).rendering().expect("rendering");
+        assert!(on.order.probe_base_level);
+        assert!(
+            !canonical(&off).contains("probe_base_level"),
+            "{}",
+            canonical(&off)
+        );
+        assert_ne!(
+            film_prefix("packs/abc.references", &off),
+            film_prefix("packs/abc.references", &on)
+        );
     }
 }

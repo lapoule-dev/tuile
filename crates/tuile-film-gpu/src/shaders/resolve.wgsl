@@ -184,7 +184,11 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
         let uv = lerp3(b, t0, t1, t2);
         let ddx = lerp3(bary(ray(px + vec2f(1.0, 0.0)), a, e1, e2), t0, t1, t2) - uv;
         let ddy = lerp3(bary(ray(px + vec2f(0.0, 1.0)), a, e1, e2), t0, t1, t2) - uv;
-        base *= textureSampleGrad(albedo, samp, uv, ddx, ddy).rgb;
+        if ((tile.flags & BASE_LEVEL) != 0u) {
+            base *= textureSampleLevel(albedo, samp, uv, 0.0).rgb;
+        } else {
+            base *= textureSampleGrad(albedo, samp, uv, ddx, ddy).rgb;
+        }
     }
 
     // PROTOTYPE (terrain smoothing): the mesh, drawn — a pale ground with
