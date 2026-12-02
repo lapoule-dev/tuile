@@ -194,6 +194,13 @@ fn light_tabled(height: f32, up: vec3f) -> vec3f {
     return out * ground;
 }
 
+// The sun's beam alone on level ground at `height`, up `up` (ECEF): what
+// the meter weighs a node by (`hillaire::Seen`).
+fn light_beam_on(height: f32, up: vec3f) -> vec3f {
+    let mu_s = dot(light_in.to_sun.xyz, up);
+    return sunlight(height, mu_s) * max(mu_s, 0.0) * light_in.scale.xyz / ATMOSPHERE_PI;
+}
+
 // One share of the sky's sums under one light (0 the sun, 1 the Moon):
 // its light on the five facings, over every LIGHT_THREADS-th direction,
 // one radiance read for all five — packed in four vec4s, the facings' rgb
@@ -311,6 +318,23 @@ struct MeterShare {
     logs: vec4f,
 }
 
+// A node's logs, weighted `w`: `w ln(ε + L)`, `w b ln(ε + L)`, `w b` and
+// the luminance `b` of the sun's beam in it, `v_sun`, itself — the last a
+// maximum over the frame, the rest sums (`hillaire::MeterSums`). A node of
+// no weight counts for nothing.
+fn light_meter_logs_of(v: vec3f, v_sun: vec3f, w: f32, epsilon: f32) -> vec4f {
+    if (w <= 0.0) { return vec4f(0.0); }
+    let ln = log(epsilon + max(dot(v, LIGHT_LUMA), 0.0));
+    let b = max(dot(v_sun, LIGHT_LUMA), 0.0);
+    return vec4f(ln * w, ln * w * b, w * b, b);
+}
+
+// The sum of two of the meter's logs: `light_meter_logs_of`'s sums added,
+// its share the larger.
+fn light_meter_logs_add(a: vec4f, b: vec4f) -> vec4f {
+    return vec4f(a.xyz + b.xyz, max(a.w, b.w));
+}
+
 fn light_meter(k: u32, j: u32) -> MeterShare {
     var share: MeterShare;
     share.seen = vec4f(0.0);
@@ -374,6 +398,7 @@ fn light_meter(k: u32, j: u32) -> MeterShare {
         // The ground's up in ECEF: the eye's frame turned back.
         let up_ecef = light_in.eye_x.xyz * up.x + light_in.eye_y.xyz * up.y + light_in.eye_z.xyz * up.z;
         let l = light_tabled(light_in.enu_x.w, up_ecef);
+        let beam = light_beam_on(light_in.enu_x.w, up_ecef);
         let sun = light_march(eye_height, d, light_in.eye_sun.xyz, SUN_ANGULAR_RADIUS, t, METER_STEPS);
         var through = sun.transmittance;
         var air = sun.inscattered;
@@ -384,8 +409,9 @@ fn light_meter(k: u32, j: u32) -> MeterShare {
             air += moon.inscattered * strength;
         }
         let v = l * agree * through + air * scale / meter;
+        let v_sun = beam * agree * through;
         share.seen = vec4f(v * w, w);
-        share.logs = vec4f(log(epsilon + max(dot(v, LIGHT_LUMA), 0.0)) * w, 0.0, 0.0, 0.0);
+        share.logs = light_meter_logs_of(v, v_sun, w, epsilon);
     } else {
         // Grazing the air over the ground it grazes (`lut_direction`), and
         // counted by the air it crosses (`meter_weight`).
@@ -398,7 +424,8 @@ fn light_meter(k: u32, j: u32) -> MeterShare {
         }
         let v = l * scale / meter;
         share.seen = vec4f(v * weight * w, weight * w);
-        share.logs = vec4f(log(epsilon + max(dot(v, LIGHT_LUMA), 0.0)) * weight * w, 0.0, 0.0, 0.0);
+        // The sky is no sunlit ground: none of its light is the beam's.
+        share.logs = light_meter_logs_of(v, vec3f(0.0), weight * w, epsilon);
     }
     return share;
 }
@@ -415,7 +442,7 @@ fn light_meter_total(x: u32, row: u32) -> vec4f {
             if (row == 0u) {
                 sum += textureLoad(light_meter_seen, at, 0);
             } else {
-                sum += textureLoad(light_meter_logs, at, 0);
+                sum = light_meter_logs_add(sum, textureLoad(light_meter_logs, at, 0));
             }
         }
     }
@@ -425,7 +452,12 @@ fn light_meter_total(x: u32, row: u32) -> vec4f {
 fn light_meter_sum(row: u32) -> vec4f {
     var sum = vec4f(0.0);
     for (var x = 0; x < i32(LIGHT_TOTALS); x++) {
-        sum += textureLoad(light_meter_totals, vec2i(x, i32(row)), 0);
+        let total = textureLoad(light_meter_totals, vec2i(x, i32(row)), 0);
+        if (row == 0u) {
+            sum += total;
+        } else {
+            sum = light_meter_logs_add(sum, total);
+        }
     }
     return sum;
 }
@@ -497,6 +529,9 @@ fn light_slot(j: u32) -> vec4f {
     var gy = sun_sky.gy;
     var gz = sun_sky.gz;
     var level = transmitted * max(sun_l.z, 0.0) + sun_sky.level;
+    // Level ground's light here from the sun's beam alone: what the meter
+    // weighs the light here by.
+    let level_sun = transmitted * max(sun_l.z, 0.0) * ground;
     if (strength > 0.0) {
         let moon_l = light_ground_light(light_in.to_moon.xyz);
         let moon_sky = light_harmonic(1u, moon_l);
@@ -518,11 +553,18 @@ fn light_slot(j: u32) -> vec4f {
     var metered = level;
     if (light_in.to_moon.w > 0.0) {
         let seen = light_meter_sum(0u);
-        let logs = light_meter_sum(1u).x;
+        let logs = light_meter_sum(1u);
         let epsilon = light_in.look.y * NIGHT_FLOOR * wanted;
         metered = (seen.xyz + level * METER_FLOOR) / (seen.w + METER_FLOOR);
-        let geometric = exp((logs + log(epsilon + max(dot(level, LIGHT_LUMA), 0.0)) * METER_FLOOR)
-            / (seen.w + METER_FLOOR));
+        // The log-average over the sunlit part of the frame:
+        // `hillaire::MeterSums::sunlit_log_average`.
+        let beam_here = max(dot(level_sun, LIGHT_LUMA), 0.0);
+        let most = max(logs.w, beam_here) + epsilon;
+        let lacks = epsilon / most;
+        let here_w = METER_FLOOR * (beam_here / most + lacks);
+        let geometric = exp((logs.y / most + lacks * logs.x
+            + log(epsilon + max(dot(level, LIGHT_LUMA), 0.0)) * here_w)
+            / (logs.z / most + lacks * seen.w + here_w));
         metered *= geometric / max(dot(metered, LIGHT_LUMA), 1e-30);
     }
 
