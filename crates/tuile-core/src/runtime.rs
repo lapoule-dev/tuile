@@ -2328,14 +2328,16 @@ impl State {
             m.selected_by_level.inc(tree.level(item.mesh.tile()));
         }
         // The drapes drawn, by the layer they are of and their level.
-        m.layer.drawn_source.clear();
-        m.layer.drawn_substitute.clear();
+        for role in crate::metrics::LayerRole::ALL {
+            m.layer.drawn(role).clear();
+        }
         for item in &d.draw.items {
             for drape in &item.drapes {
-                match drape.resource.layer() {
-                    Some(l) if l.is_substitute() => m.layer.drawn_substitute.inc(drape.level),
-                    _ => m.layer.drawn_source.inc(drape.level),
-                }
+                let role = drape.resource.layer().map_or(
+                    crate::metrics::LayerRole::Source,
+                    crate::metrics::LayerRole::of_layer,
+                );
+                m.layer.drawn(role).inc(drape.level);
             }
         }
         m.queued_by_level.clear();

@@ -89,17 +89,27 @@ pub fn drape_identity(coords: impl IntoIterator<Item = ImageryCoord>, composed_a
 /// rest of the number is the imagery generation, as for any layer.
 pub const SUBSTITUTE_SOURCE: u32 = 0x8000_0000;
 
-/// [`drape_identity`], for a drape of `layer`: the same number for a base
-/// layer — every drape there was before substitutes — and, for a substitute,
-/// that number mixed with the layer, so the two drapes of one tile at one
-/// level never share an identity.
+/// The bit of [`ImageryLayer::source`] that marks a tile of an **upper
+/// ground layer**: ground draped above the base imagery and kept apart from
+/// it (any layer but `LayerId(0)` and its substitute — the night lights), so
+/// that its tile never shares a texture or a cache entry with a base tile of
+/// the same coord. The rest of the number is the layer's imagery
+/// generation, as for any layer.
+pub const UPPER_SOURCE: u32 = 0x4000_0000;
+
+/// [`drape_identity`], for a drape of `layer`: the same number for the base
+/// layer, `LayerId(0)` — every drape there was before substitutes and upper
+/// ground layers — and, for any other layer (a substitute, an upper ground
+/// layer), that
+/// number mixed with the layer, so two drapes of one tile at one level
+/// never share an identity.
 pub fn drape_identity_of(
     layer: crate::budget::LayerId,
     coords: impl IntoIterator<Item = ImageryCoord>,
     composed_at: u32,
 ) -> u64 {
     let base = drape_identity(coords, composed_at);
-    if layer.is_substitute() {
+    if layer != crate::budget::LayerId(0) {
         // FNV-1a's step over the layer: cheap, fixed, and a bijection of
         // `base` for a given layer.
         (base ^ u64::from(layer.0)).wrapping_mul(0x0100_0000_01b3)

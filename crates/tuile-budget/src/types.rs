@@ -205,14 +205,15 @@ impl Micros {
 pub struct Generation(pub u64);
 
 /// An imagery layer: one source draped over the ground. Layers stack in
-/// their order, 0 at the bottom (the base imagery), overlays above.
+/// their order, 0 at the bottom (the base imagery), upper ground layers
+/// above (the night lights): ground, not the host's overlays.
 ///
 /// A layer with [`LayerId::SUBSTITUTE`] set is the **substitute** of the
 /// layer without it: the same ground from another source, worn in its place
 /// where a fallback rule says so ([`crate::fallback`]). The two are one
 /// family: a substitute sorts right after its base layer, so the stacking
-/// of overlays is untouched, and a tile waiting for one is dressed by the
-/// other.
+/// of the upper layers is untouched, and a tile waiting for one is dressed
+/// by the other.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LayerId(pub u16);
 

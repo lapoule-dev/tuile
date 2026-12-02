@@ -704,7 +704,7 @@ pub fn publish(m: &Metrics) {
 }
 
 /// Imagery layer substitution: per layer role (`layer_role` = `source` |
-/// `substitute`, a closed set), its fetches, their answers, bytes and
+/// `substitute` | `upper`, a closed set), its fetches, their answers, bytes and
 /// latency, the drapes drawn by level; the fallback specification's
 /// decisions by gap, its back-offs, whether it is in force. See
 /// `docs/explorations/imagery-layer-substitution.md` §7.
@@ -736,6 +736,7 @@ fn publish_layers(l: &tuile_core::metrics::LayerMetrics) {
     for (name, values) in [
         ("drapes_source", &l.drawn_source),
         ("drapes_substitute", &l.drawn_substitute),
+        ("drapes_upper", &l.drawn_upper),
     ] {
         for level in 0..LEVELS as u32 {
             gauge!("tuile_by_level", "series" => name, "level" => level.to_string())
