@@ -104,7 +104,7 @@ pub fn law_contrast(there: &LightThere, reference_direct_share: f64) -> f64 {
 
 /// The texel `texel` (linear) as the surface sends it, in the renderer's
 /// units, under the light `there`, the reference `(y_ref, share_ref)`
-/// ([`reference`]; the shader's `y_ref` is that luminance times the
+/// ([`reference()`]; the shader's `y_ref` is that luminance times the
 /// picture's [`reference_gain`], which the pre-exposed light there
 /// cancels; the twin is written with a gain of one) and what the dataset
 /// states — a stated brightness the picture's own. Before the air between the
