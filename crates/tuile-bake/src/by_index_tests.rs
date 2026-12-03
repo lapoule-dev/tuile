@@ -906,3 +906,157 @@ fn a_night_film_composes_each_tiles_drapes_once() {
         );
     });
 }
+
+/// `frames` written into a pack by reference with a night layer, each
+/// tile's night drape as the writer takes it new to the pack: the pack's
+/// night drapes, frame by frame.
+fn night_pack_of(
+    frames: Vec<crate::session::TileGeometry>,
+) -> Vec<Vec<Option<Vec<tuile_pack::ImageryPlacement>>>> {
+    let count = frames.len() as u32;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut writer =
+        tuile_pack::PackWriter::new("scene".to_string(), [0.0; 3], dir.path().join("blob.part"))
+            .expect("writer")
+            .with_content(tuile_pack::Content::References, "terrain", LAYER)
+            .with_night_layer("night");
+    for (n, tile) in frames.into_iter().enumerate() {
+        let tile = Arc::new(tile);
+        let frame = Frame::with_memo("t", vec![Arc::clone(&tile)], Arc::default());
+        let mut open = writer.begin_frame(
+            n as u32 + 1,
+            tuile_pack::BakedView {
+                position: [n as f64, 2.0, 3.0],
+                direction: [0.0, 0.0, -1.0],
+                up: [0.0, 1.0, 0.0],
+                viewport_px: [540.0, 960.0],
+                fovy_rad: std::f64::consts::FRAC_PI_4,
+            },
+        );
+        let night = crate::bake::night_entry(&tile, true).expect("a night drape to write");
+        let baked = packed_tile(&frame, 0, &tile, tuile_pack::Content::References)
+            .expect("a tile for the pack");
+        assert!(open.push_wearing(baked, night), "frame {}: refused", n + 1);
+        open.end();
+    }
+    let path = dir.path().join("p.tuilepack");
+    writer.finish_to(&path).expect("pack");
+    let bytes = std::fs::read(&path).expect("read");
+    let pack = tuile_pack::Pack::open(&bytes).expect("open");
+    (1..=count)
+        .map(|n| pack.night_of(n).expect("night"))
+        .collect()
+}
+
+/// **An ancestor's night drape the pack holds is worn through the tile's
+/// uv, never lost**: once the parent's own night drape is recorded, the
+/// loader withholds it for the parent — and so for a tile that wears it
+/// as its fallback, through its quarter of it. That tile's night drape is
+/// then made from the parent's record: recorded under the very identity
+/// the parent's drape worn through the uv has when it is composed, and
+/// read back from the pack as the same placements, tile for tile.
+#[test]
+fn a_withheld_ancestors_night_drape_is_worn_through_the_tiles_uv_from_its_record() {
+    use crate::session::TileNight;
+    use tuile_core::budget::{GeoRect, LayerId, UvTransform};
+    use tuile_planetary::NIGHT_LAYER;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let packed = crate::bake::PackedMirror::new();
+        let (loader, provenance) = night_globe(LIT, Some(packed.held_drape()));
+        let id = patch()[4];
+        let (level, x, y) = id.terrain_coord();
+        let parent = TileId::from_terrain(level - 1, x / 2, y / 2);
+        let mesh_of = |tile: TileId| {
+            let loader = Arc::clone(&loader);
+            async move {
+                let Loaded::Content(mesh) = loader.load(tile).await.expect("load") else {
+                    unreachable!("terrain loads content");
+                };
+                mesh
+            }
+        };
+        let (mesh, parent_mesh) = (mesh_of(id).await, mesh_of(parent).await);
+        let rect = |level, x, y| {
+            let r = GeographicTilingScheme::default().tile_rect(TileCoord::new(level, x, y));
+            GeoRect {
+                west: r.west,
+                south: r.south,
+                east: r.east,
+                north: r.north,
+            }
+        };
+        let through = UvTransform::between(rect(level, x, y), rect(level - 1, x / 2, y / 2))
+            .expect("the tile is in its parent");
+        let imagery_level = TERRAIN_LEVEL - 4;
+        let ground_of = |tile: TileId, level: u32| {
+            let loader = Arc::clone(&loader);
+            async move {
+                let drape = loader
+                    .load_drape(tile, LayerId(0), level)
+                    .await
+                    .expect("ground drape");
+                (tile, drape, UvTransform::IDENTITY)
+            }
+        };
+        let night_of = || loader.load_drape(parent, NIGHT_LAYER, imagery_level - 1);
+
+        // The parent, wearing its own night drape: recorded, and held.
+        let up = night_of().await.expect("the parent's night drape");
+        assert!(!up.withheld, "nothing held yet");
+        let parent_tile = finished_wearing(
+            &parent_mesh,
+            parent,
+            &[
+                ground_of(parent, imagery_level - 1).await,
+                (parent, up.clone(), UvTransform::IDENTITY),
+            ],
+            &provenance,
+        );
+        assert_eq!(parent_tile.night_drape(), Some(up.identity));
+        // The tile wearing it, as it would be had the loader composed it.
+        let own_ground = ground_of(id, imagery_level).await;
+        let composed = finished_wearing(
+            &mesh,
+            id,
+            &[own_ground.clone(), (parent, up.clone(), through)],
+            &provenance,
+        );
+        packed.hold(parent.0, up.identity);
+
+        // Asked again, it is withheld: the tile wears it from the record.
+        let again = night_of().await.expect("the parent's night drape again");
+        assert!(again.withheld, "the pack holds the parent's");
+        let worn = finished_wearing(
+            &mesh,
+            id,
+            &[own_ground, (parent, again, through)],
+            &provenance,
+        );
+        assert_eq!(
+            worn.night,
+            Some(TileNight::HeldThrough {
+                drape: composed.night_drape().expect("a night drape"),
+                ancestor: tuile_pack::HeldNight {
+                    tile: parent.0,
+                    drape: up.identity,
+                },
+                uv: through,
+            }),
+            "made from the parent's record, under the composed one's identity"
+        );
+        let Some(TileNight::Placed { placements, .. }) = composed.night.clone() else {
+            panic!("a night drape named: {:?}", composed.night);
+        };
+        assert!(!placements.is_empty(), "the parent's drape covers the tile");
+        assert_eq!(
+            night_pack_of(vec![parent_tile, worn])[1],
+            vec![Some(placements)],
+            "the placements it has composed"
+        );
+    });
+}

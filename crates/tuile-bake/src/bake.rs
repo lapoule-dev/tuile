@@ -190,15 +190,25 @@ struct Fresh {
 }
 
 /// The night drape `tile` wears as its frame's writer takes it: held by the
-/// pack already unless `fresh`. A fresh one the source noted nothing of is
-/// refused: there is nothing to refer to.
-fn night_entry(tile: &TileGeometry, fresh: bool) -> Result<Option<NightWorn>, String> {
+/// pack already unless `fresh`. A fresh one an ancestor's withheld drape
+/// stood in for is made from the ancestor's record; a fresh one the source
+/// noted nothing of is refused: there is nothing to refer to.
+pub(crate) fn night_entry(tile: &TileGeometry, fresh: bool) -> Result<Option<NightWorn>, String> {
     use crate::session::TileNight;
     Ok(match &tile.night {
         None => None,
         Some(TileNight::Placed { drape, placements }) if fresh => Some(NightWorn::New {
             drape: *drape,
             placements: placements.clone(),
+        }),
+        Some(TileNight::HeldThrough {
+            drape,
+            ancestor,
+            uv,
+        }) if fresh => Some(NightWorn::Through {
+            drape: *drape,
+            ancestor: *ancestor,
+            uv: *uv,
         }),
         Some(TileNight::Unnamed(_)) if fresh => {
             return Err(format!(

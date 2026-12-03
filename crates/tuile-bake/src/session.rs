@@ -235,6 +235,13 @@ pub struct TileGeometry {
 pub(crate) enum TileNight {
     /// Withheld by the loader: the pack holds it under this identity.
     Held(u64),
+    /// An ancestor's, withheld by the loader: made from the ancestor's
+    /// record the pack holds, through `uv`, under `drape`.
+    HeldThrough {
+        drape: u64,
+        ancestor: tuile_pack::HeldNight,
+        uv: tuile_core::budget::UvTransform,
+    },
     /// Its tiles, named in the night layer's store, under this identity.
     Placed {
         drape: u64,
@@ -250,7 +257,7 @@ impl TileNight {
     pub(crate) fn drape(&self) -> u64 {
         match self {
             TileNight::Held(drape) | TileNight::Unnamed(drape) => *drape,
-            TileNight::Placed { drape, .. } => *drape,
+            TileNight::Placed { drape, .. } | TileNight::HeldThrough { drape, .. } => *drape,
         }
     }
 }
@@ -1784,6 +1791,13 @@ pub(crate) struct Dressed {
 pub(crate) enum NightDressed {
     /// Withheld: the pack holds it under this identity.
     Held(u64),
+    /// An ancestor's, withheld: the pack holds it as the ancestor's,
+    /// recorded for the tile under `drape` from that record, through `uv`.
+    HeldThrough {
+        drape: u64,
+        ancestor: tuile_pack::HeldNight,
+        uv: tuile_core::budget::UvTransform,
+    },
     /// Its tiles, placed in the tile's uv square — an ancestor's through
     /// the uv the budget chose it with — under this identity.
     Worn {
@@ -1829,19 +1843,38 @@ pub(crate) fn dress_for(
         .drapes
         .iter()
         .filter(|choice| is_night(&choice.resource))
-        .find_map(|choice| drapes.get(&choice.resource).map(|d| (choice.uv, d)))
-        .map(|(uv, drape)| {
-            let key = night_key(drape.identity, uv);
-            if drape.withheld {
-                NightDressed::Held(key)
-            } else {
-                NightDressed::Worn {
-                    drape: key,
-                    layers: drape.tiles.iter().filter_map(|l| l.through(uv)).collect(),
-                }
-            }
-        });
+        .find_map(|choice| drapes.get(&choice.resource).map(|d| (choice, d)))
+        .map(|(choice, drape)| night_dressed(choice.resource.tile(), choice.uv, drape));
     Dressed { content, night }
+}
+
+/// `drape`, `owner`'s night drape, as a tile wears it through `uv`:
+/// withheld, its own is the pack's record and an ancestor's is made from
+/// the ancestor's record; delivered, its tiles placed in the tile's uv
+/// square.
+fn night_dressed(
+    owner: TileId,
+    uv: tuile_core::budget::UvTransform,
+    drape: &DrapeContent,
+) -> NightDressed {
+    let key = night_key(drape.identity, uv);
+    if !drape.withheld {
+        return NightDressed::Worn {
+            drape: key,
+            layers: drape.tiles.iter().filter_map(|l| l.through(uv)).collect(),
+        };
+    }
+    if uv == tuile_core::budget::UvTransform::IDENTITY {
+        return NightDressed::Held(key);
+    }
+    NightDressed::HeldThrough {
+        drape: key,
+        ancestor: tuile_pack::HeldNight {
+            tile: owner.0,
+            drape: drape.identity,
+        },
+        uv,
+    }
 }
 
 /// Where a finished tile's ground comes from.
@@ -2085,6 +2118,15 @@ fn night_of(
 ) -> Option<TileNight> {
     Some(match dressed? {
         NightDressed::Held(drape) => TileNight::Held(drape),
+        NightDressed::HeldThrough {
+            drape,
+            ancestor,
+            uv,
+        } => TileNight::HeldThrough {
+            drape,
+            ancestor,
+            uv,
+        },
         NightDressed::Worn { drape, layers } => provenance
             .and_then(|p| {
                 layers

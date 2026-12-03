@@ -97,6 +97,28 @@ pub struct ImageryPlacement {
     pub scale: [f32; 2],
 }
 
+impl ImageryPlacement {
+    /// The same imagery tile placed in a descendant terrain tile's uv
+    /// square rather than its owner's, `uv` mapping the descendant's uv into
+    /// the owner's: [`tuile_core::raster::Placement::through`], the one
+    /// rule a tile wears an ancestor's drape by. `None` when it covers none
+    /// of the descendant.
+    pub fn through(&self, uv: tuile_core::budget::UvTransform) -> Option<Self> {
+        let placed = tuile_core::raster::Placement {
+            coverage: self.coverage,
+            translation: self.translation,
+            scale: self.scale,
+        }
+        .through(uv)?;
+        Some(Self {
+            tile: self.tile,
+            coverage: placed.coverage,
+            translation: placed.translation,
+            scale: placed.scale,
+        })
+    }
+}
+
 /// Where a tile comes from in the tile store: enough to build its mesh and
 /// compose its texture again from the store's own tiles.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,13 +147,33 @@ pub enum NightWorn {
         drape: u64,
         placements: Vec<ImageryPlacement>,
     },
+    /// To add from a record the pack holds: an ancestor's night drape,
+    /// held under the ancestor's tile and identity, worn through `uv` —
+    /// the descendant's uv into the ancestor's — and recorded under
+    /// `drape`. The tiles are the ancestor's, each placed in the tile's uv
+    /// square ([`ImageryPlacement::through`]).
+    Through {
+        drape: u64,
+        ancestor: HeldNight,
+        uv: tuile_core::budget::UvTransform,
+    },
+}
+
+/// A night drape a pack holds: the tile it was recorded for, and its
+/// identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HeldNight {
+    pub tile: u64,
+    pub drape: u64,
 }
 
 impl NightWorn {
     /// Its identity.
     pub fn drape(&self) -> u64 {
         match self {
-            NightWorn::Known { drape } | NightWorn::New { drape, .. } => *drape,
+            NightWorn::Known { drape }
+            | NightWorn::New { drape, .. }
+            | NightWorn::Through { drape, .. } => *drape,
         }
     }
 }
@@ -543,13 +585,32 @@ impl PackWriter {
         if let Some(&at) = self.night_index.get(&key) {
             return Some(at);
         }
-        let NightWorn::New { drape, placements } = night else {
-            return None;
+        let (drape, placements) = match night {
+            NightWorn::Known { .. } => return None,
+            NightWorn::New { drape, placements } => (drape, placements),
+            NightWorn::Through {
+                drape,
+                ancestor,
+                uv,
+            } => (drape, self.night_through(ancestor, uv)?),
         };
         let at = self.night_drapes.len() as u32;
         self.night_index.insert(key, at);
         self.night_drapes.push((id, drape, placements));
         Some(at)
+    }
+
+    /// The tiles of the night drape `ancestor` the pack holds, each placed
+    /// through `uv` in a descendant's uv square: `None` when the pack does
+    /// not hold it.
+    fn night_through(
+        &self,
+        ancestor: HeldNight,
+        uv: tuile_core::budget::UvTransform,
+    ) -> Option<Vec<ImageryPlacement>> {
+        let &at = self.night_index.get(&(ancestor.tile, ancestor.drape))?;
+        let (_, _, placements) = &self.night_drapes[at as usize];
+        Some(placements.iter().filter_map(|p| p.through(uv)).collect())
     }
 
     /// Makes this a pack of references into the tile store's `terrain` and
@@ -730,7 +791,8 @@ impl FrameWriter<'_> {
     }
 
     /// [`Self::push_known`], the tile wearing `night`. Returns `false`, and
-    /// records nothing, when the tile or a known night drape is not there.
+    /// records nothing, when the tile, a known night drape or the ancestor's
+    /// a night drape is worn through is not there.
     #[must_use]
     pub fn push_known_wearing(&mut self, id: u64, drape: u64, night: Option<NightWorn>) -> bool {
         let Some(&at) = self.writer.index.get(&(id, drape)) else {
@@ -752,7 +814,8 @@ impl FrameWriter<'_> {
     }
 
     /// [`Self::push`], the tile wearing `night`. Returns `false`, and
-    /// records nothing of the frame, when a known night drape is not there.
+    /// records nothing of the frame, when a known night drape, or the
+    /// ancestor's a night drape is worn through, is not there.
     #[must_use]
     pub fn push_wearing(&mut self, tile: BakedTile, night: Option<NightWorn>) -> bool {
         let Some(night) = self.night_of(tile.id, night) else {
@@ -765,7 +828,8 @@ impl FrameWriter<'_> {
     }
 
     /// The index tile `id` records for `night`: [`NO_NIGHT`] for none,
-    /// `None` for a known one the pack does not hold.
+    /// `None` for a known one, or one through an ancestor's, the pack does
+    /// not hold.
     fn night_of(&mut self, id: u64, night: Option<NightWorn>) -> Option<u32> {
         match night {
             None => Some(NO_NIGHT),
@@ -2205,6 +2269,61 @@ mod tests {
         assert!(
             lit_pack(&[vec![(tile, Some(NightWorn::Known { drape: 9 }))]]).is_err(),
             "a known night drape the pack does not hold"
+        );
+    }
+
+    /// **An ancestor's night drape the pack holds is worn through the
+    /// tile's uv from its record**: the tile's night drape is the
+    /// ancestor's tiles, each placed in the tile's quarter of it, recorded
+    /// under the tile's own identity; worn again, it is known by that
+    /// identity; and one through an ancestor's the pack does not hold is
+    /// refused, never recorded as none.
+    #[test]
+    fn an_ancestors_night_drape_is_worn_through_the_tiles_uv_from_its_record() {
+        let parent = with_refs(a_tile(7, 100), 1);
+        let child = with_refs(a_tile(9, 200), 2);
+        let quarter = tuile_core::budget::UvTransform {
+            scale: [0.5, 0.5],
+            offset: [0.5, 0.0],
+        };
+        let through = |ancestor| NightWorn::Through {
+            drape: 0xc1,
+            ancestor,
+            uv: quarter,
+        };
+        let held = HeldNight {
+            tile: parent.id,
+            drape: 0xa11,
+        };
+        let bytes = lit_pack(&[
+            vec![(
+                parent.clone(),
+                Some(NightWorn::New {
+                    drape: held.drape,
+                    placements: some_night(0),
+                }),
+            )],
+            vec![(child.clone(), Some(through(held)))],
+            vec![(child.clone(), Some(NightWorn::Known { drape: 0xc1 }))],
+        ])
+        .expect("written");
+        let pack = Pack::open(&bytes).expect("open");
+        let night = |n| pack.night_of(n).expect("night");
+        let worn: Vec<_> = some_night(0)
+            .iter()
+            .filter_map(|p| p.through(quarter))
+            .collect();
+        assert!(!worn.is_empty(), "the ancestor's drape covers the quarter");
+        assert_ne!(worn, some_night(0), "placed in the tile's uv square");
+        assert_eq!(night(2), vec![Some(worn)]);
+        assert_eq!(night(3), night(2), "known by the tile's identity");
+        assert!(
+            lit_pack(&[vec![(
+                child,
+                Some(through(HeldNight { tile: 7, drape: 9 }))
+            )]])
+            .is_err(),
+            "an ancestor's night drape the pack does not hold"
         );
     }
 
