@@ -756,8 +756,8 @@ async fn main() -> Result<(), Error> {
         Err(e) => {
             // Each of them on a line of its own, for whoever goes and gets them.
             if let Some(absent) = e.downcast_ref::<tuile_film_native::AbsentTiles>() {
-                for (layer, at) in &absent.tiles {
-                    println!("not in the tile store: {layer} {}/{}/{}", at.0, at.1, at.2);
+                for line in absent.lines() {
+                    println!("{line}");
                 }
             }
             return Err(e);

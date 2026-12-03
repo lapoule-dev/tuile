@@ -682,19 +682,62 @@ impl Host for Engine {
         // here, on the runtime that made the engine.
         self.runtime
             .block_on(self.rendered(frames, pack, out))
-            .map_err(|e| {
-                match e.downcast_ref::<AbsentTiles>() {
-                    // The same tiles would be absent on the next try.
-                    Some(_) => Failed::for_good(e.to_string()),
-                    None => Failed::once(e.to_string()),
-                }
-            })
+            .map_err(|e| failed_render(&e, &mut |line: &str| println!("{line}")))
+    }
+}
+
+/// What a render's failure `e` is to the production. Tiles absent from the
+/// store fail for good — the same tiles would be absent on the next try —
+/// each of them said through `say` first, a line apiece; anything else is
+/// worth another try.
+fn failed_render(e: &Error, say: &mut dyn FnMut(&str)) -> Failed {
+    match e.downcast_ref::<AbsentTiles>() {
+        Some(absent) => {
+            for line in absent.lines() {
+                say(&line);
+            }
+            Failed::for_good(e.to_string())
+        }
+        None => Failed::once(e.to_string()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_render_short_of_tiles_says_each_of_them_and_fails_for_good() {
+        let absent = AbsentTiles {
+            frames: (451, 900),
+            tiles: vec![
+                ("asset-1".into(), (13, 8116, 6133)),
+                ("asset-2".into(), (18, 130175, 94701)),
+                ("asset-2".into(), (18, 130174, 94700)),
+            ],
+        };
+        let mut said = Vec::new();
+        let failed = failed_render(&(Box::new(absent) as Error), &mut |line: &str| {
+            said.push(line.to_string())
+        });
+        assert!(!failed.again, "the same tiles would be absent again");
+        assert_eq!(
+            said,
+            [
+                "not in the tile store: asset-1 13/8116/6133",
+                "not in the tile store: asset-2 18/130175/94701",
+                "not in the tile store: asset-2 18/130174/94700",
+                "absent from the tile store: asset-1 level 13: 1 tile",
+                "absent from the tile store: asset-2 level 18: 2 tiles",
+            ]
+        );
+        // Any other failure says nothing and is tried again.
+        let mut said = Vec::new();
+        let other: Error = "the encoder went away".into();
+        let failed = failed_render(&other, &mut |line: &str| said.push(line.to_string()));
+        assert!(failed.again);
+        assert!(said.is_empty());
+    }
 
     #[test]
     fn a_spec_for_two_eyes_reads_from_json_and_is_held_to_its_bounds() {

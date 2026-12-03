@@ -266,6 +266,38 @@ impl std::fmt::Display for AbsentTiles {
 
 impl std::error::Error for AbsentTiles {}
 
+impl AbsentTiles {
+    /// What is said of them, a line each, wherever a render fails on them:
+    /// every tile, then how many there are of each layer's level.
+    pub fn lines(&self) -> Vec<String> {
+        let tiles = self.tiles.iter().map(|(layer, at)| tile_line(layer, *at));
+        tiles.chain(self.counts_by_level()).collect()
+    }
+
+    /// One line for each layer and level: how many of its tiles are absent.
+    fn counts_by_level(&self) -> Vec<String> {
+        let mut counts = BTreeMap::<(&str, u8), usize>::new();
+        for (layer, at) in &self.tiles {
+            *counts.entry((layer.as_str(), at.0)).or_default() += 1;
+        }
+        counts
+            .into_iter()
+            .map(|((layer, level), n)| level_line(layer, level, n))
+            .collect()
+    }
+}
+
+/// An absent tile, as it is said.
+fn tile_line(layer: &str, (level, x, y): (u8, u32, u32)) -> String {
+    format!("not in the tile store: {layer} {level}/{x}/{y}")
+}
+
+/// How many tiles of a layer's level are absent, as it is said.
+fn level_line(layer: &str, level: u8, n: usize) -> String {
+    let tiles = if n == 1 { "tile" } else { "tiles" };
+    format!("absent from the tile store: {layer} level {level}: {n} {tiles}")
+}
+
 /// Store tiles asked for at once.
 const AT_ONCE: usize = 48;
 
