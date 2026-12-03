@@ -1658,6 +1658,56 @@ mod protection {
         assert!(r.b.residency().drawable(root));
     }
 
+    /// **An upper ground layer is part of the floor**: a layer declared
+    /// beside the base — the night lights, `LayerId(1)` — is ground. Its
+    /// drapes at the pinned levels are wanted, brought in and protected as
+    /// the floor with the base's, and never evicted while the view is
+    /// elsewhere and the drapes' pool holds nothing more; so a root wanted
+    /// again is drawn at once wearing both layers, never left undrawn for
+    /// want of its upper drape. Red with the upper layer's drapes of an
+    /// optional class, as the sea's: no floor, evicted with the view.
+    #[test]
+    fn an_upper_ground_layer_is_part_of_the_floor() {
+        let mut c = Rig::interactive_config();
+        c.pinned_level = Some(0);
+        c.target[Class::Drape] = Bytes::ZERO;
+        c.overflow[Class::Drape] = Bytes::ZERO;
+        let mut r = Rig::new(c);
+        let root = t(0, 0, 0);
+        let both = drawn_layered(&[root], 0, &[0, 1]);
+        let d = r.settle(&both, 10);
+        assert!(d.stats.floor_in, "the floor is in");
+        for drape in [dl(root, 0, 0), dl(root, 1, 0)] {
+            assert_eq!(
+                r.b.resource(drape).and_then(|v| v.protected),
+                Some(Protection::Floor),
+                "{RED}: {drape:?} is not the floor"
+            );
+        }
+        // The view goes elsewhere, wanting both layers there too.
+        for x in 0..8 {
+            let d = r.settle(&drawn_layered(&[t(3, x, 0)], 3, &[0, 1]), 10);
+            assert!(
+                !d.evict.contains(&dl(root, 1, 0)),
+                "{RED}: the root's upper drape evicted"
+            );
+            assert_eq!(d.stats.lost, 0, "no ground lost");
+        }
+        // Back to the root: drawn in the step, wearing both layers.
+        let d = r.step(&both);
+        let item = d.draw.get(mesh(root)).expect(RED);
+        assert_eq!(item.role, Role::Exact);
+        assert_eq!(
+            item.drape(LayerId(1)).map(|x| x.resource),
+            Some(dl(root, 1, 0)),
+            "{RED}: the root drawn without its upper drape"
+        );
+        assert_eq!(
+            item.drape(LayerId(0)).map(|x| x.resource),
+            Some(dl(root, 0, 0))
+        );
+    }
+
     /// I11, C5: a resource in transit to the GPU is never evicted.
     #[test]
     fn a_resource_in_transit_is_never_evicted() {
