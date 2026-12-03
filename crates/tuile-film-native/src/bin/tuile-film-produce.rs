@@ -264,6 +264,11 @@ struct Args {
     /// the level their gradients ask for. A film of its own.
     #[arg(long, requires = "tileset")]
     probe_base_level: bool,
+    /// A probe: the triangles on each tileset tile's cut painted magenta,
+    /// those bordering it cyan; a vertex is on the cut within this many
+    /// times the tile's geometric error. A film of its own.
+    #[arg(long, requires = "tileset")]
+    probe_cuts: Option<f64>,
     /// For two eyes, packed into one picture: `side-by-side` or `top-bottom`.
     #[arg(long, value_parser = ["side-by-side", "top-bottom"])]
     stereo: Option<String>,
@@ -452,6 +457,7 @@ fn rendering(args: &Args, tape_clock: Option<tuile_tape::Clock>) -> Result<Rende
         tileset_pivot: args.tileset_pivot,
         probe_tiles: args.probe_tiles,
         probe_base_level: args.probe_base_level,
+        probe_cuts: args.probe_cuts,
         stereo: args.stereo.as_deref().map(|packing| StereoSpec {
             packing: if packing == "top-bottom" {
                 StereoPacking::TopBottom
