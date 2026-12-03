@@ -135,6 +135,8 @@ pub struct Post {
     pub along: f32,
     /// As the mesh holds it: about the tile's origin.
     pub local: [f32; 3],
+    /// Its normal as the mesh holds it; zero for a mesh that has none.
+    pub normal: [f32; 3],
 }
 
 /// A tile's four sides as its mesh states them: the surface's vertices on
@@ -149,39 +151,67 @@ impl Edges {
     /// Of a tile's content. Empty — a tile nothing is stitched to — when the
     /// content is not placed by its origin alone.
     pub fn of(content: &DecodedTileContent) -> Self {
-        if content.transform_local != Mat4::IDENTITY {
+        Self::of_meshes(
+            content.local_origin_ecef,
+            content.transform_local,
+            &content.meshes,
+        )
+    }
+
+    /// Of a tile's meshes, placed about `origin` by `transform`: [`Self::of`]
+    /// for meshes a renderer has prepared apart from their content — lit
+    /// with their normals, say.
+    pub fn of_meshes(origin: DVec3, transform: Mat4, meshes: &[DecodedMesh]) -> Self {
+        if transform != Mat4::IDENTITY {
             return Self::default();
         }
         let mut edges = Self {
-            origin: content.local_origin_ecef,
+            origin,
             sides: Default::default(),
         };
-        for mesh in &content.meshes {
+        for mesh in meshes {
             if let Some(uvs) = &mesh.uvs {
-                edges.gather(&mesh.positions, uvs);
+                edges.gather(&mesh.positions, uvs, mesh.normals.as_deref());
             }
         }
         edges.settle();
         edges
     }
 
-    /// Of one mesh's vertices about `origin`.
+    /// Of one mesh's vertices about `origin`, with no normals.
     pub fn of_vertices(origin: DVec3, positions: &[[f32; 3]], uvs: &[[f32; 2]]) -> Self {
+        Self::of_vertices_lit(origin, positions, uvs, None)
+    }
+
+    /// Of one mesh's vertices about `origin`, and their normals when it has
+    /// them: what a point shared with a neighbour is lit by
+    /// ([`Pin::normal`]).
+    pub fn of_vertices_lit(
+        origin: DVec3,
+        positions: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        normals: Option<&[[f32; 3]]>,
+    ) -> Self {
         let mut edges = Self {
             origin,
             sides: Default::default(),
         };
-        edges.gather(positions, uvs);
+        edges.gather(positions, uvs, normals);
         edges.settle();
         edges
     }
 
-    fn gather(&mut self, positions: &[[f32; 3]], uvs: &[[f32; 2]]) {
-        for (p, uv) in positions.iter().zip(uvs) {
+    fn gather(&mut self, positions: &[[f32; 3]], uvs: &[[f32; 2]], normals: Option<&[[f32; 3]]>) {
+        for (i, (p, uv)) in positions.iter().zip(uvs).enumerate() {
+            let normal = normals.and_then(|n| n.get(i)).copied().unwrap_or([0.0; 3]);
             for (side, posts) in self.sides.iter_mut().enumerate() {
                 let (across, along) = place(side, *uv);
                 if across.abs() < ON_THE_EDGE {
-                    posts.push(Post { along, local: *p });
+                    posts.push(Post {
+                        along,
+                        local: *p,
+                        normal,
+                    });
                 }
             }
         }
@@ -247,6 +277,27 @@ impl Edges {
         let t = (along - f64::from(a.along))
             / (f64::from(b.along) - f64::from(a.along)).max(f64::MIN_POSITIVE);
         Some(self.at(a).lerp(self.at(b), t))
+    }
+
+    /// The side's own normal at `along`, as its posts' normals interpolate
+    /// along it; `None` where the mesh has no normals.
+    fn normal_on(&self, side: usize, along: f64) -> Option<Vec3> {
+        let posts = &self.sides[side];
+        let (first, last) = (posts.first()?, posts.last()?);
+        let normal = |p: &Post| Vec3::from(p.normal).try_normalize();
+        if along <= f64::from(first.along) {
+            return normal(first);
+        }
+        if along >= f64::from(last.along) {
+            return normal(last);
+        }
+        let next = posts.partition_point(|p| f64::from(p.along) <= along);
+        let (a, b) = (&posts[next - 1], &posts[next]);
+        let t = (along - f64::from(a.along))
+            / (f64::from(b.along) - f64::from(a.along)).max(f64::MIN_POSITIVE);
+        Vec3::from(a.normal)
+            .lerp(Vec3::from(b.normal), t as f32)
+            .try_normalize()
     }
 
     /// Where the tile is in the geographic quadtree (two tiles across at
@@ -321,6 +372,10 @@ pub struct Insert {
 pub struct Pin {
     pub along: f32,
     pub local: [f32; 3],
+    /// The normal every tile that has the point draws it with: the mean of
+    /// what each tile touching it says there, so that two neighbours light
+    /// their shared edge alike. Zero when no tile there has normals.
+    pub normal: [f32; 3],
 }
 
 /// What stitching asks of one tile. See the module.
@@ -832,6 +887,8 @@ struct Point {
     /// That, on a grid fine enough that it less the origin of any tile
     /// touching it is exact in `f32`: what is handed as a pin.
     pinned: DVec3,
+    /// The normal it is drawn with in every tile that has it.
+    normal: Vec3,
 }
 
 /// Every place of every line where a drawn tile has a vertex, merged where
@@ -952,7 +1009,36 @@ impl<'g, 'a> Book<'g, 'a> {
             }
         };
         let at = line_at(&grid.settled(owner, side), along)?;
-        Some(Self::pin(at, covering.iter().map(|c| c.0), grid))
+        let normal = Self::mean_normal(grid, line, said.pos, &covering);
+        Some(Self::pin(at, normal, covering.iter().map(|c| c.0), grid))
+    }
+
+    /// The normal a point is drawn with: the mean of what each tile with a
+    /// side through it says there, each tile once, summed in the tiles'
+    /// order so that it is one number whoever asks. Zero when none has
+    /// normals.
+    fn mean_normal(
+        grid: &Grid<'_>,
+        line: LineKey,
+        pos: f64,
+        sides: &[(usize, usize, (u64, u64))],
+    ) -> Vec3 {
+        let mut sides = sides.to_vec();
+        sides.sort_by_key(|(n, side, _)| (grid.key(*n), *side));
+        sides.dedup_by_key(|(n, ..)| *n);
+        sides
+            .iter()
+            .filter_map(|&(n, side, stretch)| {
+                let at = if line.0 || pos >= stretch.0 as f64 {
+                    pos
+                } else {
+                    pos + grid.round as f64
+                };
+                let along = (at - stretch.0 as f64) / (stretch.1 - stretch.0) as f64;
+                grid.tiles[n].edges.normal_on(side, along.clamp(0.0, 1.0))
+            })
+            .fold(Vec3::ZERO, |sum, n| sum + n)
+            .normalize_or_zero()
     }
 
     /// Where tiles' corners meet at `node`.
@@ -963,13 +1049,11 @@ impl<'g, 'a> Book<'g, 'a> {
             return *known;
         }
         let found = grid.meeting(node.0, node.1).map(|at| {
-            let touching = grid
-                .covering((true, node.0), node.1 as f64, 0.0)
-                .into_iter()
-                .chain(grid.covering((false, node.1), node.0 as f64, 0.0))
-                .map(|c| c.0)
-                .collect::<Vec<_>>();
-            Self::pin(at, touching.into_iter(), grid)
+            let meridian = grid.covering((true, node.0), node.1 as f64, 0.0);
+            let parallel = grid.covering((false, node.1), node.0 as f64, 0.0);
+            let normal = Self::node_normal(grid, node, &meridian, &parallel);
+            let touching = meridian.iter().chain(&parallel).map(|c| c.0);
+            Self::pin(at, normal, touching, grid)
         });
         self.nodes.borrow_mut().insert(node, found);
         found
@@ -978,7 +1062,12 @@ impl<'g, 'a> Book<'g, 'a> {
     /// `at`, and its pin: on the coarsest power-of-two grid, no coarser than
     /// the lattice, on which it less the origin of every tile in `touching`
     /// is under 2²³ steps — exact in `f32`, with a step to spare.
-    fn pin(at: DVec3, touching: impl Iterator<Item = usize>, grid: &Grid<'_>) -> Point {
+    fn pin(
+        at: DVec3,
+        normal: Vec3,
+        touching: impl Iterator<Item = usize>,
+        grid: &Grid<'_>,
+    ) -> Point {
         let far = touching
             .map(|n| (at - grid.tiles[n].edges.origin).abs().max_element())
             .fold(1.0e-3, f64::max);
@@ -986,7 +1075,40 @@ impl<'g, 'a> Book<'g, 'a> {
         Point {
             at,
             pinned: (at / step).round() * step,
+            normal,
         }
+    }
+
+    /// The normal where tiles' corners meet: [`Self::mean_normal`] over the
+    /// sides of both lines through the node, each tile once.
+    fn node_normal(
+        grid: &Grid<'_>,
+        node: (u64, u64),
+        meridian: &[(usize, usize, (u64, u64))],
+        parallel: &[(usize, usize, (u64, u64))],
+    ) -> Vec3 {
+        let mut sides: Vec<(Key, usize, Vec3)> = Vec::new();
+        let mut take = |line: LineKey, pos: f64, of: &[(usize, usize, (u64, u64))]| {
+            for &(n, side, stretch) in of {
+                let at = if line.0 || pos >= stretch.0 as f64 {
+                    pos
+                } else {
+                    pos + grid.round as f64
+                };
+                let along = (at - stretch.0 as f64) / (stretch.1 - stretch.0) as f64;
+                if let Some(normal) = grid.tiles[n].edges.normal_on(side, along.clamp(0.0, 1.0)) {
+                    sides.push((grid.key(n), n, normal));
+                }
+            }
+        };
+        take((true, node.0), node.1 as f64, meridian);
+        take((false, node.1), node.0 as f64, parallel);
+        sides.sort_by_key(|(key, n, _)| (*key, *n));
+        sides.dedup_by_key(|(_, n, _)| *n);
+        sides
+            .iter()
+            .fold(Vec3::ZERO, |sum, (_, _, n)| sum + *n)
+            .normalize_or_zero()
     }
 }
 
@@ -1104,6 +1226,7 @@ pub fn plan(tiles: &[Tile<'_>], roots: (u64, u64), band: f32) -> Vec<Stitch> {
                         Some(Pin {
                             along: *along,
                             local: (point.pinned - origin).as_vec3().to_array(),
+                            normal: point.normal.to_array(),
                         })
                     })
                     .collect();
@@ -1158,6 +1281,7 @@ fn strip(
     places.extend(inserts.iter().map(|i| Post {
         along: i.along,
         local: i.local,
+        normal: [0.0; 3],
     }));
     places.sort_by(|a, b| a.along.total_cmp(&b.along));
     let mut far = 0.0f64;
@@ -2316,6 +2440,98 @@ mod tests {
                 );
             }
             assert!(left(&drawn).0 < 1.0e-3, "{}", left(&drawn).0);
+        }
+    }
+
+    /// `made` with its smooth normals ([`crate::smoothing::vertex_normals`]).
+    fn lit(made: Vec<Made>) -> Vec<Made> {
+        made.into_iter()
+            .map(|(level, x, y, mut content)| {
+                let origin = content.local_origin_ecef;
+                for mesh in &mut content.meshes {
+                    mesh.normals = Some(crate::smoothing::vertex_normals(mesh, origin));
+                }
+                (level, x, y, content)
+            })
+            .collect()
+    }
+
+    /// Of the vertices two tiles have at one point of a shared edge — the
+    /// same place to the bit as a vertex stage hands them over — how many
+    /// there are, and how far apart the two normals are at most.
+    fn shared_normals(made: &[Made], render: DVec3) -> (usize, f32) {
+        let on_sides = |m: &Made| -> Vec<(Vec3, Vec3)> {
+            let (model, fine) = placed(m.3.local_origin_ecef, render);
+            let mesh = &m.3.meshes[0];
+            let (uvs, normals) = (
+                mesh.uvs.as_ref().expect("uvs"),
+                mesh.normals.as_ref().expect("normals"),
+            );
+            mesh.positions
+                .iter()
+                .zip(uvs)
+                .zip(normals)
+                .filter(|((_, uv), _)| (0..4).any(|side| place(side, **uv).0.abs() < ON_THE_EDGE))
+                .map(|((p, _), n)| ((Vec3::from(*p) + model) + fine, Vec3::from(*n)))
+                .collect()
+        };
+        let sides: Vec<Vec<(Vec3, Vec3)>> = made.iter().map(on_sides).collect();
+        let (mut count, mut far) = (0usize, 0.0f32);
+        for (a, of_a) in sides.iter().enumerate() {
+            for of_b in sides.iter().skip(a + 1) {
+                for (p, n) in of_a {
+                    for (_, m) in of_b.iter().filter(|(q, _)| q == p) {
+                        count += 1;
+                        far = far.max((*m - *n).abs().max_element());
+                    }
+                }
+            }
+        }
+        (count, far)
+    }
+
+    /// **Two tiles light the edge they share alike.** Of the same level,
+    /// one level apart, and four tiles of three levels round one point:
+    /// every vertex both tiles have on a shared edge carries the same
+    /// normal, bit for bit — the mean of what each tile says there.
+    #[test]
+    fn a_shared_edge_has_one_normal_from_every_tile() {
+        let (cx, cy) = (X + 1, Y + 1);
+        let same_level = vec![
+            (14, X, Y, tile(14, X, Y, 8, None)),
+            (14, X + 1, Y, tile(14, X + 1, Y, 6, None)),
+        ];
+        let around = vec![
+            (14, cx - 1, cy - 1, tile(14, cx - 1, cy - 1, 8, None)),
+            (
+                15,
+                2 * cx,
+                2 * cy - 1,
+                tile(15, 2 * cx, 2 * cy - 1, 7, None),
+            ),
+            (
+                15,
+                2 * cx - 1,
+                2 * cy,
+                tile(15, 2 * cx - 1, 2 * cy, 8, None),
+            ),
+            (16, 4 * cx, 4 * cy, tile(16, 4 * cx, 4 * cy, 5, None)),
+        ];
+        for made in [same_level, one_level_apart(), around] {
+            let made = lit(on_the_lattice(made));
+            let render = made[0].3.local_origin_ecef + DVec3::new(311.37, -122.71, 905.123);
+            // Unstitched, each tile lights its edge from its own faces.
+            let (count, apart) = shared_normals(&made, render);
+            assert!(
+                count == 0 || apart > 0.0,
+                "the fixture's tiles agree unstitched"
+            );
+            let drawn = stitched(&made);
+            let (count, apart) = shared_normals(&drawn, render);
+            assert!(count > 10, "{count} vertices shared");
+            assert_eq!(apart, 0.0, "a shared vertex lit {apart} apart by two tiles");
+            // And still one place, to the bit.
+            assert_eq!(shared_points(&drawn, render, 0.05).1, 0.0);
         }
     }
 

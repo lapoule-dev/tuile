@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+//! The ground read as smooth ground: a normal a vertex, for every renderer
+//! alike (`docs/explorations/terrain-smoothing.md`).
+//!
+//! **Shading.** A vertex's normal is the mean of the surface's faces round
+//! it, weighed by their area: interpolated across a triangle by the
+//! rasteriser, the facets of the mesh no longer show in the light. No vertex
+//! moves: the surface is the source's.
+//!
+//! Where tiles meet, each states a shared vertex from its own faces only, so
+//! two neighbours would light one line two ways. The stitch settles that as
+//! it settles positions (`crate::stitch`): a point two drawn tiles share is
+//! handed to each with one normal, the mean of what every tile touching it
+//! says there — the same bits in every tile that has it.
+
+use std::collections::HashMap;
+
+use glam::{DVec3, Vec3};
+
+use crate::content::DecodedMesh;
+use crate::stitch;
+
+/// A normal a vertex: the area-weighted mean of the surface's faces round
+/// it. Vertices at one place share one — a mesh cut from another states
+/// some places twice — and a vertex no face of the surface touches (a
+/// skirt's foot) takes the one of the surface's vertex at its place in the
+/// tile, or the local vertical when there is none.
+///
+/// In the mesh's own axes; `origin` is where the mesh's positions are
+/// measured from, in the Earth's frame.
+pub fn vertex_normals(mesh: &DecodedMesh, origin: DVec3) -> Vec<[f32; 3]> {
+    let surface = stitch::without_skirts(mesh, origin);
+    let place = |p: [f32; 3]| p.map(f32::to_bits);
+    let mut sums: HashMap<[u32; 3], Vec3> = HashMap::new();
+    for t in surface.indices.as_chunks::<3>().0 {
+        let p = |i: u32| Vec3::from(mesh.positions[i as usize]);
+        let face = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
+        for i in t {
+            *sums.entry(place(mesh.positions[*i as usize])).or_default() += face;
+        }
+    }
+    let mut normals: Vec<Option<Vec3>> = mesh
+        .positions
+        .iter()
+        .map(|p| sums.get(&place(*p)).and_then(|n| n.try_normalize()))
+        .collect();
+    if let Some(uvs) = &mesh.uvs {
+        borrow_by_place(uvs, &mut normals);
+    }
+    let up = |p: [f32; 3]| (origin + Vec3::from(p).as_dvec3()).normalize().as_vec3();
+    normals
+        .iter()
+        .zip(&mesh.positions)
+        .map(|(n, p)| n.unwrap_or_else(|| up(*p)).to_array())
+        .collect()
+}
+
+/// A vertex with no normal of its own takes the one of a vertex at the
+/// same place in the tile: a skirt's foot, its edge's.
+fn borrow_by_place(uvs: &[[f32; 2]], normals: &mut [Option<Vec3>]) {
+    let mut of_place: HashMap<[u32; 2], Vec3> = HashMap::new();
+    for (uv, n) in uvs.iter().zip(normals.iter()) {
+        if let Some(n) = n {
+            of_place.entry(uv.map(f32::to_bits)).or_insert(*n);
+        }
+    }
+    for (uv, n) in uvs.iter().zip(normals.iter_mut()) {
+        if n.is_none() {
+            *n = of_place.get(&uv.map(f32::to_bits)).copied();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::MaterialDesc;
+
+    /// A ridge: two squares of four triangles, folded along the line they
+    /// share, with the texture coordinates of a tile.
+    fn ridge() -> DecodedMesh {
+        let positions = vec![
+            [0.0, 0.0, 0.0],
+            [100.0, 0.0, 30.0],
+            [200.0, 0.0, 0.0],
+            [0.0, 100.0, 0.0],
+            [100.0, 100.0, 30.0],
+            [200.0, 100.0, 0.0],
+            [0.0, 200.0, 0.0],
+            [100.0, 200.0, 30.0],
+            [200.0, 200.0, 0.0],
+        ];
+        let uvs = (0..9)
+            .map(|i| [(i % 3) as f32 / 2.0, 1.0 - (i / 3) as f32 / 2.0])
+            .collect();
+        DecodedMesh {
+            positions,
+            normals: None,
+            uvs: Some(uvs),
+            indices: vec![
+                0, 1, 3, 3, 1, 4, 1, 2, 4, 4, 2, 5, 3, 4, 6, 6, 4, 7, 4, 5, 7, 7, 5, 8,
+            ],
+            material: MaterialDesc::default(),
+        }
+    }
+
+    /// Far from the Earth's centre along +z, so that up is +z.
+    const ORIGIN: DVec3 = DVec3::new(0.0, 0.0, 6.4e6);
+
+    #[test]
+    fn a_vertex_takes_the_mean_of_the_faces_round_it() {
+        let normals = vertex_normals(&ridge(), ORIGIN);
+        assert_eq!(normals.len(), 9);
+        // On the ridge the two slopes' mean: straight up.
+        assert!(
+            Vec3::from(normals[4]).dot(Vec3::Z) > 0.999,
+            "{:?}",
+            normals[4]
+        );
+        // On a slope, the slope's own.
+        assert!(normals[3][0] < -0.2, "{:?}", normals[3]);
+        for n in &normals {
+            assert!((Vec3::from(*n).length() - 1.0).abs() < 1.0e-5, "{n:?}");
+        }
+    }
+
+    /// The same mesh gives the same normals, bit for bit.
+    #[test]
+    fn normals_are_a_function_of_the_mesh() {
+        let (a, b) = (
+            vertex_normals(&ridge(), ORIGIN),
+            vertex_normals(&ridge(), ORIGIN),
+        );
+        let bits =
+            |v: &[[f32; 3]]| -> Vec<u32> { v.iter().flatten().map(|f| f.to_bits()).collect() };
+        assert_eq!(bits(&a), bits(&b));
+    }
+}

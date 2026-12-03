@@ -245,9 +245,12 @@ impl Stitching {
         let at = TileId(key.id).terrain_coord();
         let decoded = decoded(mesh);
         let edges = match &decoded.uvs {
-            Some(uvs) => {
-                Edges::of_vertices(DVec3::from_array(mesh.origin_ecef), &decoded.positions, uvs)
-            }
+            Some(uvs) => Edges::of_vertices_lit(
+                DVec3::from_array(mesh.origin_ecef),
+                &decoded.positions,
+                uvs,
+                decoded.normals.as_deref(),
+            ),
             None => Edges::default(),
         };
         Entering {

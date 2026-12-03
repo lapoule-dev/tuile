@@ -64,50 +64,9 @@ pub struct Smoothed {
     pub had_normals: bool,
 }
 
-/// A normal a vertex: the area-weighted mean of the surface's faces round
-/// it. Vertices at one place share one — a mesh cut from another states
-/// some places twice — and a skirt's foot takes its edge's.
-pub fn vertex_normals(mesh: &DecodedMesh, origin: DVec3) -> Vec<[f32; 3]> {
-    let surface = stitch::without_skirts(mesh, origin);
-    let place = |p: [f32; 3]| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
-    let mut sums: HashMap<[u32; 3], Vec3> = HashMap::new();
-    for t in surface.indices.as_chunks::<3>().0 {
-        let p = |i: u32| Vec3::from(mesh.positions[i as usize]);
-        let face = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
-        for i in t {
-            *sums.entry(place(mesh.positions[*i as usize])).or_default() += face;
-        }
-    }
-    // Up, for a vertex no face of the surface touches.
-    let up = |p: [f32; 3]| (origin + Vec3::from(p).as_dvec3()).normalize().as_vec3();
-    let mut normals: Vec<Option<Vec3>> = mesh
-        .positions
-        .iter()
-        .map(|p| sums.get(&place(*p)).and_then(|n| n.try_normalize()))
-        .collect();
-    // A skirt's foot: the normal of the surface's vertex at its place in
-    // the tile.
-    if let Some(uvs) = &mesh.uvs {
-        let mut of_place: HashMap<[u32; 2], Vec3> = HashMap::new();
-        for (uv, n) in uvs.iter().zip(&normals) {
-            if let Some(n) = n {
-                of_place
-                    .entry([uv[0].to_bits(), uv[1].to_bits()])
-                    .or_insert(*n);
-            }
-        }
-        for (uv, n) in uvs.iter().zip(&mut normals) {
-            if n.is_none() {
-                *n = of_place.get(&[uv[0].to_bits(), uv[1].to_bits()]).copied();
-            }
-        }
-    }
-    normals
-        .iter()
-        .zip(&mesh.positions)
-        .map(|(n, p)| n.unwrap_or_else(|| up(*p)).to_array())
-        .collect()
-}
+/// A normal a vertex: the ground's rule, every renderer's
+/// ([`tuile_core::smoothing::vertex_normals`]).
+pub use tuile_core::smoothing::vertex_normals;
 
 /// Whether both ends of an edge are on one side of the tile: an edge of
 /// its border, which stays straight.

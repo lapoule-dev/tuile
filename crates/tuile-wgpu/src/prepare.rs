@@ -713,6 +713,20 @@ impl PreparedTile {
         &self.stitching.told
     }
 
+    /// The tile's meshes as they are uploaded, about [`Self::origin_ecef`]:
+    /// split and pinned as its plan says, with the normals they are lit by —
+    /// what its vertex stage is handed, before its band moves anything
+    /// (`tuile_core::stitch::drawn_mesh`). Empty for a tile that keeps no
+    /// copy of its meshes (not ground).
+    pub fn uploaded_meshes(&self) -> Vec<DecodedMesh> {
+        self.source
+            .iter()
+            .map(|mesh| {
+                tuile_core::stitch::drawn_mesh(mesh, self.origin_ecef, &self.stitching.told)
+            })
+            .collect()
+    }
+
     /// What the tile is dressed with: each drape it wears and the bits of the
     /// uv transform it is worn through.
     pub fn dressing(&self) -> &[(ResourceId, [u64; 4])] {
@@ -1123,20 +1137,28 @@ pub(crate) fn prepare_in(
     drop(worn);
 
     // Each mesh with its normals, made where it has none: what is uploaded,
-    // and what a mesh that gains vertices is made again from.
+    // and what a mesh that gains vertices is made again from. A tile of the
+    // ground is lit smooth, by the rule every renderer lights the ground by
+    // (`tuile_core::smoothing`); any other mesh by its faces.
+    let cell = tuile_core::stitch::Edges::of(content).cell();
+    let origin = content.local_origin_ecef;
     let source: Vec<DecodedMesh> = content
         .meshes
         .iter()
         .map(|mesh| {
             let mut mesh = mesh.clone();
             if mesh.normals.is_none() {
-                mesh.normals = Some(compute_normals(&mesh.positions, &mesh.indices));
+                mesh.normals = Some(match cell {
+                    Some(_) => compute_normals(&mesh.positions, &mesh.indices),
+                    None => compute_normals(&mesh.positions, &mesh.indices),
+                });
             }
             mesh
         })
         .collect();
-    let edges = tuile_core::stitch::Edges::of(content);
-    let cell = edges.cell();
+    // The sides with the normals the tile is lit by: what a point it shares
+    // with a neighbour is lit by (`tuile_core::stitch::Pin::normal`).
+    let edges = tuile_core::stitch::Edges::of_meshes(origin, content.transform_local, &source);
     let sea = content
         .water
         .as_ref()
