@@ -704,7 +704,9 @@ fn walk_node(
     buffers: &[gltf::buffer::Data],
     out: &mut Vec<DecodedMesh>,
 ) -> Result<(), ContentError> {
-    let local = DMat4::from_cols_array_2d(&node.transform().matrix().map(|c| c.map(f64::from)));
+    // In f64 as the JSON writes it: content placed in ECEF carries millions
+    // of metres here, which f32 rounds by up to a quarter of a metre.
+    let local = DMat4::from_cols_array_2d(&node.transform_f64().matrix());
     let world = parent_world * local;
 
     if let Some(mesh) = node.mesh() {
@@ -898,6 +900,15 @@ pub(crate) mod tests {
     /// [`test_glb`], with `asset` as its glTF `asset` object and `material`
     /// as its one material.
     fn glb_with(asset: serde_json::Value, material: serde_json::Value) -> Vec<u8> {
+        glb_with_node(asset, material, serde_json::json!({ "mesh": 0 }))
+    }
+
+    /// [`glb_with`], its one node `node` (which names mesh 0).
+    fn glb_with_node(
+        asset: serde_json::Value,
+        material: serde_json::Value,
+        node: serde_json::Value,
+    ) -> Vec<u8> {
         let positions: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]];
         let indices: [u16; 3] = [0, 1, 2];
 
@@ -919,7 +930,7 @@ pub(crate) mod tests {
             "asset": asset,
             "scene": 0,
             "scenes": [{ "nodes": [0] }],
-            "nodes": [{ "mesh": 0 }],
+            "nodes": [node],
             "meshes": [{ "primitives": [{
                 "attributes": { "POSITION": 0 },
                 "indices": 1,
@@ -981,6 +992,85 @@ pub(crate) mod tests {
             sniff(b"pntsxxxx"),
             Err(ContentError::Unsupported(_))
         ));
+    }
+
+    /// **A node placed in ECEF lands where its JSON puts it, to the
+    /// millimetre.** The root node of photogrammetry content carries the
+    /// tile's ECEF position, millions of metres, in its matrix; read in f32
+    /// it moved each tile by up to a quarter of a metre (here 187 mm), and
+    /// neighbouring tiles stepped against each other.
+    #[test]
+    fn a_node_placed_in_ecef_is_read_to_the_millimetre() {
+        let (tx, ty, tz) = (
+            4_624_583.441_704_027,
+            4_376_484.187_169_384,
+            -116_507.929_162_296,
+        );
+        // Y-up to Z-up in the node, as such content carries it, and the
+        // translation; and the same as translation and rotation.
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let nodes = [
+            serde_json::json!({ "mesh": 0, "matrix": [
+                1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, tx, ty, tz, 1.0
+            ] }),
+            serde_json::json!({ "mesh": 0, "translation": [tx, ty, tz],
+                "rotation": [-half, 0.0, 0.0, half] }),
+        ];
+        for node in nodes {
+            let glb = glb_with_node(
+                serde_json::json!({ "version": "2.0" }),
+                serde_json::json!({}),
+                node,
+            );
+            // Vertex (1, 0, 0): (tx + 1, ty, tz) in the node's parent, then
+            // Y-up to Z-up (x, y, z) → (x, -z, y).
+            let expected = dvec3(tx + 1.0, -tz, ty);
+            let origin = dvec3(4_624_580.0, 116_500.0, 4_376_480.0);
+            let d = decode(&glb, &hints(origin)).expect("decode");
+            let error = (origin + pos(&d, 0) - expected).length();
+            assert!(
+                error < 1e-3,
+                "vertex 0 is {:.1} mm from its place",
+                error * 1e3
+            );
+        }
+    }
+
+    /// **Every other way content reaches ECEF keeps the millimetre too**:
+    /// the tile's `transform` and a b3dm's `RTC_CENTER`, each carrying the
+    /// whole of an ECEF position. The project's rule — f64 until the rebase
+    /// onto the tile's origin — guarded on each path, not only the node's.
+    #[test]
+    fn a_tile_transform_and_an_rtc_centre_in_ecef_keep_the_millimetre() {
+        let at = dvec3(
+            4_624_583.441_704_027,
+            116_507.929_162_296,
+            4_376_484.187_169_384,
+        );
+        let origin = dvec3(4_624_580.0, 116_500.0, 4_376_480.0);
+        // Vertex (1, 0, 0) after Y-up to Z-up is (1, 0, 0).
+        let expected = at + dvec3(1.0, 0.0, 0.0);
+        let by_transform = decode(
+            &test_glb(),
+            &ContentHints {
+                world_transform: DMat4::from_translation(at),
+                origin_ecef: origin,
+            },
+        )
+        .expect("decode");
+        let rtc = format!(
+            r#"{{"BATCH_LENGTH":0,"RTC_CENTER":[{},{},{}]}}"#,
+            at.x, at.y, at.z
+        );
+        let by_rtc = decode(&wrap_b3dm(&test_glb(), &rtc), &hints(origin)).expect("decode");
+        for (what, d) in [("transform", by_transform), ("RTC_CENTER", by_rtc)] {
+            let error = (origin + pos(&d, 0) - expected).length();
+            assert!(
+                error < 1e-3,
+                "through the {what}, vertex 0 is {:.1} mm from its place",
+                error * 1e3
+            );
+        }
     }
 
     #[test]

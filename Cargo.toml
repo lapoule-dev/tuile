@@ -132,7 +132,14 @@ reqwest-middleware = "0.5"
 http-cache-reqwest = { version = "1.0.0-alpha.6", default-features = false, features = ["manager-foyer", "url-standard"] }
 http-cache = { version = "1.0.0-alpha.6", default-features = false, features = ["manager-foyer", "url-standard"] }
 foyer = "0.22.3"
-gltf = "1.4.1"
+# glTF, from lapoule-dev's fork of 1.4.1: node transforms kept in f64 as
+# the JSON writes them (`Node::transform_f64`). Upstream parses them into
+# f32, where an Earth-centred translation of millions of metres is rounded
+# to half a metre: every 3D Tiles tile landed up to a quarter of a metre
+# from its place, and neighbours stepped against each other. A git
+# dependency: crates.io refuses it, so no crate that depends on this can be
+# published there until upstream takes the change.
+gltf = { git = "https://github.com/lapoule-dev/gltf", rev = "f8ff93abcf417e714f1ca1dfc1b59184865cdaf2" }
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 nalgebra-sparse = "0.12"
 petgraph = { version = "0.8", default-features = false }
