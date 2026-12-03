@@ -318,6 +318,21 @@ pub struct Store {
 }
 
 impl Store {
+    /// The store read through `live`, its archives' chunks from `archives`,
+    /// its manifests believed by a clock that stands at this moment.
+    async fn read_through(live: Arc<Revalidated>, archives: &Cache) -> Result<Self, Error> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        let tiles = ArchivedTiles::open(
+            live.clone(),
+            archives.objects.clone(),
+            Arc::new(move || now),
+        )
+        .await?;
+        Ok(Self { tiles, live })
+    }
+
     /// The grid an imagery layer is cut on.
     pub fn scheme_of(&self, layer: &str) -> TilingScheme {
         match self.tiles.layers().iter().find(|l| l.name == layer) {
@@ -376,26 +391,40 @@ impl Sources {
         })
         .await?;
         let revalidated = Arc::new(Revalidated::new(live.clone(), Arc::new(keeper.clone())));
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs();
-        let store = ArchivedTiles::open(
-            revalidated.clone(),
-            archives.objects.clone(),
-            Arc::new(move || now),
-        )
-        .await?;
         Ok(Self {
+            store: Store::read_through(revalidated.clone(), &archives).await?,
             runs,
             packs,
             archives,
-            store: Store {
-                tiles: store,
-                live: revalidated.clone(),
-            },
             live,
             revalidated,
             keeper,
+        })
+    }
+
+    /// The same sources, read by another reader: what this one was told of
+    /// the store's catalog, manifests and tables, and the clock it believes
+    /// them by, are not its. Everything kept is shared — the packs' and
+    /// archives' chunks, the small objects with their validators — so an
+    /// object unchanged since costs a question and no body. What a render
+    /// reads through when the store may have been written since this
+    /// reader read it: a film's part, after its bake has published. Unlike
+    /// [`Self::view`], which shares this reader's answers with renders
+    /// running beside it, it is told the store as it is now. Opening it
+    /// reads the catalog again, conditionally.
+    pub async fn anew(&self) -> Result<Self, Error> {
+        let revalidated = Arc::new(Revalidated::new(
+            self.live.clone(),
+            Arc::new(self.keeper.clone()),
+        ));
+        Ok(Self {
+            runs: self.runs.clone(),
+            packs: self.packs.clone(),
+            archives: self.archives.clone(),
+            store: Store::read_through(revalidated.clone(), &self.archives).await?,
+            live: self.live.clone(),
+            revalidated,
+            keeper: self.keeper.clone(),
         })
     }
 
@@ -437,5 +466,110 @@ impl Sources {
     /// nothing: call it on the way out.
     pub async fn close(&self) -> Result<(), Error> {
         Ok(self.keeper.close().await?)
+    }
+}
+
+/// A tile store on a disk, written as a bake writes it, and what a reader
+/// of it answers: for the tests of what reads it.
+#[cfg(test)]
+pub(crate) mod on_disk {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use tuile_repository::TileRepository;
+    use tuile_tile_server::{catalog, Catalog, Grid, LayerDef, StoreConfig, TileStore};
+
+    use super::Sources;
+
+    /// An imagery layer of zones at level 4, in a store on `dir` whose
+    /// manifests are replaced on condition, as a bucket's are.
+    pub(crate) async fn imagery_store(dir: &Path) -> TileStore {
+        let disk: Arc<dyn object_store::ObjectStore> =
+            Arc::new(tuile_bake::local_store::LocalStore::new(dir).expect("disk"));
+        let layer = LayerDef {
+            name: "imagery".into(),
+            grid: Grid::WebMercator,
+            tile_type: "png".into(),
+            tile_compression: "none".into(),
+            zone_level: 4,
+            expiry_days: None,
+            content_type: "image/png".into(),
+            index: false,
+            licence: None,
+            attribution: None,
+            derived_from: None,
+        };
+        let layers = Catalog {
+            layers: vec![layer],
+        };
+        catalog::write(disk.as_ref(), &layers)
+            .await
+            .expect("catalog");
+        TileStore::open(disk, StoreConfig::default())
+            .await
+            .expect("store")
+    }
+
+    /// `said` put at `at` and published.
+    pub(crate) async fn publish(store: &TileStore, at: (u8, u32, u32), said: &'static str) {
+        store
+            .put("imagery", at.0, at.1, at.2, bytes::Bytes::from(said))
+            .await
+            .expect("put");
+        store.flush_all().await.expect("flush");
+    }
+
+    /// The store on `dir` as a render's objects.
+    pub(crate) fn objects(dir: &Path) -> Arc<dyn tuile_repository::Objects> {
+        Arc::new(
+            tuile_farm::ObjectRunStore::local(dir, tuile_farm::Tuning::default()).expect("store"),
+        )
+    }
+
+    /// What `sources` answer for `at`, its zone's manifest read first as a
+    /// render reads it.
+    pub(crate) async fn read(sources: &Sources, at: (u8, u32, u32)) -> String {
+        let tiles = &sources.store.tiles;
+        tiles.open_zones("imagery", [at]).await.expect("zones");
+        match tiles.tile("imagery", at.0, at.1, at.2).await {
+            Ok(Some(tile)) => String::from_utf8_lossy(&tile.bytes).into_owned(),
+            Ok(None) => "absent".into(),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_disk::{imagery_store, objects, publish, read};
+    use super::*;
+
+    /// A reader keeps what the store told it; another reader is told the
+    /// store as it is now: a manifest rewritten since, and a zone that had
+    /// none when the first reader asked.
+    #[tokio::test]
+    async fn another_reader_is_told_what_was_published_since_the_first_read() {
+        let dir = tempfile::tempdir().expect("dir");
+        let store = imagery_store(dir.path()).await;
+        // Zone z4/9/6 holds A; zone z4/10/6 holds nothing yet.
+        let (a, b, c) = ((7, 77, 50), (7, 78, 50), (7, 80, 50));
+        publish(&store, a, "A").await;
+        let objects = objects(dir.path());
+        let first = Sources::open(objects.clone(), objects, &dir.path().join("cache"))
+            .await
+            .expect("sources");
+        assert_eq!(read(&first, a).await, "A");
+        assert_eq!(read(&first, b).await, "absent");
+        assert_eq!(read(&first, c).await, "absent");
+        // B into the zone read, C into the zone that had no manifest.
+        publish(&store, b, "B").await;
+        publish(&store, c, "C").await;
+        let another = first.anew().await.expect("another reader");
+        assert_eq!(read(&another, b).await, "B", "a manifest rewritten since");
+        assert_eq!(read(&another, c).await, "C", "a zone that had no manifest");
+        assert_eq!(read(&another, a).await, "A");
+        // The first reader is still told what it was told.
+        assert_eq!(read(&first, b).await, "absent");
+        assert_eq!(read(&first, c).await, "absent");
     }
 }

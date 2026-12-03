@@ -632,8 +632,18 @@ impl Engine {
         self.tiles.get().and_then(Option::as_ref)
     }
 
+    /// The sources a part's render reads: another reader of the store
+    /// ([`Sources::anew`]). The part's bake has just published into the
+    /// store, and a reader is told the store once, by a clock that stands
+    /// still: one kept for the film would read what was published since an
+    /// earlier part as absent.
+    async fn part_sources(&self) -> Result<Sources, Error> {
+        self.sources.anew().await
+    }
+
     async fn rendered(&self, frames: Stretch, pack: &str, out: &Path) -> Result<(), Error> {
-        let film = Film::of(self.sources.packs.objects.as_ref(), &[pack]).await?;
+        let sources = self.part_sources().await?;
+        let film = Film::of(sources.packs.objects.as_ref(), &[pack]).await?;
         let mut order = self.rendering.order.clone();
         order.frames = Some((frames.first, frames.last));
         let mut sink = film_sink(
@@ -641,17 +651,27 @@ impl Engine {
             self.rendering.bitrate,
             self.rendering.codec.as_deref(),
         )?;
-        render(
-            &self.sources,
-            &film,
-            &order,
-            &mut (),
-            sink.as_mut(),
-            &mut (),
-        )
-        .await?;
+        let drawn = render(&sources, &film, &order, &mut (), sink.as_mut(), &mut ()).await;
+        say_revalidations(frames, &sources);
+        drawn?;
         Ok(())
     }
+}
+
+/// What became of the store's small objects for a part's reader, said once
+/// the part is rendered: each part has a reader of its own.
+fn say_revalidations(frames: Stretch, sources: &Sources) {
+    let r = sources.revalidations();
+    tracing::info!(
+        first = frames.first,
+        last = frames.last,
+        unchanged = r.unchanged,
+        fetched = r.fetched,
+        fetched_bytes = r.fetched_bytes,
+        absent = r.absent,
+        kept = r.kept,
+        "STORE-REVALIDATIONS"
+    );
 }
 
 impl Host for Engine {
@@ -833,6 +853,65 @@ mod tests {
         // Nothing to hold is nothing.
         let none = OffRuntime::<OwnRuntime>::open(|| Err("not configured".into())).await;
         assert!(none.is_err());
+    }
+
+    /// A tape of one camera, baked by reference.
+    fn one_camera() -> TapeBake {
+        TapeBake {
+            token: String::new(),
+            cache_dir: None,
+            poses: vec![tuile_tape::Frame {
+                position: [6_400_000.0, 0.0, 0.0],
+                direction: [-1.0, 0.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                fovy: 0.8,
+            }],
+            viewport: (1280.0, 720.0),
+            sse: None,
+            terrain: None,
+            imagery: None,
+            content: tuile_pack::Content::References,
+            ground: tuile_bake::open::Ground::Ion,
+            night_lights: None,
+            night: Default::default(),
+        }
+    }
+
+    /// A film's parts are baked and rendered one after the other by one
+    /// engine. A part's bake publishes a tile into a zone an earlier part's
+    /// render already read: the part's render reads it there, and does not
+    /// find it absent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_part_s_render_reads_what_its_bake_published_into_a_zone_already_read() {
+        use crate::source::on_disk::{imagery_store, objects, publish, read};
+        let dir = tempfile::tempdir().expect("dir");
+        let store = imagery_store(dir.path()).await;
+        // Two tiles of one zone at level 4: 77 and 78 >> 3 are 9, 50 >> 3 is 6.
+        let (a, b) = ((7, 77, 50), (7, 78, 50));
+        publish(&store, a, "A").await;
+        let objects = objects(dir.path());
+        let engine = Engine::open(
+            one_camera(),
+            rendering(),
+            1,
+            objects.clone(),
+            objects,
+            &dir.path().join("cache"),
+        )
+        .await
+        .expect("engine");
+        // An earlier part's render read the zone, before B was in it.
+        let earlier = engine.part_sources().await.expect("earlier part");
+        assert_eq!(read(&earlier, a).await, "A");
+        assert_eq!(read(&earlier, b).await, "absent");
+        // This part's bake publishes B into that zone; its render reads it.
+        publish(&store, b, "B").await;
+        let part = engine.part_sources().await.expect("this part");
+        assert_eq!(
+            read(&part, b).await,
+            "B",
+            "a tile published into a zone after the reader read it"
+        );
     }
 
     /// A tileset is asked for by an asset or a URL, at an error of its
