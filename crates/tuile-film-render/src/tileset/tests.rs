@@ -242,3 +242,47 @@ fn a_tileset_is_named_by_asset_or_url() {
     let keyed = TilesetFrom::parse("https://tiles.example/root.json?key=SECRET").expect("url");
     assert!(!format!("{keyed:?}").contains("SECRET"));
 }
+
+/// A slab cut on a grid: a floor of three by three quads, one metre each,
+/// with a wall going down half a metre along its east edge. The wall lies
+/// on the cut; a floor triangle with a side along the slab's edge borders
+/// it; one touching the edge at a corner only, or not at all, does not. Up is `z`: the cut is along `x` and `y` only, so the
+/// floor itself, the highest of the vertices, is not a cut.
+#[test]
+fn a_tile_s_cut_is_where_its_vertices_reach_furthest_across() {
+    let mut positions = Vec::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            positions.push([x as f32, y as f32, 0.0]);
+        }
+    }
+    let at = |x: u32, y: u32| y * 4 + x;
+    let mut indices = Vec::new();
+    for y in 0..3 {
+        for x in 0..3 {
+            let (a, b, c, d) = (at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1));
+            indices.extend([a, b, c, a, c, d]);
+        }
+    }
+    // The wall: under the east edge's first metre.
+    let low = positions.len() as u32;
+    positions.push([3.0, 0.0, -0.5]);
+    positions.push([3.0, 1.0, -0.5]);
+    indices.extend([at(3, 0), low, low + 1, at(3, 0), low + 1, at(3, 1)]);
+    let cut = Cut {
+        horizontal: [DVec3::X, DVec3::Y],
+        tolerance: 0.01,
+    };
+    let kinds = on_cut(&positions, &indices, cut);
+    assert_eq!(kinds.len(), 20);
+    // Two triangles a quad, quads row by row from the south-west.
+    let (edge, inside, wall) = (OnCut::Edge, OnCut::Inside, OnCut::Wall);
+    #[rustfmt::skip]
+    let expected = [
+        edge, edge,   edge, inside,   edge, inside,
+        inside, edge, inside, inside, edge, inside,
+        inside, edge, inside, edge,   edge, edge,
+        wall, wall,
+    ];
+    assert_eq!(kinds, expected);
+}

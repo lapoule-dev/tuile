@@ -95,6 +95,11 @@ pub struct Order {
     /// A probe: the tileset's textures sampled at their finest level
     /// ([`FilmGpu::probe_base_level`]). It changes pixels: a film of its own.
     pub probe_base_level: bool,
+    /// A probe: the triangles on and along each tileset tile's cut painted
+    /// flat, a vertex on the cut within this many times the tile's
+    /// geometric error ([`Covering::probe_cuts`]). It changes pixels: a film
+    /// of its own.
+    pub probe_cuts: Option<f64>,
     /// Two eyes, packed into one picture: see [`tuile_film::Stereo`]. Each
     /// frame is drawn twice, from the eyes its camera gives, out of the
     /// tiles the pack selected for that camera.
@@ -202,6 +207,7 @@ impl Default for Order {
             wire: false,
             probe_tiles: false,
             probe_base_level: false,
+            probe_cuts: None,
             stereo: None,
             clock: None,
             ahead: ReadAhead::default(),
@@ -829,7 +835,11 @@ pub async fn render_on(
     // The tileset over the globe, its root fetched before the first frame;
     // its credits laid along the bottom of every picture.
     let mut covering = match &order.tileset {
-        Some(tileset) => Some(Covering::open(tileset).await?),
+        Some(tileset) => {
+            let mut covering = Covering::open(tileset).await?;
+            covering.probe_cuts(order.probe_cuts);
+            Some(covering)
+        }
         None => None,
     };
     let mut band = covering
