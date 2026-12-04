@@ -49,6 +49,12 @@ success-output = "final"
 filter = 'binary_id(tuile-terrain) & test(/the_bottom_of_the_screen_comes_down_with_the_top|the_rounds_to_settle_do_not_grow_with_the_levels/)'
 success-output = "final"
 
+# The ground's light, recorded: its numbers are what a change to the
+# ground's normals is decided on, read passed or failed.
+[[profile.default.overrides]]
+filter = 'binary_id(tuile-wgpu::ground_light_record)'
+success-output = "final"
+
 [profile.ci]
 # Every failure of a run, not the first one only.
 fail-fast = false
