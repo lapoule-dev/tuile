@@ -1449,4 +1449,24 @@ mod tests {
         assert!(rebuilt > all.len(), "tiles were drawn again: {rebuilt}");
         assert!(moved > 0, "some plan gave a tile vertices");
     }
+
+    /// **A film draws its ground lit smooth by default.** A tile that comes
+    /// with no normals of its own, prepared as a render prepares it by
+    /// default, is handed over with the ground's smooth normals
+    /// (`tuile_core::smoothing::vertex_normals`): without them the resolve
+    /// lights each triangle by its own face, and the relief reads in facets.
+    #[test]
+    fn a_tile_without_normals_is_prepared_lit_smooth_by_default() {
+        let (_, mesh) = tile(14, 9_000, 6_000, 8, |u, north| {
+            900.0 + 300.0 * (7.0 * u).sin() * (5.0 * north).cos()
+        });
+        assert!(mesh.normals.is_empty(), "the fixture comes without normals");
+        let origin = DVec3::from_array(mesh.origin_ecef);
+        let (out, _) = prepared(mesh, Prepare::default());
+        let want = tuile_core::smoothing::vertex_normals(&decoded(&out), origin);
+        let got = decoded(&out)
+            .normals
+            .expect("the ground handed over with normals");
+        assert_eq!(got, want);
+    }
 }
