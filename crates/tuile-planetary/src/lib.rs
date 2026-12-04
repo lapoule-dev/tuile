@@ -5064,4 +5064,98 @@ mod tests {
         }
         assert_eq!(TileLoader::epoch(&loader), epoch + 2);
     }
+
+    /// **Only the first row reaches the north pole, only the last the south
+    /// one.** Of a grid four rows tall, row 0 is carried to +π/2 and keeps
+    /// its south, row 3 to −π/2 and keeps its north, and the rows between
+    /// are left as they are. A grid one row tall reaches both poles.
+    #[test]
+    fn to_the_pole_carries_the_outer_rows_and_only_them() {
+        use std::f64::consts::FRAC_PI_2;
+        let own = GeoRect {
+            west: 0.1,
+            south: -0.2,
+            east: 0.3,
+            north: 0.4,
+        };
+        let at = |y| ImageryCoord { level: 2, x: 1, y };
+        let reach = |y, rows| to_the_pole(own, at(y), rows);
+        let first = reach(0, 4);
+        assert_eq!(
+            (first.north, first.south),
+            (FRAC_PI_2, own.south),
+            "row 0 of 4"
+        );
+        let last = reach(3, 4);
+        assert_eq!(
+            (last.north, last.south),
+            (own.north, -FRAC_PI_2),
+            "row 3 of 4"
+        );
+        for y in [1, 2] {
+            assert_eq!(reach(y, 4), own, "row {y} of 4 is not an outer row");
+        }
+        let only = reach(0, 1);
+        assert_eq!(
+            (only.north, only.south),
+            (FRAC_PI_2, -FRAC_PI_2),
+            "the one row of 1"
+        );
+        assert_eq!(
+            (only.west, only.east),
+            (own.west, own.east),
+            "longitudes untouched"
+        );
+    }
+
+    /// **An outer row's placed layer covers its geometry tile to the tile's
+    /// polar edge; an inner row's covers only its own rectangle.** The
+    /// geometry tile here reaches a tenth of a radian past the pole, so a
+    /// layer that stops at the pole stops visibly short of its edge: the
+    /// last row of a grid covers the tile down to its south edge, the first
+    /// up to its north one, and a middle row exactly what it would placed
+    /// by its own rectangle.
+    #[test]
+    fn placed_to_the_pole_reaches_the_tile_edge_from_the_outer_rows_only() {
+        use std::f64::consts::FRAC_PI_2;
+        let texture = Arc::new(DecodedTexture::from_rgba8(1, 1, vec![9, 9, 9, 255]));
+        let tile = GeoRect {
+            west: 0.0,
+            south: -FRAC_PI_2 - 0.1,
+            east: 1.0,
+            north: FRAC_PI_2 + 0.1,
+        };
+        let rows = 4;
+        let own_of = |y: u64| {
+            let height = std::f64::consts::PI / rows as f64;
+            GeoRect {
+                west: 0.0,
+                south: FRAC_PI_2 - (y + 1) as f64 * height,
+                east: 1.0,
+                north: FRAC_PI_2 - y as f64 * height,
+            }
+        };
+        let coverage = |y: u64| {
+            let coord = ImageryCoord { level: 2, x: 0, y };
+            placed_to_the_pole(coord, Arc::clone(&texture), &tile, &own_of(y), rows).coverage
+        };
+        let (first, last) = (coverage(0), coverage(rows - 1));
+        assert!(
+            first[1] <= 0.0,
+            "row 0 stops short of the tile's north edge: {first:?}"
+        );
+        assert!(
+            last[3] >= 1.0,
+            "the last row stops short of the tile's south edge: {last:?}"
+        );
+        for y in [1, 2] {
+            let coord = ImageryCoord { level: 2, x: 0, y };
+            let own = raster::ImageryLayer::placed(coord, Arc::clone(&texture), &tile, &own_of(y));
+            assert_eq!(
+                coverage(y),
+                own.coverage,
+                "row {y} reaches past its own rectangle"
+            );
+        }
+    }
 }
