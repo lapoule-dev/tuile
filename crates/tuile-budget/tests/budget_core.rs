@@ -60,12 +60,12 @@ mod config {
 
     /// The network loads in flight per class are the profiles' unless a
     /// specification asks its own, which none does by default: a viewer's
-    /// 16 for each mesh class and the drapes, 4 for overlays and seas; a
+    /// 16 for each mesh class, 128 drapes, 4 for overlays and seas; a
     /// film's 64, 32, 64, 8 and 8.
     #[test]
     fn the_loads_in_flight_default_to_the_profiles() {
         let viewer = BudgetConfig::interactive(Bytes::gib(2));
-        assert_eq!(viewer.max_in_flight, PerClass([16, 16, 16, 4, 4]));
+        assert_eq!(viewer.max_in_flight, PerClass([16, 16, 128, 4, 4]));
         let film = BudgetConfig::batch();
         assert_eq!(film.max_in_flight, PerClass([64, 32, 64, 8, 8]));
         for cfg in [viewer, film] {
@@ -829,6 +829,33 @@ mod requests {
         r.b.set_thermal(Thermal::Serious);
         let d = r.step(&drawn(&tiles));
         assert_eq!(d.stats.in_flight[Class::TerrainMesh], 3, "{RED}");
+    }
+
+    /// The decoded room bounds the present need's network starts under
+    /// the quota: with room for all of them, the whole quota of 128 flies;
+    /// with little, fewer start, and never fewer than one — the ground
+    /// slows, it never stops; and the thermal state still divides the
+    /// quota over it. Red without the gate (`lands_within_decoded`): the
+    /// tier with no room starts the whole quota.
+    #[test]
+    fn the_decoded_room_bounds_the_loads_in_flight() {
+        let tiles: Vec<_> = (0..16)
+            .flat_map(|x| (0..16).map(move |y| t(4, x, y)))
+            .collect();
+        let starts = |decoded: Bytes, thermal: Thermal| {
+            let mut c = Rig::interactive_config();
+            c.max_in_flight[Class::TerrainMesh] = 128;
+            c.decoded_target = decoded;
+            let mut r = Rig::new(c);
+            r.b.set_thermal(thermal);
+            let d = r.step(&drawn(&tiles));
+            d.stats.in_flight[Class::TerrainMesh]
+        };
+        assert_eq!(starts(Bytes::gib(64), Thermal::Nominal), 128);
+        assert_eq!(starts(Bytes::ZERO, Thermal::Nominal), 1, "{RED}");
+        let some = starts(Bytes::mib(2), Thermal::Nominal);
+        assert!((1..128).contains(&some), "{some}");
+        assert_eq!(starts(Bytes::gib(64), Thermal::Serious), 64);
     }
 
     /// C16: a 3D Tiles fly-over cannot starve the ground.
