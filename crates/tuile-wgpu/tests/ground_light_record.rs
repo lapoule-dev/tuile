@@ -817,3 +817,325 @@ fn record_relief_on_a_coarse_tile_under_a_low_sun() {
         }
     }
 }
+
+/// A terrain source of minimal ocean tiles: each tile a fan of four
+/// triangles from a centre vertex over its four corners, every height 0,
+/// with the geodetic vertical as its normals when `normals`.
+struct Fans {
+    normals: bool,
+}
+
+impl Fans {
+    fn tile(&self, coord: TileCoord) -> Vec<u8> {
+        let rect = GeographicTilingScheme::default().tile_rect(coord);
+        // South-west, south-east, north-east, north-west, centre.
+        let (u, v) = ([0.0, 1.0, 1.0, 0.0, 0.5], [0.0, 0.0, 1.0, 1.0, 0.5]);
+        let (lon, lat) = rect.center();
+        let centre = ground(lon, lat, 0.0);
+        let normals: Vec<[f32; 3]> = u
+            .iter()
+            .zip(v)
+            .map(|(fu, fv)| {
+                let (_, _, up) = enu(
+                    rect.west + fu * rect.width(),
+                    rect.south + fv * rect.height(),
+                );
+                up.as_vec3().to_array()
+            })
+            .collect();
+        let header = Header {
+            center: centre.to_array(),
+            min_height: 0.0,
+            max_height: 0.0,
+            bounding_sphere_center: centre.to_array(),
+            bounding_sphere_radius: rect.width().max(rect.height()) * WGS84_A,
+            horizon_occlusion: (centre / WGS84_A).to_array(),
+        };
+        tuile_terrain::encode(
+            &header,
+            &u,
+            &v,
+            &[0.0; 5],
+            &[0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
+            self.normals.then_some(normals.as_slice()),
+            &[vec![0, 3], vec![0, 1], vec![1, 2], vec![3, 2]],
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl tuile_terrain::TerrainSource for Fans {
+    async fn fetch_tile(
+        &self,
+        coord: TileCoord,
+    ) -> Result<tuile_core::fetch::Fetched<Vec<u8>>, tuile_terrain::TerrainSourceError> {
+        Ok(tuile_core::fetch::Fetched::undated(self.tile(coord)))
+    }
+}
+
+/// Web Mercator imagery of one colour.
+struct Flat;
+
+#[async_trait::async_trait]
+impl tuile_core::raster::ImageryProvider for Flat {
+    fn tiling_scheme(&self) -> tuile_core::raster::TilingScheme {
+        tuile_core::raster::TilingScheme::web_mercator()
+    }
+
+    async fn fetch_tile_bytes(
+        &self,
+        _: tuile_core::raster::ImageryCoord,
+    ) -> Result<tuile_core::fetch::Fetched<bytes::Bytes>, tuile_core::raster::RasterError> {
+        let img = image::RgbaImage::from_pixel(256, 256, image::Rgba([40, 70, 120, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png)
+            .map_err(|e| tuile_core::raster::RasterError::Image(e.to_string()))?;
+        Ok(tuile_core::fetch::Fetched::undated(bytes::Bytes::from(
+            png.into_inner(),
+        )))
+    }
+}
+
+/// `ids` as the globe's loader makes them over [`Fans`]: mesh and drape.
+fn fans(ids: &[TileId], normals: bool) -> Vec<(TileId, DecodedTileContent)> {
+    let (_tree, loader, _heights) = tuile_planetary::globe(
+        Fans { normals },
+        Flat,
+        Ellipsoid::layer(),
+        tuile_planetary::GlobeOptions {
+            deterministic_floor: true,
+            decode_normals: true,
+            ..Default::default()
+        },
+    );
+    ids.iter()
+        .map(|id| {
+            let loaded = futures_executor::block_on(loader.load(*id)).expect("a tile");
+            let mut content = match loaded {
+                tuile_core::source::Loaded::Content(c) => Some(c),
+                tuile_core::source::Loaded::Expanded => None,
+            }
+            .expect("content");
+            let (z, _, _) = id.terrain_coord();
+            let drape = futures_executor::block_on(loader.load_drape(
+                *id,
+                tuile_core::budget::LayerId(0),
+                z + 1,
+            ))
+            .expect("a drape");
+            content.imagery = drape.tiles;
+            (*id, content)
+        })
+        .collect()
+}
+
+/// `tiles` drawn by one pump, stitched or not.
+fn drawn_stitched(
+    gpu: &GpuContext,
+    tiles: &[(TileId, DecodedTileContent)],
+    camera: &Camera,
+    view: &ViewUniform,
+    stitching: bool,
+) -> (Picture, Vec<Vec<(DVec3, DVec3)>>) {
+    let ids: Vec<TileId> = tiles.iter().map(|t| t.0).collect();
+    let mut messages = vec![support::select(exacts(&ids), 1)];
+    messages.extend(tiles.iter().map(|(id, c)| mesh(*id, 1, c.clone())));
+    let mut stream = Scripted::new(messages);
+    let mut pump = ContentPump::new(camera.eye);
+    pump.set_stitching(stitching.then_some(tuile_wgpu::Morphing::AtOnce));
+    pump.pump(&mut stream, gpu, FrameDeadline::UNBOUNDED);
+    let normals = ids
+        .iter()
+        .map(|id| {
+            let prepared = pump.prepared(*id).expect("uploaded");
+            let origin = prepared.origin_ecef();
+            prepared
+                .uploaded_meshes()
+                .iter()
+                .flat_map(|m| {
+                    let ns = m.normals.clone().expect("normals");
+                    m.positions
+                        .iter()
+                        .zip(ns)
+                        .map(|(p, n)| {
+                            (
+                                origin + Vec3::from(*p).as_dvec3(),
+                                Vec3::from(n).as_dvec3().normalize(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .collect();
+    (picture(gpu, &mut pump, camera.eye, view), normals)
+}
+
+/// **The ocean's squares, on minimal tiles.** A block of 4 × 4 level-5
+/// tiles (5.625° a side), each a fan of four triangles from a centre vertex
+/// as a real ocean tile is, drawn through the globe's loader and the pump.
+/// The block either straddles the corner where the level-1 borders cross
+/// (90°W, the equator), or lies inside one level-2 tile (crossing level-3
+/// and level-4 borders only): the control. Lit view, geometry view and the
+/// lit view with the air; sun 45° and 20° high in the east over the
+/// block's centre; the tile's normals its source's (the vertical) or the
+/// engine's own; stitching on and off.
+///
+/// Recorded per configuration: over the block's tiles, the deviation from
+/// the vertical-lit picture at centres, mid-sides and corners, and the
+/// largest step across a tile's edge; then, for one configuration, tile by
+/// tile; and per tile the uploaded normals' lean at the centre vertex and
+/// the corners.
+#[test]
+fn record_minimal_ocean_tiles_on_and_off_an_ancestor_border() {
+    let Some(gpu) = gpu() else { return };
+    let blocks = [("on the borders", 14u64, 14u64), ("inside", 9, 17)];
+    for (block, x0, y0) in blocks {
+        let ids: Vec<TileId> = (y0..y0 + 4)
+            .flat_map(|y| (x0..x0 + 4).map(move |x| TileId::from_terrain(5, x, y)))
+            .collect();
+        let west = rect_of(ids[0]).west;
+        let south = rect_of(ids[0]).south;
+        let east = rect_of(ids[15]).east;
+        let north = rect_of(ids[15]).north;
+        let (lon, lat) = (0.5 * (west + east), 0.5 * (south + north));
+        let (_, up_picture, _) = enu(lon, lat);
+        let camera = Camera::above(lon, lat, 4.0e6, up_picture, 50.0);
+        for normals in [true, false] {
+            let tiles = fans(&ids, normals);
+            let reference: Vec<_> = tiles
+                .iter()
+                .map(|(id, c)| (*id, by_the_vertical(c.clone())))
+                .collect();
+            for stitching in [true, false] {
+                for (first_sun, elevation) in [(true, 45f64), (false, 20.0)] {
+                    let light = sun(lon, lat, elevation.to_radians(), 90f64.to_radians());
+                    let air = {
+                        let mut v = camera.uniform([0.25, 0.0, 0.0, 0.0], light);
+                        v.atmosphere = tuile_atmosphere::AerialPerspective::new(
+                            camera.eye,
+                            camera.eye,
+                            &tuile_atmosphere::Sun::from_direction(-light),
+                            1.0,
+                        );
+                        v
+                    };
+                    let views = [
+                        ("geometry", camera.uniform(VIEWS[0].1, light)),
+                        ("lit", camera.uniform(VIEWS[1].1, light)),
+                        ("lit+air", air),
+                    ];
+                    for (name, view) in views {
+                        let (seen, uploaded) =
+                            drawn_stitched(&gpu, &tiles, &camera, &view, stitching);
+                        let (want, _) = drawn_stitched(&gpu, &reference, &camera, &view, stitching);
+                        let dev = |p: DVec3| -> f32 {
+                            seen.at(&camera, p).expect("drawn")
+                                - want.at(&camera, p).expect("drawn")
+                        };
+                        let place = |id: TileId, fu: f64, fv: f64| {
+                            let r = rect_of(id);
+                            ground(r.west + fu * r.width(), r.south + fv * r.height(), 0.0)
+                        };
+                        let (mut centres, mut mids, mut corners, mut steps) =
+                            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                        let mut grid = String::new();
+                        for (k, id) in ids.iter().enumerate() {
+                            let c = dev(place(*id, 0.5, 0.5));
+                            centres.push(c);
+                            let m = [(0.5, 0.04), (0.5, 0.96), (0.04, 0.5), (0.96, 0.5)]
+                                .map(|(u, v)| dev(place(*id, u, v)));
+                            mids.extend(m);
+                            corners.extend(
+                                [(0.04, 0.04), (0.96, 0.04), (0.96, 0.96), (0.04, 0.96)]
+                                    .map(|(u, v)| dev(place(*id, u, v))),
+                            );
+                            // Across the east and north sides, to the
+                            // neighbour inside the block.
+                            if k % 4 < 3 {
+                                steps.push((m[3] - dev(place(*id, 1.04, 0.5))).abs());
+                            }
+                            if k / 4 < 3 {
+                                steps.push((m[1] - dev(place(*id, 0.5, 1.04))).abs());
+                            }
+                            let (_, tx, ty) = id.terrain_coord();
+                            grid += &format!(
+                                " ({tx},{ty}) {c:+.1}/{:+.1};",
+                                m.iter().sum::<f32>() / 4.0
+                            );
+                        }
+                        let stats = |v: &[f32]| {
+                            let lo = v.iter().copied().fold(f32::MAX, f32::min);
+                            let hi = v.iter().copied().fold(f32::MIN, f32::max);
+                            format!("{lo:+.1}..{hi:+.1}")
+                        };
+                        println!(
+                            "RECORD fans, {block}, source normals {normals}, stitching \
+                             {stitching}, sun {elevation}°, {name}: centres {}, mid-sides {}, \
+                             corners {}, largest step across an edge {:.1}",
+                            stats(&centres),
+                            stats(&mids),
+                            stats(&corners),
+                            steps.iter().copied().fold(0.0f32, f32::max)
+                        );
+                        if stitching && first_sun && name != "lit" {
+                            println!(
+                                "RECORD fans, {block}, source normals {normals}, {name}, \
+                                 per tile (x,y) centre/mean mid-side:{grid}"
+                            );
+                        }
+                        if stitching && first_sun && name == "geometry" {
+                            let frame = tuile_atmosphere::AerialPerspective::new(
+                                camera.eye,
+                                camera.eye,
+                                &tuile_atmosphere::Sun::from_direction(-light),
+                                1.0,
+                            );
+                            let earth = camera.eye
+                                + DVec3::new(
+                                    f64::from(frame.earth[0]),
+                                    f64::from(frame.earth[1]),
+                                    f64::from(frame.earth[2]),
+                                );
+                            let air_height =
+                                |p: DVec3| (p - earth).length() - f64::from(frame.earth[3]);
+                            let mut leans = String::new();
+                            for (id, verts) in ids.iter().zip(&uploaded) {
+                                let r = rect_of(*id);
+                                let (cl, cla) = r.center();
+                                let (mut centre_lean, mut corner_lean) = (0.0f64, 0.0f64);
+                                let (mut centre_h, mut corner_h) = (0.0f64, Vec::new());
+                                for (p, n) in verts {
+                                    let g = ecef_to_geodetic(*p);
+                                    if g.height < -1.0 {
+                                        continue;
+                                    }
+                                    let (_, _, up) = enu(g.lon, g.lat);
+                                    let lean = degrees(*n, up);
+                                    if (g.lon - cl).abs() < 1e-6 && (g.lat - cla).abs() < 1e-6 {
+                                        centre_lean = centre_lean.max(lean);
+                                        centre_h = air_height(*p);
+                                    } else {
+                                        corner_lean = corner_lean.max(lean);
+                                        corner_h.push(air_height(*p));
+                                    }
+                                }
+                                let (_, tx, ty) = id.terrain_coord();
+                                let mean_h =
+                                    corner_h.iter().sum::<f64>() / corner_h.len().max(1) as f64;
+                                leans += &format!(
+                                    " ({tx},{ty}) {centre_lean:.2}°/{corner_lean:.2}° air \
+                                     height {centre_h:.0}/{mean_h:.0} m;"
+                                );
+                            }
+                            println!(
+                                "RECORD fans, {block}, source normals {normals}, normals' lean \
+                                 off the vertical and the air's height, centre/corners:{leans}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
