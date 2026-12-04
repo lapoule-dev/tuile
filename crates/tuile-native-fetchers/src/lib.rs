@@ -232,9 +232,19 @@ pub struct NativeFetchError(String);
 /// so a larger wave opens connections that are used once and dropped. Neither
 /// buys bandwidth; both cost memory, and the second costs handshakes.
 ///
-/// The bulk path fired 256 against this 64, four times over-subscribed.
+/// The bulk path fired 256 against 64, four times over-subscribed.
 ///
-/// `tuile_bake`'s fetch wave defaults to this number for that reason; see the
+/// 128: a viewer's budget lets up to 128 drape loads fly at once by default
+/// (`tuile_budget::BudgetConfig::interactive`), each a mosaic of several
+/// imagery requests to one host, so the idle bound must not sit under the
+/// quota — under HTTP/1.1 every request past it opens a connection that is
+/// closed after one use. Under HTTP/2 the bound costs nothing: one
+/// connection carries the streams. The client cannot read the
+/// specification's quota (no road leads from the budget to the transport),
+/// so the default is the largest quota's.
+///
+/// A bake's fetch wave is its batch budget's quota (64, under this bound:
+/// `tuile_bake`'s `the_fetch_wave_fits_the_connection_pool`); see the
 /// `TUILE_FETCHES` knob.
 ///
 /// This is the default; `TUILE_HTTP_IDLE_PER_HOST` overrides what a client
@@ -242,7 +252,7 @@ pub struct NativeFetchError(String);
 /// constant whatever that knob says: it is part of a bake's traversal, and a
 /// transport setting must not change what a bake selects — raise
 /// `TUILE_FETCHES` alongside it when both should move.
-pub const CONNECTIONS_PER_HOST: usize = 64;
+pub const CONNECTIONS_PER_HOST: usize = 128;
 
 /// How a connection whose peer stopped answering is found out.
 #[derive(Debug, Clone, Copy)]
