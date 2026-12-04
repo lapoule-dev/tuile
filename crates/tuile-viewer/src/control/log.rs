@@ -166,7 +166,7 @@ impl Observer for BudgetTopics {
             "local_reads": s.local_reads,
             "starts_total": s.starts_total.0,
             "completions_total": s.completions_total,
-            "cancels_total": {"grace": s.cancels_total[0], "timeout": s.cancels_total[1], "preempted": s.cancels_total[2]},
+            "cancels_total": {"exchanged": s.cancels_total[0], "timeout": s.cancels_total[1], "preempted": s.cancels_total[2]},
             "failures_total": s.failures_total.0,
             "stale_results_total": s.stale_results_total,
             "evictions_total": s.evictions_total.0,

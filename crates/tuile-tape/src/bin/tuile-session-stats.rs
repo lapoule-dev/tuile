@@ -378,12 +378,12 @@ fn report(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         "      converged on {converged} of {n} steps; the last step not converged at {last_unconverged:.1} s of {seconds:.1} s"
     );
     println!(
-        "      starts {:.0} (local {:.0}, network {:.0}), completions {:.0}; cancels: grace {:.0}, timeout {:.0}, preempted {:.0}; failures {:.0}; local waits {:.0}",
+        "      starts {:.0} (local {:.0}, network {:.0}), completions {:.0}; cancels: exchanged {:.0}, timeout {:.0}, preempted {:.0}; failures {:.0}; local waits {:.0}",
         grown(&budget, &["starts_total"]),
         grown_column(&budget, "starts_total", 0),
         grown_column(&budget, "starts_total", 1),
         grown(&budget, &["completions_total"]),
-        grown(&budget, &["cancels_total", "grace"]),
+        grown(&budget, &["cancels_total", "exchanged"]),
         grown(&budget, &["cancels_total", "timeout"]),
         grown(&budget, &["cancels_total", "preempted"]),
         grown(&budget, &["failures_total"]),

@@ -499,7 +499,7 @@ fn main() {
     let rest = number("--rest", 4.0);
     println!(
         "{name} on {}, seed {}: drawn exact/held/fallback; under need mesh/imagery; \
-         fly and queue need/preload; starts local+network; cancels grace/timeout/preempted",
+         fly and queue need/preload; starts local+network; cancels exchanged/timeout/preempted",
         profile.name,
         number("--seed", 98.0) as u64
     );

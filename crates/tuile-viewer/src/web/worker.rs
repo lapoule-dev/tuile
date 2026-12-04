@@ -246,7 +246,7 @@ fn tell_the_page_the_budget() {
                     .iter()
                     .map(|(_, s)| s[0] + s[1])
                     .sum::<u64>(),
-                cancels_grace = signals.cancels_total[0],
+                cancels_exchanged = signals.cancels_total[0],
                 cancels_timeout = signals.cancels_total[1],
                 cancels_preempted = signals.cancels_total[2],
                 stale = signals.stale_results_total,

@@ -28,8 +28,10 @@ pub fn level_index(level: u32) -> usize {
 crate::labelled::labelled! {
     /// Why a load or a delivery was cancelled.
     pub enum CancelReason {
-        /// Out of the need for longer than the grace (I5).
-        Grace => "grace",
+        /// Out of every need, its network slot or its delivery credit given
+        /// to a load or a delivery of the present need that waited for one
+        /// (I5): the exchange, never a timer.
+        Exchanged => "exchanged",
         /// Unanswered past the load timeout (§11.3).
         Timeout => "timeout",
         /// Its slot taken by urgent work (§11.3).
@@ -458,7 +460,7 @@ pub struct BudgetStats {
     pub converged: bool,
     /// Tiles whose wants were read again this step because a deficit want
     /// fell due (`docs/explorations/budget-eviction-prefetch-spec.md`
-    /// §5.3): time-driven events, like a cancel's grace. Not in
+    /// §5.3): time-driven events, like a load's timeout. Not in
     /// [`BudgetStats::digest`].
     pub rewants: u32,
     /// The quality deficit: what is drawn against what the step needs

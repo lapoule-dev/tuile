@@ -386,7 +386,8 @@ impl Draws {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Policy {
     /// Viewers: bounded targets, visible-only overflow, LOD relaxation,
-    /// cancellation with a grace time, retry with backoff.
+    /// cancellation of what left the need in exchange for what the need
+    /// waits on, retry with backoff.
     Interactive,
     /// Films and bakes: unbounded targets, nothing needed is ever evicted, a
     /// frame is drawn only when complete, no relaxation, no cancellation of

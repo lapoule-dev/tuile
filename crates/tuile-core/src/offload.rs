@@ -365,8 +365,12 @@ where
 {
     let (tx, rx) = futures_channel::oneshot::channel();
     off.submit(Box::new(move || {
-        // The receiver is gone when the load was cancelled mid-flight — an
-        // ordinary event (the camera moved), and nothing to report.
+        // The receiver is gone when the load was cancelled while the job
+        // waited in the queue — an ordinary event (the camera moved), and
+        // nothing to report: a job nobody awaits is not run.
+        if tx.is_canceled() {
+            return;
+        }
         let _ = tx.send(job());
     }));
     rx.await
@@ -514,6 +518,32 @@ mod tests {
         let mut seen: Vec<u32> = rx.iter().collect();
         seen.sort_unstable();
         assert_eq!(seen, (0..32).collect::<Vec<_>>());
+    }
+
+    /// A job whose load was cancelled while it waited in the queue is not
+    /// run: the pool's thread goes to the next one.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_job_nobody_awaits_is_not_run() {
+        use std::future::Future;
+        static RAN: AtomicU32 = AtomicU32::new(0);
+        let pool = ThreadPool::with_threads(1);
+        // The pool's only thread held until the job below is queued.
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        pool.submit(Box::new(move || {
+            let _ = held.recv();
+        }));
+        let mut cancelled = Box::pin(run(&pool, || {
+            RAN.fetch_add(1, Ordering::SeqCst);
+        }));
+        let waker = futures_util::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(cancelled.as_mut().poll(&mut cx).is_pending(), "queued");
+        drop(cancelled);
+        let _ = hold.send(());
+        // A job queued after it runs: the queue went past the cancelled one.
+        futures_executor::block_on(run(&pool, || ()));
+        assert_eq!(RAN.load(Ordering::SeqCst), 0, "a cancelled job ran");
     }
 
     /// Dropping the pool waits for what it accepted. A job torn down halfway

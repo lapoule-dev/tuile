@@ -4080,7 +4080,6 @@ pub(crate) mod tests {
         for (class, hard) in budget.hard_limit.iter() {
             assert_eq!(hard, Bytes::MAX, "{class:?}");
         }
-        assert_eq!(budget.cancel_grace, tuile_core::budget::Micros::NEVER);
     }
 
     /// What [`quad_flight`] gave before anything was optimised.

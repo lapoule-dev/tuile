@@ -42,7 +42,7 @@ The test plan is `graphics-budget-test-plan.md`.
 | I2 | Drawn bytes never exceed the budget except by bounded, visible-only overflow | unprotected bytes ≤ `target(class)`, so every overflow byte belongs to the protected set P; and no class ever crosses `hard_limit(class)` (§11.2) |
 | I3 | Convergence | camera still ⇒ within T seconds of simulated time (desktop 2 s, iOS 4 s at p95 simulated latency): `exact == selected`, `underdraped == 0`, `stand_ins == 0`, and the decision digest is constant afterwards |
 | I4 | No oscillation | camera still ⇒ no tile, terrain or imagery, changes level more than once in 10 s |
-| I5 | No stale work | a request whose tile left the need set is dropped from the queue in the same decision step; an in-flight load is cancelled within the grace *time*; its decode is skipped or discarded |
+| I5 | No stale work | a request whose tile left the need set is dropped from the queue in the same decision step; an in-flight load or a delivery out of every need is cancelled when, and only when, the present need waits for its slot or its delivery credit (the exchange, no timer; 2026-12-04); a decode nobody awaits is skipped |
 | I6 | No throughput decay | over 1 simulated hour: `load_latency_p95(last 5 min) ≤ 1.1 × (first 5 min)`; per-decision cost O(changes · log N), independent of session age — a requirement of P6 since D-A7, no longer a follow-up (§12.7) |
 | I7 | Bounded state | every map and queue has an explicit cap: request heap ≤ H, pending bytes ≤ delivery credit, ancestry ≤ k × resident |
 | I8 | Adapt without holes | memory pressure ⇒ bytes ≤ new target within a bounded time, I1 holds throughout; thermal ⇒ upload budget and target fps shrink |
@@ -109,7 +109,6 @@ pub struct BudgetConfig {
     pub request_heap: u32,                 // bounded wish list actually scheduled
     pub upload_bytes_per_frame: Bytes,     // deterministic; Batch: Bytes::MAX
     pub delivery_credit: Bytes,            // decoded bytes in transit to the consumer
-    pub cancel_grace: Seconds,             // time, not frames
     pub relax: Relaxation,                 // LOD relaxation rate per second up/down, with hysteresis
     pub pinned_level: Option<u32>,         // the coarse floor, terrain and imagery
     pub imagery_over_terrain_cap: u32,     // max imagery levels above the tile's terrain level (3)
@@ -753,7 +752,7 @@ Profiles: desktop, handheld, handheld-low, web, headset, batch (a film's dive).
 | | Obligation | Predicate | Bound |
 |---|---|---|---|
 | P2.1 | A refining parent's children appear together, each dressed | for every k and every t in N_{k−1}.drawn that is not in N_k.drawn while some of its children are: every such child is drawn `Exact` and is dressed_k at step k. Until then t stays drawn (I9) | every step |
-| P2.2 | No request for a level the view has left | (a) every `Start` of D_k is in want(N_k), or is the `Refresh` of a drawn resource; (b) a load whose resource has been out of want(N) since time t is cancelled by t + `cancel_grace` + one step (I5); (c) the wasted starts, whose resource left want(N) before it was delivered, are counted and goldened per script | (a) every step; (b) the grace |
+| P2.2 | No request for a level the view has left | (a) every `Start` of D_k is in want(N_k), or is the `Refresh` of a drawn resource; (b) a load or a delivery out of want(N) is cancelled only in a step that starts or delivers the present need's in its place (I5, the exchange); (c) the wasted starts, whose resource left want(N) before it was delivered, are counted and goldened per script | (a) every step; (b) every step |
 | P2.3 | Imagery sharpens independently of terrain | (a) no `Start` of `Mesh(t)` while Mesh(t) is in G_k or decoded: a drape change never reloads its mesh; (b) once converged, for every exact t and layer ℓ, abs(img_ℓ(t) − need_ℓ(t)) ≤ 1 (I10), and over the plain some t has img_ℓ(t) > lvl(t) | (a) every step; (b) at convergence |
 | P2.4 | Convergence at the bottom | conv within T_conv(π) of the camera stopping at the deepest level | T_conv(π) |
 
@@ -1178,7 +1177,7 @@ Prefix `tuile_budget_`. Bytes in bytes, durations in seconds, ratios unitless.
 | `starts_total` | counter | class, source | starts |
 | `wasted_starts_total` | counter | class | started, then out of the need before delivered |
 | `local_waits_total` | counter | — | a stored resource left waiting while a network job of a lower key started (I15) |
-| `cancels_total` | counter | reason | cancels: `grace`, `timeout`, and `preempted` (an urgent load took the slot; added 2026-10-20) |
+| `cancels_total` | counter | reason | cancels: `exchanged` (out of every need, its slot or credit given to the present need's; replaced `grace` 2026-12-04), `timeout`, and `preempted` (an urgent load took the slot; added 2026-10-20) |
 | `completions_total`; `failures_total`; `stale_results_total` | counter | class; class, kind; — | arrivals |
 | `load_seconds` | histogram | — | load latency, from `Micros`, all classes (no class label: the step's statistics count it for all classes; 2026-10-20) |
 | `in_flight` | gauge | class, source | stats |
@@ -1230,7 +1229,7 @@ The decision digest and the stats digest are not metrics: they are the MCAP tape
 | P1.3, P2.4, P3.4, P4.5, P5.6, P6.5 | `converged_seconds`, `unconverged_seconds`, `converge_bound_seconds` |
 | P1.4 | `starts_total{class,source}`, `local_waits_total`, `in_flight` |
 | P2.1 | `swaps_total{kind="refine"}`, `swap_gaps_total` |
-| P2.2, P5.3 | `wasted_starts_total`, `cancels_total{reason="grace"}`, `starts_total` |
+| P2.2, P5.3 | `wasted_starts_total`, `cancels_total{reason="exchanged"}`, `starts_total` |
 | P2.3 | `underdraped_tiles`, `imagery_over_terrain` |
 | P3.1 | `swaps_total{kind="coarsen"}`, `drawn_tiles{role="held"}`, `swap_gaps_total` |
 | P3.2 | `bytes` against `target_bytes`, `over_target_seconds_total` |

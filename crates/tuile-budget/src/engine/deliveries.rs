@@ -14,9 +14,9 @@ use crate::need_state::TileNeed;
 use crate::priority::{PriorityKey, Urgency};
 use crate::sorted::SortedMap;
 use crate::state::{CpuCopy, Slot, Transit};
-use crate::stats::{layer_index, BudgetStats};
+use crate::stats::{layer_index, BudgetStats, CancelReason};
 use crate::tier::Tier;
-use crate::types::{Bytes, Class, Micros, ResourceId, TileId};
+use crate::types::{sat_u32, Bytes, Class, Micros, ResourceId, TileId};
 use crate::Budget;
 
 use super::{floor_group, is_preload, Eff, Job, Tried, Want};
@@ -39,6 +39,7 @@ impl Budget {
         st: &mut BudgetStats,
     ) -> (bool, bool) {
         let mut flags = (false, false);
+        self.scratch.no_transit_exchange = false;
         for (key, _, w) in picked.iter().filter_map(|i| jobs.get(*i as usize)) {
             self.deliver_job(
                 now,
@@ -159,6 +160,46 @@ impl Budget {
         Tried::Own
     }
 
+    /// The delivery credit full, a delivery of the present need takes the
+    /// credit of a delivery out of every need ([`Self::exchangeable`]):
+    /// handed to the consumer and not yet drawn, the one out of the need
+    /// the longest, then the lowest resource. It is withdrawn — the
+    /// exchange, recorded as [`CancelReason::Exchanged`] — and its bytes
+    /// leave the credit in the same step. A delivery out of the need is
+    /// never withdrawn while nothing waits for its credit. Returns whether
+    /// one was withdrawn; a step with none to withdraw does not look again.
+    fn exchange_transit(
+        &mut self,
+        wants: Wants<'_>,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) -> bool {
+        if self.scratch.no_transit_exchange {
+            return false;
+        }
+        st.work = st.work.saturating_add(sat_u32(self.arena.active().len()));
+        let a = &self.arena;
+        let victim = a
+            .active()
+            .iter()
+            .copied()
+            .filter(|&s| a.has_transit(s) && self.exchangeable(s, wants))
+            .filter_map(|s| a.cold(s).unneeded_since().map(|u| (u, a.id(s), s)))
+            .min();
+        let Some((_, r, s)) = victim else {
+            self.scratch.no_transit_exchange = true;
+            return false;
+        };
+        let Some(t) = self.arena.take_transit(s, &mut self.ledger) else {
+            self.scratch.no_transit_exchange = true;
+            return false;
+        };
+        d.cancel.push((r, t.gen));
+        st.cancelled += 1;
+        st.cancels[CancelReason::Exchanged.index()] += 1;
+        true
+    }
+
     /// Delivers `r` if it is decoded, not yet on its way, and fits the
     /// credit and its class's limit. `flags`: (blocked, strained). A
     /// preload refused is refused on its lane's terms ([`Tried::Lane`]).
@@ -179,10 +220,17 @@ impl Budget {
             return Tried::Own;
         };
         let class = self.arena.class(s);
-        let credit_ok = self.ledger.in_transit == Bytes::ZERO
-            || self.ledger.in_transit.plus(c.cost.staging) <= self.cfg.delivery_credit;
-        if !credit_ok {
-            return Tried::Lane;
+        let credit_ok = |b: &Budget| {
+            b.ledger.in_transit == Bytes::ZERO
+                || b.ledger.in_transit.plus(c.cost.staging) <= b.cfg.delivery_credit
+        };
+        // The present need's delivery takes the credit of deliveries out of
+        // every need, one at a time, for as long as it waits for it.
+        let present = !eff.batch && !is_preload(w.urgency, r);
+        while !credit_ok(self) {
+            if !(present && self.exchange_transit(wants, d, st)) {
+                return Tried::Lane;
+            }
         }
         if !eff.batch {
             let shrinking = matches!(r, ResourceId::Mesh(t) if coarsening.contains_key(&t));

@@ -2422,7 +2422,8 @@ impl State {
             }
         }
         // The loads in flight, in the budget's order of this step; those it
-        // no longer ranks (not wanted, waiting out their grace) after them.
+        // no longer ranks (not wanted, going on until their slot is wanted)
+        // after them.
         let mut ranked: Vec<(Option<crate::budget::PriorityKey>, ResourceId)> = self
             .in_flight
             .keys()
@@ -3381,8 +3382,9 @@ mod tests {
     /// each load's start and the drop of its future — which is what aborts
     /// the request under it (a browser's `AbortController`, a native
     /// client's connection). The camera leaves the ground those loads were
-    /// for; once their grace has passed, every one of them is dropped within
-    /// the step that cancels it, and at no moment are two loads of one tile
+    /// for; every one the budget cancels (in exchange for the new view's
+    /// loads, or past its timeout) is dropped within the step that cancels
+    /// it, and at no moment are two loads of one tile
     /// alive together.
     #[test]
     fn a_cancelled_load_is_aborted_and_never_overlaps_its_restart() {
@@ -3440,8 +3442,9 @@ mod tests {
         settle(&mut server, &mut stream, &mut consumer);
         let started = live.lock().expect("live").started;
         assert!(started > 0, "nothing started");
-        // Away, long enough for the grace to pass; the steps that follow
-        // cancel what the near view wanted.
+        // Away, longer than the load timeout; the steps that follow cancel
+        // what the near view wanted: given in exchange for the far view's
+        // loads, or timed out.
         for (k, view) in [far_view(), near_view(), far_view()]
             .into_iter()
             .enumerate()
