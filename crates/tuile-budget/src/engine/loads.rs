@@ -282,8 +282,10 @@ impl Budget {
             && !a.marked(s, Mark::FloorSet)
     }
 
-    /// Its class's network slots all taken, a load of the present need
-    /// takes the slot of a load out of every need ([`Self::exchangeable`]):
+    /// Its class's network slots all taken, a wanted load — of the present
+    /// need or a preload: a load out of every need is worth less than any
+    /// want — takes the slot of a load out of every need
+    /// ([`Self::exchangeable`]):
     /// the one out of the need the longest, then the lowest resource. That
     /// load is cancelled — the exchange, recorded as
     /// [`CancelReason::Exchanged`] — and its slot is free in the same step.
@@ -575,6 +577,12 @@ impl Budget {
         let preload = is_preload(w.urgency, *r) && !class.is_optional();
         // What the GPU and the decoded tier will hold of it.
         let size = self.ahead_size(class);
+        // A network load wanted at all — a preload too — first takes the
+        // slot of a load out of every need: worth less than any want.
+        let network = !matches!(key.tier, Tier::Stored | Tier::Derived);
+        if network && !eff.batch && self.in_flight[class] >= eff.quota[class] {
+            self.exchange_load(class, wants, run, d, st);
+        }
         if preload && !eff.batch && !self.preload_has_place(eff, key, class, size, run) {
             return Tried::Lane;
         }
@@ -597,11 +605,8 @@ impl Budget {
             return Tried::Lane;
         }
         if source == Source::Network {
-            // The present need first takes the slot of a load out of every
-            // need, then, failing one, a prediction's.
-            if self.in_flight[class] >= eff.quota[class] && !preload && !eff.batch {
-                self.exchange_load(class, wants, run, d, st);
-            }
+            // Failing a load out of every need (above), the present need
+            // takes a prediction's slot.
             if self.in_flight[class] >= eff.quota[class] {
                 if let Some(refused) = self.preempt_preload(w, class, key_now, wants, d, st) {
                     return refused;

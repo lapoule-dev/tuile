@@ -1189,15 +1189,18 @@ mod generations {
     /// I5, C25: a stale generation is never delivered.
     #[test]
     fn a_stale_generation_is_never_delivered() {
-        let mut r = Rig::interactive();
-        let a = t(3, 2, 2);
+        // One slot: a's load gives it to b's, then b's back to a's again.
+        let mut c = Rig::interactive_config();
+        c.max_in_flight[Class::TerrainMesh] = 1;
+        let mut r = Rig::new(c);
+        let (a, b) = (t(3, 2, 2), t(3, 5, 5));
         let g1 = r
             .step(&drawn(&[a]))
             .start
             .first()
             .map(|s| s.gen)
             .expect(RED);
-        r.idle_for(&NeedSet::new(), Micros::from_secs(1));
+        r.step(&drawn(&[b]));
         let g2 = r
             .step(&drawn(&[a]))
             .start
@@ -4528,7 +4531,10 @@ mod need_lifetime {
         let d = r.step(&drawn_draped(&tiles, 9));
         assert!(!d.start.is_empty(), "{RED}");
         assert!(r.b.tracked() <= 64 + 16, "{}", r.b.tracked());
-        r.idle_for(&NeedSet::new(), Micros::from_secs(2));
+        // Nothing wants their slots: the loads end at their timeout, and
+        // half as long again lets the step after it let them go.
+        let timeout = Rig::interactive_config().load_timeout;
+        r.idle_for(&NeedSet::new(), timeout.plus(Micros(timeout.0 / 2)));
         assert_eq!(r.b.tracked(), 0);
     }
 }

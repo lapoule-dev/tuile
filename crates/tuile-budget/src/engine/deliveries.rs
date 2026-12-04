@@ -160,8 +160,8 @@ impl Budget {
         Tried::Own
     }
 
-    /// The delivery credit full, a delivery of the present need takes the
-    /// credit of a delivery out of every need ([`Self::exchangeable`]):
+    /// The delivery credit full, a wanted delivery — a preload's too —
+    /// takes the credit of a delivery out of every need ([`Self::exchangeable`]):
     /// handed to the consumer and not yet drawn, the one out of the need
     /// the longest, then the lowest resource. It is withdrawn — the
     /// exchange, recorded as [`CancelReason::Exchanged`] — and its bytes
@@ -224,11 +224,11 @@ impl Budget {
             b.ledger.in_transit == Bytes::ZERO
                 || b.ledger.in_transit.plus(c.cost.staging) <= b.cfg.delivery_credit
         };
-        // The present need's delivery takes the credit of deliveries out of
-        // every need, one at a time, for as long as it waits for it.
-        let present = !eff.batch && !is_preload(w.urgency, r);
+        // A wanted delivery, a preload's too, takes the credit of
+        // deliveries out of every need, one at a time, for as long as it
+        // waits for it.
         while !credit_ok(self) {
-            if !(present && self.exchange_transit(wants, d, st)) {
+            if eff.batch || !self.exchange_transit(wants, d, st) {
                 return Tried::Lane;
             }
         }
