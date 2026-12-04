@@ -600,6 +600,15 @@ impl Budget {
         if held_back {
             return Tried::Lane;
         }
+        if source == Source::Network
+            && !preload
+            && !eff.batch
+            && !self.lands_within_decoded(eff, class, run)
+        {
+            // What is already on its way fills the decoded tier: this load
+            // waits for room, as a preload does, never below one slot.
+            return Tried::Lane;
+        }
         if source == Source::Derived && self.in_flight[class] >= eff.quota[class] {
             // Its class's slots taken: it takes none of another's.
             return Tried::Lane;
@@ -633,6 +642,11 @@ impl Budget {
         self.set_loading(now, s, key, w, load, presence);
         if w.urgency >= Urgency::Candidate {
             d.scores.push(self.load_event(*r, class, w, key.tier));
+        }
+        if source == Source::Network {
+            if let Some(landing) = run.landing.as_mut() {
+                *landing = landing.plus(self.ahead_size(class).1);
+            }
         }
         self.count_start(*r, w, class, source, run, st);
         self.count_return(now, r, source, st);
@@ -687,6 +701,35 @@ impl Budget {
             run.skipped_stored += 1;
         }
         placed
+    }
+
+    /// Whether a present-need network load of `class` may start without
+    /// what is on its way overrunning the decoded tier: the decoded copies
+    /// held firm (`Arena::firm_decoded`: on their way to the GPU, wanted
+    /// and nowhere else), plus every load in flight at the decoded size a
+    /// load of its class is measured to bring (`ahead_size`), plus this
+    /// one, within the decoded target in force — itself scaled by pressure
+    /// and retarget. A class with nothing in flight always starts one: the
+    /// gate slows the ground, it never stops it. So the quota of loads in
+    /// flight is a ceiling, and what the device holds at this step the
+    /// bound under it.
+    fn lands_within_decoded(&self, eff: &Eff, class: Class, run: &mut StartRun) -> bool {
+        if self.in_flight[class] == 0 {
+            return true;
+        }
+        let landing = *run.landing.get_or_insert_with(|| self.landing());
+        landing.plus(self.ahead_size(class).1) <= eff.decoded
+    }
+
+    /// The decoded bytes held firm, and those the loads in flight will
+    /// bring, each class's at its measured decoded size per load.
+    fn landing(&self) -> Bytes {
+        let firm = self.arena.firm_decoded();
+        Class::ALL.iter().fold(Bytes::ZERO, |a, c| {
+            let one = self.ahead_size(*c).1;
+            let coming = Bytes(one.0.saturating_mul(u64::from(self.in_flight[*c])));
+            a.plus(firm[*c]).plus(coming)
+        })
     }
 
     /// Its class's quota full, the present need takes the slot of a preload
