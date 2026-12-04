@@ -122,7 +122,7 @@ mod class {
             assert_eq!(c.reserved[Class::Sea], Bytes::ZERO);
             assert_eq!(c.hard_limit[Class::TerrainMesh], ground.scaled(60, 100));
             assert_eq!(c.hard_limit[Class::Drape], ground.scaled(75, 100));
-            assert_eq!(c.max_in_flight.0[..4], [16, 16, 16, 4]);
+            assert_eq!(c.max_in_flight.0[..4], [16, 16, 128, 4]);
             assert!(Budget::new(c).is_ok());
         }
     }

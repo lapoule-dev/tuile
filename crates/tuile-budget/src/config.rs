@@ -567,14 +567,15 @@ impl BudgetConfig {
             hard_limit,
             hard_reserve_percent: 15,
             decoded_target: gpu.scaled(1, 4),
-            // First proposals (D5), none measured yet; a specification
-            // overrides each (`in_flight_<class>=`).
+            // A specification overrides each (`in_flight_<class>=`). The
+            // decoded room bounds the present need's starts under them
+            // (`engine::loads`), so a quota is a ceiling, not a load.
             max_in_flight: PerClass([
-                16, // terrain meshes: a quota apart, meshes cannot starve drapes
-                16, // 3D Tiles content: as the terrain's, apart from the ground
-                16, // drapes: one per terrain tile, at their meshes' pace
-                4,  // overlays: no resource of the class is loaded today
-                4,  // seas: GPU derivations from a drape, no download; optional
+                16,  // terrain meshes: more crowd out drapes (simulator, 2026-12-04)
+                16,  // 3D Tiles content: as the terrain's, apart from the ground
+                128, // drapes: 16 left fast moves blurred; the decoded room bounds it
+                4,   // overlays: no resource of the class is loaded today
+                4,   // seas: GPU derivations from a drape, no download; optional
             ]),
             max_local_reads: 8,
             swap_looks_per_step: 64,
@@ -624,10 +625,10 @@ impl BudgetConfig {
             hard_limit: PerClass::splat(Bytes::MAX),
             hard_reserve_percent: 0,
             decoded_target: Bytes::MAX,
-            // A film waits on nothing a person sees: wider than a viewer's,
-            // the ground's waves within the native client's 64 connections
-            // per host (`tuile-bake`'s fetch wave test). A specification
-            // overrides each (`in_flight_<class>=`).
+            // A film waits on nothing a person sees: the ground's waves
+            // within the native client's connections per host (`tuile-bake`'s
+            // fetch wave test). A specification overrides each
+            // (`in_flight_<class>=`).
             max_in_flight: PerClass([
                 64, // terrain meshes: four times the viewer's
                 32, // 3D Tiles content: twice the viewer's
