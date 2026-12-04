@@ -961,6 +961,9 @@ impl<K: std::hash::Hash + Eq + Copy, A: Clone> InFlight<K, A> {
 struct Leading<'a, K: std::hash::Hash + Eq, A> {
     flight: &'a InFlight<K, A>,
     key: K,
+    /// Counts a cancel that leaves a live waiter without its fetch, when
+    /// the flight is one of imagery.
+    orphans: Option<&'a tuile_core::metrics::Counter>,
 }
 
 impl<K: std::hash::Hash + Eq, A: Clone> Leading<'_, K, A> {
@@ -980,11 +983,16 @@ impl<K: std::hash::Hash + Eq, A: Clone> Leading<'_, K, A> {
 
 impl<K: std::hash::Hash + Eq, A> Drop for Leading<'_, K, A> {
     fn drop(&mut self) {
-        self.flight
+        let waiting = self
+            .flight
             .0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.key);
+        let waited = waiting.is_some_and(|w| w.iter().any(|tell| !tell.is_canceled()));
+        if let Some(orphans) = self.orphans.filter(|_| waited) {
+            orphans.inc();
+        }
     }
 }
 
@@ -1266,16 +1274,26 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // fetches instead, so nobody waits on a fetch nobody makes.
         let key = (self.provider(lane).generation(), c);
         let fetching = self.flights(lane);
+        let m = tuile_core::metrics::metrics();
+        // Whether this drape waited on a fetch its leader's cancel aborted.
+        let mut orphaned = false;
         loop {
             match fetching.join(key) {
                 Turn::Wait(answer) => match answer.await {
                     Ok(answer) => return answer.map_err(LoadError::Failed),
-                    Err(futures_channel::oneshot::Canceled) => continue,
+                    Err(futures_channel::oneshot::Canceled) => {
+                        orphaned = true;
+                        continue;
+                    }
                 },
                 Turn::Lead => {
+                    if orphaned {
+                        m.imagery_shared_restarted.inc();
+                    }
                     let lead = Leading {
                         flight: fetching,
                         key,
+                        orphans: Some(&m.imagery_shared_aborted),
                     };
                     let answer = self.fetch_imagery_once(lane, c).await.map_err(|e| match e {
                         LoadError::Failed(why) => why,
@@ -1503,6 +1521,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                         let lead = Leading {
                             flight: &self.building,
                             key: coord,
+                            orphans: None,
                         };
                         let answer = self.terrain_mesh_once(coord).await.map_err(|e| match e {
                             LoadError::Failed(why) => why,
@@ -3150,6 +3169,54 @@ mod tests {
             .collect();
         assert!(textures.iter().all(|t| Arc::ptr_eq(t, &textures[0])));
         assert_eq!(loader.fetching.len(), 0, "nothing left in flight");
+    }
+
+    /// **A shared fetch aborted with its leader is counted, and so is its
+    /// restart.** A drape that leads an imagery fetch is cancelled while
+    /// another waits on it: the fetch is aborted (`imagery_shared_aborted`)
+    /// and the waiter asks the source again (`imagery_shared_restarted`),
+    /// two requests for one tile — what a hand-over of the fetch would
+    /// save. A leader cancelled with nobody waiting counts nothing.
+    #[test]
+    fn a_shared_fetch_aborted_with_its_leader_is_counted() {
+        use std::future::Future;
+        let m = tuile_core::metrics::metrics();
+        let gate = Arc::new(futures_util::lock::Mutex::new(()));
+        let loader = gated_loader(Arc::clone(&gate));
+        let waker = futures_util::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        let closed = futures_executor::block_on(gate.lock());
+        // Alone: cancelled with nobody waiting.
+        let aborted = m.imagery_shared_aborted.get();
+        let mut alone = Box::pin(loader.fetch_imagery(SHARED));
+        assert!(alone.as_mut().poll(&mut cx).is_pending(), "at the gate");
+        drop(alone);
+        assert_eq!(m.imagery_shared_aborted.get(), aborted, "nobody waited");
+        // Led, and waited on.
+        let restarted = m.imagery_shared_restarted.get();
+        let mut leader = Box::pin(loader.fetch_imagery(SHARED));
+        assert!(leader.as_mut().poll(&mut cx).is_pending(), "leading");
+        let mut waiter = Box::pin(loader.fetch_imagery(SHARED));
+        assert!(waiter.as_mut().poll(&mut cx).is_pending(), "waiting");
+        drop(leader);
+        assert!(
+            m.imagery_shared_aborted.get() > aborted,
+            "the abort counted"
+        );
+        drop(closed);
+        futures_executor::block_on(waiter).expect("the waiter's own fetch");
+        assert!(
+            m.imagery_shared_restarted.get() > restarted,
+            "the restart counted"
+        );
+        assert_eq!(
+            loader
+                .imagery
+                .asked
+                .load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "asked by the lone one, the leader, and the waiter again"
+        );
     }
 
     /// **The loader holds what it decodes as its consumer's plan says**, read

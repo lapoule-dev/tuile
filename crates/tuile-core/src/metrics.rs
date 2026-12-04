@@ -429,6 +429,12 @@ pub struct Metrics {
     pub textures_in_flight: Gauge,
     pub mesh_fetches: Counter,
     pub texture_fetches: Counter,
+    /// Shared imagery fetches aborted because the drape leading them was
+    /// cancelled while another live drape waited on them: what a hand-over
+    /// of the fetch would have saved.
+    pub imagery_shared_aborted: Counter,
+    /// Of those, the fetches a waiting drape then began again.
+    pub imagery_shared_restarted: Counter,
     /// Time from asking the terrain source to holding the bytes.
     pub mesh_fetch_seconds: Timer,
     /// Time from asking the imagery provider to holding the pixels.
