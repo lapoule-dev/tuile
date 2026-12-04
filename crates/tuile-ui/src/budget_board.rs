@@ -1342,7 +1342,7 @@ fn gauges(p: &mut Painter<'_>, s: &BudgetSignals, view: &BoardView<'_>, y: f64) 
             MARGIN,
             y,
             &format!(
-                "uploaded {} MiB · completions {} · wasted starts {} · cancels grace {}, timeout {}, preempted {}",
+                "uploaded {} MiB · completions {} · wasted starts {} · cancels exchanged {}, timeout {}, preempted {}",
                 mib(up.saturating_sub(up0)),
                 since(s.completions_total, |f| f.completions_total),
                 since(

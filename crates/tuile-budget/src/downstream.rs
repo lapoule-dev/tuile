@@ -26,7 +26,7 @@
 //!   generation`), every step if it does not say;
 //! - a time it waits on fell due, through queues ordered by time rather
 //!   than scans: a work's retry or delivery backoff (`wakes`), a load's
-//!   timeout or an unneeded resource's grace (the cancel's `deadlines`), the
+//!   timeout (the cancel's `deadlines`), the
 //!   30 s an empty slot backing off is kept (the prune's `kept_due`);
 //! - something every unit of a pass reads moved: the LOD scale (levels),
 //!   the pressure (wants), an epoch (levels, work, refreshes),
@@ -482,8 +482,8 @@ pub(super) struct Downstream {
     kept_empty: SortedMap<Slot, Micros>,
     kept_due: BinaryHeap<Reverse<(Micros, Slot)>>,
     kept_timed: usize,
-    /// When a load or transit may next be cancelled: a load's timeout, an
-    /// unneeded resource's grace (`Budget::cancel`), earliest first.
+    /// When a load may next be cancelled: its timeout (`Budget::cancel`),
+    /// earliest first.
     deadlines: BinaryHeap<Reverse<(Micros, ResourceId)>>,
     /// When a tile's wants are to be read again because a deficit want
     /// falls due then (`Budget::deficit_due`), earliest first; an entry for
@@ -2666,8 +2666,9 @@ impl Budget {
     /// (`LEFT_SHIFT`) — a copy drawn a moment ago stays above the floor
     /// value, a preload left behind falls under it and goes
     /// (`docs/explorations/budget-preload-by-expected-value.md` §3). It
-    /// keeps why it was wanted, for the reports. Unneeded from now, its
-    /// load or transit is cancelled past its grace.
+    /// keeps why it was wanted, for the reports. Unneeded from now: its
+    /// load or transit gives its place to the present need's that waits
+    /// for one (`Budget::exchange_load`, `Budget::exchange_transit`).
     fn mark_left(&mut self, now: Micros, r: ResourceId, s: Slot) {
         let a = &mut self.arena;
         let (why, p, band) = a.place(s);
@@ -2678,7 +2679,6 @@ impl Budget {
             band,
         );
         let cold = a.cold_mut(s);
-        let since = cold.unneeded_since();
         cold.unneeded_since_or(now);
         cold.set_first_wanted(None);
         add(&mut self.down.departed, [r]);
@@ -2688,9 +2688,6 @@ impl Budget {
             self.down.kept_timed += usize::from(!timed(*t));
             *t = Micros::ZERO;
             self.down.kept_due.push(Reverse((Micros::ZERO, s)));
-        }
-        if since.is_none() {
-            self.down.deadline(now.plus(self.cfg.cancel_grace), r);
         }
     }
 
@@ -4263,8 +4260,8 @@ mod tests {
 
     /// A kept slot loading again when the cap looks — its want came back
     /// (a load started), then went (`unneeded_since` set) before the prune
-    /// — holds something: the cap skips it, the cancel's grace is what ends
-    /// it. The cap of unneeded slots kept by one prune, a third of them
+    /// — holds something: the cap skips it, an exchange or its timeout is
+    /// what ends it. The cap of unneeded slots kept by one prune, a third of them
     /// loading again since; then as many more unneeded slots and a prune
     /// over the cap: the cap lets go only the oldest empty ones, every
     /// loading one stays tracked with its load. Red before the skip: the cap

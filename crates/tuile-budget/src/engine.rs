@@ -12,7 +12,8 @@
 //!    descendants on a zoom-out, the nearest drawable ancestor otherwise, and
 //!    each mesh's best drawable drape;
 //! 4. the protected set: drawn, in transit, the floor;
-//! 5. cancel what left the need past its grace, and loads past their timeout;
+//! 5. cancel loads past their timeout (what left the need is cancelled
+//!    only in exchange, at 6 and 7);
 //! 6. rank the work by an integer key; start loads within per-class quotas,
 //!    local reads under their own;
 //! 7. deliver decoded copies within the credit, the target, the hard limit
@@ -147,6 +148,9 @@ struct StartRun {
     skipped_stored: u32,
     /// The envelope (E1, E3), read at the first preload.
     env: Option<EnvUse>,
+    /// The classes with no load out of every need left to give its slot
+    /// to the present need (`Budget::exchange_load`), this step.
+    no_exchange: PerClass<bool>,
 }
 
 /// What became of work given to `Budget::start_one` or
@@ -512,8 +516,11 @@ pub(super) struct Scratch {
     /// The work ranked: each job's key (its resource in it), what it is,
     /// its want.
     jobs: Vec<(PriorityKey, Job, Want)>,
-    /// The loads and transits whose deadline passed.
+    /// The loads whose timeout passed.
     due: Vec<ResourceId>,
+    /// Whether this step found no delivery out of every need left to give
+    /// its credit to the present need's (`Budget::exchange_transit`).
+    no_transit_exchange: bool,
     /// This step's room: built at its first use, dropped with the step's
     /// evictions. Only a step under pressure builds it.
     room: Option<Room>,
@@ -1136,7 +1143,7 @@ impl Budget {
         self.mark(now, tiles, named, wants);
         self.pass_done(Pass::Mark, &mut counted, &mut st);
 
-        // 5. Cancellations: grace and timeouts; then what an epoch left
+        // 5. Cancellations: timeouts; then what an epoch left
         // behind.
         self.cancel(now, &eff, d, &mut st);
         if !eff.batch {

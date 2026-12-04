@@ -346,7 +346,7 @@ fn ten_still_minutes_cancel_nothing_flap_nothing_and_hold_the_digest() {
     let taken_back: u32 = still
         .iter()
         .map(|l| {
-            l.stats.cancels[CancelReason::Grace as usize]
+            l.stats.cancels[CancelReason::Exchanged as usize]
                 + l.stats.cancels[CancelReason::Preempted as usize]
         })
         .sum();
