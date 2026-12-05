@@ -204,6 +204,40 @@ fn a_ring_says_how_full_it_is_and_what_it_holds() {
     assert_eq!(ring.in_flight(), 0);
 }
 
+/// A full ring can gain a slot in the middle of a run: the frames in flight
+/// are read intact, the new slot takes the next frame, and the bytes held
+/// grow by one slot's.
+#[test]
+fn a_full_ring_gains_a_slot_and_the_frames_in_flight_are_untouched() {
+    let Some(gpu) = gpu() else { return };
+    let size = (16, 16);
+    let t = texture(
+        &gpu,
+        wgpu::TextureFormat::Rgba8Unorm,
+        size,
+        &pattern(size, 1),
+    );
+    let mut ring = ReadbackRing::new(1);
+    ring.reserve(&gpu, size);
+    assert_eq!(ReadbackRing::slot_bytes(size), 256 * 16);
+    assert!(capture(&gpu, &mut ring, &t, 0));
+    assert!(!capture(&gpu, &mut ring, &t, 1), "no slot is free");
+    ring.grow(&gpu, size);
+    assert_eq!(ring.slots(), 2);
+    assert_eq!(ring.bytes(), 2 * ReadbackRing::slot_bytes(size));
+    assert!(capture(&gpu, &mut ring, &t, 1), "the new slot takes it");
+    let tags: Vec<u64> = ring
+        .ready(&gpu, true)
+        .into_iter()
+        .map(|f| {
+            let tag = f.tag;
+            assert_eq!(f.read(1).expect("reads"), pattern(size, 1));
+            tag
+        })
+        .collect();
+    assert_eq!(tags, [0, 1]);
+}
+
 /// What a recording costs the frame: the copy recorded, the mapping asked
 /// for and the finished frames collected — never a wait — held under a
 /// bound on a 1920×1080 frame, read back off the render thread.

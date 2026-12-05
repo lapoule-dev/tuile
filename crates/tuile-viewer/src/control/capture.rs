@@ -53,12 +53,21 @@ pub struct CaptureVerdict {
     /// buffer and the sink.
     pub frames_refused: u64,
     pub frames_lost: u64,
+    /// The slots the buffer began with (derived by the pre-roll) and ended
+    /// with, and the frames that found every slot in flight and gained one.
+    pub readback_slots_start: usize,
     pub readback_slots: usize,
+    pub readback_grown_at: Vec<u64>,
+    /// The most slots were ever in flight at once: a count, not a reason.
     pub readback_high_water: usize,
-    /// The GPU memory the buffer's slots hold. Not registered in the
-    /// graphics budget: an observed run decides as an unobserved one.
+    /// The GPU memory the buffer's slots hold at the end, and the most the
+    /// caller allowed it. Not registered in the graphics budget: an observed
+    /// run decides as an unobserved one.
     pub readback_bytes: u64,
-    /// The most the render thread spent on capture in one frame.
+    pub readback_bytes_max: u64,
+    /// What capture cost the render thread in a frame: the 99th percentile
+    /// and the worst.
+    pub capture_us_p99: u64,
     pub capture_us_max: u64,
     /// What a frame's capture may cost, when it could be derived or was
     /// given, and the still frames it was derived from.
@@ -76,8 +85,13 @@ pub(crate) struct Evidence<'a> {
     pub(crate) refused: u64,
     pub(crate) lost: u64,
     pub(crate) slots: usize,
+    pub(crate) slots_start: usize,
+    pub(crate) grown_at: &'a [u64],
     pub(crate) high_water: usize,
     pub(crate) bytes: u64,
+    pub(crate) bytes_max: u64,
+    /// Each frame's capture time on the render thread, microseconds.
+    pub(crate) capture_us: &'a [u64],
     pub(crate) capture_us_max: u64,
     /// Each frame's time on the render thread, microseconds, and whether
     /// the camera had not moved since the frame before.
@@ -112,7 +126,9 @@ pub(crate) fn judge(e: &Evidence<'_>) -> CaptureVerdict {
     if e.captured < e.drawn {
         reasons.push(FRAME_MISSED);
     }
-    if e.high_water >= e.slots {
+    // Only the bound makes it full: a buffer that filled, grew and lost
+    // nothing is a valid run.
+    if e.refused > 0 {
         reasons.push(READBACK_FULL);
     }
     let held = hold_bound(e.frames);
@@ -127,6 +143,8 @@ pub(crate) fn judge(e: &Evidence<'_>) -> CaptureVerdict {
     }
     let mut sorted = e.latencies.to_vec();
     sorted.sort_unstable();
+    let mut spent = e.capture_us.to_vec();
+    spent.sort_unstable();
     CaptureVerdict {
         valid: reasons.is_empty() && unevaluated.is_empty(),
         reasons,
@@ -135,9 +153,13 @@ pub(crate) fn judge(e: &Evidence<'_>) -> CaptureVerdict {
         frames_captured: e.captured,
         frames_refused: e.refused,
         frames_lost: e.lost,
+        readback_slots_start: e.slots_start,
         readback_slots: e.slots,
+        readback_grown_at: e.grown_at.to_vec(),
         readback_high_water: e.high_water,
         readback_bytes: e.bytes,
+        readback_bytes_max: e.bytes_max,
+        capture_us_p99: quantile(&spent, 0.99),
         capture_us_max: e.capture_us_max,
         capture_bound_us: bound,
         hold_frames: held.map_or(0, |(_, n)| n),
@@ -161,9 +183,13 @@ impl CaptureVerdict {
             "frames_captured": self.frames_captured,
             "frames_refused": self.frames_refused,
             "frames_lost": self.frames_lost,
+            "readback_slots_start": self.readback_slots_start,
             "readback_slots": self.readback_slots,
+            "readback_grown_at": self.readback_grown_at,
             "readback_high_water": self.readback_high_water,
             "readback_bytes": self.readback_bytes,
+            "readback_bytes_max": self.readback_bytes_max,
+            "capture_us_p99": self.capture_us_p99,
             "capture_us_max": self.capture_us_max,
             "hold_frames": self.hold_frames,
             "depth": {
@@ -202,8 +228,12 @@ mod tests {
             refused: 0,
             lost: 0,
             slots: 3,
+            slots_start: 2,
+            grown_at: &[7],
             high_water: 2,
             bytes: 0,
+            bytes_max: 100,
+            capture_us: &[10, 50],
             capture_us_max: 50,
             frames,
             given_bound_us: None,
@@ -241,13 +271,26 @@ mod tests {
     }
 
     #[test]
-    fn a_buffer_used_up_is_full_even_when_no_frame_was_lost() {
+    fn a_buffer_that_filled_and_grew_without_a_loss_is_valid() {
         let frames = still();
         let v = judge(&Evidence {
             high_water: 3,
             ..clean(&frames)
         });
-        assert_eq!(v.reasons, [READBACK_FULL]);
+        assert!(v.valid, "{v:?}");
+        assert_eq!((v.readback_slots_start, v.readback_slots), (2, 3));
+        assert_eq!(v.readback_grown_at, [7]);
+    }
+
+    #[test]
+    fn a_frame_refused_at_the_bound_is_full() {
+        let frames = still();
+        let v = judge(&Evidence {
+            refused: 1,
+            captured: 9,
+            ..clean(&frames)
+        });
+        assert!(v.reasons.contains(&READBACK_FULL), "{v:?}");
     }
 
     #[test]
