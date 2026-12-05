@@ -54,6 +54,9 @@ by the checker beside `anomalies.parquet`:
   "reasons": [string],               // manifest validity.reasons
   "pace": "wall",
   "wall_period_s": number,
+  "segments": [{ "kind": "path" | "hold" | "zoom" | "orbit", "start_s": number, "end_s": number }],  // optional
+  "ground_speed_mps": [number],      // optional, one per frame
+  "agl_m": [number],                 // optional, one per frame
   "tape_period": "1/30" | null,      // the tape's own pace as an exact rational, when it states one
   "detector_order": ["holes", "download_delay", "flicker", "texture_change", "vertex_change"],
                                      // the strips, in the owner's order; ids the page does not know are ignored
@@ -148,6 +151,18 @@ columns of `anomalies.parquet`, and are for the checker to define:
   6). An invalid run is listed with its reasons, never dropped. With fewer than
   three valid runs on a side, or runs from more than one GPU class, the figures
   are not compared and the page says why. `public/src/figures.js`, pure, tested.
+- **One picture alone.** Beside the stack (the default), `1`, `2`, `3` show
+  Before, the difference or New alone, filling the picture area (at 1920x1080
+  the whole picture is about 2.6 times larger than in the stack); `4` or `S`
+  go back to the stack. In a single picture `B` flips Before and New in place at
+  full size. The arrangement is in the link (`a=before|diff|next`); zoom, pan,
+  the pixel readout and the count work the same in both.
+- **Segments and tracks.** When a run's `timeline.json` has `segments`,
+  `ground_speed_mps` and `agl_m`, each side shows a row naming the scenario's
+  segments (path, hold, zoom, orbit) above its strips, with the boundaries drawn
+  across every strip and track, and two thin tracks under the strips (ground speed,
+  height above ground) on the same time axis, each with its unit and its range.
+  A timeline without them (older runs) loads; those rows are absent.
 - **Legend** (`L`): what the orange shades, the grey dashes, the white line, the
   red hatching and the difference colours mean.
 

@@ -10,6 +10,8 @@
 // (there is no index file). The local development server and the edge worker
 // answer both.
 
+import { validateSegments } from './tracks.js';
+
 /** Run directories under a prefix. A directory without a manifest is unfinished and ignored. */
 export async function listChildren(base, prefix, fetchFn = fetch) {
   const res = await fetchFn(`${base}/_list?prefix=${encodeURIComponent(prefix)}`);
@@ -72,6 +74,10 @@ export function validateTimeline(t) {
     for (const c of ['pixels', 'fraction', 'magnitude', 'events']) {
       if (!Array.isArray(s[c]) || s[c].length !== t.frames) fail(`${d}.${c} must have ${t.frames} entries`);
     }
+  }
+  if (t.segments !== undefined) validateSegments(t.segments);
+  for (const k of ['ground_speed_mps', 'agl_m']) {
+    if (t[k] !== undefined && (!Array.isArray(t[k]) || t[k].length !== t.frames)) fail(`${k} must have ${t.frames} entries`);
   }
   return t;
 }
