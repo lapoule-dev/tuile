@@ -9731,6 +9731,7 @@ dependencies = [
  "tuile-core",
  "tuile-tape",
  "tuile-terrain",
+ "tuile-tile-server",
  "url",
 ]
 

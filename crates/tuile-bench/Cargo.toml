@@ -44,6 +44,10 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# Only to hold the bench's two small copies of its conventions (the grid's
+# archive coordinate, the writer) to the originals: see
+# `tests/pin_tile_server.rs`. The binary links none of it.
+tuile-tile-server = { version = "0.19.0", path = "../tuile-tile-server" }
 # A synthetic imagery pyramid: JPEG tiles.
 image = { workspace = true }
 # The paused clock the link's scheduler is tested under.
