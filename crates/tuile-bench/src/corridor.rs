@@ -131,7 +131,7 @@ impl Bounds {
         }
     }
 
-    fn rect(&self) -> GeoRect {
+    pub(crate) fn rect(&self) -> GeoRect {
         GeoRect::from_degrees(self.west, self.south, self.east, self.north)
     }
 }
@@ -176,7 +176,7 @@ impl Layer {
 
 /// The columns and rows of the web-mercator grid at `level` that touch
 /// `bounds`.
-fn mercator_range(bounds: &Bounds, level: u32) -> Option<AvailabilityRange> {
+pub(crate) fn mercator_range(bounds: &Bounds, level: u32) -> Option<AvailabilityRange> {
     let n = (1u64 << level) as f64;
     let column = |lon: f64| (lon + 180.0) / 360.0 * n;
     let row = |lat: f64| {
@@ -426,7 +426,31 @@ pub fn write_archive(
             .ok_or_else(|| format!("{layer}: tile {level}/{x}/{y} is not on the grid"))?;
         by_id.insert(TileId::from(coord).value(), (coord, bytes));
     }
-    let zooms = by_id.values().map(|(c, _)| c.z()).fold(None, |acc, z| {
+    let ids: Vec<(u64, TileCoord)> = by_id.iter().map(|(id, (c, _))| (*id, *c)).collect();
+    let mut bytes: Vec<Option<Vec<u8>>> = by_id.into_values().map(|(_, b)| Some(b)).collect();
+    write_archive_streaming(path, role, layer, &ids, |i| {
+        bytes[i]
+            .take()
+            .ok_or_else(|| format!("{layer}: tile {i} read twice"))
+    })
+}
+
+/// [`write_archive`] for tiles not held in memory: `ids` are the tiles'
+/// ids with their archive coordinates, strictly ascending, and `bytes(i)`
+/// gives the bytes of `ids[i]`, called once each, in order. What is held is
+/// the one tile being written and the archive's directory.
+pub fn write_archive_streaming(
+    path: &Path,
+    role: Role,
+    layer: &str,
+    ids: &[(u64, TileCoord)],
+    mut bytes: impl FnMut(usize) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    if ids.windows(2).any(|w| w[0].0 >= w[1].0) {
+        return Err(format!("{layer}: tile ids are not strictly ascending"));
+    }
+    let zooms = ids.iter().fold(None, |acc, (_, c)| {
+        let z = c.z();
         Some(acc.map_or((z, z), |(lo, hi): (u8, u8)| (lo.min(z), hi.max(z))))
     });
     let metadata = serde_json::json!({
@@ -445,9 +469,10 @@ pub fn write_archive(
     let mut writer = builder
         .create(std::io::BufWriter::new(file))
         .map_err(|e| format!("{layer}: {e}"))?;
-    for (coord, bytes) in by_id.values() {
+    for (i, (_, coord)) in ids.iter().enumerate() {
+        let data = bytes(i)?;
         writer
-            .add_raw_tile(*coord, bytes)
+            .add_raw_tile(*coord, &data)
             .map_err(|e| format!("{layer}: {e}"))?;
     }
     writer.finalize().map_err(|e| format!("{layer}: {e}"))?;

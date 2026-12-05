@@ -15,6 +15,7 @@
 //! wall frame period, which is what wall-clock playback reads, with the
 //! flight beside them.
 
+pub mod bake;
 pub mod compose;
 pub mod corridor;
 pub mod crs;

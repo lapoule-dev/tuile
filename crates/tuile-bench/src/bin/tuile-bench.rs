@@ -5,6 +5,8 @@
 //!
 //! ```text
 //! tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <layer.json URL> [--terrain-level N]
+//! tuile-bench corridor <description.toml> <out-dir> [--jobs N] [--memory-bytes N]
+//!                      [--max-supersample N] [--jpeg-quality N]
 //! tuile-bench point <lon> <lat> <bearing-deg> <distance-m>
 //! tuile-bench serve <corridor-dir> [--network <file>] [--scenario <scenario.toml>] [--seed N]
 //!                   [--port N] [--max-staged-bytes N] [--log <file>]
@@ -21,6 +23,11 @@
 //! `[network]` table of `--network`'s file, or of the `--scenario` file;
 //! with neither it adds nothing. A `--scenario` is also checked against the
 //! corridor (its name and digest). `--log` writes one JSON line per request.
+//! `corridor` bakes the corridor the description states from the GeoTIFFs it
+//! names (paths relative to the description) into
+//! `<out-dir>/corridors/<name>/<digest>/`, within `--memory-bytes` (1 GiB when
+//! not given) on `--jobs` workers (the machine's cores), and prints the
+//! digest and what each layer made and cost.
 //! `point` prints where a bearing and a distance from a place lead, as an
 //! orbit's circle is laid, so that a path can end on it.
 
@@ -39,6 +46,7 @@ fn main() -> ExitCode {
         Some("scenario") => scenario(&args[1..]),
         Some("point") => point(&args[1..]),
         Some("serve") => serve(&args[1..]),
+        Some("corridor") => corridor(&args[1..]),
         _ => Err(
             "usage: tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <url> \
              [--terrain-level N]\n       tuile-bench point <lon> <lat> <bearing-deg> <distance-m>"
@@ -116,6 +124,49 @@ fn number<T: std::str::FromStr>(args: &[String], name: &str) -> Result<Option<T>
     option(args, name)
         .map(|v| v.parse::<T>().map_err(|_| format!("{name} {v}")))
         .transpose()
+}
+
+fn corridor(args: &[String]) -> Result<(), String> {
+    use tuile_bench::bake::{bake, BakeOptions};
+
+    let [description, out_dir, ..] = args else {
+        return Err("corridor takes a description file and an output directory".to_owned());
+    };
+    let mut options = BakeOptions::default();
+    if let Some(v) = number::<usize>(args, "--jobs")? {
+        options.jobs = v;
+    }
+    if let Some(v) = number::<u64>(args, "--memory-bytes")? {
+        options.memory_bytes = v;
+    }
+    if let Some(v) = number::<u32>(args, "--max-supersample")? {
+        options.max_supersample = v;
+    }
+    if let Some(v) = number::<u8>(args, "--jpeg-quality")? {
+        options.jpeg_quality = v;
+    }
+    let text = std::fs::read_to_string(description).map_err(|e| format!("{description}: {e}"))?;
+    let base = std::path::Path::new(description)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let started = std::time::Instant::now();
+    let report = bake(&text, base, std::path::Path::new(out_dir), &options)?;
+    println!("corridor {}", report.digest);
+    println!("directory {}", report.dir.display());
+    for l in &report.layers {
+        println!(
+            "layer {} tiles {} bytes {} sha256 {} cache-peak {} chunks-decoded {}",
+            l.name, l.tiles, l.archive_bytes, l.sha256, l.cache_peak_bytes, l.chunks_decoded
+        );
+    }
+    println!(
+        "memory-bound {} cache-limits {} seconds {:.1}",
+        report.memory_bytes,
+        report.cache_limit_bytes,
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
 }
 
 fn serve(args: &[String]) -> Result<(), String> {
