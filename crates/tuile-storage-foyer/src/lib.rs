@@ -1146,4 +1146,81 @@ mod tests {
         let found = blocks_found_after_reopening(false, 530, 700 << 10).await;
         println!("write on eviction: {found} of 530 found after reopening");
     }
+
+    /// Puts `sizes` into a keeping store as fast as they come, closes it,
+    /// reopens it, and counts the blocks read back whole. Returns the blocks
+    /// found and the writes the library says it dropped, and prints both
+    /// before any verdict.
+    async fn keeping_round_trip(write_buffer_bytes: usize, sizes: &[usize]) -> (usize, u64) {
+        let dir = tempfile::tempdir().expect("dir");
+        let cfg = || StoreConfig {
+            dir: dir.path().to_path_buf(),
+            memory_bytes: 256 << 20,
+            disk_bytes: 4 << 30,
+            default_ttl: None,
+            write_buffer_bytes,
+        };
+        let first = FoyerStore::keeping(cfg()).await.expect("store");
+        for (i, each) in sizes.iter().enumerate() {
+            first
+                .put(
+                    &format!("block/{i}"),
+                    Bytes::from(vec![i as u8; *each]),
+                    None,
+                )
+                .await;
+        }
+        first.close().await.expect("close");
+        let dropped = first.dropped_writes();
+        drop(first);
+        let second = FoyerStore::with_config(cfg()).await.expect("store");
+        let mut found = 0;
+        for (i, each) in sizes.iter().enumerate() {
+            if second
+                .get(&format!("block/{i}"))
+                .await
+                .is_some_and(|b| b.len() == *each && b[0] == i as u8)
+            {
+                found += 1;
+            }
+        }
+        println!(
+            "keeping store, buffer {} MiB: {found} of {} blocks found, {dropped} writes dropped by the library",
+            write_buffer_bytes >> 20,
+            sizes.len()
+        );
+        (found, dropped)
+    }
+
+    /// The film's blocks with no pause between them: a reader that is ahead
+    /// of the disk. The store must hold the writer back, never forget a
+    /// block: found whole, and nothing counted as dropped.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_keeping_store_has_every_block_when_they_are_put_as_fast_as_they_come() {
+        let sizes = vec![700 << 10; 530];
+        assert_eq!(
+            keeping_round_trip(StoreConfig::WRITE_BUFFER, &sizes).await,
+            (530, 0),
+            "(blocks found, writes dropped)"
+        );
+    }
+
+    /// Blocks of every size, small ones between large ones, and one entry
+    /// just under the buffer: a window of the writer's puts is a different
+    /// sum every time, and the bound holds for all of them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_keeping_store_has_every_block_of_mixed_sizes_up_to_the_buffer() {
+        const BUFFER: usize = 8 << 20;
+        let steps = [1 << 10, 300 << 10, 2 << 20, 5 << 10, 1536 << 10, 64 << 10];
+        let mut sizes: Vec<usize> = (0..300).map(|i| steps[i % steps.len()]).collect();
+        // Just under the bound: the header and the keys take less than this.
+        sizes[100] = BUFFER - (16 << 10);
+        sizes[101] = 1 << 10;
+        let count = sizes.len();
+        assert_eq!(
+            keeping_round_trip(BUFFER, &sizes).await,
+            (count, 0),
+            "(blocks found, writes dropped)"
+        );
+    }
 }
