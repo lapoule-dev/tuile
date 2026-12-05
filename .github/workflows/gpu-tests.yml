@@ -29,7 +29,11 @@ permissions:
 
 jobs:
   gpu-tests:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     env:
       TUILE_REQUIRE_GPU: 1
       CARGO_PROFILE_DEV_DEBUG: line-tables-only

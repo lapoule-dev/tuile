@@ -41,7 +41,11 @@ jobs:
   # goes through the same check as the local hook (`.githooks/commit-msg`).
   commit-messages:
     if: github.event_name == 'pull_request'
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,7 +63,11 @@ jobs:
           exit $status
 
   lint:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
@@ -83,7 +91,11 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
   msrv:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
@@ -111,10 +123,11 @@ jobs:
   # runner is enough. The matrix keeps its single `workspace` entry so the
   # job's name, `test (ubuntu-24.04, workspace)`, does not change.
   test:
-    name: test (ubuntu-24.04, ${{ matrix.shard.name }})
+    name: test (ubuntu-24.04, ${{ matrix.shard.name }}, ${{ matrix.probe }})
     strategy:
       fail-fast: false
       matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
         shard:
           - name: workspace
             scope: --workspace
@@ -126,7 +139,7 @@ jobs:
     # ubuntu-26.04 (Mesa 26.0.8), whose lavapipe dies with SIGSEGV in
     # `tuile-film-gpu`'s headless and atmosphere tests. Moving the image
     # is a deliberate change, made here with the driver it brings.
-    runs-on: tuile-linux
+    runs-on: ${{ matrix.probe }}
     env:
       # A GPU test that finds no adapter fails instead of passing empty.
       TUILE_REQUIRE_GPU: 1
@@ -218,7 +231,11 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
   budget-sim:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     env:
       PROPTEST_CASES: 10000
     steps:
@@ -247,7 +264,11 @@ jobs:
         uses: ./.github/actions/sccache-stats
 
   wasm-guard:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
@@ -299,7 +320,11 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
   web-package:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
@@ -335,7 +360,11 @@ jobs:
   # developer runs. The hosted image carries the SDK and the NDK;
   # `.github/actions/android-sdk` installs them on the self-hosted runner.
   android:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     env:
       # The runner pod has no UTF-8 locale by default; the hosted image has.
       LANG: C.UTF-8
@@ -367,7 +396,11 @@ jobs:
         run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" crates/tuile-viewer/android/build.sh
 
   docs:
-    runs-on: tuile-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [tuile-linux-probe-2, tuile-linux-probe-3, tuile-linux-probe-4, tuile-linux-probe-4j2]
+    runs-on: ${{ matrix.probe }}
     env:
       RUSTDOCFLAGS: -D warnings
     steps:
