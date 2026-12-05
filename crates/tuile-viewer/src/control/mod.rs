@@ -64,6 +64,9 @@
 //! One headless viewer per process at a time: the numbers it reads are the
 //! process's.
 
+mod capture;
+#[cfg(test)]
+mod capture_run;
 mod log;
 pub mod patterns;
 mod series;
@@ -79,7 +82,13 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+pub use crate::app::capture::{
+    CaptureSettings, DepthBasis, Discard, FrameSink, Keep, Kept, SinkFactory, SinkRole,
+};
 pub use crate::app::playback::Pace;
+#[cfg(test)]
+pub(crate) use capture::{judge, Evidence, Tape as TapeEnd};
+pub use capture::{CaptureVerdict, RunLatency};
 pub use log::{BudgetTopics, Observer, Pictures};
 pub use series::{Action, Finger, Pressure, Series};
 pub use tuile_core::metrics::Snapshot;
@@ -115,6 +124,17 @@ impl Eyes {
     pub fn count(self) -> usize {
         self.rig().eyes
     }
+}
+
+/// What a streaming run keeps for its verdict.
+struct Capturing {
+    depth: DepthBasis,
+    /// Each drawn frame's time on the render thread, microseconds, and
+    /// whether the camera had not moved since the frame before.
+    frames: Vec<(u64, bool)>,
+    last_camera: Option<tuile_tape::Frame>,
+    /// A tape was flown.
+    flew: bool,
 }
 
 /// The machine the run is to behave as, said rather than asked.
@@ -218,6 +238,14 @@ pub struct Start {
     /// The host's 3D Tiles tilesets drawn over the globe, by asset number:
     /// none unless a run asks (`--tileset` in a window).
     pub tilesets: Vec<i64>,
+    /// Where the eye's pictures go. `None`: read back synchronously — the
+    /// step waits for its frame and its scan, and [`State::eyes`] and
+    /// [`Headless::picture`] are that frame's, as a script wants. `Some`:
+    /// streamed into the sink without ever waiting, and judged
+    /// ([`Headless::capture_verdict`]); then the picture is the sink's, and
+    /// the eye's readings are those of the latest frame the scan finished.
+    /// One eye only.
+    pub capture: Option<CaptureSettings>,
 }
 
 /// Midsummer noon over Greenwich, 2026: the sun high over Europe.
@@ -240,6 +268,7 @@ impl Start {
             pictures: Pictures::WhenWrong,
             imagery_compression: tuile_wgpu::ImageryCompression::Off,
             tilesets: Vec::new(),
+            capture: None,
         }
     }
 }
@@ -413,6 +442,8 @@ pub struct Headless {
     observers: Vec<Box<dyn Observer>>,
     log: Option<log::SessionLog>,
     socket: Option<socket::Listener>,
+    /// What a streaming run is judged by.
+    capture: Option<Capturing>,
     /// Last, so it is let go of once everything else has gone.
     _claim: Claim,
 }
@@ -431,6 +462,23 @@ impl Headless {
 
     fn bring_up(start: Start, claim: Claim) -> Result<Self, Refused> {
         let launching = Instant::now();
+        // Before the application exists: the buffer's depth is measured by
+        // probes through the path the run will take, on a device of their
+        // own, so that nothing of the scene — no step of the geometry
+        // server, no load, no fetch — moves while they do.
+        let rolled = match &start.capture {
+            Some(settings) => {
+                if start.eyes.count() != 1 {
+                    return Err(Refused::Session("a capture takes one eye".to_owned()));
+                }
+                let period = 1.0 / start.refresh_hz.max(1.0);
+                Some(
+                    crate::app::capture::pre_roll(start.size, settings, period)
+                        .map_err(Refused::NoGpu)?,
+                )
+            }
+            None => None,
+        };
         let brought = crate::offscreen::bring_up(crate::offscreen::Bringing {
             start: crate::offscreen::OffscreenStart {
                 host: Arc::clone(&start.host),
@@ -460,11 +508,27 @@ impl Headless {
             // it under the run, as the menu does.
             switchable: true,
         })?;
+        let mut brought = brought;
+        let capture = match rolled {
+            Some((depth, sink)) => {
+                brought
+                    .app
+                    .start_capture(&depth, sink)
+                    .map_err(Refused::Session)?;
+                Some(Capturing {
+                    depth,
+                    frames: Vec::new(),
+                    last_camera: None,
+                    flew: false,
+                })
+            }
+            None => None,
+        };
         let limits = Limits {
             resident_bytes: brought.resident_bytes,
             pinned_level: brought.pinned_level,
         };
-        let (app, requests, runtime) = (brought.app, brought.requests, brought.runtime);
+        let (mut app, requests, runtime) = (brought.app, brought.requests, brought.runtime);
         let log = match &start.log {
             Some(path) => Some(
                 log::SessionLog::open(path, start.pictures, start.eyes.count())
@@ -478,7 +542,6 @@ impl Headless {
         m.eye_ground_pixels.clear();
         m.eye_black_pixels.clear();
         let began = Instant::now();
-        let mut app = app;
         // Each frame's upload deadline is the display's the run says it has.
         app.refresh_hz = (start.refresh_hz.round() as u32).clamp(1, 1000);
         Ok(Self {
@@ -498,6 +561,7 @@ impl Headless {
             observers: vec![Box::new(BudgetTopics)],
             log,
             socket: None,
+            capture,
             _claim: claim,
         })
     }
@@ -563,8 +627,9 @@ impl Headless {
             let reading = observer.observe(&state);
             state.observed.insert(observer.topic().to_owned(), reading);
         }
+        let capture = self.note_the_capture(state.took);
         if let Some(log) = self.log.as_mut() {
-            log.write(&state, &self.app);
+            log.write(&state, &mut self.app, &capture);
         }
         self.history.push(state);
         self.answer_the_socket();
@@ -740,7 +805,7 @@ impl Headless {
             state.observed.insert(observer.topic().to_owned(), reading);
         }
         if let Some(log) = self.log.as_mut() {
-            log.write(&state, &self.app);
+            log.write(&state, &mut self.app, &[]);
         }
         self.history.push(state.clone());
         let (lit, drawn_at) = self.app.lit();
@@ -760,7 +825,11 @@ impl Headless {
     /// ends. Refused when the pace is the wall's and the tape states no
     /// frame period and none is given.
     pub fn fly(&mut self, tape: tuile_tape::Tape, pace: Pace) -> Result<(), String> {
-        self.app.fly(tape, pace)
+        self.app.fly(tape, pace)?;
+        if let Some(capture) = self.capture.as_mut() {
+            capture.flew = true;
+        }
+        Ok(())
     }
 
     /// Whether a tape given to [`Headless::fly`] still has cameras to fly.
@@ -827,8 +896,61 @@ impl Headless {
         self.app.ending()
     }
 
+    /// The verdict of a streaming run: every frame in flight is waited for
+    /// first, so call it at the end of the run, outside any frame. `None` for
+    /// a run that does not stream.
+    pub fn capture_verdict(&mut self) -> Option<CaptureVerdict> {
+        let end = self.app.finish_capture()?;
+        let capturing = self.capture.as_ref()?;
+        let tape = match (capturing.flew, self.app.flying()) {
+            (false, _) => capture::Tape::NotFlown,
+            (true, false) => capture::Tape::Flown,
+            (true, true) => capture::Tape::Unfinished,
+        };
+        Some(capture::judge(&capture::Evidence {
+            drawn: end.tally.drawn,
+            captured: end.tally.captured,
+            refused: end.tally.refused,
+            lost: end.tally.lost,
+            slots: end.slots,
+            high_water: end.tally.high_water,
+            bytes: end.bytes,
+            capture_us_max: end.tally.capture_us_max,
+            frames: &capturing.frames,
+            given_bound_us: self
+                .start
+                .capture
+                .as_ref()
+                .and_then(|settings| settings.capture_bound_us),
+            tape,
+            depth: capturing.depth,
+            latencies: &end.latencies,
+        }))
+    }
+
+    /// What each frame drawn this step cost the render thread to capture,
+    /// kept for the verdict and given to the log. `took` is the step's time,
+    /// seconds.
+    fn note_the_capture(&mut self, took: f64) -> Vec<crate::app::capture::FrameReport> {
+        let reports = self.app.capture_reports();
+        let Some(capturing) = self.capture.as_mut() else {
+            return reports;
+        };
+        if !reports.is_empty() {
+            let camera = crate::app::offscreen::frame_of(&self.app.camera());
+            let hold = capturing.last_camera == Some(camera);
+            capturing.last_camera = Some(camera);
+            capturing.frames.push(((took * 1e6) as u64, hold));
+        }
+        reports
+    }
+
     /// Closes the session log, and says where it is.
     pub fn finish(mut self) -> Result<Option<PathBuf>, String> {
+        let verdict = self.capture_verdict();
+        if let (Some(log), Some(verdict)) = (self.log.as_mut(), verdict) {
+            log.write_verdict(&verdict);
+        }
         let log = self.log.take();
         drop(self);
         match log {

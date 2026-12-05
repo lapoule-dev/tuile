@@ -10496,6 +10496,7 @@ dependencies = [
  "js-sys",
  "kamadak-exif",
  "little_exif",
+ "mcap",
  "metrics",
  "muda",
  "objc2 0.6.4",
