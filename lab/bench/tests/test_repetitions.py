@@ -29,7 +29,7 @@ def test_two_ranges_differ_only_when_they_do_not_overlap() -> None:
 def test_the_invalid_run_is_reported_and_never_counted(store: Store) -> None:
     r = load_repetitions(store, SCENARIO, DIGEST, HOLEY.version)
     assert len(r.valid) == REQUIRED_VALID
-    assert [(i.repetition, i.reasons) for i in r.invalid] == [(2, ("ring_full",))]
+    assert [(i.repetition, i.reasons) for i in r.invalid] == [(2, ("readback_full",))]
     # the invalid run has its figures inflated tenfold: had it been counted, the maximum would show it
     assert r.figures["holes"].n == 3
     base = load_repetitions(store, SCENARIO, DIGEST, BASELINE.version)
