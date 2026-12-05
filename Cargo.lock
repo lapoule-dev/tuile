@@ -10340,9 +10340,12 @@ dependencies = [
  "splines",
  "tempfile",
  "thiserror 2.0.18",
+ "tokio",
  "tracing",
  "tuile-camera",
  "tuile-core",
+ "tuile-terrain",
+ "url",
 ]
 
 [[package]]

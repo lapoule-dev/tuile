@@ -24,6 +24,7 @@ mod merge;
 mod orbit;
 mod path;
 mod pyrenees;
+mod terrain;
 mod travel;
 mod zoom;
 
@@ -37,7 +38,8 @@ usage: tuile-tape <subcommand> [arguments]
   orbit    [path] [frames] [lon] [lat] [radius-m] [altitude-m]
            a circle around a point on the ground
   path     <path> <seconds|natural> <fps> <fovy-deg> <start-utc|none> <waypoint> <waypoint>...
-           a camera curve through waypoints <lon>,<lat>,<height>:<heading>,<pitch>[:<speed>]
+           a camera curve through waypoints <lon>,<lat>,<height|agl=height>:<heading>,<pitch>[:<speed>]
+           (agl= is over the ground: see the path subcommand's documentation for its options)
   pyrenees [path] [minutes] [fps] [altitude_m] [offset_deg] [tilt_deg]
            a closed loop around the Pyrenees
   travel   <path> <from lon,lat,height> <to lon,lat,height> <seconds> <fps> <look>

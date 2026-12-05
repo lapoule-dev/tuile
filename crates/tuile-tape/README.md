@@ -107,8 +107,14 @@ assert!(cameras.len() > 2);
 # Ok::<(), String>(())
 ```
 
-The command line's `path` has no ground to give: it refuses a waypoint over
-the ground.
+The command line builds the ground from a quantized-mesh terrain:
+
+```bash
+cargo run -p tuile-tape --bin tuile-tape -- path flight.mcap natural 30 60 none \
+    --terrain-url <layer.json> --terrain-level 12 \
+    --lead-s 6 --smooth-s 4 --clearance-m 30 \
+    0.0,42.7,agl=120:90,-5:0 0.1,42.7,agl=120:90,-5:70 0.2,42.7,agl=120:90,-5:0
+```
 
 ## Playing a tape on the wall clock
 
