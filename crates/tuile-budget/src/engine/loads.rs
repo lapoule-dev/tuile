@@ -455,9 +455,11 @@ impl Budget {
             jobs.iter()
                 .enumerate()
                 .filter(|(_, (key, job, w))| {
-                    *job == Job::Deliver
-                        && !is_preload(w.urgency, key.resource)
-                        && a.find(key.resource).is_some_and(|s| a.is_claim(s))
+                    let r = key.resource;
+                    // A preload as `start_one` reads one: a sea is not.
+                    let preload =
+                        is_preload(w.urgency, r) && !self.class_of(r, w.class).is_optional();
+                    *job == Job::Deliver && !preload && a.find(r).is_some_and(|s| a.is_claim(s))
                 })
                 .map(|(i, _)| u32::try_from(i).unwrap_or(u32::MAX)),
         );
