@@ -104,7 +104,8 @@ A corridor is one directory of the bucket (§3.2):
   - `name`;
   - `bounds` (degrees: `west`, `south`, `east`, `north`);
   - per layer: `role`, `source`, `licence`, `attribution`, `min_level`,
-    `max_level`, `archive` (key), `sha256`.
+    `max_level`, `archive` (key), `sha256`, and optionally its own `bounds`
+    (the corridor's when left out). A layer's name is its archive's file stem.
 - One archive per layer, PMTiles:
   - terrain tiles as quantized-mesh with the `octvertexnormals` extension;
   - imagery as JPEG on the web-mercator grid.
@@ -112,12 +113,40 @@ A corridor is one directory of the bucket (§3.2):
 The corridor's digest is the SHA-256 of its `corridor.toml`, which names the
 archives by digest. All to be written (L6).
 
+**Coverage is declared, in bands.** A layer covers its levels over its bounds,
+taken tile-aligned. A role has several layers: the corridor at fine levels, a
+wider region at middle levels, the globe at coarse levels. That is what serves
+the far field and a zoom-out.
+
+- The server gives each role one route. The role's layers are tried in the
+  file's order, and the first that declares the tile and holds it answers. The
+  file's order is the precedence, finest first.
+- Terrain's `layer.json` advertises the union of what the terrain layers
+  declare, so the viewer does not ask for terrain outside it.
+- A served tile is always whole. Sources that share a tile are composited per
+  pixel by the bake, never by the server, and a tile that straddles a layer's
+  bounds is baked whole. No half-empty tile is served.
+
+**Three kinds of miss**, counted apart, each with its first few keys:
+
+| Miss | Answer | Consequence |
+|---|---|---|
+| a tile inside a layer's declared coverage that no archive holds | 404 | the corridor is defective: the run is invalid (`corridor_incomplete`) |
+| a tile outside every declared coverage | 404, as the viewer expects an absence | logged with `outside: true` and counted in the manifest (`counts.requests_outside_coverage`); not invalid by itself |
+| an unknown route, or a method other than GET | 404 or 405 | the run is invalid (`source_outside_corridor`) |
+
 **The server's request log.** The loopback server that serves the corridor
 writes one record per request into `session.mcap`, topic `/server/requests`
 (`tuile.ServerRequest`), on the run's wall clock: `layer`, `level`, `x`, `y`,
 `status`, `arrived_us`, `first_byte_us`, `last_byte_us`, `bytes` (the body's
 size), `bytes_sent` (less than `bytes` when the client closed first: a
-cancelled load), `shaped_wait_us` (what the network profile of §6 added). It is
+cancelled load), `outside` (bool: outside every declared coverage), and what
+the network profile of §6 added, in three parts: `latency_us` (the draw,
+reproducible to the bit for a seed), `queue_wait_us` (waiting for one of the
+profile's connections) and `link_wait_us` (waiting for the link). `level`, `x`
+and `y` are as the viewer asked them: the terrain's row for terrain, the
+web-mercator row for imagery. An imagery request serves every drape whose
+footprint it overlaps at that level; attributing it is the checker's work. It is
 the only place the wire is observed, and it costs the viewer nothing. To be
 written (L6).
 
@@ -214,6 +243,7 @@ One JSON object. To be written (L9), except where marked.
 | `counts.frames_captured` | integer | frames encoded into `frames.mp4` |
 | `counts.aux_frames` | integer | frames with all aux planes |
 | `counts.readback_high_water` | integer | most slots in flight at once |
+| `counts.requests`, `counts.requests_outside_coverage` | integer | requests the corridor server answered, and those outside every declared coverage |
 | `counts.capture_render_us_max` | integer | most µs any frame spent on the render thread for capture |
 | `validity.valid` | boolean | §4 |
 | `validity.reasons` | array of strings | closed set, §4; empty when valid |
@@ -661,7 +691,8 @@ its aux planes, and the render never waits on capture.*
 | `frame_missed` | `frames_captured < frames_drawn`, or `aux_frames < frames_drawn` |
 | `readback_full` | `readback_high_water == readback_slots` at any frame |
 | `capture_slowed_render` | any frame's `capture_us` above `capture_bound_us`. The bound is a runner option, defaulting to the spread of `frame_us` over the run's hold frames (its 99th percentile minus its median): capture work smaller than the frame's own jitter cannot be what slowed it |
-| `source_outside_corridor` | any request to the loopback server for a tile no archive holds, or any request leaving the loopback |
+| `corridor_incomplete` | any request for a tile inside a layer's declared coverage that no archive holds (§3.1) |
+| `source_outside_corridor` | any request to the loopback server for a route that is not the corridor's, or any request leaving the loopback |
 | `tape_unfinished` | the run ended before the tape's last pose |
 | `topics_dropped` | any count of `/budget/dropped` above zero: the lifecycle would be read from a log with gaps |
 | `no_hold` | the scenario has no still frames to derive the detectors' defaults from, and no option replaced them |
