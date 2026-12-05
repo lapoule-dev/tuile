@@ -208,8 +208,19 @@ struct Keeping {
     /// known empty. The lock covers the count, the barrier and the enqueue.
     pending: tokio::sync::Mutex<usize>,
     /// [`Promise::NeverDelayAPut`]: the same, held for an instant, never
-    /// across a wait.
+    /// across a wait. It is held across the memory tier's insert (so that the
+    /// count and the enqueue are one step), and the memory tier's listener
+    /// runs inside that insert: so the listener must never take it. Order of
+    /// locks: `ahead`, then `held`, never the other way.
     ahead: std::sync::Mutex<Ahead>,
+    /// The keys held by the memory tier alone because the disk was too far
+    /// behind: `close` writes those the memory tier still has. A key leaves
+    /// when the memory tier lets its entry go (`LetGo`, any reason but a
+    /// replace), so the set never holds more keys than the memory tier holds
+    /// entries. Taken by the listener, by `insert_skipping` (under `ahead`)
+    /// and by `close`, and held only for the set's own operation: never
+    /// across a call into the cache.
+    held: std::sync::Mutex<std::collections::HashSet<String>>,
     barriers: std::sync::atomic::AtomicU64,
     /// Nanoseconds `put` spent in barriers, the lock's queue not included.
     held_back: std::sync::atomic::AtomicU64,
@@ -223,9 +234,6 @@ struct Ahead {
     pending: usize,
     /// Whether a task is asking the disk tier whether it has caught up.
     draining: bool,
-    /// Keys held by the memory tier alone because the disk was too far
-    /// behind: `close` writes those the memory tier still has.
-    skipped: std::collections::HashSet<String>,
 }
 
 impl Keeping {
@@ -247,6 +255,7 @@ impl Keeping {
             ahead: Default::default(),
             barriers: Default::default(),
             held_back: Default::default(),
+            held: Default::default(),
             skipped: Default::default(),
             refused: Default::default(),
         })
@@ -313,13 +322,15 @@ impl Keeping {
         let start_draining = {
             let mut ahead = self.ahead.lock().expect("ahead lock");
             if ahead.pending + need > self.capacity {
-                ahead.skipped.insert(key.clone());
+                // In the set before the insert, so that an entry the memory
+                // tier lets go of at once takes its key out again.
+                self.held.lock().expect("held lock").insert(key.clone());
                 self.skipped
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 memory_only(cache, key, stored);
                 false
             } else {
-                ahead.skipped.remove(&key);
+                self.held.lock().expect("held lock").remove(&key);
                 cache.insert(key, stored);
                 ahead.pending += need;
                 !std::mem::replace(&mut ahead.draining, true)
@@ -356,7 +367,7 @@ impl Keeping {
     /// What `close` does for entries held by the memory tier alone: those it
     /// still has are put again, waiting, now that nobody is in a hurry.
     async fn write_skipped(&self, cache: &HybridCache<String, Vec<u8>>) {
-        let keys = std::mem::take(&mut self.ahead.lock().expect("ahead lock").skipped);
+        let keys = std::mem::take(&mut *self.held.lock().expect("held lock"));
         for key in keys {
             let Some(held) = cache.memory().get(&key) else {
                 continue;
@@ -379,7 +390,11 @@ fn memory_only(cache: &HybridCache<String, Vec<u8>>, key: String, stored: Vec<u8
 
 /// The memory tier's word to the ledger: an entry let go of may be on the
 /// disk, or gone.
-struct LetGo(Arc<ledger::Ledger>);
+///
+/// A keeping store's skipped keys leave with their entries: a key whose entry
+/// the memory tier no longer holds is a key `close` could not write. The
+/// listener takes `Keeping::held` and nothing else of the store's.
+struct LetGo(Arc<ledger::Ledger>, Option<Arc<Keeping>>);
 
 impl EventListener for LetGo {
     type Key = String;
@@ -388,6 +403,9 @@ impl EventListener for LetGo {
     fn on_leave(&self, reason: Event, key: &String, _value: &Vec<u8>) {
         if reason != Event::Replace {
             self.0.suspect_key(key);
+            if let Some(keeping) = &self.1 {
+                keeping.held.lock().expect("held lock").remove(key);
+            }
         }
     }
 }
@@ -517,6 +535,14 @@ impl FoyerStore {
         }))
     }
 
+    /// How many skipped keys are waiting for `close`: for the tests.
+    #[cfg(test)]
+    fn held_keys(&self) -> usize {
+        self.keeping
+            .as_ref()
+            .map_or(0, |k| k.held.lock().expect("held lock").len())
+    }
+
     /// Builds a store with an explicit configuration.
     ///
     /// An entry reaches the disk when the memory tier lets go of it: what is
@@ -627,7 +653,7 @@ impl FoyerStore {
         let counters = counters::Counters::default();
         let cache = HybridCacheBuilder::new()
             .with_metrics_registry(Box::new(counters.clone()))
-            .with_event_listener(Arc::new(LetGo(Arc::clone(&heard))))
+            .with_event_listener(Arc::new(LetGo(Arc::clone(&heard), keeping.clone())))
             .with_policy(policy)
             .memory(cfg.memory_bytes)
             // Capacity is in bytes: weigh each entry by its payload length,
@@ -1694,6 +1720,10 @@ mod tests {
         skipped: u64,
         dropped: u64,
         found: usize,
+        /// Skipped keys waiting for `close`, and entries the memory tier
+        /// held, when the puts were done.
+        held_keys: usize,
+        in_memory: usize,
     }
 
     /// How long the disk tier's flusher is held: the writer's disk is slower
@@ -1752,6 +1782,8 @@ mod tests {
                 .await;
             longest_put = longest_put.max(began.elapsed());
         }
+        let held_keys = store.held_keys();
+        let in_memory = store.cache.memory().usage() / (EACH + Stamped::PREFIX);
         store.close().await.expect("close");
         release.await.expect("release");
         let (skipped, dropped) = (store.skipped_writes(), store.dropped_writes());
@@ -1771,6 +1803,8 @@ mod tests {
             skipped,
             dropped,
             found,
+            held_keys,
+            in_memory,
         };
         println!("{promise:?}, disk held {STALL:?}, {count} puts: {figures:?}");
         figures
@@ -1817,6 +1851,33 @@ mod tests {
             0 < lost && lost <= got.skipped,
             "lost {lost} of {COUNT}, skipped {}: some skipped entries were beyond the memory tier, none else",
             got.skipped
+        );
+    }
+
+    /// A viewer left open over a slow disk must not keep every key it ever
+    /// skipped: the set `close` writes from holds no more keys than the memory
+    /// tier holds entries, and `close` writes exactly those.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_skipped_keys_are_bounded_by_what_the_memory_tier_holds() {
+        const COUNT: usize = 48;
+        let accepted = (4 << 20) / footprint("block/0", Stamped::PREFIX + (1 << 20));
+        let got = against_a_stalled_disk(Promise::NeverDelayAPut, 1 << 20, COUNT).await;
+        assert!(
+            got.skipped as usize > got.in_memory,
+            "the memory tier held {} of {} skipped",
+            got.in_memory,
+            got.skipped
+        );
+        assert!(
+            got.held_keys <= got.in_memory,
+            "{} keys kept for {} entries in memory",
+            got.held_keys,
+            got.in_memory
+        );
+        assert_eq!(
+            got.found,
+            accepted + got.held_keys,
+            "close writes exactly the skipped entries the memory tier held"
         );
     }
 
