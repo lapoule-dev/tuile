@@ -112,6 +112,15 @@ A corridor is one directory of the bucket (§3.2):
 The corridor's digest is the SHA-256 of its `corridor.toml`, which names the
 archives by digest. All to be written (L6).
 
+**The server's request log.** The loopback server that serves the corridor
+writes one record per request into `session.mcap`, topic `/server/requests`
+(`tuile.ServerRequest`), on the run's wall clock: `layer`, `level`, `x`, `y`,
+`status`, `arrived_us`, `first_byte_us`, `last_byte_us`, `bytes` (the body's
+size), `bytes_sent` (less than `bytes` when the client closed first: a
+cancelled load), `shaped_wait_us` (what the network profile of §6 added). It is
+the only place the wire is observed, and it costs the viewer nothing. To be
+written (L6).
+
 ### 3.2 The bucket layout
 
 One bucket of its own, holding nothing else. Keys:
@@ -226,14 +235,28 @@ One JSON object. To be written (L9), except where marked.
 
 - `version`;
 - `frame`, the drawn frame's index from 0;
-- `step`, where the message comes from a budget step.
+- `step`, where the message comes from a budget step;
+- `now_us`, on every budget and fetch message (below).
 
 **Times**
 
-- `*_us` are microseconds on the run's wall clock, with origin the first
-  drawn frame.
-- The budget's own clock (`StepRecord::now`) is fed from the wall by the host.
-  The sink writes it converted to that origin.
+- `*_us` are microseconds.
+- On `/viewer/*` they are on the run's wall clock, with origin the first drawn
+  frame.
+- A budget or fetch message carries `now_us`: the budget's own clock
+  (`StepRecord::now`) as the budget reads it, unconverted. `/budget/clock`
+  gives that clock's reading at the run's origin, and a reader subtracts it.
+- The log's own record time is the frame stamp. It is never used as a measure.
+- An upload is stamped at the end of its frame, and the step that takes it in
+  can run before that. So an upload's `now_us` may follow the `drawable` event
+  of the same resource by up to one frame. The checker orders wanted, started,
+  loaded, drawable and drawn strictly, and the upload within one frame.
+
+**The budget sink never slows the run.** The topics are asked for by the
+runner (`--budget-topics-queue N`); a run that does not ask pays nothing. The
+tape is written by its own thread behind a queue of `N` messages. A full queue
+drops the message, counts it per topic and never blocks; the counts are written
+as `/budget/dropped`. A run whose counts are not all zero is invalid (§4).
 
 **Resources**
 
@@ -255,14 +278,17 @@ One JSON object. To be written (L9), except where marked.
 | `/viewer/pace` | `tuile.ViewerPace` | tape sink | every drawn frame | `pace` (`"wall"`/`"frame"`), `tape_s` (s since the tape's first pose: the instant whose pose was drawn), `tape_frame` (the tape frame at or before it), `frame_us` (render thread µs for the frame), `capture_us` (render thread µs spent on capture) | to be written (L1b, `capture_us` L2) |
 | `/state` | `tuile.HeadlessState` | headless log | every step | the scripting snapshot, the metrics, the eyes' scans | exists today, `crates/tuile-viewer/src/control/log.rs:97` |
 | `/budget/step` | `tuile.Observed` | headless observer | every step | the budget's aggregates | exists today, `crates/tuile-viewer/src/control/log.rs:153` |
-| `/budget/need` | `tuile.BudgetNeed` | budget sink | every step | `tiles`: [{`tile`, `class`, `level`, `parent`, `urgency` (`floor`/`hole`/`blocker`/`drape`/…, `Urgency` in `crates/tuile-budget/src/priority.rs`), `present` (bool: wanted by the present view, not only ahead), `drapes`: [{`layer`, `level`}] the drape level the budget wants per layer, `distance_m`, `sse_excess`}] | to be written (L0) |
-| `/budget/events` | `tuile.BudgetEvents` | budget sink | every step | `events`: [{`kind` (`loaded`/`failed`/`store_miss`/`drawable`/`discarded`/`compressed`, `BudgetEvent`), `resource`, `generation`, `bytes`}] | to be written (L0) |
-| `/budget/decisions` | `tuile.BudgetDecisions` | budget sink | every step | `start`: [{`resource`, `generation`, `class`, `urgency`, `source`, `level`}]; `cancel`: [{`resource`, `generation`, `reason` (`grace`/`timeout`/`preempted`/`exchanged`)}]; `deliver`, `compress`: [{`resource`, `generation`}]; `evict`: [{`resource`, `reason`}]; `release`: [`resource`]; `waiting`: [{`resource`, `class`, `urgency`}], the starts that found no slot | to be written (L0) |
+| `/budget/need` | `tuile.BudgetNeed` | budget sink | every step | `tiles`: [{`tile`, `class`, `level`, `parent` (when it has one), `list` (`drawn`/`blocker`/`ancestor`/`candidate`: the need's `Membership`, `crates/tuile-budget/src/need.rs`), `present` (bool: `list` is `drawn` or `blocker` — the present view's own want, without the fallback ancestors and without what is asked ahead), `drapes`: [{`layer`, `max_level`}] the level the need reaches per layer, `distance_m`, `sse_excess`}] | to be written (L0) |
+| `/budget/events` | `tuile.BudgetEvents` | budget sink | every step | `events`: [{`kind` (`loaded`/`failed`/`store_miss`/`drawable`/`discarded`/`compressed`, `BudgetEvent`), `resource`, `generation`, `bytes`, `failure` (on `failed`)}] | to be written (L0) |
+| `/budget/decisions` | `tuile.BudgetDecisions` | budget sink | every step | `start`: [{`resource`, `generation`, `class`, `source`, `level` (drape and sea only: a mesh's id holds none)}]; `cancel`, `deliver`, `compress`: [{`resource`, `generation`}]; `evict`: [{`resource`, `reason` (where the step's score records carry one)}]; `release`: [`resource`]; `cancels_by_reason`, `evictions_by_reason`: {reason: count} over the step | to be written (L0) |
 | `/budget/exchanges` | `tuile.BudgetExchanges` | budget sink, plus the fetcher's count (below) | every step that tried one | one entry per attempt (below) | to be written (L0, after #480) |
-| `/budget/frame` | `tuile.BudgetFrame` | budget sink | every drawn frame | the `FrameRecord`: `generation` (the step whose draw set was drawn), `uploaded`: [{`resource`, `bytes`}], `deferred`, `deferred_encode`, `upload_wall_us`, `eyes`: [{`lost`, `bare`}] | to be written (L0) |
-| `/budget/draw` | `tuile.BudgetDraw` | budget sink | every step whose draw set changed | `items`: [{`index`, `mesh`, `role` (`exact`/`held`/`fallback`, `crates/tuile-budget/src/decisions.rs:37`), `drapes`: [{`layer`, `resource`}]}], `fade_us` | to be written (L0) |
-| `/fetch/cancels` | `tuile.FetchCancels` | the fetcher | every cancel it carried out | [{`resource`, `generation`, `bytes_landed`, `bytes_total` (null when the response did not say)}] | to be written (L0) |
-| `/fetch/done` | `tuile.FetchDone` | the fetcher | every completed fetch | [{`resource`, `generation`, `bytes`, `first_byte_us`, `done_us`}] | to be written (L0) |
+| `/budget/frame` | `tuile.BudgetFrame` | budget sink | every drawn frame | the `FrameRecord`: `render_frame`, `generation` (the step whose draw set was drawn), `uploaded`: [{`resource`, `bytes`}], `deferred`, `deferred_encode`, `upload_wall_us`, `eyes`: [{`lost`, `bare`}] | to be written (L0) |
+| `/budget/draw` | `tuile.BudgetDraw` | budget sink | every step whose draw set changed (an item's mesh, role or drapes; the fade alone does not count) | `items`: [{`index`, `mesh`, `role` (`exact`/`held`/`fallback`, `crates/tuile-budget/src/decisions.rs:37`), `drapes`: [{`layer`, `resource`, `level`, `need`}] as the `DrawSet` has them}], `fade_us` | to be written (L0) |
+| `/fetch/cancels` | `tuile.FetchCancels` | the loader's watch | every cancel it carried out | `resource`, `generation` | to be written (L0) |
+| `/fetch/done` | `tuile.FetchDone` | the loader's watch | every load it handed over | `resource`, `generation`, `bytes` (as delivered) | to be written (L0) |
+| `/budget/clock` | `tuile.BudgetClock` | budget sink | once, the log's first message | `budget_us_at_origin`: the budget clock's reading at the run's origin | to be written (L0) |
+| `/budget/dropped` | `tuile.BudgetDropped` | budget sink | once, when the log closes | per topic, the messages the writer's queue refused | to be written (L0) |
+| `/budget/handover` | `tuile.BudgetHandover` | budget sink | once, when the log closes | per topic: messages offered, and the total and the worst time the offering thread spent handing one over (µs) | to be written (L0) |
 
 **`/budget/exchanges`: one entry per exchange attempt**
 
@@ -275,7 +301,7 @@ transit's credit.
 | `kind` | `"load"` (a slot) or `"transit"` (a transit allowance) |
 | `class` | the class |
 | `waiter.resource` | the work that asked |
-| `waiter.urgency` | its urgency |
+| `waiter.urgency` | its urgency, where the exchange's own record states one |
 | `waiter.present` | bool: a present need |
 | `victim.resource`, `victim.generation`, `victim.level` | the work given up, null when refused before a victim was found |
 | `victim.bytes_full` | its full size as the budget costs it |
@@ -295,8 +321,19 @@ has none. The fetcher's own `/fetch/cancels` carries the final count.
   (`/budget/events` `loaded`) with a **higher** generation is a new attempt.
   One with the **same** generation is a late landing of the cancelled one.
   No side table is needed.
-- Every waiting start is in `/budget/decisions.waiting` with its class and
-  urgency.
+- A start that found no slot is not recorded. The checker derives it: a
+  resource is waiting at a step when it is `present` in `/budget/need`, has had
+  no `start` since it entered the need, and is not yet drawn `exact`.
+
+**What the log does not carry.** The budget records none of these, so they are
+left out, never written as null or zero:
+
+- an urgency, on a need or on a start (`list` is what the need gives);
+- a reason on a single cancel, and on an evict whose score record has none
+  (the step's counts by reason are there);
+- the first byte of a response, its bytes on the wire, the bytes landed when a
+  load is cancelled, and a response's stated size. In a bench run these come
+  from the corridor server's own request log (§3.1), which sees every request.
 
 ### 3.5 `aux.mcap`
 
@@ -335,12 +372,13 @@ Written by the checker. To be written (L8a).
 | `layer` | uint16, nullable | | |
 | `imagery_level` | uint32, nullable | | |
 | `generation` | uint64, nullable | | |
-| `urgency_first` | utf8 | urgency when first wanted | `/budget/need` |
+| `list_first` | utf8 | `drawn`, `blocker`, `ancestor`, `candidate`: the need's list when first wanted | `/budget/need` |
 | `present_first` | bool | first wanted by the present view | `/budget/need` |
 | `wanted_us` | int64 | the step the resource entered the need for the wait this attempt serves; attempts that follow one another without the resource leaving the need share it | `/budget/need` |
 | `requested_us` | int64, nullable | `start` | `/budget/decisions` |
 | `source` | utf8, nullable | `network`, `store`, … | `/budget/decisions` |
-| `first_byte_us`, `fetched_us` | int64, nullable | | `/fetch/done` |
+| `first_byte_us` | int64, nullable | the first byte left the server; null for a store read | `/server/requests` |
+| `fetched_us` | int64, nullable | the loader handed the load over | `/fetch/done` |
 | `decoded_us` | int64, nullable | `loaded`: decoded and handed to the budget | `/budget/events` |
 | `drawable_us` | int64, nullable | | `/budget/events` |
 | `uploaded_us` | int64, nullable | first frame that uploaded it | `/budget/frame` |
@@ -349,9 +387,9 @@ Written by the checker. To be written (L8a).
 | `first_exact_us` | int64, nullable | first frame it was drawn as `exact` | `/aux/draws` |
 | `replaced_us` | int64, nullable | last frame it was drawn while its tile went on being drawn by another resource | `/aux/draws` |
 | `evicted_us` | int64, nullable | | `/budget/decisions` |
-| `cancelled_us`, `cancel_reason` | int64, utf8, nullable | | `/budget/decisions` |
+| `cancelled_us`, `cancel_reason` | int64, utf8, nullable | the reason only when every cancel of that step has the same one (`cancels_by_reason`) | `/budget/decisions` |
 | `bytes` | uint64 | full size as costed | `/budget/events` |
-| `bytes_landed` | uint64, nullable | at a cancel | `/fetch/cancels` |
+| `bytes_landed` | uint64, nullable | at a cancel: what the server had sent when the client closed | `/server/requests` |
 | `outcome` | utf8 | `drawn`, `cancelled`, `failed`, `evicted_undrawn`, `pending_at_end` | |
 
 ### 3.7 `anomalies.parquet` and `summary.json`
@@ -625,6 +663,7 @@ its aux planes, and the render never waits on capture.*
 | `capture_slowed_render` | any frame's `capture_us` above `capture_bound_us`. The bound is a runner option, defaulting to the spread of `frame_us` over the run's hold frames (its 99th percentile minus its median): capture work smaller than the frame's own jitter cannot be what slowed it |
 | `source_outside_corridor` | any request to the loopback server for a tile no archive holds, or any request leaving the loopback |
 | `tape_unfinished` | the run ended before the tape's last pose |
+| `topics_dropped` | any count of `/budget/dropped` above zero: the lifecycle would be read from a log with gaps |
 | `no_hold` | the scenario has no still frames to derive the detectors' defaults from, and no option replaced them |
 
 An invalid run is kept and shown, marked invalid. It is never counted in a
