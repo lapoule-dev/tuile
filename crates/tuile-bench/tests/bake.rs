@@ -786,3 +786,65 @@ fn a_memory_bound_under_the_workers_floor_is_refused_and_the_split_is_derived() 
     assert_eq!(plan.cache_pool_bytes, (256 << 20) - 4 * plan.per_job_bytes);
     assert_eq!(plan.cache_per_input_bytes, plan.cache_pool_bytes / 4);
 }
+
+/// An output pixel stands for the ground it covers: an input finer than the
+/// output is averaged over it, not read at one point. The same bake with the
+/// supersampling at one sample shows the stripes the averaging removes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_input_finer_than_the_output_is_averaged_over_each_pixel() {
+    let work = tempfile::tempdir().expect("dir");
+    write_dem(&work.path().join("dem.tif"), None);
+    // Stripes one pixel wide over lon 0..22.5, lat 41..56 and a margin, at
+    // 0.0125 degrees: the level-6 tile's pixel (0.022 degrees) covers 1.76 of them.
+    let (w, h) = (2000u32, 1300u32);
+    let bytes: Vec<u8> = (0..h)
+        .flat_map(|_| (0..w).flat_map(|c| if c % 2 == 0 { [0u8; 3] } else { [255u8; 3] }))
+        .collect();
+    let geo = Geo::geographic(4326, (-1.0, 57.0), (0.0125, 0.0125));
+    write(
+        &work.path().join("stripes.tif"),
+        w,
+        h,
+        Pixels::Rgb8(&bytes),
+        Compression::Deflate,
+        Predictor::None,
+        Layout::Strips { rows: 16 },
+        &geo,
+    );
+    let text = description(
+        "vertical = \"ellipsoidal\"",
+        "",
+        "[\"dem.tif\"]",
+        "[\"stripes.tif\"]",
+    );
+    let spread = |samples: u32| {
+        let out = tempfile::tempdir().expect("out");
+        let report = bake(
+            &text,
+            work.path(),
+            out.path(),
+            &BakeOptions {
+                max_supersample: samples,
+                ..options(2)
+            },
+        )
+        .expect("bakes");
+        let rt = tokio::runtime::Handle::current();
+        let (x, y) = tile_at(6, 0.3, 43.2);
+        let bytes = tokio::task::block_in_place(|| rt.block_on(imagery(&report.dir, 6, x, y)));
+        let tile = rgb(&bytes);
+        let values: Vec<f64> = (0..256)
+            .map(|i| f64::from(tile.get_pixel(i, 128).0[0]))
+            .collect();
+        let mean = values.iter().sum::<f64>() / 256.0;
+        (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 256.0).sqrt()
+    };
+    let (averaged, point) = (spread(2), spread(1));
+    println!(
+        "stripes: spread {averaged:.1} averaged over 2 x 2 samples, {point:.1} read at a point"
+    );
+    assert!(
+        averaged < 0.8 * point,
+        "averaging smooths: {averaged} against {point}"
+    );
+}

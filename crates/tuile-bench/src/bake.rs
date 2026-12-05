@@ -943,3 +943,70 @@ fn bake_into(
     }
     Ok((shas, reports, limit_total))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tile(f: impl Fn(usize, usize, usize) -> u8) -> Pixels {
+        let mut p = vec![0u8; TILE_PIXELS * TILE_PIXELS * 3];
+        for j in 0..TILE_PIXELS {
+            for i in 0..TILE_PIXELS {
+                for k in 0..3 {
+                    p[(j * TILE_PIXELS + i) * 3 + k] = f(i, j, k);
+                }
+            }
+        }
+        p
+    }
+
+    /// Each child is a quadrant of the parent, in the order north-west,
+    /// north-east, south-west, south-east, and a parent pixel is the rounded
+    /// mean of the 2 × 2 it stands for.
+    #[test]
+    fn a_parent_places_each_child_in_its_quadrant_and_averages_exactly() {
+        let flat = |v: u8| tile(move |_, _, _| v);
+        let (nw, ne, sw, se) = (flat(10), flat(20), flat(30), flat(250));
+        let parent = average([&nw, &ne, &sw, &se]);
+        let at = |i: usize, j: usize| parent[(j * TILE_PIXELS + i) * 3];
+        assert_eq!((at(0, 0), at(127, 127)), (10, 10), "north-west");
+        assert_eq!((at(128, 0), at(255, 127)), (20, 20), "north-east");
+        assert_eq!((at(0, 128), at(127, 255)), (30, 30), "south-west");
+        assert_eq!((at(128, 128), at(255, 255)), (250, 250), "south-east");
+
+        // The 2 × 2 of values 0, 1, 1, 1 is 0.75: rounds to 1; 0, 0, 0, 1 is
+        // 0.25: rounds to 0; 0, 0, 1, 1 is 0.5: rounds up to 1.
+        let spots = tile(|i, j, _| match (i, j) {
+            (0, 0) => 0,
+            (1, 0) | (0, 1) | (1, 1) => 1,
+            (2, 0) => 1,
+            (4, 0) | (5, 0) => 0,
+            (4, 1) | (5, 1) => 1,
+            _ => 0,
+        });
+        let zero = flat(0);
+        let parent = average([&spots, &zero, &zero, &zero]);
+        assert_eq!(parent[0], 1, "0.75 rounds to 1");
+        assert_eq!(parent[3], 0, "0.25 rounds to 0");
+        assert_eq!(parent[2 * 3], 1, "0.5 rounds up to 1");
+    }
+
+    #[test]
+    fn a_mercator_tile_corner_is_where_the_grid_puts_it() {
+        let (lon, lat) = mercator_lonlat(1, 1, 0, 0.0, 0.0);
+        assert!(
+            (lon - 0.0).abs() < 1e-12 && (lat - 85.051_128_779_806_6).abs() < 1e-9,
+            "{lon} {lat}"
+        );
+        let (lon, lat) = mercator_lonlat(1, 1, 1, 1.0, 1.0);
+        assert!(
+            (lon - 180.0).abs() < 1e-12 && (lat + 85.051_128_779_806_6).abs() < 1e-9,
+            "{lon} {lat}"
+        );
+        let (_, lat) = mercator_lonlat(2, 0, 1, 0.0, 1.0);
+        assert!(
+            lat.abs() < 1e-12,
+            "the equator is the middle row's south edge: {lat}"
+        );
+    }
+}
