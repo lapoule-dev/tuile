@@ -2605,6 +2605,11 @@ impl Arena {
         self.has(s, LOADING)
     }
 
+    /// The slots with a load in flight, whatever its source.
+    pub fn loading_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.load.keys().map(|&i| Slot(i))
+    }
+
     pub fn gpu(&self, s: Slot) -> Option<Gpu> {
         self.has_gpu(s).then(|| self.gpu[s.i()])
     }

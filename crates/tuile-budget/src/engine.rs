@@ -147,6 +147,11 @@ struct StartRun {
     skipped_stored: u32,
     /// The envelope (E1, E3), read at the first preload.
     env: Option<EnvUse>,
+    /// The decoded bytes a start of the present need must fit beside,
+    /// read at its first (`Budget::present_has_decoded_room`): those the
+    /// tier releases for none, with the copies every load in flight will
+    /// bring, and those the step started since.
+    present_decoded: Option<Bytes>,
 }
 
 /// What became of work given to `Budget::start_one` or

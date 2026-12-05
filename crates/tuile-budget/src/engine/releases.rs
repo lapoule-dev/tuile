@@ -92,8 +92,7 @@ impl Budget {
             || self.release_unwanted(target, &left, Held::Both, d, st)
             || self.release_spares(target, Spare::Double, d, st)
             || self.release_unwanted(target, &left, Held::Cpu, d, st)
-            || self.release_spares(target, Spare::Preload, d, st)
-            || self.release_spares(target, Spare::Present, d, st);
+            || self.release_spares(target, Spare::Preload, d, st);
         self.scratch.left = left;
         self.scratch.faded = faded;
     }

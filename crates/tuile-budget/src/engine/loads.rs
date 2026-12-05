@@ -13,7 +13,7 @@ use crate::origin::Origin;
 use crate::priority::{PriorityKey, Urgency};
 use crate::score::{Reason, Side};
 use crate::sorted::SortedMap;
-use crate::state::{Load, Mark, Rank, Slot};
+use crate::state::{Load, Mark, Rank, Slot, Spare};
 use crate::stats::{layer_index, level_index, BudgetStats, CancelReason, LoadKind, Recycled};
 use crate::tier::{PresenceOracle, Source, Tier};
 use crate::types::{
@@ -539,6 +539,9 @@ impl Budget {
         if preload && !eff.batch && !self.preload_has_place(eff, key, class, size, run) {
             return Tried::Lane;
         }
+        if !preload && !eff.batch && !self.present_has_decoded_room(eff, w, size.1, run, d, st) {
+            return Tried::Own;
+        }
         let source = match key.tier {
             Tier::Stored => Source::Local,
             Tier::Derived => Source::Derived,
@@ -591,6 +594,8 @@ impl Budget {
             if let Some(u) = run.env.as_mut() {
                 u.take(class, size);
             }
+        } else if let Some(u) = run.present_decoded.as_mut() {
+            *u = u.plus(size.1);
         }
         d.start.push(Start {
             resource: *r,
@@ -638,6 +643,68 @@ impl Budget {
             run.skipped_stored += 1;
         }
         placed
+    }
+
+    /// Whether a start of the present need has room for its copy in the
+    /// decoded tier (#484): beside what the tier releases for none
+    /// (`Arena::firm_decoded`) and the copies every load in flight will
+    /// bring, within the tier's target. A copy started under this gate is
+    /// never released for the target (`release_decoded`): it waits,
+    /// decoded, for its upload, and is not read again. With nothing firm
+    /// and nothing in flight one copy starts whatever the target, so a
+    /// tier smaller than a copy never leaves the view without ground. A
+    /// hole or the floor takes the room of the copies of strictly lower
+    /// urgency waiting decoded, lowest value first, until its own fits.
+    fn present_has_decoded_room(
+        &mut self,
+        eff: &Eff,
+        w: &Want,
+        copy: Bytes,
+        run: &mut StartRun,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) -> bool {
+        let used = *run.present_decoded.get_or_insert_with(|| {
+            let a = &self.arena;
+            let firm = a.firm_decoded();
+            let firm = Class::ALL.iter().fold(Bytes::ZERO, |x, c| x.plus(firm[*c]));
+            let mut looked = 0u32;
+            let flying = a.loading_slots().fold(Bytes::ZERO, |x, s| {
+                looked += 1;
+                x.plus(self.ahead_size(a.class(s)).1)
+            });
+            st.work = st.work.saturating_add(looked);
+            firm.plus(flying)
+        });
+        let fits = |used: Bytes| {
+            used == Bytes::ZERO || crate::regulator::fits(used, copy, eff.decoded, Bytes::ZERO)
+        };
+        if fits(used) {
+            return true;
+        }
+        if w.urgency > Urgency::Hole {
+            return false;
+        }
+        let mut used = used;
+        let mut after = None;
+        while !fits(used) {
+            let Some(k) = self.arena.next_spare(Spare::Present, after.as_ref()) else {
+                break;
+            };
+            after = Some(k);
+            st.work = st.work.saturating_add(1);
+            let Some(s) = self.arena.find(k.3) else {
+                continue;
+            };
+            if self.arena.urgency(s).is_none_or(|u| u <= w.urgency) {
+                continue;
+            }
+            let before = self.ledger.decoded;
+            self.release_one(s, d, st);
+            used = used.minus(before.minus(self.ledger.decoded));
+        }
+        run.present_decoded = Some(used);
+        fits(used)
     }
 
     /// Its class's quota full, the present need takes the slot of a preload

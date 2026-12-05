@@ -1559,6 +1559,183 @@ mod tiers {
         );
     }
 
+    /// A copy the present need waits to upload, refused room on the GPU,
+    /// is not released and read again at frame rate (#484): the GPU holds
+    /// one mesh, drawn and protected; a second drawn tile, stored, is read
+    /// locally and waits decoded in a tier whose target is a byte. Over a
+    /// second at 60 steps, its reads are counted.
+    #[test]
+    fn a_present_copy_refused_the_gpu_is_not_read_again_within_a_second() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(1);
+        let mut r = Rig::new(c);
+        r.dt = Micros::from_millis(16);
+        let (a, b) = (t(3, 0, 0), t(3, 1, 0));
+        r.settle(&drawn(&[a]), 30);
+        assert!(
+            r.b.residency().drawable(a),
+            "the GPU holds the first tile: {:?}",
+            r.b.resource(mesh(a))
+        );
+        r.store.0.insert(mesh(b));
+        let need = drawn(&[a, b]);
+        let mut reads = 0;
+        for _ in 0..60 {
+            let d = r.step(&need);
+            reads += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert!(
+            !r.b.residency().drawable(b),
+            "the second tile found room on the GPU: the test proves nothing"
+        );
+        assert!(
+            reads <= 2,
+            "{RED}: the waiting copy was read {reads} times in a second"
+        );
+    }
+
+    /// A start of the present need waits for room in the decoded tier,
+    /// counted with what is already in flight to it, whatever its source:
+    /// a tier with room for two copies, the GPU full of a drawn tile, four
+    /// more drawn tiles — two stored, read locally, two fetched — start
+    /// two loads, not four.
+    #[test]
+    fn a_present_start_waits_for_decoded_room_counted_with_what_is_in_flight() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(MESH.0 * 2);
+        let mut r = Rig::new(c);
+        let a = t(3, 0, 0);
+        r.settle(&drawn(&[a]), 30);
+        let more = [t(3, 1, 0), t(3, 2, 0), t(3, 3, 0), t(3, 4, 0)];
+        r.store.0.insert(mesh(more[0]));
+        r.store.0.insert(mesh(more[1]));
+        let mut tiles = vec![a];
+        tiles.extend(more);
+        let d = r.step(&drawn(&tiles));
+        let started: Vec<_> = d
+            .start
+            .iter()
+            .filter(|s| more.iter().any(|&m| s.resource == mesh(m)))
+            .map(|s| (s.resource, s.source))
+            .collect();
+        assert!(
+            started.len() <= 2,
+            "{RED}: {} loads started for a decoded tier with room for two: {started:?}",
+            started.len()
+        );
+    }
+
+    /// A hole takes the decoded room of a copy waiting for the GPU at a
+    /// lower urgency, and that copy is not read again while the room is
+    /// taken: a tier with room for one copy holds a blocker's, refused the
+    /// GPU (full of a drawn tile); a hole appears. The hole's load starts
+    /// within the step, and over the next second the blocker is started at
+    /// most once more.
+    #[test]
+    fn a_hole_takes_the_decoded_room_of_a_waiting_copy_of_lower_urgency() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = MESH;
+        let mut r = Rig::new(c);
+        r.dt = Micros::from_millis(16);
+        let (a, b, h) = (t(3, 0, 0), t(3, 1, 0), t(3, 5, 5));
+        r.settle(&drawn(&[a]), 30);
+        let mut waiting = drawn(&[a]);
+        waiting.blockers.push((b, need(b)));
+        for _ in 0..4 {
+            let d = r.step(&waiting);
+            r.complete(&d);
+        }
+        assert!(
+            r.b.resource(mesh(b))
+                .is_some_and(|v| v.decoded > Bytes::ZERO && v.gpu == Bytes::ZERO),
+            "the blocker's copy waits decoded: {:?}",
+            r.b.resource(mesh(b))
+        );
+        let mut with_hole = waiting.clone();
+        with_hole.drawn.push((h, need(h)));
+        let d = r.step(&with_hole);
+        assert!(
+            started(std::slice::from_ref(&d), mesh(h)),
+            "{RED}: the hole waits"
+        );
+        r.complete(&d);
+        let mut again = 0;
+        for _ in 0..60 {
+            let d = r.step(&with_hole);
+            again += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert!(
+            again <= 1,
+            "{RED}: the blocker was read {again} times while the hole held its room"
+        );
+    }
+
+    /// The gate's floor: a decoded tier of zero starts the present need's
+    /// loads one at a time — with nothing decoded and nothing in flight,
+    /// one starts — and the ground keeps coming: four drawn tiles, the GPU
+    /// room for them all, are drawable once four loads have landed one
+    /// after another, never two in flight at once.
+    #[test]
+    fn a_decoded_tier_of_zero_brings_the_ground_one_load_at_a_time() {
+        let mut c = small(8);
+        c.decoded_target = Bytes::ZERO;
+        let mut r = Rig::new(c);
+        let tiles = [t(3, 0, 0), t(3, 1, 0), t(3, 2, 0), t(3, 3, 0)];
+        let need = drawn(&tiles);
+        let mut most = 0;
+        for _ in 0..(tiles.len() * 4) {
+            let d = r.step(&need);
+            most = most.max(d.stats.in_flight[Class::TerrainMesh]);
+            r.complete(&d);
+        }
+        assert!(
+            tiles.iter().all(|&x| r.b.residency().drawable(x)),
+            "{RED}: the ground stopped coming under a decoded tier of zero"
+        );
+        assert_eq!(most, 1, "{RED}: {most} loads in flight at once");
+    }
+
+    /// A copy started under the decoded gate is never released for the
+    /// tier's target: refused the GPU, it waits decoded for its upload,
+    /// however far the target falls — a critical memory signal here — and
+    /// is not read again (#484).
+    #[test]
+    fn a_present_copy_waiting_for_the_gpu_is_held_whatever_the_target() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = MESH;
+        let mut r = Rig::new(c);
+        r.dt = Micros::from_millis(16);
+        let (a, b) = (t(3, 0, 0), t(3, 1, 0));
+        r.settle(&drawn(&[a]), 30);
+        let need = drawn(&[a, b]);
+        for _ in 0..4 {
+            let d = r.step(&need);
+            r.complete(&d);
+        }
+        assert!(
+            r.b.resource(mesh(b))
+                .is_some_and(|v| v.decoded > Bytes::ZERO && v.gpu == Bytes::ZERO),
+            "the copy waits decoded: {:?}",
+            r.b.resource(mesh(b))
+        );
+        r.b.set_pressure(tuile_budget::Pressure::Critical);
+        let (mut released, mut read) = (0, 0);
+        for _ in 0..60 {
+            let d = r.step(&need);
+            released += d.release.iter().filter(|x| **x == mesh(b)).count();
+            read += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert_eq!(released, 0, "{RED}: the waiting copy was released");
+        assert_eq!(read, 0, "{RED}: the waiting copy was read again");
+    }
+
     /// I15: a stored tile is read locally, without a network slot.
     #[test]
     fn a_stored_tile_is_read_locally_without_a_network_slot() {
@@ -2069,6 +2246,10 @@ mod protection {
         use tuile_budget::spec::{Predicate, Rule, Term};
         let mut c = small(4);
         c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 6);
+        // The four tiles a step draws, decoded at once on their way to the
+        // GPU: a tier of zero starts them one at a time (#484), and no
+        // delivery would ever find the GPU over its target.
+        c.decoded_target = Bytes(MESH.0 * 4);
         let mut r = Rig::new(c);
         let mut spec = tuile_budget::Specification::interactive();
         spec.rules.push(Rule {

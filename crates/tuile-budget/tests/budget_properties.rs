@@ -133,6 +133,9 @@ fn need_of(tile: TileId, m: &mut Mix) -> tuile_budget::Need {
 struct Record {
     need: NeedSet,
     d: Decisions,
+    /// The bytes of the loads landed since the step before, at their
+    /// estimates.
+    landed: Bytes,
     /// Resources on the harness's GPU before the step.
     gpu_before: BTreeSet<ResourceId>,
     /// Resources delivered and not yet uploaded before the step.
@@ -161,6 +164,8 @@ struct Harness {
     delivered: BTreeMap<ResourceId, Generation>,
     gpu: BTreeSet<ResourceId>,
     fresh: BTreeSet<(ResourceId, Generation)>,
+    /// The bytes landed since the last step.
+    landed: Bytes,
     /// The need of the last step (empty before the first).
     need_last: NeedSet,
 }
@@ -191,6 +196,7 @@ impl Harness {
             delivered: BTreeMap::new(),
             gpu: BTreeSet::new(),
             fresh: BTreeSet::new(),
+            landed: Bytes::ZERO,
             need_last: NeedSet::new(),
         }
     }
@@ -248,6 +254,7 @@ impl Harness {
                         }
                     }
                     out.push(Record {
+                        landed: std::mem::replace(&mut self.landed, Bytes::ZERO),
                         need,
                         gpu_before,
                         transit_before,
@@ -267,6 +274,7 @@ impl Harness {
                     for (r, g) in Self::pick(done, seed) {
                         self.in_flight.remove(&r);
                         self.fresh.insert((r, g));
+                        self.landed = self.landed.plus(est(r).gpu);
                         self.b.on_loaded(r, g, est(r));
                     }
                 }
@@ -443,6 +451,31 @@ fn config() -> ProptestConfig {
 
 proptest! {
     #![proptest_config(config())]
+
+    /// #484: the decoded tier holds at most its target, the copies landed
+    /// since the step before and one copy more — every start of the
+    /// present need waits for room counted with what is in flight, and
+    /// with nothing counted one starts, so a tier smaller than a copy
+    /// still brings the ground. Under a steady memory signal: a pressure
+    /// that lowers the target leaves the copies admitted before it held.
+    #[test]
+    fn the_decoded_tier_holds_its_target_and_one_steps_landings(ops in script()) {
+        prop_assume!(!ops.iter().any(|o| matches!(o, Op::Pressure(_))));
+        // A tier of two meshes: the view's loads outnumber it.
+        let mut cfg = interactive();
+        cfg.decoded_target = Bytes(MESH.0 * 2);
+        let one = est(dr(t(0, 0, 0), 0)).gpu.max(MESH);
+        let tr = trace(cfg.clone(), &ops);
+        for rec in &tr {
+            let bound = cfg.decoded_target.plus(rec.landed).plus(one);
+            prop_assert!(
+                rec.d.stats.decoded <= bound,
+                "decoded {:?} over the target {:?} + landed {:?} + one copy {:?}",
+                rec.d.stats.decoded, cfg.decoded_target, rec.landed, one
+            );
+        }
+        prop_assume!(decided_something(&tr));
+    }
 
     /// I11, C5, C6: nothing protected is ever evicted: not drawn (mesh or
     /// drape worn), not in transit, not the floor.
