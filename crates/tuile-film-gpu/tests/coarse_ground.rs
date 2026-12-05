@@ -449,14 +449,12 @@ fn a_sea_of_coarse_facets_under_the_looks_haze_shows_none_of_them() {
 /// was drawn on only — on any other, the differences are printed and the
 /// comparison is skipped, saying so.
 ///
-/// Ignored on macOS until the three atmosphere pictures are frozen again
-/// under the per-frame GPU light (#149): noon, low sun and twilight moved
-/// by up to 3, 12 and 8 levels; the haze, without the atmosphere, did not.
+/// Slow, so ignored everywhere and run by the GPU workflow (Linux). On
+/// macOS its three atmosphere pictures are still to be frozen again under
+/// the per-frame GPU light (#149): noon, low sun and twilight moved by up
+/// to 3, 12 and 8 levels; the haze, without the atmosphere, did not. One
+/// `ignore` serves both: a second, macOS-only one was never read.
 #[test]
-#[cfg_attr(
-    target_os = "macos",
-    ignore = "the atmosphere's hill pictures are to be frozen again under the GPU light (#149)"
-)]
 #[ignore = "slow: gpu: near ground and relief as they were, ~30 s in debug"]
 fn near_ground_and_relief_are_drawn_as_they_were() {
     let looks = [
