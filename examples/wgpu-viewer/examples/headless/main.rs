@@ -230,16 +230,9 @@ fn start(
 
 /// Plays `pattern`: up, the motion, the watch — or, for a relaunch, a first
 /// run that fills the store and the relaunch over it.
-fn play(
-    pattern: &Pattern,
-    proxy: &catalog::Proxy,
-    logs: &Path,
-    compression: ImageryCompression,
-    pictures: Option<&Path>,
-    idle: Option<f64>,
-    hold: Option<f64>,
-    topics: Option<TopicsOptions>,
-) -> Result<Outcome, String> {
+fn play(pattern: &Pattern, proxy: &catalog::Proxy, asked: &Asked) -> Result<Outcome, String> {
+    let (logs, compression, topics) = (&asked.logs, asked.compression, asked.topics);
+    let (pictures, idle, hold) = (asked.pictures.as_deref(), asked.idle, asked.hold);
     if pattern.relaunch && topics.is_some() {
         return Err("--budget-topics-queue does not apply to a relaunching pattern".to_owned());
     }
@@ -484,16 +477,7 @@ fn main() {
                 ""
             },
         );
-        let outcome = match play(
-            pattern,
-            &proxy,
-            &asked.logs,
-            asked.compression,
-            asked.pictures.as_deref(),
-            asked.idle,
-            asked.hold,
-            asked.topics,
-        ) {
+        let outcome = match play(pattern, &proxy, &asked) {
             Ok(outcome) => outcome,
             Err(why) => {
                 eprintln!("{header}\n  could not run: {why}");
