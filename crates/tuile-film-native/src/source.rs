@@ -444,6 +444,7 @@ impl Sources {
             disk_bytes: KEPT_ON_DISK,
             // The validator says when an entry is stale, not a clock.
             default_ttl: None,
+            write_buffer_bytes: StoreConfig::WRITE_BUFFER,
         })
         .await?;
         let revalidated = Arc::new(Revalidated::new(live.clone(), Arc::new(keeper.clone())));
