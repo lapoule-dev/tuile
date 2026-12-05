@@ -121,6 +121,17 @@ struct Inner {
     cache: Cache,
 }
 
+/// JFIF's YCbCr to RGB, full range, rounded and clamped to 8 bits.
+fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8) -> [f32; 3] {
+    let (y, cb, cr) = (f32::from(y), f32::from(cb) - 128.0, f32::from(cr) - 128.0);
+    let c = |v: f32| v.round().clamp(0.0, 255.0);
+    [
+        c(y + 1.402 * cr),
+        c(y - 0.344_136 * cb - 0.714_136 * cr),
+        c(y + 1.772 * cb),
+    ]
+}
+
 /// A GeoTIFF read on demand.
 pub struct GeoTiff {
     name: String,
@@ -133,6 +144,7 @@ pub struct GeoTiff {
     layout: Layout,
     chunk_w: u32,
     chunk_h: u32,
+    ycbcr: bool,
     inner: Mutex<Inner>,
 }
 
@@ -203,10 +215,15 @@ impl GeoTiff {
         let channels = match color {
             ColorType::Gray(8 | 16 | 32) => 1,
             ColorType::RGB(8) => 3,
+            // JPEG-in-TIFF of the usual kind: the codec's output is left as
+            // YCbCr and converted here (JFIF, full range).
+            ColorType::YCbCr(8) if compression == 7 => 3,
             ColorType::RGBA(8) => 4,
-            other => return Err(refuse(format!(
+            other => {
+                return Err(refuse(format!(
                 "samples of type {other:?} are not read (gray 8, 16 or 32 bit, RGB or RGBA 8 bit)"
-            ))),
+            )))
+            }
         };
 
         // Georeferencing, every part stated or refused.
@@ -331,6 +348,7 @@ impl GeoTiff {
             layout,
             chunk_w,
             chunk_h,
+            ycbcr: matches!(color, ColorType::YCbCr(_)),
             inner: Mutex::new(Inner {
                 decoder,
                 cache: Cache {
@@ -388,6 +406,10 @@ impl GeoTiff {
             .read_chunk(index)
             .map_err(|e| format!("{}: chunk {index}: {e}", self.name))?;
         let samples: Vec<f32> = match decoded {
+            DecodingResult::U8(v) if self.ycbcr => v
+                .chunks_exact(3)
+                .flat_map(|p| ycbcr_to_rgb(p[0], p[1], p[2]))
+                .collect(),
             DecodingResult::U8(v) => v.into_iter().map(f32::from).collect(),
             DecodingResult::U16(v) => v.into_iter().map(f32::from).collect(),
             DecodingResult::I16(v) => v.into_iter().map(f32::from).collect(),

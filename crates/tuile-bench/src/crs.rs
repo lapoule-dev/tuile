@@ -247,7 +247,9 @@ mod tests {
 
     /// On the central meridian the northing is `k0` times the meridian's arc
     /// length, from the closed series in the eccentricity: an independent
-    /// formula from the one the projection uses.
+    /// formula from the one the projection uses. The reference series stops at
+    /// the sixth power of the eccentricity, whose omitted term is about 8 mm at
+    /// 80 degrees (measured: 8.2 mm): the tolerance is 15 mm.
     #[test]
     fn transverse_mercator_on_its_central_meridian_is_the_arc_length() {
         let tm = TransverseMercator::utm(30, true);
@@ -264,7 +266,7 @@ mod tests {
             let (x, y) = tm.forward(-3.0, lat);
             assert!((x - 500_000.0).abs() < 1e-6, "{lat}: x {x}");
             assert!(
-                (y - 0.9996 * arc).abs() < 2e-3,
+                (y - 0.9996 * arc).abs() < 1.5e-2,
                 "{lat}: y {y} against {}",
                 0.9996 * arc
             );

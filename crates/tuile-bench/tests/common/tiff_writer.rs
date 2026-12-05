@@ -225,7 +225,8 @@ pub fn write(
                             }
                             let src = y as usize * row_stride + x as usize * pixel_bytes;
                             let dst = (j as usize * w as usize + i as usize) * pixel_bytes;
-                            raw[dst..dst + pixel_bytes].copy_from_slice(&bytes[src..src + pixel_bytes]);
+                            raw[dst..dst + pixel_bytes]
+                                .copy_from_slice(&bytes[src..src + pixel_bytes]);
                         }
                     }
                     chunks.push((raw, (w, h)));
@@ -239,7 +240,15 @@ pub fn write(
     let mut counts = Vec::new();
     for (raw, dims) in &chunks {
         let row_samples = dims.0 as usize * channels;
-        let encoded = encode_chunk(raw, row_samples, channels, float, predictor, compression, *dims);
+        let encoded = encode_chunk(
+            raw,
+            row_samples,
+            channels,
+            float,
+            predictor,
+            compression,
+            *dims,
+        );
         offsets.push(file.len() as u32);
         counts.push(encoded.len() as u32);
         file.extend_from_slice(&encoded);
@@ -250,11 +259,18 @@ pub fn write(
 
     let mut entries: Vec<Entry> = Vec::new();
     let mut add = |tag: u16, kind: u16, count: u32, payload: Vec<u8>| {
-        entries.push(Entry { tag, kind, count, payload });
+        entries.push(Entry {
+            tag,
+            kind,
+            count,
+            payload,
+        });
     };
     add(256, LONG, 1, long(width));
     add(257, LONG, 1, long(height));
-    let bits: Vec<u8> = (0..channels).flat_map(|_| short(if float { 32 } else { 8 })).collect();
+    let bits: Vec<u8> = (0..channels)
+        .flat_map(|_| short(if float { 32 } else { 8 }))
+        .collect();
     add(258, SHORT, channels as u32, bits);
     let code = match compression {
         Compression::None => 1,
@@ -264,7 +280,13 @@ pub fn write(
         Compression::Other(c) => c,
     };
     add(259, SHORT, 1, short(code));
-    add(262, SHORT, 1, short(if channels == 3 { 2 } else { 1 }));
+    // JPEG's samples are YCbCr: the photometric says so (6).
+    let photometric = match (channels, compression) {
+        (3, Compression::Jpeg) => 6,
+        (3, _) => 2,
+        _ => 1,
+    };
+    add(262, SHORT, 1, short(photometric));
     let long_array = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
     match layout {
         Layout::Strips { rows } => {
@@ -280,7 +302,12 @@ pub fn write(
         }
     }
     add(277, SHORT, 1, short(channels as u16));
-    add(284, SHORT, 1, short(if geo.planar_separate { 2 } else { 1 }));
+    add(
+        284,
+        SHORT,
+        1,
+        short(if geo.planar_separate { 2 } else { 1 }),
+    );
     let predictor_code = match predictor {
         Predictor::None => 1,
         Predictor::Horizontal => 2,
@@ -295,7 +322,12 @@ pub fn write(
     if !geo.none {
         let doubles = |v: &[f64]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
         add(33550, DOUBLE, 3, doubles(&[geo.scale.0, geo.scale.1, 0.0]));
-        add(33922, DOUBLE, 6, doubles(&[0.0, 0.0, 0.0, geo.origin.0, geo.origin.1, 0.0]));
+        add(
+            33922,
+            DOUBLE,
+            6,
+            doubles(&[0.0, 0.0, 0.0, geo.origin.0, geo.origin.1, 0.0]),
+        );
         if geo.transformation {
             add(34264, DOUBLE, 16, doubles(&[0.0; 16]));
         }

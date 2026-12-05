@@ -9099,7 +9099,7 @@ dependencies = [
  "parking_lot",
  "rustix 1.1.4",
  "signal-hook",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9188,6 +9188,19 @@ dependencies = [
  "byteorder",
  "integer-encoding",
  "ordered-float 2.10.1",
+]
+
+[[package]]
+name = "tiff"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
+dependencies = [
+ "flate2",
+ "half",
+ "quick-error",
+ "weezl",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -9713,6 +9726,7 @@ version = "0.19.0"
 dependencies = [
  "axum",
  "bytes",
+ "flate2",
  "futures-util",
  "glam 0.33.2",
  "image",
@@ -9721,6 +9735,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tiff",
  "tokio",
  "toml 1.1.8+spec-1.1.0",
  "tracing",
@@ -9730,6 +9745,7 @@ dependencies = [
  "tuile-terrain",
  "tuile-tile-server",
  "url",
+ "weezl",
 ]
 
 [[package]]
@@ -11199,6 +11215,12 @@ checksum = "f31141ce3fc3e300ae89b78c0dd67f9708061d1d2eda54b8209346fd6be9a92c"
 dependencies = [
  "rustls-pki-types",
 ]
+
+[[package]]
+name = "weezl"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wesl"
