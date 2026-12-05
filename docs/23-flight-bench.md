@@ -102,16 +102,35 @@ A corridor is one directory of the bucket (§3.2):
 
 - `corridor.toml`:
   - `name`;
-  - `bounds` (degrees: `west`, `south`, `east`, `north`);
-  - per layer: `role`, `source`, `licence`, `attribution`, `min_level`,
-    `max_level`, `archive` (key), `sha256`, and optionally its own `bounds`
-    (the corridor's when left out). A layer's name is its archive's file stem.
-- One archive per layer, PMTiles:
-  - terrain tiles as quantized-mesh with the `octvertexnormals` extension;
+  - a `[bounds]` table (degrees: `west`, `south`, `east`, `north`);
+  - per layer: `role` (`terrain` or `imagery`), `source`, `licence`,
+    `attribution`, `min_level`, `max_level` (30 at most), `archive` (key),
+    `sha256`, and optionally its own `bounds` as an inline table (the
+    corridor's when left out). A layer's name is its archive's file stem: lower
+    case letters, digits and `-`, unique in the corridor.
+  - at least one terrain layer and one imagery layer.
+- One archive per layer, PMTiles, tiles stored as they are served (no tile
+  compression; the header says so and is checked at opening):
+  - terrain tiles as quantized-mesh with the `octvertexnormals` extension, on
+    the geographic grid, stored one level down as the tile server's own
+    archives are;
   - imagery as JPEG on the web-mercator grid.
 
-The corridor's digest is the SHA-256 of its `corridor.toml`, which names the
-archives by digest. All to be written (L6).
+The corridor's digest is the first 16 hex digits of the SHA-256 of the raw
+bytes of its `corridor.toml`, which names the archives by digest. A corridor is
+opened only from a directory whose last two components are its name and that
+digest, and each archive's SHA-256 is verified once, on the bytes that are
+staged in memory and served. A scenario is refused against a corridor whose
+name or digest is not the one it states. The format and the server are written
+(L6); the bake that makes a corridor from public sources is to be written.
+
+**What the server serves**, on 127.0.0.1 only:
+
+| Route | Answer |
+|---|---|
+| `GET /terrain/layer.json` | derived from `corridor.toml`: the union of what the terrain layers declare, per level |
+| `GET /terrain/{z}/{x}/{y}.terrain` | quantized-mesh, TMS rows |
+| `GET /imagery/{z}/{x}/{y}.jpg` | JPEG, web-mercator rows |
 
 **Coverage is declared, in bands.** A layer covers its levels over its bounds,
 taken tile-aligned. A role has several layers: the corridor at fine levels, a
@@ -135,20 +154,29 @@ the far field and a zoom-out.
 | a tile outside every declared coverage | 404, as the viewer expects an absence | logged with `outside: true` and counted in the manifest (`counts.requests_outside_coverage`); not invalid by itself |
 | an unknown route, or a method other than GET | 404 or 405 | the run is invalid (`source_outside_corridor`) |
 
-**The server's request log.** The loopback server that serves the corridor
-writes one record per request into `session.mcap`, topic `/server/requests`
-(`tuile.ServerRequest`), on the run's wall clock: `layer`, `level`, `x`, `y`,
-`status`, `arrived_us`, `first_byte_us`, `last_byte_us`, `bytes` (the body's
-size), `bytes_sent` (less than `bytes` when the client closed first: a
-cancelled load), `outside` (bool: outside every declared coverage), and what
-the network profile of §6 added, in three parts: `latency_us` (the draw,
-reproducible to the bit for a seed), `queue_wait_us` (waiting for one of the
-profile's connections) and `link_wait_us` (waiting for the link). `level`, `x`
-and `y` are as the viewer asked them: the terrain's row for terrain, the
-web-mercator row for imagery. An imagery request serves every drape whose
-footprint it overlaps at that level; attributing it is the checker's work. It is
-the only place the wire is observed, and it costs the viewer nothing. To be
-written (L6).
+**The server's request log.** The server writes one record per request into
+`session.mcap`, topic `/server/requests` (`tuile.ServerRequest`), on the run's
+wall clock. It is the only place the wire is observed, and it costs the viewer
+nothing: a record is handed over without a wait, from wherever the answer ends.
+
+| Field | Meaning |
+|---|---|
+| `route` | `terrain`, `imagery`, `layer.json` or `unknown` |
+| `layer` | the layer that answered; null on a miss and on `layer.json` |
+| `level`, `x`, `y` | as the viewer asked them (the terrain's row for terrain, the web-mercator row for imagery); null on `layer.json` and on an unknown route |
+| `status` | the HTTP status |
+| `outside`, `incomplete`, `unknown_route` | which kind of miss, if any (above) |
+| `arrived_us` | when the request arrived |
+| `first_byte_us`, `last_byte_us` | when the answer's first and last bytes were handed to the connection; equal for an empty answer; null when nothing was sent |
+| `bytes` | the body's size |
+| `bytes_sent` | what was handed to the connection: less than `bytes` when the client closed first, a cancelled load. It can exceed what the client read by the socket's buffer, so a close near the end of a small body reads as sent; the checker joins a cancel with `/fetch/cancels` |
+| `latency_us` | the latency drawn for this request (§6), keyed by the seed, the route, the tile and how many times that tile has been asked: the same on every run of one build |
+| `queue_wait_us` | what it waited for one of the profile's requests in flight |
+| `link_wait_us` | what it waited for the link |
+
+An imagery request serves every drape whose footprint it overlaps at that
+level; attributing it is the checker's work. A request the profile loses is
+answered 503 and logged like any other.
 
 ### 3.2 The bucket layout
 
