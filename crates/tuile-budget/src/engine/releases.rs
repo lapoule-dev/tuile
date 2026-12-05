@@ -24,9 +24,11 @@ impl Budget {
     /// then of the preloads delivered. Then the only copies, whose loss is
     /// a fetch if they are used again: those nothing wants now (demoted
     /// from the GPU), then the preloads' — waiting for room on the GPU —
-    /// and last what the present need waits to upload: the view's loads
+    /// and last what the present need waits to upload that the present
+    /// decoded gate has not admitted ([`Spare::Claim`]): the view's loads
     /// give way to nothing a preload holds, whatever their sizes and
-    /// levels.
+    /// levels. What the gate admitted is held, never released for the
+    /// target (#484).
     ///
     /// A release costs what it releases, not what the view holds: the
     /// copies of what the view is shown or wants are read from the orders
@@ -92,7 +94,8 @@ impl Budget {
             || self.release_unwanted(target, &left, Held::Both, d, st)
             || self.release_spares(target, Spare::Double, d, st)
             || self.release_unwanted(target, &left, Held::Cpu, d, st)
-            || self.release_spares(target, Spare::Preload, d, st);
+            || self.release_spares(target, Spare::Preload, d, st)
+            || self.release_spares(target, Spare::Claim, d, st);
         self.scratch.left = left;
         self.scratch.faded = faded;
     }

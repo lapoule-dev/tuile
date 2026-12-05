@@ -411,15 +411,91 @@ impl Budget {
         st: &mut BudgetStats,
     ) {
         let mut run = StartRun::default();
-        for (key, _, w) in loads.iter().filter_map(|i| jobs.get(*i as usize)) {
+        let mut claims = std::mem::take(&mut self.scratch.claims);
+        self.claims_in(eff, jobs, &mut claims, st);
+        let mut next = claims.iter().copied().peekable();
+        for &i in loads {
+            while let Some(c) = next.next_if(|c| *c < i) {
+                self.claim(eff, jobs, c, &mut run, d, st);
+            }
+            let Some((key, _, w)) = jobs.get(i as usize) else {
+                continue;
+            };
             self.start_one(
                 now, eff, key, w, &mut run, key_now, wants, presence, tiles, d, st,
             );
         }
+        for c in next {
+            self.claim(eff, jobs, c, &mut run, d, st);
+        }
+        self.scratch.claims = claims;
         let places = (self.cfg.request_heap as usize).saturating_sub(loads.len());
         self.start_ahead(
             now, eff, places, &mut run, key_now, wants, presence, tiles, d, st,
         );
+    }
+
+    /// Into `claims`, the places in `jobs` of the deliveries of copies the
+    /// present decoded gate has not admitted (`Spare::Claim`), in the
+    /// step's order. None in a batch, which skips the gate.
+    fn claims_in(
+        &self,
+        eff: &Eff,
+        jobs: &[(PriorityKey, Job, Want)],
+        claims: &mut Vec<u32>,
+        st: &mut BudgetStats,
+    ) {
+        claims.clear();
+        if eff.batch || !self.arena.any_claim() {
+            return;
+        }
+        st.work = st.work.saturating_add(sat_u32(jobs.len()));
+        let a = &self.arena;
+        claims.extend(
+            jobs.iter()
+                .enumerate()
+                .filter(|(_, (key, job, w))| {
+                    *job == Job::Deliver
+                        && !is_preload(w.urgency, key.resource)
+                        && a.find(key.resource).is_some_and(|s| a.is_claim(s))
+                })
+                .map(|(i, _)| u32::try_from(i).unwrap_or(u32::MAX)),
+        );
+    }
+
+    /// A copy the present need wants, decoded and not admitted by the gate
+    /// (a cached copy the need came to want, the twin of a GPU copy
+    /// evicted, a preload's copy the view now wants), asks the gate for
+    /// its room at its own size, in the step's order with the starts: the
+    /// first clause applied to the doors that bring a copy to wait without
+    /// a start (#484). Admitted, it is held; refused, it stays what it was
+    /// — a copy the tier may release, last — and asks again at the next
+    /// step.
+    fn claim(
+        &mut self,
+        eff: &Eff,
+        jobs: &[(PriorityKey, Job, Want)],
+        place: u32,
+        run: &mut StartRun,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) {
+        let Some((key, _, w)) = jobs.get(place as usize) else {
+            return;
+        };
+        let Some(s) = self.arena.find(key.resource) else {
+            return;
+        };
+        if !self.arena.is_claim(s) {
+            return;
+        }
+        let copy = self.arena.cpu_bytes(s);
+        if self.present_has_decoded_room(eff, w, copy, run, d, st) {
+            self.arena.admit(s, true);
+            if let Some(u) = run.present_decoded.as_mut() {
+                *u = u.plus(copy);
+            }
+        }
     }
 
     /// Starts the loads ahead of the view: the first of each lane, in the
@@ -593,6 +669,9 @@ impl Budget {
             epoch,
         };
         self.set_loading(now, s, key, w, load, presence);
+        // What the gate let through is held once it lands; a preload's
+        // copy is not (the tier lets it go first).
+        self.arena.admit(s, !preload);
         if w.urgency >= Urgency::Candidate {
             d.scores.push(self.load_event(*r, class, w, key.tier));
         }
@@ -654,10 +733,12 @@ impl Budget {
     }
 
     /// Whether a start of the present need has room for its copy in the
-    /// decoded tier (#484): beside what the tier releases for none
-    /// (`Arena::firm_decoded`) and the copies every load in flight will
-    /// bring, each at its own size (`start_decoded`), within the tier's
-    /// target. A copy started under this gate is
+    /// decoded tier (#484): beside what the tier will not release
+    /// (`Arena::held_decoded`: the present copies the gate admitted, the
+    /// copies in transit) and the copies the loads it admitted in flight
+    /// will bring, each at its own size (`start_decoded`), within the
+    /// tier's target. A preload's copy, landed or in flight, is not
+    /// counted: the tier releases it before the view's. A copy started under this gate is
     /// never released for the target (`release_decoded`): it waits,
     /// decoded, for its upload, and is not read again. With nothing firm
     /// and nothing in flight one copy starts whatever the target, so a
@@ -675,15 +756,18 @@ impl Budget {
     ) -> bool {
         let used = *run.present_decoded.get_or_insert_with(|| {
             let a = &self.arena;
-            let firm = a.firm_decoded();
-            let firm = Class::ALL.iter().fold(Bytes::ZERO, |x, c| x.plus(firm[*c]));
+            let held = a.held_decoded();
+            let held = Class::ALL.iter().fold(Bytes::ZERO, |x, c| x.plus(held[*c]));
             let mut looked = 0u32;
-            let flying = a.loading_slots().fold(Bytes::ZERO, |x, s| {
-                looked += 1;
-                x.plus(self.start_decoded(a.id(s), a.class(s), a.level(s), a.landed(s)))
-            });
+            let flying = a
+                .loading_slots()
+                .inspect(|_| looked += 1)
+                .filter(|&s| a.admitted(s))
+                .fold(Bytes::ZERO, |x, s| {
+                    x.plus(self.start_decoded(a.id(s), a.class(s), a.level(s), a.landed(s)))
+                });
             st.work = st.work.saturating_add(looked);
-            firm.plus(flying)
+            held.plus(flying)
         });
         let fits = |used: Bytes| {
             used == Bytes::ZERO || crate::regulator::fits(used, copy, eff.decoded, Bytes::ZERO)
