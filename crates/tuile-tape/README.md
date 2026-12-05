@@ -73,6 +73,43 @@ Parquet sidecar and a diagnosis of one.
 [`scan::picture_stats`] measures a picture against the camera that drew it:
 the sky's and the ground's mean luma, the star-like points, the black pixels.
 
+## A path at a height above ground
+
+A tape knows no terrain, so a path that flies low over relief is resolved
+before it is written. A waypoint may state `agl=<metres>` in place of a height
+over the ellipsoid; the generator ([`waypoints::WaypointPath::plan_over`])
+resolves it against a [`follow::Ground`] the caller hands in (a closure from
+longitude and latitude, in degrees, to metres over the ellipsoid, or `None`
+where it knows nothing). The camera flies an envelope of the ground ahead,
+not a copy of it: see [`follow`] for what it guarantees (it clears the
+highest ground of the next `lead_s` seconds, and is continuous in position
+and velocity). Every value that shapes it is the caller's.
+
+```
+use tuile_tape::follow::Follow;
+use tuile_tape::waypoints::{Length, Waypoint, WaypointPath};
+
+let path = WaypointPath {
+    waypoints: vec![
+        Waypoint::parse("0.5,42.7,agl=120:90,-5:0")?,
+        Waypoint::parse("0.6,42.7,agl=120:90,-5:60")?,
+        Waypoint::parse("0.7,42.7,agl=120:90,-5:0")?,
+    ],
+    length: Length::Natural,
+    fps: 30.0,
+    fovy_deg: 60.0,
+    start_utc: None,
+};
+let follow = Follow { lead_s: 6.0, smooth_s: 4.0, clearance_m: 30.0, sample_s: None };
+// The caller's ground: here, a plain at 800 m.
+let cameras = path.cameras_over(&|_lon: f64, _lat: f64| Some(800.0), &follow)?;
+assert!(cameras.len() > 2);
+# Ok::<(), String>(())
+```
+
+The command line's `path` has no ground to give: it refuses a waypoint over
+the ground.
+
 ## Where it sits
 
 Depends on `tuile-core` and `tuile-camera`. Used by `tuile-viewer` (record and

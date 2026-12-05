@@ -111,6 +111,17 @@ mod tests {
         ))
         .expect("parsed");
         assert_eq!((p.length, p.start_utc), (Length::Seconds(12.0), None));
+        // A height over the ground needs a ground, which this command has none of.
+        let p = parse(&words(
+            "p.mcap 12 30 45 none 1,45,agl=120:90,0:1 1.001,45,agl=120:90,0:1",
+        ))
+        .expect("parsed")
+        .1;
+        let refused = p.plan().err().expect("refused");
+        assert!(
+            refused.contains("needs a ground") && refused.contains("plan_over"),
+            "{refused}"
+        );
         for wrong in [
             "p.mcap 12 30 45 none 1,45,300:90,0:1",
             "p.mcap 12 30 45 yesterday 1,45,300:90,0:1 1.001,45,300:90,0:1",

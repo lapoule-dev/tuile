@@ -45,18 +45,28 @@ use std::f64::consts::PI;
 use glam::DVec3;
 use tuile_core::geo::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
 
+use crate::follow::{Follow, Ground};
+
 use crate::path::{bessel_slopes, monotone_slopes, Hermite};
 use crate::travel::{heading, numbers, pitched, up_at, Place, MAX_ANGLE_DEG, MAX_FRAMES};
 use crate::{Clock, Frame};
 
 /// How a command line writes a waypoint.
-const WAYPOINT_WORDS: &str = "a waypoint is <lon>,<lat>,<height>:<heading>,<pitch>[:<speed>]";
+const WAYPOINT_WORDS: &str =
+    "a waypoint is <lon>,<lat>,<height|agl=height>:<heading>,<pitch>[:<speed>]";
 
 /// A place the camera goes through, how it looks there, and how fast it
 /// goes if that is stated.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Waypoint {
+    /// Where it is. Its height is over the ellipsoid, and is not read when
+    /// [`Self::agl_m`] states one over the ground.
     pub place: Place,
+    /// The height over the ground, metres, in place of the place's height
+    /// over the ellipsoid: resolved against a ground by
+    /// [`WaypointPath::plan_over`]. A path states one for every waypoint or
+    /// for none.
+    pub agl_m: Option<f64>,
     /// Degrees from north through east.
     pub heading_deg: f64,
     /// Degrees over the horizon (below it, negative), within ±90.
@@ -67,7 +77,8 @@ pub struct Waypoint {
 
 impl Waypoint {
     /// As a command line writes it: `<lon>,<lat>,<height>:<heading>,<pitch>`,
-    /// then `:<speed>` if it states one.
+    /// then `:<speed>` if it states one. The height is metres over the
+    /// ellipsoid, or `agl=<metres>` over the ground.
     pub fn parse(text: &str) -> Result<Self, String> {
         let words: Vec<&str> = text.split(':').collect();
         let (place, look, speed) = match words.as_slice() {
@@ -76,8 +87,17 @@ impl Waypoint {
             _ => return Err(format!("{WAYPOINT_WORDS}, not {text}")),
         };
         let look = numbers(look, 2)?;
+        let (place, agl_m) = match place.rsplit_once(',') {
+            Some((lon_lat, height)) if height.trim().starts_with("agl=") => {
+                let agl = numbers(&height.trim()["agl=".len()..], 1)?[0];
+                let place = Place::parse(&format!("{lon_lat},0"))?;
+                (place, Some(agl))
+            }
+            _ => (Place::parse(place)?, None),
+        };
         Ok(Self {
-            place: Place::parse(place)?,
+            place,
+            agl_m,
             heading_deg: look[0],
             pitch_deg: look[1],
             speed,
@@ -88,6 +108,13 @@ impl Waypoint {
     fn check(&self, index: usize) -> Result<(), String> {
         let what = format!("waypoint {index}");
         self.place.check(&what)?;
+        if let Some(agl) = self.agl_m {
+            if !(agl.is_finite() && agl >= 0.0) {
+                return Err(format!(
+                    "{what}: a height over the ground is metres, zero or more, not {agl}"
+                ));
+            }
+        }
         if !self.heading_deg.is_finite() {
             return Err(format!("{what}: not a heading: {}", self.heading_deg));
         }
@@ -246,7 +273,104 @@ impl WaypointPath {
     /// is refused here.
     pub fn plan(&self) -> Result<Plan, String> {
         self.check()?;
-        Plan::new(self)
+        if let Some(i) = self.waypoints.iter().position(|w| w.agl_m.is_some()) {
+            return Err(format!(
+                "waypoint {i} states a height over the ground, which needs a ground to be \
+                 resolved against: the library entry is WaypointPath::plan_over"
+            ));
+        }
+        let curve = Curve::through(&self.waypoints)?;
+        Plan::with_curve(self, curve)
+    }
+
+    /// The curve measured and the film timed, the heights over the ground
+    /// resolved against `ground` as `follow` says ([`crate::follow`]).
+    ///
+    /// Every waypoint states a height over the ground, at least
+    /// [`Follow::clearance_m`]. The path is flown in plan as it would be at
+    /// sea level, and its **speeds are ground speeds**, over that track:
+    /// the film's time is the track's, so the look-ahead the envelope was
+    /// given is exactly [`Follow::lead_s`] of film. Only the height is the
+    /// ground's: the envelope of the ground along the way, in time, plus the
+    /// height each waypoint states (monotone between them), as a function of
+    /// the film's time ([`Plan::camera`]).
+    pub fn plan_over(&self, ground: &dyn Ground, follow: &Follow) -> Result<Plan, String> {
+        self.check()?;
+        follow.check()?;
+        let agls = self.heights_over_ground(follow)?;
+        // The path at sea level: where the camera is, and when.
+        let flat = WaypointPath {
+            waypoints: self
+                .waypoints
+                .iter()
+                .map(|w| Waypoint {
+                    place: Place {
+                        height_m: 0.0,
+                        ..w.place
+                    },
+                    agl_m: None,
+                    ..*w
+                })
+                .collect(),
+            ..self.clone()
+        };
+        let track = flat.plan()?;
+        let dt = follow.sample_s.unwrap_or(1.0 / self.fps);
+        let seconds = track.duration_s();
+        let samples = (seconds / dt).ceil() as usize;
+        let at = |i: usize| (i as f64 * dt).min(seconds);
+        let mut params = Vec::with_capacity(samples + 1);
+        let mut grounds = Vec::with_capacity(samples + 1);
+        for i in 0..=samples {
+            let (x, eye) = track.ground_track(at(i));
+            let here = ecef_to_geodetic(eye);
+            let (lon, lat) = (here.lon.to_degrees(), here.lat.to_degrees());
+            grounds.push(ground.height(lon, lat).ok_or_else(|| {
+                format!(
+                    "the ground is not known at {lon:.6}, {lat:.6}, {} s in",
+                    at(i)
+                )
+            })?);
+            params.push(x);
+        }
+        let envelope = crate::follow::envelope(&grounds, dt, follow);
+        let agl = Hermite::monotone(&track.curve.knots, &agls);
+        let times: Vec<f64> = (0..=samples).map(at).collect();
+        let heights: Vec<f64> = envelope
+            .iter()
+            .zip(&params)
+            .map(|(e, &x)| e + agl.at(x))
+            .collect();
+        let lift = Hermite::new(&times, &heights, &monotone_slopes(&times, &heights));
+        Ok(Plan {
+            lift: Some(lift),
+            ..track
+        })
+    }
+
+    /// Every waypoint's height over the ground, at least the clearance.
+    fn heights_over_ground(&self, follow: &Follow) -> Result<Vec<f64>, String> {
+        self.waypoints
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let agl = w.agl_m.ok_or_else(|| {
+                    format!("waypoint {i} states a height over the ellipsoid: over a ground, every waypoint states one over it")
+                })?;
+                if agl < follow.clearance_m {
+                    return Err(format!(
+                        "waypoint {i}: {agl} m over the ground is under the clearance of {} m",
+                        follow.clearance_m
+                    ));
+                }
+                Ok(agl)
+            })
+            .collect()
+    }
+
+    /// [`Self::plan_over`], and every frame's camera.
+    pub fn cameras_over(&self, ground: &dyn Ground, follow: &Follow) -> Result<Vec<Frame>, String> {
+        Ok(self.plan_over(ground, follow)?.cameras())
     }
 
     /// Every frame's camera, the first at the first waypoint, the last at
@@ -295,11 +419,14 @@ pub struct Plan {
     steps: u32,
     fps: f64,
     fovy: f64,
+    /// The height over the ellipsoid by the film's time, when it is not the
+    /// curve's: a path over a ground ([`WaypointPath::plan_over`]).
+    lift: Option<Hermite>,
 }
 
 impl Plan {
-    fn new(path: &WaypointPath) -> Result<Self, String> {
-        let curve = Curve::through(&path.waypoints)?;
+    /// The path flown on `curve`, which goes through its waypoints.
+    fn with_curve(path: &WaypointPath, curve: Curve) -> Result<Self, String> {
         let legs = curve.resolution(path)?;
         let (table_arcs, table_params) = curve.measure(&legs)?;
         let mut arcs = vec![0.0];
@@ -322,7 +449,14 @@ impl Plan {
             steps,
             fps: path.fps,
             fovy: path.fovy_deg.to_radians(),
+            lift: None,
         })
+    }
+
+    /// The parameter of the curve and the eye, `t` seconds into the film.
+    fn ground_track(&self, t: f64) -> (f64, DVec3) {
+        let x = self.along.at(self.timing.arc_at(t));
+        (x, self.curve.at(x))
     }
 
     /// How many frame intervals the film lasts.
@@ -370,12 +504,23 @@ impl Plan {
 
     /// The camera `t` seconds into the film.
     pub fn camera(&self, t: f64) -> Frame {
-        self.at_arc(self.timing.arc_at(t))
+        let height = self.lift.as_ref().map(|lift| lift.at(t));
+        self.frame(self.timing.arc_at(t), height)
     }
 
-    /// The camera once it has flown `arc` metres.
+    /// The camera once it has flown `arc` metres, on the curve itself: for a
+    /// path over a ground, at sea level ([`Self::camera`] lifts it).
     pub fn at_arc(&self, arc: f64) -> Frame {
-        let eye = self.curve.at(self.along.at(arc));
+        self.frame(arc, None)
+    }
+
+    /// The camera at `arc` metres, `height` over the ellipsoid if stated.
+    fn frame(&self, arc: f64, height: Option<f64>) -> Frame {
+        let x = self.along.at(arc);
+        let eye = match height {
+            Some(height) => self.curve.at_over(x, height),
+            None => self.curve.at(x),
+        };
         let zenith = up_at(eye);
         let forward = heading(eye, self.heading.at(arc));
         let pitch = self.pitch.at(arc);
@@ -533,10 +678,15 @@ impl Curve {
     /// The point at parameter `x`: the feet's curve brought back onto the
     /// ellipsoid, at the height's curve over it.
     fn at(&self, x: f64) -> DVec3 {
+        self.at_over(x, self.height.at(x))
+    }
+
+    /// The point over the feet's curve at `x`, `height` over the ellipsoid.
+    fn at_over(&self, x: f64, height: f64) -> DVec3 {
         let [a, b, c] = &self.foot;
         let foot = DVec3::new(a.at(x), b.at(x), c.at(x));
         geodetic_to_ecef(Geodetic {
-            height: self.height.at(x),
+            height,
             ..ecef_to_geodetic(foot)
         })
     }
@@ -618,6 +768,7 @@ mod tests {
     fn waypoint(place: Place, heading_deg: f64, pitch_deg: f64, speed: Option<f64>) -> Waypoint {
         Waypoint {
             place,
+            agl_m: None,
             heading_deg,
             pitch_deg,
             speed,
@@ -1002,6 +1153,13 @@ mod tests {
         ] {
             assert!(Waypoint::parse(wrong).is_err(), "{wrong}");
         }
+        let w = Waypoint::parse("0.5,42.7,agl=120:90,-5:40").expect("parsed");
+        assert_eq!(
+            (w.agl_m, w.place.lon_deg, w.place.lat_deg),
+            (Some(120.0), 0.5, 42.7)
+        );
+        assert_eq!(w.speed, Some(40.0));
+        assert!(Waypoint::parse("0.5,42.7,agl=x:90,-5").is_err());
         assert_eq!(Length::parse("natural"), Ok(Length::Natural));
         assert_eq!(Length::parse("12.5"), Ok(Length::Seconds(12.5)));
         assert!(Length::parse("long").is_err());
