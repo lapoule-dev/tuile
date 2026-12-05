@@ -10316,6 +10316,8 @@ dependencies = [
  "async-trait",
  "bytes",
  "foyer",
+ "foyer-storage",
+ "mixtrics",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",

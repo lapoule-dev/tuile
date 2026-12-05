@@ -18,11 +18,15 @@ workspace = true
 async-trait = { workspace = true }
 bytes = { workspace = true }
 foyer = { workspace = true }
+mixtrics = { workspace = true }
 thiserror = { workspace = true }
+# `sync`: the keeping store's async lock.
+tokio = { workspace = true, features = ["sync"] }
 tracing = { workspace = true }
 tuile-core = { version = "0.19.0", path = "../tuile-core" }
 
 [dev-dependencies]
+foyer-storage = { workspace = true, features = ["test_utils"] }
 tempfile = { workspace = true }
 # `time`: a test waits for the disk tier's reclaim.
 tokio = { workspace = true, features = ["time"] }
