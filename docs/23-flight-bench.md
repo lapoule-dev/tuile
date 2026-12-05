@@ -59,7 +59,7 @@ corridor archives ────────────────────�
                                         ▼
                      runner (GPU batch job, one task)
    stage the corridor in memory ─▶ shaped loopback server ─▶ headless viewer, Pace::Wall
-                                                              │ readback ring (never waits)
+                                                              │ readback buffer (never waits)
                          ┌────────────────────┬───────────────┼──────────────┐
                     frames.mp4           aux.mcap        session.mcap     validity
                          └──────── checker (bounded streams) ─┘
@@ -75,7 +75,7 @@ corridor archives ────────────────────�
 | Scenario composer: a scenario file becomes a tape | `tuile-bench` (new tool crate) | Waypoint paths (`crates/tuile-tape/src/waypoints.rs`). `agl=` waypoints and `WaypointPath::plan_over(&dyn Ground, &Follow)` in #494. Zoom and orbit generators exist only as subcommands of the `tuile-tape` binary (`crates/tuile-tape/src/bin/tuile-tape/zoom.rs`, `orbit.rs`). `tuile-tape` takes the ground it is handed and gains no dependency. |
 | Wall-clock playback | `tuile-tape` (the tape's wall frame period, sampling by instant); `tuile-viewer` (`Pace` on the app and the headless entry) | Playback is frame-locked: one pose per drawn frame (`crates/tuile-viewer/src/app/tape.rs:124`, `Headless::fly` at `crates/tuile-viewer/src/control/mod.rs:758`). |
 | Runner | beside the headless runner, `examples/wgpu-viewer` | `Headless` (`crates/tuile-viewer/src/control/mod.rs`). Its `step` (`:543`) runs on the wall's refresh, but its picture read blocks on the GPU every frame (`crates/tuile-viewer/src/app/offscreen.rs:135`). |
-| Capture | `tuile-viewer` (ring, aux targets); `tuile-film-native` (encoder) | `tuile_wgpu::ReadbackRing` (`crates/tuile-wgpu/src/readback.rs:140`) never waits and counts drops. A window's recording uses it (`crates/tuile-viewer/src/recording.rs:112`, `PictureSettings`: 30 fps, half scale, JPEG, `:134`). The film's hardware encode loop (`crates/tuile-film-native/src/encode.rs`, `nvenc.rs`). |
+| Capture | `tuile-viewer` (readback buffer, aux targets); `tuile-film-native` (encoder) | `tuile_wgpu::ReadbackRing` (`crates/tuile-wgpu/src/readback.rs:140`) never waits and counts drops. A window's recording uses it (`crates/tuile-viewer/src/recording.rs:112`, `PictureSettings`: 30 fps, half scale, JPEG, `:134`). The film's hardware encode loop (`crates/tuile-film-native/src/encode.rs`, `nvenc.rs`). |
 | Lifecycle topics | `tuile-budget` (records), `tuile-viewer` (tape sink), the fetchers (`/fetch/*`) | `BudgetObserver` (`crates/tuile-budget/src/observe.rs:167`), wired only in tests. `StepRecord` (`:93`), `FrameRecord` (`:134`), `BudgetEvent` (`:47`). Only `/budget/step` is on a tape, as aggregates (`crates/tuile-viewer/src/control/log.rs:153`). The planned topics are in `docs/explorations/graphics-budget-to-be-and-spec.md` (the MCAP session tape, §16). |
 | Corridor and shaped server | `tuile-bench` (bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
 | Checker | `tuile-bench` | `tuile-record` writes a Parquet row per frame (`crates/tuile-record/src/lib.rs:27`) and diagnoses luma flicker and black ground (`diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
@@ -194,7 +194,7 @@ One JSON object. To be written (L9), except where marked.
 | `capture.qp` | integer | the constant quantiser |
 | `capture.gop` | integer | frames between key frames |
 | `capture.b_frames` | integer | always `0`, so sample *n* of the mp4 is drawn frame *n* |
-| `capture.ring_slots` | integer | readback ring depth, as derived (§4) |
+| `capture.readback_slots` | integer | the readback buffer's depth, as derived (§4) |
 | `capture.aux_divisor` | integer | the aux planes' pixel = `aux_divisor × aux_divisor` frame pixels |
 | `capture.depth_steps_per_octave` | integer | the depth plane's quantisation (§3.5) |
 | `network.profile` | string | its name |
@@ -204,7 +204,7 @@ One JSON object. To be written (L9), except where marked.
 | `counts.frames_drawn` | integer | frames the render loop drew |
 | `counts.frames_captured` | integer | frames encoded into `frames.mp4` |
 | `counts.aux_frames` | integer | frames with all aux planes |
-| `counts.ring_high_water` | integer | most slots in flight at once |
+| `counts.readback_high_water` | integer | most slots in flight at once |
 | `counts.capture_render_us_max` | integer | most µs any frame spent on the render thread for capture |
 | `validity.valid` | boolean | §4 |
 | `validity.reasons` | array of strings | closed set, §4; empty when valid |
@@ -483,7 +483,8 @@ written (L8a–e); until then the page's sample runs carry it.
 
 TOML, `scenario.toml`. Its digest is the SHA-256 of its canonical form (keys
 sorted, numbers in shortest round-trip form) and of the corridor digest it
-names. To be written (L7), except the waypoint syntax (#494).
+names. Read and composed by `tuile-bench`'s `scenario` command; the waypoint
+syntax is `tuile-tape`'s (#494).
 
 ```toml
 [scenario]
@@ -491,9 +492,9 @@ name = "pyrenees-low"
 corridor = "pyrenees-central"
 corridor_digest = "<16 hex>"
 viewport = [1920, 1080]
-refresh_hz = 60
+refresh_hz = 60     # the tape's frame period on the wall is exactly 1/refresh_hz
 pace = "wall"
-wall_period_s = 0.016666666666666666  # the tape's frame period on the wall
+fovy_deg = 45       # optional: 45 when left out
 scene_instant_utc = "2026-06-21T10:00:00Z"
 repetitions = 3
 
@@ -512,15 +513,15 @@ clearance_m = 60
 # sample_s left out: one sample a frame
 
 [[segment]]
+kind = "hold"       # the camera still: the still frames of §5, always first
+seconds = 3
+
+[[segment]]
 kind = "path"       # waypoints, speeds = ground speed over the plan track (m/s)
 waypoints = [
   "0.10,42.80,agl=150:90,-6:120",
   "0.30,42.75,agl=120:110,-4:120",
 ]
-
-[[segment]]
-kind = "hold"       # the camera still: the still frames of §5
-seconds = 3
 
 [[segment]]
 kind = "zoom"       # straight up or down along the local vertical
@@ -531,10 +532,14 @@ seconds = 8
 kind = "orbit"      # around a point on the ground
 centre = "0.14,42.94"
 radius_m = 3000
-agl_m = 800
-turns = 1.0
+agl_m = 800         # over the ground under the camera as it goes
+turns = 1.0         # clockwise seen from above when positive
 seconds = 30
+# start_deg = 180   # only when it is the first moving segment
 ```
+
+The values above show the syntax; they are not a flight whose segments join.
+`crates/tuile-bench/scenarios/pyrenees-low.toml` is one that does.
 
 **Waypoints**: `<lon>,<lat>,<height|agl=height>:<heading>,<pitch>[:<speed>]`,
 in degrees, metres and m/s (#494).
@@ -542,7 +547,7 @@ in degrees, metres and m/s (#494).
 **`flight.parquet`**: the flight as composed, one row per tape frame, written
 by the composer beside the tape. The composer is the one place that knows
 both the camera and the ground under it; the checker and the lab read the
-motion from here instead of deriving it again. To be written (L7).
+motion from here instead of deriving it again.
 
 | Column | Type | Unit / meaning |
 |---|---|---|
@@ -559,16 +564,32 @@ motion from here instead of deriving it again. To be written (L7).
 | `heading_deg`, `pitch_deg` | float64 | where the camera looks |
 | `turn_rate_dps` | float64 | rate of change of the heading |
 
+The speeds and the turn rate are backward differences, so a held camera reads
+exactly zero. `segment_kind` is one of the four kinds above today; a reader
+shows a kind it does not know by its name and never refuses a run for it.
+
 **Rules**
 
+- The first segment is a `hold`, at the pose where the segment after it
+  starts: the still frames come before anything moves, and §5 derives its
+  defaults from them. A scenario may state more holds.
 - Each segment starts at the pose where the previous one ended. The composer
-  refuses a scenario whose segments do not join.
+  refuses a scenario whose segments do not join: positions within 10 m,
+  directions of look within 2°. Velocity is not continuous across a join.
+- Every waypoint of a `path` states its height as `agl=`.
+- An `orbit`'s `agl_m` is the height above the ground under the camera as it
+  goes, not above the centre. An orbit that is the first moving segment
+  states `start_deg`, the bearing of the camera from the centre; elsewhere
+  the end of the previous segment fixes it. A `zoom` is never the first
+  moving segment.
 - The composer resolves every height above the ground against the corridor's
   own terrain archive, as the `Ground` handed to `plan_over`. The tape that
   comes out has ellipsoid heights only, and `tuile-tape` reads no terrain.
-- A scenario states at least one `hold`, so that §5 can derive its defaults.
-- The tape carries `wall_period_s` as an MCAP metadata record, `tuile.pace`,
-  key `wall_period_s`.
+- The tape carries its wall frame period as an MCAP metadata record,
+  `tuile.pace`, key `period`: an exact reduced fraction of a second such as
+  `1/60`, never a float. In the scenario file `refresh_hz` is the source and
+  the period is `1/refresh_hz`; a file that also states `wall_period_s` is
+  refused unless the two agree.
   - The record is optional and additive: tapes without it are unchanged
     byte for byte.
   - Wall-clock playback reads it; failing that, it takes the period from
@@ -586,11 +607,11 @@ its aux planes, and the render never waits on capture.*
 - Capture goes through `ReadbackRing` only. The blocking read of the headless
   eyes (`crates/tuile-viewer/src/app/offscreen.rs:135`) is replaced, and the
   black-ground scan runs on the mapped frame, off the render thread.
-- The ring's depth is derived, not stated: `ceil(encode_p99 / frame_period) + 1`
-  slots.
+- The readback buffer's depth is derived, not stated:
+  `ceil(encode_p99 / frame_period) + 1` slots.
   - `encode_p99` is the encoder's measured latency over the run's first
     second.
-  - The ring holds the colour frame and the aux planes of the same frame
+  - A slot holds the colour frame and the aux planes of the same frame
     together.
 - When every slot is in flight, the frame is still drawn without waiting. The
   missed capture is recorded.
@@ -600,7 +621,7 @@ its aux planes, and the render never waits on capture.*
 | Reason | Condition |
 |---|---|
 | `frame_missed` | `frames_captured < frames_drawn`, or `aux_frames < frames_drawn` |
-| `ring_full` | `ring_high_water == ring_slots` at any frame |
+| `readback_full` | `readback_high_water == readback_slots` at any frame |
 | `capture_slowed_render` | any frame's `capture_us` above `capture_bound_us`. The bound is a runner option, defaulting to the spread of `frame_us` over the run's hold frames (its 99th percentile minus its median): capture work smaller than the frame's own jitter cannot be what slowed it |
 | `source_outside_corridor` | any request to the loopback server for a tile no archive holds, or any request leaving the loopback |
 | `tape_unfinished` | the run ended before the tape's last pose |
@@ -685,7 +706,7 @@ document holds it back.
 | L0x | `/budget/exchanges` | a forced exchange reads back with its victim, its allowance before and after, and a refused one with its reason | 4 | #480 | after #480 |
 | L1a | `tuile-tape`: optional `tuile.pace` metadata, sampling a pose by instant | an old tape round-trips byte for byte; a pose at an instant between two frames is their interpolation; a tape with no period and no caller's period is refused | 4 | — | free |
 | L1b | `tuile-viewer`: `Pace::Wall` / `Pace::Frame` on the app and the headless entry; `/viewer/pace` | with a refresh slower than the tape, a wall-paced run ends at the tape's duration and draws the poses of the wall instants | 5 | L1a | after L1a |
-| L2 | Headless capture through the ring; `/viewer/frame`, `/viewer/uploads` in the headless log; the invariant of §4 as part of the verdict | a sink made slow makes the run invalid with `ring_full`, and no frame waits | 8 | — | free |
+| L2 | Headless capture through the readback buffer; `/viewer/frame`, `/viewer/uploads` in the headless log; the invariant of §4 as part of the verdict | a sink made slow makes the run invalid with `readback_full`, and no frame waits | 8 | — | free |
 | L3 | Waypoints at a height above the ground | `crates/tuile-tape/tests/agl.rs` | — | — | #494, in review |
 | L4 | Capture → the film's hardware encoder, H.264 with no B-frames; a software encoder where no card is present | mp4 sample count equals drawn frames | 6 | L2 | after L2 |
 | L5 | Aux targets in the real pass: ids, depth, luma; `/aux/draws` | on a fixture, the centre pixel's id is the draw item drawn there | 14 | L2 | after L2 |
