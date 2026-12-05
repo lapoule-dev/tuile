@@ -299,14 +299,19 @@ fn whole_life() -> Result<(), String> {
     run.steps(30);
     if let Some(h) = run.handover() {
         eprintln!(
-            "hand-over, render thread: {} steps, {:?} each on average, worst {:?}; {} frame records, {:?} each, worst {:?}",
-            h.steps,
-            h.step_total / u32::try_from(h.steps.max(1)).unwrap_or(u32::MAX),
-            h.step_max,
-            h.frames,
-            h.frame_total / u32::try_from(h.frames.max(1)).unwrap_or(u32::MAX),
-            h.frame_max,
+            "hand-over, step observer: {} calls, {:?} each on average, worst {:?}",
+            h.step.n,
+            h.step.total / u32::try_from(h.step.n.max(1)).unwrap_or(u32::MAX),
+            h.step.max,
         );
+        for (name, s) in &h.topics {
+            eprintln!(
+                "  {name}: {} offered, {:?} each on average, worst {:?}",
+                s.n,
+                s.total / u32::try_from(s.n.max(1)).unwrap_or(u32::MAX),
+                s.max,
+            );
+        }
     }
     let path = run.finish().expect("the log closes").expect("a log path");
     assert_eq!(path, log);
@@ -321,6 +326,7 @@ fn whole_life() -> Result<(), String> {
         "/budget/frame",
         "/fetch/done",
         "/budget/dropped",
+        "/budget/handover",
     ] {
         assert!(
             messages.iter().any(|m| m.topic == name),
