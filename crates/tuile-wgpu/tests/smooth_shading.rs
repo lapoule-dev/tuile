@@ -502,3 +502,205 @@ fn the_light_does_not_jump_at_a_tile_border() {
         );
     }
 }
+
+/// Oblique ridges, metres: the crest runs north-west, `wave` metres from
+/// crest to crest along a meridian and along a parallel alike, `height`
+/// from crest to trough, so along a tile's west or east side the slope
+/// turns, and a sun along the side or across it reads it.
+fn oblique_ridges(wave: f64, height: f64) -> impl Fn(f64, f64) -> f64 {
+    move |lon: f64, lat: f64| {
+        let east = lon * tuile_core::geo::WGS84_A * lat.cos();
+        let north = lat * tuile_core::geo::WGS84_A;
+        1_500.0 + 0.5 * height * (std::f64::consts::TAU * (east + north) / wave).cos()
+    }
+}
+
+/// The relief's own normal at `lon`, `lat`, in the Earth's frame: what a
+/// source holding the whole height field states there, at every level.
+fn normal_of(relief: &dyn Fn(f64, f64) -> f64, lon: f64, lat: f64) -> Vec3 {
+    let d = 1.0e-7;
+    let at = |lon: f64, lat: f64| {
+        geodetic_to_ecef(Geodetic {
+            lon,
+            lat,
+            height: relief(lon, lat),
+        })
+    };
+    let east = at(lon + d, lat) - at(lon - d, lat);
+    let north = at(lon, lat + d) - at(lon, lat - d);
+    east.cross(north).normalize().as_vec3()
+}
+
+/// [`ground_over`], with the relief's own normals when `stated`, as a
+/// source that serves them states them; with none of its source's
+/// otherwise, lit by its faces.
+fn ground_stated(
+    tile: TileId,
+    steps: usize,
+    relief: &dyn Fn(f64, f64) -> f64,
+    stated: bool,
+) -> DecodedTileContent {
+    let mut content = ground_over(tile, steps, relief);
+    if !stated {
+        return content;
+    }
+    let origin = content.local_origin_ecef;
+    for mesh in &mut content.meshes {
+        mesh.normals = Some(
+            mesh.positions
+                .iter()
+                .map(|p| {
+                    let g = tuile_core::geo::ecef_to_geodetic(origin + Vec3::from(*p).as_dvec3());
+                    normal_of(relief, g.lon, g.lat).to_array()
+                })
+                .collect(),
+        );
+    }
+    content
+}
+
+/// The ridges' heights crest to trough, metres, 1.7 km apart: the steepest
+/// slopes 27°, 57° and 69°. A level-13 tile's vertices are 150 m apart, so
+/// a source states each wave with eleven of them at that level: as steep as
+/// a crest that sharp can be told there.
+const RIDGE_HEIGHTS: [f64; 3] = [200.0, 600.0, 1_000.0];
+const RIDGE_WAVE: f64 = 1_700.0;
+/// The sun's height over the horizon, degrees: the lower, the more a slope
+/// turns the light.
+const SUN_HEIGHTS: [f64; 3] = [20.0, 10.0, 5.0];
+/// Where the sun stands, degrees east of north: across the border (east)
+/// and along it (north).
+const SUN_BEARINGS: [(&str, f64); 2] = [("across", 90.0), ("along", 0.0)];
+
+/// Of the points on the fine tiles' west side at `lon`, each the highest
+/// at its latitude (the surface's, not a skirt's foot under it), the
+/// latitude and the normal it is drawn with.
+fn border_normals(pump: &ContentPump, tiles: &[TileId], lon: f64) -> Vec<(f64, Vec3)> {
+    let mut tops: Vec<(f64, f64, Vec3)> = Vec::new();
+    for id in tiles {
+        for (p, n) in on_the_sides(pump.prepared(*id).expect("uploaded")) {
+            let g = tuile_core::geo::ecef_to_geodetic(p);
+            if (g.lon - lon).abs() > 1.0e-9 {
+                continue;
+            }
+            match tops.iter_mut().find(|t| (t.0 - g.lat).abs() < 1.0e-9) {
+                Some(top) if top.1 >= g.height => {}
+                Some(top) => *top = (g.lat, g.height, n.normalize()),
+                None => tops.push((g.lat, g.height, n.normalize())),
+            }
+        }
+    }
+    tops.into_iter().map(|(lat, _, n)| (lat, n)).collect()
+}
+
+/// **A point on a level change is lit as beside its own level.** Two
+/// level-13 tiles east of a level-12 one, over oblique ridges, each tile
+/// with its source's normals and, apart, lit by its own faces; the control
+/// puts two level-13 tiles west instead. Over [`RIDGE_HEIGHTS`],
+/// [`SUN_HEIGHTS`] and [`SUN_BEARINGS`]:
+///
+/// - every point on the border is drawn with the normal the fine tiles
+///   state there, within 0.05°, not with one the coarse tile interpolates
+///   between its vertices 800 m apart (the fine ones' are 150 m apart).
+///   With their source's normals that is the control's, the relief's own;
+///   lit by their faces, their own faces' — the control's two fine tiles
+///   state the side from both sides of it, which at a level change no tile
+///   can;
+/// - the light steps across the border no more than inside either tile,
+///   plus a level, as `the_light_does_not_jump_at_a_tile_border` reads it.
+///
+/// Every case is printed before the verdict.
+#[test]
+fn a_point_on_a_level_change_is_lit_as_beside_its_level() {
+    let Some(gpu) = gpu() else { return };
+    let west = TileId::from_terrain(12, 2_120, 1_500);
+    let east = [
+        TileId::from_terrain(13, 4_242, 3_001),
+        TileId::from_terrain(13, 4_242, 3_000),
+    ];
+    let control = [
+        TileId::from_terrain(13, 4_241, 3_001),
+        TileId::from_terrain(13, 4_241, 3_000),
+    ];
+    let border = rect_of(west).east;
+    let (eye, base) = over_the_east_side(west, 5_500.0);
+    let up = eye.normalize();
+    let north = (DVec3::Z - up * DVec3::Z.dot(up)).normalize();
+    let east_way = north.cross(up);
+    let (mut cases, mut failed) = (Vec::new(), Vec::new());
+    for height in RIDGE_HEIGHTS {
+        let relief = oblique_ridges(RIDGE_WAVE, height);
+        for stated in [true, false] {
+            let made =
+                |tile: TileId, steps: usize| (tile, ground_stated(tile, steps, &relief, stated));
+            let fine: Vec<_> = east.iter().map(|t| made(*t, 16)).collect();
+            let drawn_with = |wests: Vec<(TileId, DecodedTileContent)>| {
+                let tiles: Vec<_> = wests.into_iter().chain(fine.iter().cloned()).collect();
+                let ids: Vec<TileId> = tiles.iter().map(|t| t.0).collect();
+                let mut messages = vec![support::select(exacts(&ids), 1)];
+                messages.extend(tiles.iter().map(|(id, c)| mesh(*id, 1, c.clone())));
+                let mut pump = ContentPump::new(eye);
+                pump.set_stitching(Some(tuile_wgpu::Morphing::AtOnce));
+                pump.pump(&mut Scripted::new(messages), &gpu, FrameDeadline::UNBOUNDED);
+                pump
+            };
+            let mut coarse = drawn_with(vec![made(west, 6)]);
+            let mut level = drawn_with(control.iter().map(|t| made(*t, 16)).collect());
+            let alone = drawn_with(Vec::new());
+            let seen = border_normals(&coarse, &east, border);
+            let off = |want: &[(f64, Vec3)]| {
+                seen.iter()
+                    .filter_map(|(lat, n)| {
+                        let (_, m) = want.iter().find(|(l, _)| (l - lat).abs() < 1.0e-9)?;
+                        Some(n.angle_between(*m).to_degrees())
+                    })
+                    .fold(0.0f32, f32::max)
+            };
+            let (off_fine, off_control) = (
+                off(&border_normals(&alone, &east, border)),
+                off(&border_normals(&level, &east, border)),
+            );
+            let normals = if stated {
+                "source normals"
+            } else {
+                "face normals"
+            };
+            // With their source's normals the fine tiles state the relief's
+            // own, as the control's do. Lit by their faces, they state their
+            // side from their own faces only, where the control's tiles
+            // state it from both sides: what no tile at a level change can.
+            let off = if stated { off_control } else { off_fine };
+            if off > 0.05 {
+                failed.push(format!(
+                    "ridges {height} m, {normals}: the border drawn {off_fine:.2}° off the fine \
+                     tiles' own normals, {off_control:.2}° off the control's"
+                ));
+            }
+            for elevation in SUN_HEIGHTS {
+                for (bearing, azimuth) in SUN_BEARINGS {
+                    let (e, a) = (elevation.to_radians(), azimuth.to_radians());
+                    let toward = (north * a.cos() + east_way * a.sin()) * e.cos() + up * e.sin();
+                    let mut view = base;
+                    let travels = -toward;
+                    view.sun_dir = [travels.x as f32, travels.y as f32, travels.z as f32, 0.0];
+                    let (step, inside) = steps(&picture(&gpu, &mut coarse, eye, &view));
+                    let (control_step, _) = steps(&picture(&gpu, &mut level, eye, &view));
+                    let case = format!(
+                        "ridges {height} m, {normals}, sun {elevation}° {bearing}: normals \
+                         {off_fine:.2}° off the fine tiles', {off_control:.2}° off the control's; step {step:.2}/255 across, {inside:.2} inside (control across \
+                         {control_step:.2})"
+                    );
+                    if step > inside + 1.0 {
+                        failed.push(case.clone());
+                    }
+                    cases.push(case);
+                }
+            }
+        }
+    }
+    println!("{}", cases.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "a level change is lit apart from its level: {failed:#?}"
+    );
+}

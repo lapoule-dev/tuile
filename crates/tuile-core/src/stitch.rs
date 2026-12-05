@@ -1079,10 +1079,17 @@ impl<'g, 'a> Book<'g, 'a> {
             })
     }
 
-    /// The normal a point is drawn with: the mean of what each tile with a
-    /// side through it says there, each tile once, summed in the tiles'
-    /// order so that it is one number whoever asks. Zero when none has
-    /// normals.
+    /// The normal a point is drawn with: the mean of what each of the
+    /// finest tiles with a side through it says there, each tile once,
+    /// summed in the tiles' order so that it is one number whoever asks.
+    /// Zero when none has normals.
+    ///
+    /// The finest only, as for the ground's height ([`Pin::lift`]): a
+    /// coarse tile states a point between two of its vertices by
+    /// interpolating theirs, hundreds of metres apart, and misses the
+    /// relief between; a finer one states the relief there. Every tile that
+    /// has the point draws it with that normal, the coarse one's vertex
+    /// there included, so both sides of the border are lit alike.
     fn mean_normal(
         grid: &Grid<'_>,
         line: LineKey,
@@ -1092,7 +1099,7 @@ impl<'g, 'a> Book<'g, 'a> {
         let mut sides = sides.to_vec();
         sides.sort_by_key(|(n, side, _)| (grid.key(*n), *side));
         sides.dedup_by_key(|(n, ..)| *n);
-        sides
+        let said: Vec<Said> = sides
             .iter()
             .filter_map(|&(n, side, stretch)| {
                 let at = if line.0 || pos >= stretch.0 as f64 {
@@ -1101,10 +1108,18 @@ impl<'g, 'a> Book<'g, 'a> {
                     pos + grid.round as f64
                 };
                 let along = (at - stretch.0 as f64) / (stretch.1 - stretch.0) as f64;
-                grid.tiles[n].edges.normal_on(side, along.clamp(0.0, 1.0))
+                let normal = grid.tiles[n].edges.normal_on(side, along.clamp(0.0, 1.0))?;
+                Some((Self::fineness(grid, n), normal))
             })
-            .fold(Vec3::ZERO, |sum, n| sum + n)
-            .normalize_or_zero()
+            .collect::<Vec<_>>();
+        finest_mean(&said)
+    }
+
+    /// How fine a tile's statement of the ground is: its level, then the
+    /// level of the data its surface is from.
+    fn fineness(grid: &Grid<'_>, n: usize) -> (u32, u32) {
+        let t = &grid.tiles[n];
+        (t.level, t.source)
     }
 
     /// Where tiles' corners meet at `node`.
@@ -1155,15 +1170,16 @@ impl<'g, 'a> Book<'g, 'a> {
         }
     }
 
-    /// The normal where tiles' corners meet: [`Self::mean_normal`] over the
-    /// sides of both lines through the node, each tile once.
+    /// The normal where tiles' corners meet: as [`Self::mean_normal`], the
+    /// finest tiles' over the sides of both lines through the node, each
+    /// tile once.
     fn node_normal(
         grid: &Grid<'_>,
         node: (u64, u64),
         meridian: &[(usize, usize, (u64, u64))],
         parallel: &[(usize, usize, (u64, u64))],
     ) -> Vec3 {
-        let mut sides: Vec<(Key, usize, Vec3)> = Vec::new();
+        let mut sides: Vec<(Key, usize, Said)> = Vec::new();
         let mut take = |line: LineKey, pos: f64, of: &[(usize, usize, (u64, u64))]| {
             for &(n, side, stretch) in of {
                 let at = if line.0 || pos >= stretch.0 as f64 {
@@ -1173,7 +1189,7 @@ impl<'g, 'a> Book<'g, 'a> {
                 };
                 let along = (at - stretch.0 as f64) / (stretch.1 - stretch.0) as f64;
                 if let Some(normal) = grid.tiles[n].edges.normal_on(side, along.clamp(0.0, 1.0)) {
-                    sides.push((grid.key(n), n, normal));
+                    sides.push((grid.key(n), n, (Self::fineness(grid, n), normal)));
                 }
             }
         };
@@ -1181,11 +1197,26 @@ impl<'g, 'a> Book<'g, 'a> {
         take((false, node.1), node.0 as f64, parallel);
         sides.sort_by_key(|(key, n, _)| (*key, *n));
         sides.dedup_by_key(|(_, n, _)| *n);
-        sides
-            .iter()
-            .fold(Vec3::ZERO, |sum, (_, _, n)| sum + *n)
-            .normalize_or_zero()
+        let said: Vec<Said> = sides.into_iter().map(|(_, _, said)| said).collect();
+        finest_mean(&said)
     }
+}
+
+/// A normal a tile states at a point, with how fine the tile is: its
+/// level, then the level of the data its surface is from.
+type Said = ((u32, u32), Vec3);
+
+/// Of the normals tiles state at one point, each with how fine the tile
+/// is, the mean of the finest tiles', summed in the order given; zero when
+/// there is none.
+fn finest_mean(said: &[Said]) -> Vec3 {
+    let Some(finest) = said.iter().map(|(fine, _)| *fine).max() else {
+        return Vec3::ZERO;
+    };
+    said.iter()
+        .filter(|(fine, _)| *fine == finest)
+        .fold(Vec3::ZERO, |sum, (_, n)| sum + *n)
+        .normalize_or_zero()
 }
 
 /// **What each drawn tile has to do for the frame's tiles to meet.**
