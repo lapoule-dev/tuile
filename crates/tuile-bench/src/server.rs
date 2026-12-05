@@ -203,6 +203,9 @@ impl Default for Config {
     }
 }
 
+/// A tile as the draws key it: route, level, column, row.
+type AskKey = (&'static str, u32, u64, u64);
+
 /// What every request reads.
 struct Shared {
     corridor: Arc<Corridor>,
@@ -215,7 +218,7 @@ struct Shared {
     first_keys: usize,
     layer_json: Bytes,
     /// How many times each tile has been asked for, for the draws.
-    asked: Mutex<HashMap<(&'static str, u32, u64, u64), u32>>,
+    asked: Mutex<HashMap<AskKey, u32>>,
     misses: Mutex<Misses>,
 }
 
@@ -225,7 +228,7 @@ impl Shared {
     }
 
     /// The count of earlier asks for a tile, and this one counted.
-    fn nth(&self, key: (&'static str, u32, u64, u64)) -> u32 {
+    fn nth(&self, key: AskKey) -> u32 {
         let mut asked = self.asked.lock().expect("asked");
         let n = asked.entry(key).or_insert(0);
         let nth = *n;
