@@ -1457,7 +1457,9 @@ mod tests {
         first
             .put(&format!("{key}2"), Bytes::from(vec![8u8; fits + 1]), None)
             .await;
-        first.put("after", Bytes::from(vec![7u8; 1 << 20]), None).await;
+        first
+            .put("after", Bytes::from(vec![7u8; 1 << 20]), None)
+            .await;
         first.close().await.expect("close");
         let (refused, dropped) = (first.refused_writes(), first.dropped_writes());
         drop(first);
