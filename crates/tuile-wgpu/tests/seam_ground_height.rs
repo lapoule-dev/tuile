@@ -135,6 +135,19 @@ impl Camera {
         }
     }
 
+    /// Where `p` (ECEF) falls on the picture, in pixels, if in front.
+    fn projected(&self, p: DVec3) -> Option<glam::Vec2> {
+        let clip = self.view_proj * (p - self.eye).as_vec3().extend(1.0);
+        if clip.w <= 0.0 {
+            return None;
+        }
+        let ndc = clip.xy() / clip.w;
+        Some(glam::Vec2::new(
+            (ndc.x * 0.5 + 0.5) * SIZE as f32,
+            (0.5 - ndc.y * 0.5) * SIZE as f32,
+        ))
+    }
+
     /// The pixel `p` (ECEF) falls on, if in the picture.
     fn pixel(&self, p: DVec3) -> Option<(u32, u32)> {
         let clip = self.view_proj * (p - self.eye).as_vec3().extend(1.0);
@@ -674,31 +687,42 @@ fn largest_deviation(seen: &Picture, want: &Picture, camera: &Camera) -> f32 {
     most
 }
 
-/// [`largest_deviation`], read 8% inside each tile's sides rather than 4%:
-/// clear of what a tile drawn where its source puts it hangs at its edge.
+/// The largest departure over the same tiles, read one pixel at a time at
+/// each of `Footprint::PLACES`, where the tile's outline holds
+/// the pixel's centre (`tuile_core::seam::Footprint`).
 fn largest_deviation_inside(seen: &Picture, want: &Picture, camera: &Camera) -> f32 {
+    largest_deviation_over(seen, want, camera, &[16, 17])
+}
+
+fn largest_deviation_over(seen: &Picture, want: &Picture, camera: &Camera, xs: &[u64]) -> f32 {
+    use tuile_core::seam::Footprint;
     let place = |id: TileId, fu: f64, fv: f64| {
         let r = rect_of(id);
         ground(r.west + fu * r.width(), r.south + fv * r.height(), 0.0)
     };
     let mut most = 0.0f32;
-    for x in [16u64, 17] {
+    for &x in xs {
         for y in 16..20u64 {
             let id = TileId::from_terrain(5, x, y);
-            for (u, v) in [
-                (0.5, 0.5),
-                (0.08, 0.5),
-                (0.92, 0.5),
-                (0.5, 0.08),
-                (0.5, 0.92),
-                (0.08, 0.08),
-                (0.08, 0.92),
-                (0.92, 0.08),
-                (0.92, 0.92),
-            ] {
-                let p = place(id, u, v);
-                if let (Some(a), Some(b)) = (seen.at(camera, p), want.at(camera, p)) {
-                    most = most.max((a - b).abs());
+            let corners: Option<Vec<glam::Vec2>> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                .iter()
+                .map(|(u, v)| camera.projected(place(id, *u, *v)))
+                .collect();
+            let Some(outline) = corners.map(Footprint) else { continue };
+            for u in Footprint::PLACES {
+                for v in Footprint::PLACES {
+                    let Some((col, row)) = camera
+                        .projected(place(id, u, v))
+                        .and_then(|at| outline.pixel(at))
+                        .filter(|(c, r)| *c < SIZE && *r < SIZE)
+                    else {
+                        continue;
+                    };
+                    let i = (row * SIZE + col) as usize;
+                    let (a, b) = (seen.0[i], want.0[i]);
+                    if a > 0.0 && b > 0.0 {
+                        most = most.max((a - b).abs());
+                    }
                 }
             }
         }
@@ -922,7 +946,13 @@ fn measure_the_chord_terms() {
                             largest_deviation_inside(&seen_air, &want, &camera),
                             largest_deviation_inside(&seen_bare, &surface, &camera),
                         );
-                        cells.push(format!("{air:.2}/{bare:.2} ({air8:.2}/{bare8:.2})"));
+                        let (band_air, band_bare) = (
+                            largest_deviation_over(&seen_air, &want, &camera, &[15]),
+                            largest_deviation_over(&seen_bare, &surface, &camera, &[15]),
+                        );
+                        cells.push(format!(
+                            "{air:.2}/{bare:.2} ({air8:.2}/{bare8:.2}) [band {band_air:.2}/{band_bare:.2}]"
+                        ));
                     }
                     rows.push(format!(
                         "{name} | {camera_name} | sun {elevation} | {} | {}",

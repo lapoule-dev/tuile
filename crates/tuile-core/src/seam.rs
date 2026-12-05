@@ -581,6 +581,51 @@ pub fn residuals(
     }
 }
 
+/// A tile's footprint on a picture: its outline in pixels, `x` rightward
+/// and `y` downward, as a projection puts the tile's sides there — what a
+/// picture of the ground is read inside, for that tile.
+///
+/// A picture is read for a tile one pixel at a time, at [`Footprint::PLACES`]
+/// across it, and only at a pixel whose centre the outline holds: never a
+/// window that reaches over the tile's edge, onto its neighbour or the sky.
+/// A tile two pixels wide near the limb is read where it is drawn, or not
+/// at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Footprint(pub Vec<glam::Vec2>);
+
+impl Footprint {
+    /// Where across a tile, from its west or south side, as a part of it, a
+    /// picture of it is read: its middle, and near each side and corner.
+    pub const PLACES: [f64; 3] = [0.08, 0.5, 0.92];
+
+    /// The pixel `at` falls in, if the outline holds that pixel's centre.
+    pub fn pixel(&self, at: glam::Vec2) -> Option<(u32, u32)> {
+        if !(at.x >= 0.0 && at.y >= 0.0) {
+            return None;
+        }
+        let (col, row) = (at.x.floor(), at.y.floor());
+        self.holds(glam::Vec2::new(col + 0.5, row + 0.5))
+            .then_some((col as u32, row as u32))
+    }
+
+    /// Whether `p` is inside the outline: an odd number of its sides cross
+    /// the ray from `p` rightward.
+    pub fn holds(&self, p: glam::Vec2) -> bool {
+        let n = self.0.len();
+        let mut inside = false;
+        for i in 0..n {
+            let (a, b) = (self.0[i], self.0[(i + 1) % n]);
+            if (a.y > p.y) != (b.y > p.y) {
+                let x = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x);
+                if p.x < x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -838,5 +883,39 @@ mod tests {
         }];
         let alone = residuals(&top, (2, 1), None, Tolerance::Metres(0.001));
         assert_eq!(alone.uncovered, 2, "west and east only: {alone:?}");
+    }
+
+    /// A pixel is read for a tile only where the tile's outline holds the
+    /// pixel's centre: a square of four pixels holds the centres of four,
+    /// and a sliver narrower than a pixel between two centres holds none.
+    #[test]
+    fn a_footprint_reads_a_pixel_only_where_it_holds_its_centre() {
+        use glam::Vec2;
+        let square = Footprint(vec![
+            Vec2::new(2.0, 2.0),
+            Vec2::new(4.0, 2.0),
+            Vec2::new(4.0, 4.0),
+            Vec2::new(2.0, 4.0),
+        ]);
+        assert_eq!(square.pixel(Vec2::new(2.1, 3.9)), Some((2, 3)));
+        assert_eq!(square.pixel(Vec2::new(3.0, 3.0)), Some((3, 3)));
+        assert_eq!(square.pixel(Vec2::new(4.2, 3.0)), None);
+        assert_eq!(square.pixel(Vec2::new(-0.5, 3.0)), None);
+        let sliver = Footprint(vec![
+            Vec2::new(5.6, 0.0),
+            Vec2::new(6.4, 0.0),
+            Vec2::new(6.4, 9.0),
+            Vec2::new(5.6, 9.0),
+        ]);
+        assert_eq!(sliver.pixel(Vec2::new(5.7, 4.2)), None);
+        assert_eq!(sliver.pixel(Vec2::new(6.3, 4.2)), None);
+        let across = Footprint(vec![
+            Vec2::new(5.4, 0.0),
+            Vec2::new(6.6, 0.0),
+            Vec2::new(6.6, 9.0),
+            Vec2::new(5.4, 9.0),
+        ]);
+        assert_eq!(across.pixel(Vec2::new(5.45, 4.2)), Some((5, 4)));
+        assert_eq!(across.pixel(Vec2::new(6.55, 4.2)), Some((6, 4)));
     }
 }

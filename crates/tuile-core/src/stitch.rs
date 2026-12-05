@@ -755,11 +755,10 @@ impl Grid<'_> {
             .collect()
     }
 
-    /// Where the ground is at a point where tiles meet: on the line of the
-    /// coarsest tile that touches it — its corner as its mesh has it, or,
-    /// for a point part-way along one of its sides, that side as it is
-    /// drawn, its own ends settled first. That asks only ever coarser tiles,
-    /// so it ends.
+    /// Where the ground is at a point where tiles' corners meet: the corner
+    /// of the finest tile that has one there, as its mesh has it. A tile
+    /// whose side only passes through the point is coarser than every tile
+    /// with a corner there, and only interpolates: it never decides.
     fn meeting(&self, x: u64, y: u64) -> Option<DVec3> {
         let x = x % self.round;
         if let Some(known) = self.met.borrow().get(&(x, y)) {
@@ -768,13 +767,13 @@ impl Grid<'_> {
         let mut best: Option<(Key, usize, usize, f64)> = None;
         let mut hold = |n: usize, side: usize, along: f64| {
             let key = self.key(n);
-            if best.is_none_or(|(least, ..)| key < least) {
+            if best.is_none_or(|(most, ..)| key > most) {
                 best = Some((key, n, side, along));
             }
         };
         if let Some(sides) = self.lines.get(&(true, x)) {
             for &(n, side, stretch) in sides {
-                if (stretch.0..=stretch.1).contains(&y) {
+                if y == stretch.0 || y == stretch.1 {
                     hold(n, side, Self::along(stretch, y));
                 }
             }
@@ -783,19 +782,13 @@ impl Grid<'_> {
             for &(n, side, stretch) in sides {
                 // A tile against the antimeridian ends where the round does.
                 for at in [x, x + self.round] {
-                    if (stretch.0..=stretch.1).contains(&at) {
+                    if at == stretch.0 || at == stretch.1 {
                         hold(n, side, Self::along(stretch, at));
                     }
                 }
             }
         }
-        let at = best.and_then(|(_, n, side, along)| {
-            if along <= 0.0 || along >= 1.0 {
-                self.tiles[n].edges.on(side, along)
-            } else {
-                line_at(&self.settled(n, side), along)
-            }
-        });
+        let at = best.and_then(|(_, n, side, along)| self.tiles[n].edges.on(side, along));
         self.met.borrow_mut().insert((x, y), at);
         at
     }
@@ -1021,62 +1014,23 @@ impl<'g, 'a> Book<'g, 'a> {
         if let Some(node) = here.iter().find_map(|m| m.node) {
             return self.node(node);
         }
-        // The member of the coarsest tile is where the point is said to be.
+        // The finest tile with a vertex here says where the point is: its
+        // vertex, as its mesh has it. A tile that only interpolates here has
+        // no member, and never decides.
         let said = here
             .iter()
-            .min_by_key(|m| (grid.key(m.tile), m.pos.to_bits()))?;
+            .max_by_key(|m| (grid.key(m.tile), std::cmp::Reverse(m.pos.to_bits())))?;
+        let at = grid.tiles[said.tile].edges.on(said.side, said.along)?;
         let slack = here.iter().map(|m| m.slack).fold(0.0, f64::max);
         let covering = grid.covering(line, said.pos, slack);
-        let (owner, side, stretch) = *covering.iter().min_by_key(|(n, ..)| grid.key(*n))?;
-        let along = match here.iter().find(|m| m.tile == owner && m.side == side) {
-            Some(own) => own.along,
-            None => {
-                let pos = if line.0 || said.pos >= stretch.0 as f64 - slack {
-                    said.pos
-                } else {
-                    said.pos + grid.round as f64
-                };
-                (pos - stretch.0 as f64) / (stretch.1 - stretch.0) as f64
-            }
-        };
-        let at = line_at(&grid.settled(owner, side), along)?;
         let normal = Self::mean_normal(grid, line, said.pos, &covering);
-        let ground =
-            Self::finest_ground(grid, &[(line, said.pos, &covering)]).unwrap_or(at.length());
         Some(Self::pin(
             at,
             normal,
-            ground,
+            at.length(),
             covering.iter().map(|c| c.0),
             grid,
         ))
-    }
-
-    /// How far from the Earth's centre the ground is at a point: on the
-    /// side of the finest tile through it — at a vertex of that tile, the
-    /// vertex as its source put it. `None` when no tile there has a side
-    /// with vertices.
-    fn finest_ground(grid: &Grid<'_>, lines: &[(LineKey, f64, &[SideOn])]) -> Option<f64> {
-        lines
-            .iter()
-            .flat_map(|&(line, pos, sides)| {
-                sides.iter().map(move |&(n, side, stretch)| {
-                    let at = if line.0 || pos >= stretch.0 as f64 {
-                        pos
-                    } else {
-                        pos + grid.round as f64
-                    };
-                    let along = (at - stretch.0 as f64) / (stretch.1 - stretch.0) as f64;
-                    (n, side, along.clamp(0.0, 1.0))
-                })
-            })
-            .filter(|(n, side, _)| !grid.tiles[*n].edges.sides[*side].is_empty())
-            .max_by_key(|(n, side, _)| (grid.key(*n), *side))
-            .and_then(|(n, side, along)| {
-                let edges = &grid.tiles[n].edges;
-                let local = edges.place_on(side, along)?;
-                Some((edges.origin + local).length())
-            })
     }
 
     /// The normal a point is drawn with: the mean of what each tile with a
@@ -1118,14 +1072,7 @@ impl<'g, 'a> Book<'g, 'a> {
             let meridian = grid.covering((true, node.0), node.1 as f64, 0.0);
             let parallel = grid.covering((false, node.1), node.0 as f64, 0.0);
             let normal = Self::node_normal(grid, node, &meridian, &parallel);
-            let ground = Self::finest_ground(
-                grid,
-                &[
-                    ((true, node.0), node.1 as f64, &meridian),
-                    ((false, node.1), node.0 as f64, &parallel),
-                ],
-            )
-            .unwrap_or(at.length());
+            let ground = at.length();
             let touching = meridian.iter().chain(&parallel).map(|c| c.0);
             Self::pin(at, normal, ground, touching, grid)
         });
@@ -2903,6 +2850,275 @@ mod tests {
             assert_eq!(
                 folded, 0,
                 "seed {seed}: {folded} triangles turned over by the band ({after:?})"
+            );
+        }
+    }
+
+    /// The deepest level the zoom reaches, and the ground's levels below it.
+    const ZOOM_TOP: u32 = 12;
+    const ZOOM_DEEP: u32 = 15;
+
+    /// A tile's corners in units of [`ZOOM_DEEP`]: west, south, east, north.
+    fn zoom_box(level: u32, x: u64, y: u64) -> [u64; 4] {
+        let s = ZOOM_DEEP - level;
+        [x << s, y << s, (x + 1) << s, (y + 1) << s]
+    }
+
+    /// The tiles a camera at `eye` draws over a block of level-12 tiles:
+    /// one refined while the eye is nearer its middle than twice its size.
+    fn zoom_select(eye: DVec3, level: u32, x: u64, y: u64, out: &mut Vec<(u32, u64, u64)>) {
+        let size = PI / 2f64.powi(level as i32);
+        let (lon, lat) = (
+            -PI + (x as f64 + 0.5) * size,
+            -PI / 2.0 + (y as f64 + 0.5) * size,
+        );
+        let middle = geodetic_to_ecef(Geodetic {
+            lon,
+            lat,
+            height: relief(level, lon, lat),
+        });
+        if level < ZOOM_DEEP && (middle - eye).length() < 2.0 * size * 6.371e6 {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                zoom_select(eye, level + 1, 2 * x + dx, 2 * y + dy, out);
+            }
+        } else {
+            out.push((level, x, y));
+        }
+    }
+
+    /// What one frame of the zoom draws, tile by tile: each drawn vertex by
+    /// its texture coordinate, where it is in the Earth's frame; the plan's
+    /// inserts and pins (a change remakes the buffers); the bytes of the
+    /// buffers; which levels touch each side.
+    struct ZoomTile {
+        at: HashMap<(u32, u32), DVec3>,
+        border: HashMap<(u32, u32), usize>,
+        /// The finest level touching each border vertex's point.
+        finest_at: HashMap<(u32, u32), u32>,
+        remade: (Vec<Vec<Insert>>, Vec<Vec<Pin>>),
+        knots: Vec<Vec<Knot>>,
+        bytes: usize,
+        /// The most a vertex off the tile's sides is moved up or down by the
+        /// band, metres.
+        slide: f64,
+        finest_beside: [u32; 4],
+    }
+
+    fn zoom_frame(
+        kind: &dyn Fn(u32) -> usize,
+        eye: DVec3,
+    ) -> HashMap<(u32, u64, u64), ZoomTile> {
+        let (fx, fy) = (2250u64, 1550u64);
+        let mut cells = Vec::new();
+        for x in fx - 3..=fx + 3 {
+            for y in fy - 3..=fy + 3 {
+                zoom_select(eye, ZOOM_TOP, x, y, &mut cells);
+            }
+        }
+        let made = on_the_lattice(
+            cells
+                .iter()
+                .map(|&(l, x, y)| (l, x, y, tile(l, x, y, kind(l), None)))
+                .collect(),
+        );
+        let edges: Vec<Edges> = made.iter().map(|m| Edges::of(&m.3)).collect();
+        let tiles: Vec<Tile<'_>> = made
+            .iter()
+            .zip(&edges)
+            .map(|(m, edges)| Tile {
+                level: m.0,
+                x: m.1,
+                y: m.2,
+                source: m.0,
+                edges,
+            })
+            .collect();
+        let plans = plan(&tiles, (2, 1), BAND);
+        let boxes: Vec<[u64; 4]> = cells.iter().map(|c| zoom_box(c.0, c.1, c.2)).collect();
+        let mut out = HashMap::new();
+        for (n, (m, stitch)) in made.iter().zip(&plans).enumerate() {
+            let drawn = displaced(&m.3, stitch, BAND, 1.0);
+            let unslid = drawn_mesh(&m.3.meshes[0], m.3.local_origin_ecef, stitch);
+            let mesh = &drawn.meshes[0];
+            let uvs = mesh.uvs.as_ref().expect("uvs");
+            let mut at = HashMap::new();
+            let mut border = HashMap::new();
+            let mut finest_at = HashMap::new();
+            let b = boxes[n];
+            for (p, uv) in mesh.positions.iter().zip(uvs) {
+                let key = (uv[0].to_bits(), uv[1].to_bits());
+                at.insert(key, drawn.local_origin_ecef + Vec3::from(*p).as_dvec3());
+                if let Some(side) = (0..4).find(|s| place(*s, *uv).0.abs() < ON_THE_EDGE) {
+                    border.insert(key, side);
+                    let px = b[0] as f64 + f64::from(uv[0]) * (b[2] - b[0]) as f64;
+                    let py = b[1] as f64 + (1.0 - f64::from(uv[1])) * (b[3] - b[1]) as f64;
+                    let e = 1.0e-6;
+                    let finest = boxes
+                        .iter()
+                        .zip(&cells)
+                        .filter(|(o, _)| {
+                            o[0] as f64 - e <= px
+                                && px <= o[2] as f64 + e
+                                && o[1] as f64 - e <= py
+                                && py <= o[3] as f64 + e
+                        })
+                        .map(|(_, c)| c.0)
+                        .max()
+                        .unwrap_or(0);
+                    finest_at.insert(key, finest);
+                }
+            }
+            let finest_beside = std::array::from_fn(|side| {
+                boxes
+                    .iter()
+                    .zip(&cells)
+                    .filter(|(o, _)| {
+                        let overlap = |a0: u64, a1: u64, b0: u64, b1: u64| a0.max(b0) < a1.min(b1);
+                        match side {
+                            0 => o[2] == b[0] && overlap(o[1], o[3], b[1], b[3]),
+                            1 => o[3] == b[1] && overlap(o[0], o[2], b[0], b[2]),
+                            2 => o[0] == b[2] && overlap(o[1], o[3], b[1], b[3]),
+                            _ => o[1] == b[3] && overlap(o[0], o[2], b[0], b[2]),
+                        }
+                    })
+                    .map(|(_, c)| c.0)
+                    .max()
+                    .unwrap_or(0)
+            });
+            out.insert(
+                (m.0, m.1, m.2),
+                ZoomTile {
+                    at,
+                    border,
+                    finest_at,
+                    remade: (stitch.inserts.to_vec(), stitch.pins.to_vec()),
+                    knots: stitch.sides.to_vec(),
+                    bytes: mesh.positions.len() * 32 + mesh.indices.len() * 4,
+                    slide: mesh
+                        .positions
+                        .iter()
+                        .zip(&unslid.positions)
+                        .zip(uvs)
+                        .filter(|(_, uv)| (0..4).all(|s| place(s, **uv).0.abs() >= ON_THE_EDGE))
+                        .map(|((a, b), _)| {
+                            let o = drawn.local_origin_ecef;
+                            ((o + Vec3::from(*a).as_dvec3()).length()
+                                - (o + Vec3::from(*b).as_dvec3()).length())
+                            .abs()
+                        })
+                        .fold(0.0, f64::max),
+                    finest_beside,
+                },
+            );
+        }
+        out
+    }
+
+    /// **d: what a scripted zoom moves.** A camera falls from 12 km to
+    /// 800 m over a point and climbs back, the ground drawn by levels 12 to
+    /// 15 as it nears; each frame stitched afresh. For every tile drawn in
+    /// two frames running: how many of its vertices move, how far (metres,
+    /// and pixels of a 1080-row picture with a 60° field), how many of them
+    /// are on a side where the tile is the finest before and after, and the
+    /// buffers remade (inserts or pins changed) with their bytes.
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_a_scripted_zoom() {
+        let kinds: [(&str, &dyn Fn(u32) -> usize); 3] = [
+            ("sparse", &|_| 1),
+            ("dense coarse beside sparse", &|l| if l == ZOOM_TOP { 8 } else { 1 }),
+            ("dense", &|_| 8),
+        ];
+        let (fx, fy) = (2250.37f64, 1550.61f64);
+        let size = PI / 2f64.powi(ZOOM_TOP as i32);
+        let (lon, lat) = (-PI + fx * size, -PI / 2.0 + fy * size);
+        let steps = 24;
+        let heights: Vec<f64> = (0..=steps)
+            .map(|i| 12_000.0 * (800.0f64 / 12_000.0).powf(i as f64 / steps as f64))
+            .chain((0..steps).rev().map(|i| 12_000.0 * (800.0f64 / 12_000.0).powf(i as f64 / steps as f64)))
+            .collect();
+        let pixel = 2.0 * (30f64).to_radians().tan() / 1080.0;
+        for (name, kind) in kinds {
+            let mut last: Option<HashMap<(u32, u64, u64), ZoomTile>> = None;
+            let (mut changes, mut moved_all, mut fine_moved_all, mut far_all, mut px_all) =
+                (0usize, 0usize, 0usize, 0.0f64, 0.0f64);
+            let (mut remade_all, mut bytes_all, mut knots_all) = (0usize, 0usize, 0usize);
+            let mut slide_all = 0.0f64;
+            let (mut along_all, mut along_px_all) = (0.0f64, 0.0f64);
+            println!("== {name}");
+            for (frame, h) in heights.iter().enumerate() {
+                let eye = geodetic_to_ecef(Geodetic {
+                    lon,
+                    lat,
+                    height: relief(ZOOM_DEEP, lon, lat) + h,
+                });
+                let now = zoom_frame(kind, eye);
+                slide_all = now.values().map(|t| t.slide).fold(slide_all, f64::max);
+                if let Some(was) = &last {
+                    let set_changed = was.len() != now.len() || was.keys().any(|k| !now.contains_key(k));
+                    let (mut moved, mut fine_moved, mut far, mut px) = (0usize, 0usize, 0.0f64, 0.0f64);
+                    let (mut remade, mut bytes, mut knots) = (0usize, 0usize, 0usize);
+                    let mut worst = String::new();
+                    for (key, a) in was {
+                        let Some(b) = now.get(key) else { continue };
+                        for (uv, pa) in &a.at {
+                            let Some(pb) = b.at.get(uv) else { continue };
+                            let d = (*pb - *pa).length();
+                            let up = pb.normalize();
+                            let flat = (*pb - *pa) - up * (*pb - *pa).dot(up);
+                            along_all = along_all.max(flat.length());
+                            along_px_all = along_px_all
+                                .max(flat.length() / ((*pb - eye).length() * pixel));
+                            if d > 1.0e-3 {
+                                moved += 1;
+                                let p = d / ((*pb - eye).length() * pixel);
+                                let finest = |t: &ZoomTile| t.finest_at.get(uv).copied();
+                                if let (Some(fa), Some(fb)) = (finest(a), finest(b)) {
+                                    if key.0 >= fa && key.0 >= fb {
+                                        fine_moved += 1;
+                                    }
+                                }
+                                if p > px {
+                                    worst = format!(
+                                        "{key:?} side {:?} beside {:?}->{:?}",
+                                        b.border.get(uv),
+                                        a.finest_beside,
+                                        b.finest_beside
+                                    );
+                                }
+                                far = far.max(d);
+                                px = px.max(p);
+                            }
+                        }
+                        if a.remade != b.remade {
+                            remade += 1;
+                            bytes += b.bytes;
+                        } else if a.knots != b.knots {
+                            knots += 1;
+                        }
+                    }
+                    if set_changed {
+                        changes += 1;
+                        println!(
+                            "frame {frame:2} h {h:7.0}: {} tiles, moved {moved} (fine side {fine_moved}), largest {far:.2} m {px:.2} px [{worst}], remade {remade} ({bytes} B), knots only {knots}",
+                            now.len()
+                        );
+                    } else {
+                        assert_eq!(moved + remade + knots, 0, "frame {frame}: a frame with the same tiles moved something");
+                    }
+                    moved_all += moved;
+                    fine_moved_all += fine_moved;
+                    far_all = far_all.max(far);
+                    px_all = px_all.max(px);
+                    remade_all += remade;
+                    bytes_all += bytes;
+                    knots_all += knots;
+                }
+                last = Some(now);
+            }
+            println!(
+                "{name}: {changes} level changes; moved {moved_all} (fine side {fine_moved_all}), largest {far_all:.2} m {px_all:.2} px; remade {remade_all} ({bytes_all} B, {:.0} B a change); knots only {knots_all}; band slides a vertex up to {slide_all:.2} m; a texel moves along the ground up to {along_all:.2} m {along_px_all:.2} px",
+                bytes_all as f64 / changes.max(1) as f64
             );
         }
     }
