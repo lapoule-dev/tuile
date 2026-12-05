@@ -334,7 +334,9 @@ mod tests {
     fn frame_of_picture(rgba: &[u8]) -> u64 {
         let first = (u64::from(rgba[0]), u64::from(rgba[1]));
         assert!(
-            rgba.chunks_exact(4)
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
                 .all(|p| (u64::from(p[0]), u64::from(p[1])) == first),
             "a picture of two frames"
         );
@@ -360,13 +362,13 @@ mod tests {
     }
 
     /// A sink that takes its time.
-    struct Slow<S> {
-        inner: S,
+    struct Slow {
+        inner: Box<dyn FrameSink>,
         takes: Duration,
         taken: Arc<AtomicU64>,
     }
 
-    impl<S: FrameSink> FrameSink for Slow<S> {
+    impl FrameSink for Slow {
         fn accept(&mut self, frame: u64, rgba: &[u8], size: (u32, u32)) {
             std::thread::sleep(self.takes);
             self.taken.fetch_add(1, Ordering::SeqCst);
@@ -490,11 +492,17 @@ mod tests {
 
         let takes = Duration::from_secs_f64(PERIOD * 4.0);
         let taken = Arc::new(AtomicU64::new(0));
+        let keep = Keep::default();
         let settings = {
             let taken = Arc::clone(&taken);
-            CaptureSettings::new(move |_| {
+            let keep = keep.clone();
+            CaptureSettings::new(move |role| {
+                let inner: Box<dyn FrameSink> = match role {
+                    SinkRole::Probe => Box::new(crate::app::capture::Discard),
+                    SinkRole::Run => Box::new(keep.clone()),
+                };
                 Box::new(Slow {
-                    inner: crate::app::capture::Discard,
+                    inner,
                     takes,
                     taken: Arc::clone(&taken),
                 })
@@ -519,6 +527,18 @@ mod tests {
         assert!(
             tally.refused > 0,
             "no frame found the buffer full: {tally:?}"
+        );
+
+        // Every frame drawn is either in the sink or a gap the sink was told,
+        // and the sink was told in index order: nothing is silently
+        // missing, and a gap comes before the frame that follows it.
+        let gaps = keep.gaps.lock().expect("gaps").clone();
+        assert_eq!(gaps.len() as u64, tally.refused + tally.lost, "{gaps:?}");
+        let told = keep.order.lock().expect("order").clone();
+        assert_eq!(
+            told,
+            (0..frames).collect::<Vec<_>>(),
+            "a frame vanished or was told late"
         );
 
         // The verdict.
@@ -549,12 +569,13 @@ mod tests {
             verdict.reasons
         );
 
-        // No frame waited: the slowest frame is far inside the sink's
-        // latency, and the run's median is within the unslowed run's spread.
+        // No frame waited: the slowest frame is inside half the sink's
+        // latency (a frame that waited for a slot waits up to one sink latency,
+        // half of it on average), and the run's median is within the unslowed run's spread.
         let times = sorted(&slow.frame_us);
         let worst = *times.last().expect("frames");
         assert!(
-            worst < takes_us,
+            worst < takes_us / 2,
             "a frame took {worst} µs; the sink takes {takes_us} µs"
         );
         assert!(
