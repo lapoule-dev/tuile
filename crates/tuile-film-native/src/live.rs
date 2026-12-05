@@ -344,8 +344,13 @@ impl LiveEncoder {
                 self.next_in,
                 n - 1
             ));
-            while self.next_in < n && !self.stopped {
-                self.gap(self.next_in);
+            // Bounded by the indices missing, whatever a gap does: never a
+            // loop that waits on the next index to move.
+            for missing in self.next_in..n {
+                if self.stopped {
+                    break;
+                }
+                self.gap(missing);
             }
         }
         !self.stopped
