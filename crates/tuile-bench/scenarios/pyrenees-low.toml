@@ -1,0 +1,89 @@
+# The central Pyrenees, flown fast and low: Luz-Saint-Sauveur, Bareges, the col
+# du Tourmalet, the pic du Midi de Bigorre, La Mongie and the way down to
+# Campan. About four and a half minutes, 120 m over the ground throughout.
+#
+#   still      5 s over Luz-Saint-Sauveur: the still frames the checker starts from
+#   slow leg   40 s, 42 m/s (151 km/h), up the valley towards Bareges
+#   fast leg   167 m/s (601 km/h) on past Bareges to the col du Tourmalet: the
+#              relief arrives faster than it loads, the leg the bench is for
+#   zoom       out to 3000 m over the ground at the col and back to 120 m, 6 s each way
+#   orbit      one turn, anticlockwise, round the pic du Midi from the col: the
+#              radius (3187.3 m) is the col's distance to the summit so the orbit
+#              begins where the camera is, and 120 s makes the ground speed 167 m/s
+#   fast leg   167 m/s over the col, past La Mongie and on towards Campan
+#   still      5 s at the end
+#
+# Gavarnie and Bagneres are not in this file.
+#
+# The places are public knowledge, not surveyed. Sure to a few tens of
+# metres: the col du Tourmalet (42.9086 N, 0.1456 E), the pic du Midi
+# (42.9372 N, 0.1425 E), La Mongie (42.9078 N, 0.1819 E), Bareges (42.9083 N,
+# 0.0647 E). Sure to about a hundred metres: Luz-Saint-Sauveur (42.8727 N,
+# 0.0040 E). Unsure: the elevations the look at the summit assumes (col 2115 m,
+# summit 2877 m over the sea, +11.4 degrees at the col): the segments join if
+# the terrain says the same to within the composer's join tolerance
+# (10 m, 2 degrees). The path turns at Bareges are by waypoint, not by road.
+
+[scenario]
+name = "pyrenees-low"
+corridor = "pyrenees-central"
+viewport = [1920, 1080]
+refresh_hz = 60
+pace = "wall"
+scene_instant_utc = "2026-06-21T10:00:00Z"
+repetitions = 3
+
+[follow]
+lead_s = 2.0
+smooth_s = 1.5
+clearance_m = 60
+
+[[segment]]
+kind = "hold"
+seconds = 5
+
+[[segment]]
+kind = "path"
+waypoints = [
+  "0.0040,42.8727,agl=120:51.4,-6:42",
+  "0.02026,42.88225,agl=120:51.4,-6:42",
+]
+
+[[segment]]
+kind = "path"
+waypoints = [
+  "0.02026,42.88225,agl=120:51.4,-6:42",
+  "0.0647,42.9083,agl=120:89.7,-6:167",
+  "0.12942,42.90855,agl=120:89.7,-6:167",
+  "0.1456,42.9086,agl=120:355.4,11.4:60",
+]
+
+[[segment]]
+kind = "zoom"
+to_agl_m = 3000
+seconds = 6
+
+[[segment]]
+kind = "zoom"
+to_agl_m = 120
+seconds = 6
+
+[[segment]]
+kind = "orbit"
+centre = "0.1425,42.9372"
+radius_m = 3187.3
+agl_m = 120
+turns = -1.0
+seconds = 120
+
+[[segment]]
+kind = "path"
+waypoints = [
+  "0.1456,42.9086,agl=120:355.4,11.4:167",
+  "0.1819,42.9078,agl=120:91.7,-6:167",
+  "0.18039,42.91673,agl=120:352.9,-6:0",
+]
+
+[[segment]]
+kind = "hold"
+seconds = 5
