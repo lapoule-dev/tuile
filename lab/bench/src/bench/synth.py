@@ -1,0 +1,376 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+"""A generator of synthetic runs, laid out as §3.2 says. TEST SUPPORT AND NOTEBOOK SUPPORT ONLY.
+
+No run of the bench exists yet. These runs are invented, deterministic from a seed, and carry KNOWN planted effects so
+that each notebook has something true to show. Nothing here describes the real engine: the numbers say nothing about
+it, and no conclusion may be drawn from them. When a real store exists the notebooks read it instead.
+
+Three engine versions fly one scenario, three valid repetitions each:
+
+- ``BASELINE``: nothing planted.
+- ``SLOW_FINE``: the budget queue is ``FINE_DELAY`` times longer for tiles of level ``FINE_LEVEL`` and finer, so the
+  download delay grows with depth (waterfall); the texture-late holes grow with it.
+- ``HOLEY``: a hole episode over tape instants ``HOLE_EPISODE``, where the flight is fast and low (deficit along the
+  trajectory), and five times more flicker after a cancel (anatomy of swaps).
+
+The last version also has one invalid repetition (``ring_full``, figures inflated tenfold so that counting it would
+show) and its replacement; ``SLOW_FINE`` has one unfinished directory (no ``manifest.json``).
+
+Columns the specification does not have yet are generated under the names the lab asks for (``tables.ASKED_ANOMALY_COLUMNS``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+import pyarrow.parquet as pq
+
+from .tables import ANOMALIES, ASKED_ANOMALY_COLUMNS, DETECTORS, LIFECYCLE, table_from_frame
+
+F = npt.NDArray[np.float64]
+
+SCENARIO = "pyrenees-low"
+DIGEST = "9f2c4e7a1b3d5c68"
+CORRIDOR = ("pyrenees-central", "0d4e8a1c7b2f6935")
+DURATION_S = 60.0
+HOLD_S = 3.0
+HOLE_EPISODE = (34.0, 38.0)
+"""Tape instants (s) of the planted hole episode."""
+FINE_LEVEL = 15
+FINE_DELAY = 3.0
+AUX_PIXELS = 480 * 270
+LEVELS = (10, 11, 12, 13, 14, 15, 16, 17)
+TILES_PER_LEVEL = (30, 40, 60, 90, 140, 200, 260, 320)
+
+
+@dataclass(frozen=True)
+class Plan:
+    version: str
+    fine_delay: float = 1.0
+    hole_episode: bool = False
+    cancel_flicker: float = 1.0
+    invalid_first_repetition_2: bool = False
+
+
+BASELINE = Plan("v0.19.0-1a2b3c4d5e6f")
+SLOW_FINE = Plan("v0.20.0-2b3c4d5e6f70", fine_delay=FINE_DELAY)
+HOLEY = Plan("v0.21.0-3c4d5e6f7081", hole_episode=True, cancel_flicker=5.0, invalid_first_repetition_2=True)
+VERSIONS = (BASELINE, SLOW_FINE, HOLEY)
+
+
+def _bump(t: F) -> F:
+    """The fast-and-low stretch of the flight, centred on tape 35 s."""
+    return np.exp(-(((t - 35.0) / 3.5) ** 2))
+
+
+def ground_speed(t: F) -> F:
+    """m/s over the ground track: still during the hold, about 20-70 m/s, 170 m/s in the fast stretch."""
+    return np.where(t < HOLD_S, 0.0, 45.0 + 25.0 * np.sin(t / 6.0)) + 130.0 * _bump(t) * (t >= HOLD_S)
+
+
+def height_agl(t: F) -> F:
+    """Metres above the terrain: 400-1000 m, 60 m at the fast stretch."""
+    return (700.0 + 300.0 * np.cos(t / 9.0)) * (1.0 - 0.88 * _bump(t))
+
+
+def _frames(rng: np.random.Generator) -> tuple[F, F]:
+    """(wall_s, frame_s): 30 fps with jitter and the odd long frame."""
+    n = int(DURATION_S * 40)
+    d = (1 / 30) * rng.lognormal(0.0, 0.08, n) * np.where(rng.random(n) < 0.004, 4.0, 1.0)
+    wall = np.concatenate([[0.0], np.cumsum(d)])[:-1]
+    keep = wall < DURATION_S
+    return wall[keep], d[keep]
+
+
+def _attempt(rng: np.random.Generator, level: F, is_mesh: F, request_s: F, plan: Plan) -> dict[str, F]:
+    """The chain of one attempt from its request: first byte, fetched, decoded, drawable, uploaded, drawn, exact (s)."""
+    n = level.size
+    size = np.where(is_mesh, 25e3, 60e3) * rng.lognormal(0, 0.5, n)
+    first_byte = request_s + 0.04 * rng.lognormal(0, 0.5, n)
+    fetched = first_byte + size / 6.25e6 * 4 * rng.lognormal(0, 0.3, n)
+    decoded = fetched + (0.01 + 0.004 * (level - 10)) * rng.lognormal(0, 0.4, n)
+    drawable = decoded + 0.002 * rng.lognormal(0, 0.3, n)
+    uploaded = drawable + rng.uniform(0.01, 0.07, n)
+    drawn = uploaded + rng.uniform(0.017, 0.05, n)
+    exact_now = rng.random(n) < 0.85
+    exact = drawn + np.where(exact_now, 0.0, 0.2 * rng.lognormal(0, 0.8, n))
+    return {"first_byte": first_byte, "fetched": fetched, "decoded": decoded, "drawable": drawable,
+            "uploaded": uploaded, "drawn": drawn, "exact": exact, "exact_now": exact_now.astype(np.float64),
+            "bytes": size}
+
+
+def lifecycle(rng: np.random.Generator, plan: Plan, noise: float) -> pd.DataFrame:
+    """One row per (resource, generation), with the queue stretched at the fine levels for a slow version."""
+    level = np.repeat(LEVELS, TILES_PER_LEVEL).astype(np.float64)
+    n = level.size
+    idx = np.arange(n)
+    is_mesh = rng.random(n) < 0.5
+    wanted = rng.uniform(0.2, DURATION_S - 0.5, n)
+    queue = 0.04 * (level - 9) * rng.lognormal(0, 0.6, n) * np.where(level >= FINE_LEVEL, plan.fine_delay, 1.0)
+    a = _attempt(rng, level, is_mesh, wanted + queue, plan)
+    u = rng.random(n)
+    cancelled = u < 0.05
+    never_requested = (u >= 0.05) & (u < 0.07)
+    evicted_undrawn = (u >= 0.07) & (u < 0.09)
+    cancel_s = wanted + queue + rng.uniform(0.02, 0.3, n)
+    reasons = rng.choice(["grace", "timeout", "preempted", "exchanged"], n)
+
+    def frame(a_: dict[str, F], gen: int, wanted_: F, request: F, can: F, never: F, evict: F, lvl: F, mesh: Any,
+              rows: F, cancel_s: F, reasons: Any) -> pd.DataFrame:
+        m = rows.size
+        kind = np.where(mesh, "mesh", "drape")
+        tile = (lvl.astype(np.uint64) << np.uint64(54)) | (rows.astype(np.uint64) << np.uint64(27)) | \
+            rng.integers(0, 1 << 20, m).astype(np.uint64)
+        layer = np.where(mesh, np.nan, 0.0)
+        img = np.where(mesh, np.nan, lvl - 1)
+        res = [f"mesh/{t:016x}" if k == "mesh" else f"drape/{t:016x}/0/{int(il)}"
+               for t, k, il in zip(tile, kind, img)]
+        us = lambda s: np.round(s * 1e6)
+        end_us = DURATION_S * 1e6
+        d = {name: us(v) for name, v in a_.items() if name not in ("exact_now", "bytes")}
+        for k, v in d.items():  # a time past the end of the flight is a thing not yet happened
+            v[v > end_us] = np.nan
+        skip = can | never
+        for k in ("first_byte", "fetched", "decoded", "drawable", "uploaded", "drawn", "exact"):
+            d[k] = np.where(skip, np.nan, d[k])
+        for k in ("uploaded", "drawn", "exact"):
+            d[k] = np.where(evict, np.nan, d[k])
+        drawn_ok = ~np.isnan(d["exact"])
+        requested = np.where(never, np.nan, us(request))
+        requested[requested > end_us] = np.nan
+        outcome = np.where(can, "cancelled", np.where(drawn_ok, "drawn", np.where(evict & ~np.isnan(d["drawable"]),
+                           "evicted_undrawn", "pending_at_end")))
+        landed = np.where(can, np.round(a_["bytes"] * rng.uniform(0.05, 0.9, m)), np.nan)
+        return pd.DataFrame({
+            "resource": res, "kind": kind, "class": np.where(mesh, "terrain_mesh", "drape"), "tile": tile,
+            "tile_level": lvl, "layer": layer, "imagery_level": img,
+            "generation": np.where(never, np.nan, float(gen)),
+            "urgency_first": np.where(lvl >= 15, np.where(mesh, "hole", "drape"), np.where(mesh, "floor", "blocker")),
+            "present_first": rng.random(m) < 0.8, "wanted_us": us(wanted_), "requested_us": requested,
+            "source": np.where(np.isnan(requested), None, "network"),
+            "first_byte_us": d["first_byte"], "fetched_us": d["fetched"], "decoded_us": d["decoded"],
+            "drawable_us": d["drawable"], "uploaded_us": d["uploaded"], "first_drawn_us": d["drawn"],
+            "first_drawn_frame": np.round(d["drawn"] / 1e6 * 30), "first_drawn_role":
+                np.where(np.isnan(d["drawn"]), None, np.where(a_["exact_now"] > 0, "exact", "held")),
+            "first_exact_us": d["exact"], "replaced_us": np.nan,
+            "evicted_us": np.where(evict, d["drawable"] + 2e6, np.nan),
+            "cancelled_us": np.where(can, us(cancel_s), np.nan), "cancel_reason": np.where(can, reasons, None),
+            "bytes": np.round(a_["bytes"]), "bytes_landed": landed, "outcome": outcome,
+        })
+
+    first = frame(a, 1, wanted, wanted + queue, cancelled, never_requested, evicted_undrawn, level, is_mesh, idx, cancel_s, reasons)
+    ci = np.flatnonzero(cancelled)
+    retry_a = _attempt(rng, level[ci], is_mesh[ci], cancel_s[ci] + 0.05, plan)
+    no = np.zeros(ci.size, dtype=bool)
+    retry = frame(retry_a, 2, wanted[ci], cancel_s[ci] + 0.05, no, no, no, level[ci], is_mesh[ci], idx[ci], cancel_s[ci], reasons[ci])
+    retry["present_first"] = first["present_first"].to_numpy()[ci]
+    retry["resource"] = first["resource"].to_numpy()[ci]
+    retry["tile"] = first["tile"].to_numpy()[ci]
+    retry["imagery_level"] = first["imagery_level"].to_numpy()[ci]
+    df = pd.concat([first, retry], ignore_index=True)
+    df["source"] = df["source"].where(df["requested_us"].notna(), None)
+    return df
+
+
+CAUSE_TEXTURE = {"drape_arrived": 3.0, "fallback_dropped": 15.0, "cancel_restart": 8.0}
+CAUSE_VERTEX = {"mesh_arrived": 6.0, "fallback_dropped": 18.0}
+"""Planted: the size of a visible change (median, code values / screen pixels) follows its cause."""
+
+
+def _near_cancel(t: F, cancel_s: F) -> F:
+    """1.0 where the frame is within one second after a cancel."""
+    j = np.searchsorted(cancel_s, t, side="right") - 1
+    return np.where(j >= 0, (t - cancel_s[np.maximum(j, 0)]) < 1.0, False).astype(np.float64)
+
+
+def anomalies(rng: np.random.Generator, plan: Plan, noise: float, wall: F, frame_s: F, cancel_s: F,
+              resources: list[str]) -> pd.DataFrame:
+    n = wall.size
+    t = wall
+    speed, agl = ground_speed(t), height_agl(t)
+    base = {"frame": np.arange(n), "tape_s": t, "wall_s": wall, "frame_s": frame_s,
+            "ground_speed_mps": speed, "agl_m": agl}
+    blocks: list[pd.DataFrame] = []
+
+    def block(det: str, pixels: F, events: F, magnitude: F, cause: Any) -> None:
+        pixels = np.minimum(np.round(pixels), AUX_PIXELS)
+        worst = np.where(events > 0, rng.choice(resources, n), None)
+        blocks.append(pd.DataFrame({**base, "detector": det, "pixels": pixels, "fraction": pixels / AUX_PIXELS,
+                                    "magnitude": np.where(events > 0, magnitude, np.nan), "events": events,
+                                    "worst_resource": worst,
+                                    "cause": np.where(events > 0, cause, None)}))
+
+    # holes
+    coarse = 0.003 * (speed / 100 + 0.2) * (300 / agl) ** 0.5 * rng.lognormal(0, 0.4, n) * noise
+    late = 0.002 * rng.lognormal(0, 0.5, n) * noise * (2.5 if plan.fine_delay > 1 else 1.0)
+    missing = np.where(rng.random(n) < 0.01, 0.0005, 0.0)
+    if plan.hole_episode:
+        inside = (t >= HOLE_EPISODE[0]) & (t < HOLE_EPISODE[1])
+        missing = np.where(inside, 0.06 + 0.06 * rng.random(n), missing)
+    for det, frac in (("hole_missing", missing), ("hole_coarse", coarse), ("hole_texture_late", late)):
+        px = frac * AUX_PIXELS
+        block(det, px, np.where(px >= 1, 1 + rng.poisson(1.0, n), 0).astype(np.float64), np.where(px >= 1, 1.0, np.nan),
+              None)
+    # flicker: a base rate, plus an excess in the second after a cancel that the plan multiplies
+    per_frame = frame_s / 60.0
+    ev_base = rng.poisson(4.0 * noise * per_frame)
+    ev_cancel = rng.poisson(8.0 * noise * plan.cancel_flicker * per_frame * _near_cancel(t, cancel_s))
+    ev = (ev_base + ev_cancel).astype(np.float64)
+    fcause = np.where(ev_cancel > 0, "cancel_restart", rng.choice(["fallback_dropped", "drape_arrived"], n))
+    block("flicker", ev * rng.integers(20, 200, n), ev, 9.0 * rng.lognormal(0, 0.4, n), fcause)
+    # swaps: each event has a cause and a size; the row keeps the worst one
+    for det, rate, causes in (("texture_change", 18.0, CAUSE_TEXTURE), ("vertex_change", 10.0, CAUSE_VERTEX)):
+        names = list(causes)
+        w = np.array([0.7, 0.2, 0.1] if len(names) == 3 else [0.75, 0.25])
+        count = rng.poisson(rate * noise * per_frame)
+        mag = np.zeros(n)
+        cause = np.full(n, "", dtype=object)
+        for i in np.flatnonzero(count):
+            picks = rng.choice(names, int(count[i]), p=w)
+            sizes = np.array([causes[c] * rng.lognormal(0, 0.35) for c in picks])
+            floor = 2.0 if det == "texture_change" else 4.0
+            sizes = np.maximum(sizes, floor + rng.random(sizes.size))
+            mag[i], cause[i] = sizes.max(), picks[int(sizes.argmax())]
+        block(det, count * rng.integers(10, 120, n), count.astype(np.float64), mag, cause)
+    df = pd.concat(blocks, ignore_index=True)
+    df["_o"] = df["detector"].map({d: i for i, d in enumerate(DETECTORS)})
+    return df.sort_values(["frame", "_o"], kind="stable").drop(columns="_o").reset_index(drop=True)
+
+
+def _p(a: F, q: float) -> float:
+    return float(np.percentile(a, q)) if a.size else 0.0
+
+
+def summary_and_timeline(run_id: str, valid: bool, lc: pd.DataFrame, an: pd.DataFrame) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The five figures and the timeline, computed from the rows exactly as §3.7 defines them."""
+    frames = an[an["detector"] == "hole_missing"].reset_index(drop=True)
+    fs = frames["frame_s"].to_numpy(np.float64)
+    dur = float(fs.sum())
+
+    def det(name: str) -> pd.DataFrame:
+        return an[an["detector"] == name].reset_index(drop=True)
+
+    fr = {d: det(d)["fraction"].to_numpy(np.float64) for d in DETECTORS}
+    holes_fraction = np.minimum(1.0, fr["hole_missing"] + fr["hole_coarse"] + fr["hole_texture_late"])
+    ss = lambda f: float((f * fs).sum())
+    present = lc[lc["present_first"]]
+    exact = present["first_exact_us"].astype("float64")
+    delay = ((exact - present["wanted_us"].astype("float64")) / 1e6).dropna().to_numpy(np.float64)
+    levels = {}
+    for lvl, g in present.groupby("tile_level"):
+        d = ((g["first_exact_us"].astype("float64") - g["wanted_us"].astype("float64")) / 1e6).dropna().to_numpy(np.float64)
+        levels[str(int(lvl))] = {"p50_s": _p(d, 50), "p95_s": _p(d, 95), "count": int(d.size)}
+    fl = det("flicker")
+    fl_cancel = float(fl.loc[fl["cause"] == "cancel_restart", "events"].sum())
+    fl_all = float(fl["events"].sum())
+    tx, vx = det("texture_change"), det("vertex_change")
+    summary = {
+        "schema": 1, "run": run_id, "valid": valid,
+        "holes": {"screen_seconds": ss(holes_fraction), "missing": ss(fr["hole_missing"]),
+                  "coarse": ss(fr["hole_coarse"]), "texture_late": ss(fr["hole_texture_late"]),
+                  "share": ss(holes_fraction) / dur},
+        "download_delay": {"p95_s": _p(delay, 95), "p50_s": _p(delay, 50), "max_s": float(delay.max()),
+                           "never_drawn": int(exact.isna().sum()), "per_tile_level": levels},
+        "flicker": {"per_minute": fl_all / (dur / 60), "id_events": int(fl_cancel), "luma_events": int(fl_all - fl_cancel)},
+        "texture_change": {"per_minute": float(tx["events"].sum()) / (dur / 60),
+                           "p95_delta_luma": _p(tx["magnitude"].dropna().to_numpy(np.float64), 95)},
+        "vertex_change": {"per_minute": float(vx["events"].sum()) / (dur / 60),
+                          "p95_px": _p(vx["magnitude"].dropna().to_numpy(np.float64), 95)},
+    }
+    wall = frames["wall_s"].to_numpy(np.float64)
+    start = present["wanted_us"].to_numpy(np.float64) / 1e6
+    end = np.where(exact.isna(), np.inf, exact.to_numpy(np.float64) / 1e6)
+    waiting = (start[None, :] <= wall[:, None]) & (wall[:, None] < end[None, :])
+    longest = np.where(waiting, wall[:, None] - start[None, :], 0.0).max(axis=1)
+    timeline = {
+        "schema": 1, "run": run_id, "scenario": {"name": SCENARIO, "digest": DIGEST}, "valid": valid,
+        "reasons": [], "pace": "wall", "wall_period_s": 1 / 30, "tape_period": "1/30", "frames": int(wall.size),
+        "tape_s": frames["tape_s"].tolist(), "wall_s": wall.tolist(), "frame_s": fs.tolist(),
+        "detector_order": ["holes", "download_delay", "flicker", "texture_change", "vertex_change"],
+        "detectors": {d: {"pixels": det(d)["pixels"].tolist(), "fraction": det(d)["fraction"].tolist(),
+                          "magnitude": [None if np.isnan(m) else m for m in det(d)["magnitude"]],
+                          "events": det(d)["events"].tolist()} for d in DETECTORS},
+        "holes_fraction": holes_fraction.tolist(), "download_delay_s": longest.tolist(),
+        "download_waiting": waiting.sum(axis=1).tolist(),
+    }
+    return summary, timeline
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def write_run(root: Path, plan: Plan, repetition: int, seed: int, stamp: str, invalid: bool = False) -> str:
+    """Write one run directory, ``manifest.json`` last, and return its run id."""
+    rng = np.random.default_rng([seed, int(_sha(plan.version.encode())[:6], 16), repetition, int(invalid)])
+    run_id = f"{stamp}-r{repetition}-{rng.integers(0, 1 << 24):06x}"
+    d = root / "runs" / SCENARIO / DIGEST / plan.version / run_id
+    d.mkdir(parents=True)
+    noise = float(rng.lognormal(0, 0.08)) * (10.0 if invalid else 1.0)
+    wall, frame_s = _frames(rng)
+    lc = lifecycle(rng, plan, noise)
+    cancels = np.sort(lc["cancelled_us"].dropna().to_numpy(np.float64) / 1e6)
+    resources = [r for r in lc["resource"] if r.startswith("mesh/")][:200]
+    an = anomalies(rng, plan, noise, wall, frame_s, cancels, resources)
+    summary, timeline = summary_and_timeline(run_id, not invalid, lc, an)
+    timeline["reasons"] = ["ring_full"] if invalid else []
+    pq.write_table(table_from_frame(lc, LIFECYCLE), d / "lifecycle.parquet")
+    pq.write_table(table_from_frame(an, ANOMALIES + ASKED_ANOMALY_COLUMNS), d / "anomalies.parquet")
+    (d / "summary.json").write_text(json.dumps(summary, indent=1))
+    (d / "timeline.json").write_text(json.dumps(timeline))
+    for name in ("session.mcap", "aux.mcap", "frames.mp4"):
+        (d / name).write_bytes(b"synthetic placeholder: not a real " + name.encode())
+    files = {p.name: {"bytes": p.stat().st_size, "sha256": _sha(p.read_bytes())} for p in sorted(d.iterdir())}
+    n = int(wall.size)
+    manifest = {
+        "schema": 1, "scenario": {"name": SCENARIO, "digest": DIGEST},
+        "corridor": {"name": CORRIDOR[0], "digest": CORRIDOR[1]},
+        "engine": {"version": plan.version, "commit": plan.version.split("-")[1] * 3 + "00000000",
+                   "image": "sha256:" + _sha(plan.version.encode())},
+        "run": {"id": run_id, "repetition": repetition, "started_utc": f"2026-12-01T{stamp[9:11]}:{stamp[11:13]}:{stamp[13:15]}Z",
+                "ended_utc": f"2026-12-01T{stamp[9:11]}:{stamp[11:13]}:{stamp[13:15]}Z"},
+        "host": {"gpu": "Synthetic GPU 24GB", "driver": "synthetic-1.0", "backend": "vulkan", "cpus": 8,
+                 "memory_bytes": 32 << 30},
+        "render": {"viewport": [1920, 1080], "refresh_hz": 60.0, "pace": "wall", "wall_period_s": 1 / 30,
+                   "scene_instant_utc": "2026-06-21T10:00:00Z"},
+        "capture": {"codec": "h264", "qp": 20, "gop": 30, "b_frames": 0, "ring_slots": 4, "aux_divisor": 4,
+                    "depth_steps_per_octave": 2048},
+        "network": {"profile": "fibre", "digest": "0123456789abcdef", "seed": 1},
+        "sources": [{"role": "terrain", "source": "synthetic", "licence": "none", "attribution": "synthetic",
+                     "archive": "terrain.pmtiles", "sha256": "0" * 64}],
+        "counts": {"frames_drawn": n, "frames_captured": n, "aux_frames": n, "ring_high_water": 4 if invalid else 2,
+                   "capture_render_us_max": 300},
+        "validity": {"valid": not invalid, "reasons": ["ring_full"] if invalid else []},
+        "checker": {"version": plan.version, "options": {"min_level_deficit": 1, "luma_noise": 2.0, "vertex_px": 4.0}},
+        "files": files,
+    }
+    (d / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    return run_id
+
+
+def generate_store(root: str | Path, seed: int = 0, versions: tuple[Plan, ...] = VERSIONS,
+                   repetitions: int = 3) -> Path:
+    """Write the synthetic store under ``root`` (must not exist yet) and return it."""
+    root = Path(root)
+    if root.exists():
+        raise FileExistsError(f"{root} exists: nothing is overwritten")
+    stamp_n = 0
+    for plan in versions:
+        for rep in range(1, repetitions + 1):
+            if plan.invalid_first_repetition_2 and rep == 2:
+                stamp_n += 1
+                write_run(root, plan, rep, seed, f"20261201T10{stamp_n:02d}00Z", invalid=True)
+            stamp_n += 1
+            write_run(root, plan, rep, seed, f"20261201T10{stamp_n:02d}00Z")
+    unfinished = root / "runs" / SCENARIO / DIGEST / SLOW_FINE.version / "20261201T190000Z-r3-abcdef"
+    unfinished.mkdir(parents=True)
+    (unfinished / "session.mcap").write_bytes(b"synthetic placeholder: a run that never finished")
+    return root
