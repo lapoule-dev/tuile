@@ -318,7 +318,7 @@ as `/budget/dropped`. A run whose counts are not all zero is invalid (§4).
 | `/fetch/done` | `tuile.FetchDone` | the loader's watch | every load it handed over | `resource`, `generation`, `bytes` (as delivered) | to be written (L0) |
 | `/budget/clock` | `tuile.BudgetClock` | budget sink | once, the log's first message | `budget_us_at_origin`: the budget clock's reading at the run's origin | to be written (L0) |
 | `/budget/dropped` | `tuile.BudgetDropped` | budget sink | once, when the log closes | per topic, the messages the writer's queue refused | to be written (L0) |
-| `/budget/handover` | `tuile.BudgetHandover` | budget sink | once, when the log closes | per topic: messages offered, and the total and the worst time the offering thread spent handing one over (µs) | to be written (L0) |
+| `/budget/handover` | `tuile.BudgetHandover` | budget sink | once, when the log closes | `step`: {`calls`, `total_us`, `worst_us`}, what the step observer's whole call cost the thread that decides; `topics`: per topic {`offered` (dropped ones included), `total_us`, `worst_us`}, what copying its record and offering it cost the thread that produced it | to be written (L0) |
 
 **`/budget/exchanges`: one entry per exchange attempt**
 
@@ -549,10 +549,16 @@ written (L8a–e); until then the page's sample runs carry it.
 
 ### 3.8 The scenario file
 
-TOML, `scenario.toml`. Its digest is the SHA-256 of its canonical form (keys
-sorted, numbers in shortest round-trip form) and of the corridor digest it
-names. Read and composed by `tuile-bench`'s `scenario` command; the waypoint
-syntax is `tuile-tape`'s (#494).
+TOML, `scenario.toml`. Its digest is the first 16 hex digits of the SHA-256 of
+its canonical form (keys sorted, numbers in shortest round-trip form); the
+corridor digest it names is one of its keys, so a changed corridor is a changed
+scenario. The waypoint syntax is `tuile-tape`'s (#494).
+
+Read and composed by `tuile-bench scenario <file> <out-dir> --terrain-url <url>`,
+which reads the ground from the terrain it is given and writes, under
+`<out-dir>`, the three objects of §3.2 at their keys:
+`scenarios/<name>/<digest>/{scenario.toml, tape.mcap, flight.parquet}`. The
+runner uploads that directory as it is.
 
 ```toml
 [scenario]
