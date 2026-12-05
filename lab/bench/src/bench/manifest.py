@@ -35,7 +35,7 @@ class Counts:
     frames_drawn: int
     frames_captured: int
     aux_frames: int
-    ring_high_water: int
+    readback_high_water: int
     capture_render_us_max: int
 
 
@@ -78,7 +78,7 @@ def parse_manifest(raw: object, where: str = "manifest.json") -> Manifest:
         raise ValueError(f"{where}: field 'render.viewport' must be two integers")
     cap = o.obj("capture")
     capture: dict[str, int | str] = {"codec": cap.string("codec")}
-    for k in ("qp", "gop", "b_frames", "ring_slots", "aux_divisor", "depth_steps_per_octave"):
+    for k in ("qp", "gop", "b_frames", "readback_slots", "aux_divisor", "depth_steps_per_octave"):
         capture[k] = cap.integer(k)
     c = o.obj("counts")
     opts = o.obj("checker.options").data
@@ -109,7 +109,7 @@ def parse_manifest(raw: object, where: str = "manifest.json") -> Manifest:
         sources=tuple({k: s.string(k) for k in ("role", "source", "licence", "attribution", "archive", "sha256")}
                       for s in o.objs("sources")),
         counts=Counts(c.integer("frames_drawn"), c.integer("frames_captured"), c.integer("aux_frames"),
-                      c.integer("ring_high_water"), c.integer("capture_render_us_max")),
+                      c.integer("readback_high_water"), c.integer("capture_render_us_max")),
         validity=Validity(o.boolean("validity.valid"), o.strs("validity.reasons")),
         checker_version=o.string("checker.version"),
         checker_options={k: v for k, v in opts.items()},
