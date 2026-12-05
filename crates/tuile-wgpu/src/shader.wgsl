@@ -209,8 +209,9 @@ fn vs_main(in: VsIn) -> VsOut {
     out.world = world.xyz;
     // The ground's height, for the air: where the vertex's source put it —
     // before a band slides it — and raised by its lift where a pin moved
-    // it onto a coarser tile's chord. Two tiles sharing a pin have it at
-    // the same place with the same lift: they read the same ground.
+    // it onto the finest tile's vertex there (the pin's rounding,
+    // millimetres). Two tiles sharing a pin have it at the same place with
+    // the same lift: they read the same ground.
     let ground = (tile.model * vec4f(in.position, 1.0)).xyz + tile.fine.xyz;
     if (atmosphere.shape.w != 0.0) {
         // Over the physical atmosphere's sphere: its centre from the eye,

@@ -1346,29 +1346,29 @@ fn flat_ground_shows_no_hairline_between_neighbours() {
 /// **A tile whose plan has more knots than its uniform holds still meets
 /// its neighbours.**
 ///
-/// A fine tile of 128 chords a side between two coarser neighbours, east
-/// and north: each of those sides moves at every one of its 129 vertices,
-/// more knots than the rows a tile's uniform carries. Such a tile used to
-/// be drawn unstitched — no pins, no vertices gained — while its neighbours
-/// were still pinned to the line they share: the seam stood open. Its band
-/// is fitted to its rows instead, and its edges stay on their pins. Seen
-/// from over the coarse tile, where an open seam shows.
+/// A coarse tile of two chords a side, and east of it two finer tiles of
+/// 128 chords a side: its east side takes every one of their 257 vertices
+/// and moves at each, more knots than the rows a tile's uniform carries.
+/// Such a tile used to be drawn unstitched — no pins, no vertices gained —
+/// while its neighbours were still pinned to the line they share: the seam
+/// stood open. Its band is fitted to its rows instead, and its edges stay
+/// on their pins. Seen from over the coarse tile, where an open seam shows.
 #[test]
 fn a_tile_with_more_knots_than_its_rows_still_meets_its_neighbours() {
     let Some(gpu) = gpu() else { return };
-    let fine = TileId::from_terrain(5, 33, 21);
-    let east = TileId::from_terrain(4, 17, 10);
-    let north = TileId::from_terrain(4, 16, 11);
-    let seam = on_the_ground(&rect_of(fine), 1.0, 0.5);
+    let coarse = TileId::from_terrain(4, 16, 10);
+    let south = TileId::from_terrain(5, 34, 20);
+    let north = TileId::from_terrain(5, 34, 21);
+    let seam = on_the_ground(&rect_of(coarse), 1.0, 0.5);
     let up = seam.normalize();
     let towards_east = DVec3::Z.cross(up).normalize();
-    let eye = seam + up * 60_000.0 + towards_east * 60_000.0;
+    let eye = seam + up * 60_000.0 - towards_east * 60_000.0;
     let holes = |stitched: bool| {
         let mut stream = Scripted::new([
-            support::select(exacts(&[fine, east, north]), 1),
-            mesh(east, 1, content_for(east, 2)),
-            mesh(north, 1, content_for(north, 2)),
-            mesh(fine, 1, content_for(fine, 128)),
+            support::select(exacts(&[coarse, south, north]), 1),
+            mesh(coarse, 1, content_for(coarse, 2)),
+            mesh(south, 1, content_for(south, 128)),
+            mesh(north, 1, content_for(north, 128)),
         ]);
         let mut pump = ContentPump::new(eye);
         pump.set_stitching(stitched.then_some(tuile_wgpu::Morphing::AtOnce));

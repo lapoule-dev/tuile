@@ -11,16 +11,23 @@
 //! is closed by this alone (`docs/explorations/seams-without-skirts.md`).
 //!
 //! **The rule.** Tiles are ordered — by level, then by the level of the data
-//! their surface is from, then by place — and the first is the *coarsest*.
+//! their surface is from, then by place — and the last is the *finest*.
 //!
-//! - A point of a line of the grid where drawn tiles meet is where the
-//!   coarsest tile touching it has its ground: on that tile's edge, a line of
-//!   straight segments between its own vertices. Every tile with a vertex
-//!   there puts it on that point, and every tile on the line is given a
-//!   vertex wherever another has one it lacks — an edge of straight segments
-//!   lies on another only where it bends at the same places.
-//! - At a point where tiles' corners meet, the coarsest tile touching it
-//!   says where the ground is, for all of them.
+//! - A point of a line of the grid where drawn tiles have a vertex is where
+//!   the finest tile with a vertex there has it: that vertex, as its source
+//!   put it. A tile whose side only passes through the point — a straight
+//!   segment between two vertices of its own — interpolates there, and never
+//!   decides. Every tile with a vertex there puts it on that point, and
+//!   every tile on the line is given a vertex wherever another has one it
+//!   lacks — an edge of straight segments lies on another only where it
+//!   bends at the same places.
+//! - At a point where tiles' corners meet, the finest tile with a corner
+//!   there says where the ground is, for all of them.
+//!
+//! So a tile's vertex moves only where a finer tile has a vertex at the same
+//! point: the finer statement of the ground wins, and a coarse tile's chord
+//! — kilometres under the ground in the middle of a side degrees long — is
+//! never imposed on a finer tile's corner.
 //!
 //! Nothing else moves an edge, so the plan is a function of the drawn set
 //! alone: the same selection gives the same numbers whatever order it comes
@@ -281,25 +288,6 @@ impl Edges {
 
     /// The side's own normal at `along`, as its posts' normals interpolate
     /// along it; `None` where the mesh has no normals.
-    /// Where the side is at `along`, about the origin: at a vertex, the
-    /// vertex; between two, on the segment joining them.
-    fn place_on(&self, side: usize, along: f64) -> Option<DVec3> {
-        let posts = &self.sides[side];
-        let (first, last) = (posts.first()?, posts.last()?);
-        let local = |p: &Post| Vec3::from(p.local).as_dvec3();
-        if along <= f64::from(first.along) {
-            return Some(local(first));
-        }
-        if along >= f64::from(last.along) {
-            return Some(local(last));
-        }
-        let next = posts.partition_point(|p| f64::from(p.along) <= along);
-        let (a, b) = (&posts[next - 1], &posts[next]);
-        let t = (along - f64::from(a.along))
-            / (f64::from(b.along) - f64::from(a.along)).max(f64::MIN_POSITIVE);
-        Some(local(a).lerp(local(b), t))
-    }
-
     fn normal_on(&self, side: usize, along: f64) -> Option<Vec3> {
         let posts = &self.sides[side];
         let (first, last) = (posts.first()?, posts.last()?);
@@ -396,11 +384,10 @@ pub struct Pin {
     /// their shared edge alike. Zero when no tile there has normals.
     pub normal: [f32; 3],
     /// How far the ground is above the pin, metres, along the vertical:
-    /// where the finest tile touching the point has it, less where the pin
-    /// is. A pin on a coarse tile's side is on that tile's chord, tens of
-    /// kilometres under the ground in the middle of a side degrees long;
-    /// what reads the ground's height there (the air) reads it with this
-    /// added, and every tile that has the point reads the same.
+    /// the vertex of the finest tile with one at the point, less where the
+    /// pin is — the pin's own rounding onto its grid, millimetres. What
+    /// reads the ground's height there (the air) reads it with this added,
+    /// and every tile that has the point reads the same.
     pub lift: f32,
 }
 
@@ -706,8 +693,6 @@ type OnALine = Vec<(usize, usize, (u64, u64))>;
 type Line = std::rc::Rc<Vec<(f64, DVec3)>>;
 /// A line of the grid: a meridian or a parallel, and which.
 type LineKey = (bool, u64);
-/// A side on a line: its tile, which side, and the stretch it spans.
-type SideOn = (usize, usize, (u64, u64));
 
 struct Grid<'a> {
     tiles: &'a [Tile<'a>],
@@ -755,11 +740,10 @@ impl Grid<'_> {
             .collect()
     }
 
-    /// Where the ground is at a point where tiles meet: on the line of the
-    /// coarsest tile that touches it — its corner as its mesh has it, or,
-    /// for a point part-way along one of its sides, that side as it is
-    /// drawn, its own ends settled first. That asks only ever coarser tiles,
-    /// so it ends.
+    /// Where the ground is at a point where tiles' corners meet: the corner
+    /// of the finest tile with one there, as its mesh has it. A tile whose
+    /// side only passes through the point is coarser than every tile with a
+    /// corner there, and only interpolates: it never decides.
     fn meeting(&self, x: u64, y: u64) -> Option<DVec3> {
         let x = x % self.round;
         if let Some(known) = self.met.borrow().get(&(x, y)) {
@@ -768,13 +752,13 @@ impl Grid<'_> {
         let mut best: Option<(Key, usize, usize, f64)> = None;
         let mut hold = |n: usize, side: usize, along: f64| {
             let key = self.key(n);
-            if best.is_none_or(|(least, ..)| key < least) {
+            if best.is_none_or(|(most, ..)| key > most) {
                 best = Some((key, n, side, along));
             }
         };
         if let Some(sides) = self.lines.get(&(true, x)) {
             for &(n, side, stretch) in sides {
-                if (stretch.0..=stretch.1).contains(&y) {
+                if y == stretch.0 || y == stretch.1 {
                     hold(n, side, Self::along(stretch, y));
                 }
             }
@@ -783,19 +767,13 @@ impl Grid<'_> {
             for &(n, side, stretch) in sides {
                 // A tile against the antimeridian ends where the round does.
                 for at in [x, x + self.round] {
-                    if (stretch.0..=stretch.1).contains(&at) {
+                    if at == stretch.0 || at == stretch.1 {
                         hold(n, side, Self::along(stretch, at));
                     }
                 }
             }
         }
-        let at = best.and_then(|(_, n, side, along)| {
-            if along <= 0.0 || along >= 1.0 {
-                self.tiles[n].edges.on(side, along)
-            } else {
-                line_at(&self.settled(n, side), along)
-            }
-        });
+        let at = best.and_then(|(_, n, side, along)| self.tiles[n].edges.on(side, along));
         self.met.borrow_mut().insert((x, y), at);
         at
     }
@@ -810,9 +788,8 @@ impl Grid<'_> {
         })
     }
 
-    /// A side's line as it is drawn once stitched, were the tile the
-    /// coarsest on it: its own posts, its two ends where the tiles meeting
-    /// there have the ground — and what an end moves by, fading along the
+    /// A side's line as it is drawn once stitched when nothing meets it: its
+    /// own posts, its two ends where the tiles meeting there have the ground — and what an end moves by, fading along the
     /// side over the band as it fades into the tile, so that a corner's
     /// correction is not taken up by the one segment next to it. Along the
     /// side, and in the Earth's frame.
@@ -910,16 +887,13 @@ struct Member {
 /// One point of a line where vertices of tiles are, and what is drawn there.
 #[derive(Debug, Clone, Copy)]
 struct Point {
-    /// Where the ground is: on the line of the coarsest tile touching it.
+    /// Where the ground is: the vertex of the finest tile with one here.
     at: DVec3,
     /// That, on a grid fine enough that it less the origin of any tile
     /// touching it is exact in `f32`: what is handed as a pin.
     pinned: DVec3,
     /// The normal it is drawn with in every tile that has it.
     normal: Vec3,
-    /// How far from the Earth's centre the ground is there, as the finest
-    /// tile touching it has it.
-    ground: f64,
 }
 
 /// Every place of every line where a drawn tile has a vertex, merged where
@@ -1021,62 +995,17 @@ impl<'g, 'a> Book<'g, 'a> {
         if let Some(node) = here.iter().find_map(|m| m.node) {
             return self.node(node);
         }
-        // The member of the coarsest tile is where the point is said to be.
+        // The finest tile with a vertex here says where the point is: its
+        // vertex, as its mesh has it. A tile that only interpolates here has
+        // no member, and never decides.
         let said = here
             .iter()
-            .min_by_key(|m| (grid.key(m.tile), m.pos.to_bits()))?;
+            .max_by_key(|m| (grid.key(m.tile), std::cmp::Reverse(m.pos.to_bits())))?;
+        let at = grid.tiles[said.tile].edges.on(said.side, said.along)?;
         let slack = here.iter().map(|m| m.slack).fold(0.0, f64::max);
         let covering = grid.covering(line, said.pos, slack);
-        let (owner, side, stretch) = *covering.iter().min_by_key(|(n, ..)| grid.key(*n))?;
-        let along = match here.iter().find(|m| m.tile == owner && m.side == side) {
-            Some(own) => own.along,
-            None => {
-                let pos = if line.0 || said.pos >= stretch.0 as f64 - slack {
-                    said.pos
-                } else {
-                    said.pos + grid.round as f64
-                };
-                (pos - stretch.0 as f64) / (stretch.1 - stretch.0) as f64
-            }
-        };
-        let at = line_at(&grid.settled(owner, side), along)?;
         let normal = Self::mean_normal(grid, line, said.pos, &covering);
-        let ground =
-            Self::finest_ground(grid, &[(line, said.pos, &covering)]).unwrap_or(at.length());
-        Some(Self::pin(
-            at,
-            normal,
-            ground,
-            covering.iter().map(|c| c.0),
-            grid,
-        ))
-    }
-
-    /// How far from the Earth's centre the ground is at a point: on the
-    /// side of the finest tile through it — at a vertex of that tile, the
-    /// vertex as its source put it. `None` when no tile there has a side
-    /// with vertices.
-    fn finest_ground(grid: &Grid<'_>, lines: &[(LineKey, f64, &[SideOn])]) -> Option<f64> {
-        lines
-            .iter()
-            .flat_map(|&(line, pos, sides)| {
-                sides.iter().map(move |&(n, side, stretch)| {
-                    let at = if line.0 || pos >= stretch.0 as f64 {
-                        pos
-                    } else {
-                        pos + grid.round as f64
-                    };
-                    let along = (at - stretch.0 as f64) / (stretch.1 - stretch.0) as f64;
-                    (n, side, along.clamp(0.0, 1.0))
-                })
-            })
-            .filter(|(n, side, _)| !grid.tiles[*n].edges.sides[*side].is_empty())
-            .max_by_key(|(n, side, _)| (grid.key(*n), *side))
-            .and_then(|(n, side, along)| {
-                let edges = &grid.tiles[n].edges;
-                let local = edges.place_on(side, along)?;
-                Some((edges.origin + local).length())
-            })
+        Some(Self::pin(at, normal, covering.iter().map(|c| c.0), grid))
     }
 
     /// The normal a point is drawn with: the mean of what each tile with a
@@ -1118,16 +1047,8 @@ impl<'g, 'a> Book<'g, 'a> {
             let meridian = grid.covering((true, node.0), node.1 as f64, 0.0);
             let parallel = grid.covering((false, node.1), node.0 as f64, 0.0);
             let normal = Self::node_normal(grid, node, &meridian, &parallel);
-            let ground = Self::finest_ground(
-                grid,
-                &[
-                    ((true, node.0), node.1 as f64, &meridian),
-                    ((false, node.1), node.0 as f64, &parallel),
-                ],
-            )
-            .unwrap_or(at.length());
             let touching = meridian.iter().chain(&parallel).map(|c| c.0);
-            Self::pin(at, normal, ground, touching, grid)
+            Self::pin(at, normal, touching, grid)
         });
         self.nodes.borrow_mut().insert(node, found);
         found
@@ -1139,7 +1060,6 @@ impl<'g, 'a> Book<'g, 'a> {
     fn pin(
         at: DVec3,
         normal: Vec3,
-        ground: f64,
         touching: impl Iterator<Item = usize>,
         grid: &Grid<'_>,
     ) -> Point {
@@ -1151,7 +1071,6 @@ impl<'g, 'a> Book<'g, 'a> {
             at,
             pinned: (at / step).round() * step,
             normal,
-            ground,
         }
     }
 
@@ -1303,7 +1222,7 @@ pub fn plan(tiles: &[Tile<'_>], roots: (u64, u64), band: f32) -> Vec<Stitch> {
                             along: *along,
                             local: (point.pinned - origin).as_vec3().to_array(),
                             normal: point.normal.to_array(),
-                            lift: (point.ground - point.pinned.length()) as f32,
+                            lift: (point.at.length() - point.pinned.length()) as f32,
                         })
                     })
                     .collect();
@@ -2036,29 +1955,34 @@ mod tests {
     }
 
     #[test]
-    fn the_coarser_tile_keeps_its_edge() {
+    fn the_finer_tiles_keep_their_edges() {
         let made = one_level_apart();
         let after = stitched(&made);
+        // Every vertex of the coarse tile's east side is at a place a fine
+        // tile has one too: the fine tiles decide there, and are drawn as
+        // their sources put them.
+        for fine in &made[1..] {
+            let i = made.iter().position(|m| m.1 == fine.1 && m.2 == fine.2);
+            let is = &after[i.expect("drawn")].3.meshes[0].positions;
+            assert_eq!(
+                fine.3.meshes[0].positions,
+                is[..fine.3.meshes[0].positions.len()],
+                "a fine tile's vertices are where they were"
+            );
+        }
+        // The coarse tile gains the fine tiles' vertices, on their
+        // segments: the two edges are the same segments, not a vertex of
+        // one against the middle of a segment of the other — and its own
+        // vertices there are moved onto the finer statement.
         let (was, is) = (
             &made[0].3.meshes[0].positions,
             &after[0].3.meshes[0].positions,
         );
-        assert_eq!(
-            *was,
-            is[..was.len()],
-            "the master's vertices are where they were"
-        );
-        // What it gains is the fine tiles' vertices, on its own segments:
-        // the two edges are the same segments, not a vertex of one against
-        // the middle of a segment of the other.
         assert!(is.len() > was.len());
+        assert_ne!(*was, is[..was.len()]);
         let (coarse, fine) = (Edges::of(&after[0].3), Edges::of(&after[1].3));
         let south_half = coarse.sides[2].iter().filter(|p| p.along <= 0.5).count();
         assert_eq!(south_half, fine.sides[0].len());
-        assert_ne!(
-            made[1].3.meshes[0].positions,
-            after[1].3.meshes[0].positions
-        );
     }
 
     #[test]
@@ -2088,7 +2012,7 @@ mod tests {
     }
 
     #[test]
-    fn where_four_tiles_meet_the_coarsest_has_the_ground() {
+    fn where_four_tiles_meet_the_finest_has_the_ground() {
         // Around one point: a level-14 tile to the south-west, level-15
         // tiles to the south-east and north-west, a level-16 to the
         // north-east.
@@ -2131,13 +2055,14 @@ mod tests {
         let before = at(&made);
         assert!((before[0] - before[3]).length() > 1.0);
         let after = at(&stitched(&made));
-        assert_eq!(after[0], before[0], "the coarsest stays");
-        for other in &after[1..] {
-            assert!((*other - after[0]).length() < 1.0e-2, "{after:?}");
+        assert_eq!(after[3], before[3], "the finest stays");
+        for other in &after[..3] {
+            assert!((*other - after[3]).length() < 1.0e-2, "{after:?}");
         }
         assert!(left(&stitched(&made)).0 < 1.0e-2);
-        // The rule by its absence: the corner left to each side's master
-        // leaves the level-16 tile on two lines that end at two heights.
+        // The rule by its absence: a corner left where each side's own line
+        // puts it leaves the coarser tiles' corners off the point the
+        // level-16 tile has: lines that end at two heights.
         let broken = stitched_with(&made, BAND, &|stitch| {
             for knots in &mut stitch.sides {
                 if let Some(first) = knots.first_mut() {
@@ -2195,25 +2120,28 @@ mod tests {
             })
             .collect();
         let plans = plan(&tiles, (2, 1), BAND);
-        // The southern fine tile: the coarse tile west of it, its sibling
-        // north, nothing south or east.
-        assert_eq!(plans[1].across, [Some(14), None, None, Some(15)]);
-        assert!(!plans[1].sides[0].is_empty());
-        assert!(plans[1].sides[2].is_empty());
-        // Its south side moves at the one corner the coarse tile has.
-        let south = &plans[1].sides[1];
-        assert!(south.first().is_some_and(|k| k.delta != [0.0; 3]));
+        // The fine tiles decide where they meet the coarse one: nothing of
+        // theirs moves.
+        assert!(plans[1].sides.iter().all(Vec::is_empty), "{:?}", plans[1]);
+        // The coarse tile: the two fine tiles east of it, nothing west,
+        // south or north.
+        assert_eq!(plans[0].across, [None, None, Some(15), None]);
+        assert!(!plans[0].sides[2].is_empty());
+        assert!(plans[0].sides[0].is_empty());
+        // Its south side moves at the one corner a fine tile has.
+        let south = &plans[0].sides[1];
+        assert!(south.last().is_some_and(|k| k.delta != [0.0; 3]));
         // …fading over the band, and not at all past it.
         assert!(
             south
                 .iter()
-                .all(|k| (k.delta == [0.0; 3]) == (k.along >= BAND)),
+                .all(|k| (k.delta == [0.0; 3]) == (k.along <= 1.0 - BAND)),
             "{south:?}"
         );
-        // A vertex on the east side, away from every corrected side, is
+        // A vertex on the west side, away from every corrected side, is
         // where it was; so is one in the middle.
-        for uv in [[1.0, 0.5], [0.5, 0.5], [0.75, 0.3]] {
-            assert_eq!(plans[1].offset(uv, BAND), Vec3::ZERO, "{uv:?}");
+        for uv in [[0.0, 0.5], [0.5, 0.5], [0.25, 0.3]] {
+            assert_eq!(plans[0].offset(uv, BAND), Vec3::ZERO, "{uv:?}");
         }
     }
 
@@ -2272,16 +2200,17 @@ mod tests {
                 },
             ]
         };
-        // Told nothing, the western tile is first by place and keeps its edge.
+        // Told nothing, the eastern tile is last by place and keeps its edge.
         let plans = plan(&tiles(15), (2, 1), BAND);
-        assert!(plans[0].is_nothing() && !plans[1].is_nothing());
-        // Told the eastern one is from level-14 data, that one keeps its.
-        let plans = plan(&tiles(14), (2, 1), BAND);
         assert!(!plans[0].is_nothing() && plans[1].is_nothing());
+        // Told the eastern one is from level-14 data, the western one, of
+        // finer data, keeps its.
+        let plans = plan(&tiles(14), (2, 1), BAND);
+        assert!(plans[0].is_nothing() && !plans[1].is_nothing());
     }
 
     #[test]
-    fn a_tile_of_two_triangles_is_a_master_like_any_other() {
+    fn a_tile_of_two_triangles_takes_its_finer_neighbours_ground() {
         // The sea: four vertices, flat — an edge of its two corners — beside
         // relief two levels finer.
         let (x, y) = (X / 2, Y / 2);
@@ -2293,20 +2222,29 @@ mod tests {
         assert!(left(&made).0 > 100.0);
         let after = stitched(&made);
         assert!(left(&after).0 < 1.0e-2, "{} m", left(&after).0);
-        // The sea is as flat as it was: it has the relief's vertices on its
-        // side, each on the straight line between its two corners.
-        let sea = &after[0].3.meshes[0].positions;
-        assert_eq!(made[0].3.meshes[0].positions, sea[..4]);
-        let edges = Edges::of(&after[0].3);
-        let (first, last) = (edges.sides[2][0], edges.sides[2][edges.sides[2].len() - 1]);
-        let (from, to) = (Vec3::from(first.local), Vec3::from(last.local));
-        for post in &edges.sides[2] {
-            let off = (Vec3::from(post.local) - from)
-                .cross((to - from).normalize())
-                .length();
-            assert!(off < 1.0e-2, "{off} m off the sea's edge");
+        // The relief is where its source put it; the sea has each of its
+        // vertices on its side, where the relief has them.
+        for (was, is) in made[1..].iter().zip(&after[1..]) {
+            let n = was.3.meshes[0].positions.len();
+            assert_eq!(was.3.meshes[0].positions, is.3.meshes[0].positions[..n]);
         }
+        let edges = Edges::of(&after[0].3);
         assert_eq!(edges.sides[2].len(), 4 * 6 + 1);
+        let relief: Vec<DVec3> = after[1..]
+            .iter()
+            .flat_map(|m| {
+                let e = Edges::of(&m.3);
+                e.sides[0].iter().map(|p| e.at(p)).collect::<Vec<_>>()
+            })
+            .collect();
+        for post in &edges.sides[2] {
+            let at = edges.at(post);
+            let near = relief
+                .iter()
+                .map(|r| (*r - at).length())
+                .fold(f64::MAX, f64::min);
+            assert!(near < 1.0e-2, "{near} m off the relief's vertex");
+        }
     }
 
     #[test]
@@ -2378,14 +2316,14 @@ mod tests {
             (15, x, y, tile_over(15, x, y, 16, None, &|_, _| 103.0))
         };
         vec![
-            (14, X, Y, tile_over(14, X, Y, 8, None, &|_, _| 100.0)),
+            (14, X, Y, tile_over(14, X, Y, 32, None, &|_, _| 100.0)),
             fine(2 * Y),
             fine(2 * Y + 1),
         ]
     }
 
-    /// The steepest any triangle of the fine tile turned, in radians, when
-    /// stitched with `band`.
+    /// The steepest any triangle of the coarse tile — the one that takes
+    /// the step — turned, in radians, when stitched with `band`.
     fn hinge(band: f32) -> f32 {
         let made = a_step();
         let after = stitched_with(&made, band, &|_| {});
@@ -2400,9 +2338,9 @@ mod tests {
                 })
                 .collect()
         };
-        normals(&made[1].3.meshes[0])
+        normals(&made[0].3.meshes[0])
             .iter()
-            .zip(&normals(&after[1].3.meshes[0]))
+            .zip(&normals(&after[0].3.meshes[0]))
             .map(|(a, b)| a.angle_between(*b))
             .fold(0.0, f32::max)
     }
@@ -2418,7 +2356,7 @@ mod tests {
         // Past the band nothing has moved.
         let made = one_level_apart();
         let after = stitched(&made);
-        let (was, is) = (&made[1].3.meshes[0], &after[1].3.meshes[0]);
+        let (was, is) = (&made[0].3.meshes[0], &after[0].3.meshes[0]);
         for (i, uv) in was.uvs.as_ref().expect("uvs").iter().enumerate() {
             let inside = uv[0] > BAND && uv[0] < 1.0 - BAND && uv[1] > BAND && uv[1] < 1.0 - BAND;
             if inside {
@@ -2431,16 +2369,18 @@ mod tests {
     fn a_skirt_goes_with_its_edge() {
         let made = one_level_apart();
         let after = stitched(&made);
-        let (was, is) = (&made[1].3.meshes[0], &after[1].3.meshes[0]);
+        let (was, is) = (&made[0].3.meshes[0], &after[0].3.meshes[0]);
         let uvs = was.uvs.as_ref().expect("uvs");
-        // Every vertex at one place of the west side moved by one vector.
+        // Every vertex at one place of the coarse tile's east side moved by
+        // one vector, and some by more than nothing.
         let mut moved: HashMap<u32, Vec3> = HashMap::new();
-        for (i, uv) in uvs.iter().enumerate().filter(|(_, uv)| uv[0] == 0.0) {
+        for (i, uv) in uvs.iter().enumerate().filter(|(_, uv)| uv[0] == 1.0) {
             let by = Vec3::from(is.positions[i]) - Vec3::from(was.positions[i]);
             let first = *moved.entry(uv[1].to_bits()).or_insert(by);
             assert!((first - by).length() < 1.0e-2, "{first} and {by}");
         }
         assert_eq!(moved.len(), 9);
+        assert!(moved.values().any(|by| by.length() > 0.5), "{moved:?}");
     }
 
     #[test]
@@ -2519,15 +2459,19 @@ mod tests {
                 edges,
             })
             .collect();
-        let stitch = &plan(&tiles, (2, 1), BAND)[2];
+        // The coarse tile: its east side, and its south and north at the
+        // corners the fine tiles have.
+        let stitch = &plan(&tiles, (2, 1), BAND)[0];
         let rows = stitch.packed();
         let knots: usize = stitch.sides.iter().map(Vec::len).sum();
         assert_eq!(rows.len(), 10 + knots);
         assert_eq!(rows[1][0], 10.0);
-        assert_eq!(rows[0][0] as usize, stitch.sides[0].len());
-        let first = stitch.sides[0][0];
+        assert_eq!(rows[0][2] as usize, stitch.sides[2].len());
+        let east = rows[1][2] as usize;
+        assert_eq!(east, 10 + stitch.sides[0].len() + stitch.sides[1].len());
+        let first = stitch.sides[2][0];
         assert_eq!(
-            rows[10],
+            rows[east],
             [first.along, first.delta[0], first.delta[1], first.delta[2]]
         );
         let none = Stitch::default().packed();
@@ -2791,12 +2735,16 @@ mod tests {
     #[test]
     fn a_pinned_vertex_takes_no_correction() {
         let on = stitched_plans(&on_the_lattice(one_level_apart()));
-        let fine = &on[1];
-        assert!(!fine.pins[0].is_empty() && !fine.sides[0].is_empty());
-        assert_eq!(fine.offset([0.0, 0.5], BAND), Vec3::ZERO);
-        assert_ne!(fine.offset([0.05, 0.5], BAND), Vec3::ZERO);
-        assert_eq!(fine.packed()[6][0], 1.0, "the west side says it is pinned");
-        assert_eq!(fine.packed()[8][0], 0.0);
+        let coarse = &on[0];
+        assert!(!coarse.pins[2].is_empty() && !coarse.sides[2].is_empty());
+        assert_eq!(coarse.offset([1.0, 0.5], BAND), Vec3::ZERO);
+        assert_ne!(coarse.offset([0.95, 0.5], BAND), Vec3::ZERO);
+        assert_eq!(
+            coarse.packed()[8][0],
+            1.0,
+            "the east side says it is pinned"
+        );
+        assert_eq!(coarse.packed()[6][0], 0.0);
     }
 
     #[test]
@@ -2903,6 +2851,179 @@ mod tests {
             assert_eq!(
                 folded, 0,
                 "seed {seed}: {folded} triangles turned over by the band ({after:?})"
+            );
+        }
+    }
+
+    /// The levels a scripted zoom draws the ground at: from the first to
+    /// the last, three level changes deep.
+    const ZOOM_LEVELS: (u32, u32) = (12, 15);
+
+    /// The tiles a camera at `eye` draws under level-`level` tile `x`, `y`:
+    /// a tile refined while the eye is nearer its middle than twice its
+    /// size, down to the zoom's last level.
+    fn zoom_select(eye: DVec3, level: u32, x: u64, y: u64, out: &mut Vec<(u32, u64, u64)>) {
+        let size = PI / 2f64.powi(level as i32);
+        let (lon, lat) = (
+            -PI + (x as f64 + 0.5) * size,
+            -PI / 2.0 + (y as f64 + 0.5) * size,
+        );
+        let middle = geodetic_to_ecef(Geodetic {
+            lon,
+            lat,
+            height: relief(level, lon, lat),
+        });
+        if level < ZOOM_LEVELS.1 && (middle - eye).length() < 2.0 * size * 6.371e6 {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                zoom_select(eye, level + 1, 2 * x + dx, 2 * y + dy, out);
+            }
+        } else {
+            out.push((level, x, y));
+        }
+    }
+
+    /// A drawn vertex of one frame: where it is in the Earth's frame,
+    /// whether it is on one of its tile's sides, and whether its tile is the
+    /// finest of every tile whose ground touches that point.
+    type ZoomVertex = (DVec3, bool, bool);
+    /// One frame of the zoom: each drawn tile, its vertices by texture
+    /// coordinate.
+    type ZoomFrame = HashMap<(u32, u64, u64), HashMap<(u32, u32), ZoomVertex>>;
+
+    /// One frame of the zoom, from `eye`, every tile `spacings(level)`
+    /// spacings a side: each tile drawn, each of its vertices by texture
+    /// coordinate.
+    fn zoom_frame(spacings: &dyn Fn(u32) -> usize, eye: DVec3) -> ZoomFrame {
+        let (x, y) = (X >> 2, Y >> 2);
+        let mut cells = Vec::new();
+        for x in x - 3..=x + 3 {
+            for y in y - 3..=y + 3 {
+                zoom_select(eye, ZOOM_LEVELS.0, x, y, &mut cells);
+            }
+        }
+        let made = on_the_lattice(
+            cells
+                .iter()
+                .map(|&(l, x, y)| (l, x, y, tile(l, x, y, spacings(l), None)))
+                .collect(),
+        );
+        let deep = |c: &(u32, u64, u64)| {
+            let s = ZOOM_LEVELS.1 - c.0;
+            [c.1 << s, c.2 << s, (c.1 + 1) << s, (c.2 + 1) << s].map(|v| v as f64)
+        };
+        let boxes: Vec<[f64; 4]> = cells.iter().map(deep).collect();
+        stitched(&made)
+            .iter()
+            .zip(&boxes)
+            .map(|(m, b)| {
+                let mesh = &m.3.meshes[0];
+                let uvs = mesh.uvs.as_ref().expect("uvs");
+                let vertices = mesh
+                    .positions
+                    .iter()
+                    .zip(uvs)
+                    .map(|(p, uv)| {
+                        let (px, py) = (
+                            b[0] + f64::from(uv[0]) * (b[2] - b[0]),
+                            b[1] + (1.0 - f64::from(uv[1])) * (b[3] - b[1]),
+                        );
+                        let finest = boxes
+                            .iter()
+                            .zip(&cells)
+                            .filter(|(o, _)| o[0] <= px && px <= o[2] && o[1] <= py && py <= o[3])
+                            .all(|(_, c)| c.0 <= m.0);
+                        let on_side =
+                            |uv: &[f32; 2]| (0..4).any(|s| place(s, *uv).0.abs() < ON_THE_EDGE);
+                        let at = m.3.local_origin_ecef + Vec3::from(*p).as_dvec3();
+                        (
+                            (uv[0].to_bits(), uv[1].to_bits()),
+                            (at, on_side(uv), finest),
+                        )
+                    })
+                    .collect();
+                ((m.0, m.1, m.2), vertices)
+            })
+            .collect()
+    }
+
+    /// **A tile's vertex stays where it is while the tile is the finest at
+    /// its point.** A camera falls from 12 km to 800 m over a point and
+    /// climbs back, the ground drawn by levels 12 to 15 as it nears, each
+    /// frame stitched afresh: every tile sparse (two triangles), a dense
+    /// level 12 beside sparse finer tiles, and every tile dense. Of every
+    /// tile drawn in two frames running, no vertex on its sides whose tile
+    /// is the finest of the tiles touching its point in both frames moves,
+    /// and nothing inside it moves unless a vertex on its sides did: a
+    /// tile's own statement moves only where a finer one now has a vertex
+    /// at the same point, and its band follows. While the coarsest tile at a point decided, such vertices
+    /// moved by up to 317 m (34 pixels of a 1080-row picture at 60°), each
+    /// time a coarser neighbour came or went.
+    #[test]
+    fn a_vertex_stays_while_its_tile_is_the_finest_at_its_point() {
+        let kinds: [(&str, &dyn Fn(u32) -> usize); 3] = [
+            ("sparse", &|_| 1),
+            ("dense coarse beside sparse", &|l| {
+                if l == ZOOM_LEVELS.0 {
+                    8
+                } else {
+                    1
+                }
+            }),
+            ("dense", &|_| 8),
+        ];
+        let size = PI / 2f64.powi(ZOOM_LEVELS.0 as i32);
+        let (x, y) = ((X >> 2) as f64 + 0.37, (Y >> 2) as f64 + 0.61);
+        let (lon, lat) = (-PI + x * size, -PI / 2.0 + y * size);
+        let steps = 24;
+        let height =
+            |i: i32| 12_000.0 * (800.0f64 / 12_000.0).powf(f64::from(i) / f64::from(steps));
+        let heights: Vec<f64> = (0..=steps).chain((0..steps).rev()).map(height).collect();
+        for (name, spacings) in kinds {
+            let mut last: Option<HashMap<_, HashMap<_, ZoomVertex>>> = None;
+            let (mut moved, mut changes) = (Vec::new(), 0usize);
+            for (frame, h) in heights.iter().enumerate() {
+                let eye = geodetic_to_ecef(Geodetic {
+                    lon,
+                    lat,
+                    height: relief(ZOOM_LEVELS.1, lon, lat) + h,
+                });
+                let now = zoom_frame(spacings, eye);
+                if let Some(was) = &last {
+                    changes += usize::from(
+                        was.len() != now.len() || was.keys().any(|k| !now.contains_key(k)),
+                    );
+                    for (cell, a) in was {
+                        let Some(b) = now.get(cell) else { continue };
+                        let shift = |uv, pa: &DVec3| {
+                            let (pb, ..) = b.get(uv)?;
+                            Some((*pb - *pa).length()).filter(|d| *d > 1.0e-3)
+                        };
+                        // A side that took a finer statement slides the
+                        // band behind it; with no vertex of its sides
+                        // moved, nothing inside moves either.
+                        let side_moved = a
+                            .iter()
+                            .any(|(uv, (pa, side, _))| *side && shift(uv, pa).is_some());
+                        for (uv, (pa, side, fine_a)) in a {
+                            let Some(d) = shift(uv, pa) else { continue };
+                            let fine_b = b.get(uv).is_some_and(|v| v.2);
+                            if (*side && *fine_a && fine_b) || (!*side && !side_moved) {
+                                moved.push(format!("frame {frame}, tile {cell:?}: {d:.2} m"));
+                            }
+                        }
+                    }
+                }
+                last = Some(now);
+            }
+            assert!(
+                changes >= 30,
+                "{name}: the zoom changed the drawn set only {changes} times"
+            );
+            assert!(
+                moved.is_empty(),
+                "{name}: {} vertices moved where their tile is the finest: {}",
+                moved.len(),
+                moved.iter().take(8).cloned().collect::<Vec<_>>().join("; ")
             );
         }
     }
