@@ -34,6 +34,11 @@ futures-util = { workspace = true }
 # writer (no object store, no HTTP client, no memory map). The workspace's
 # patched fork, as the tile server uses it.
 pmtiles = { version = "0.24", default-features = false, features = ["iter-async", "write"] }
+# The GeoTIFF reader of the bake: only the decoders the corridor's inputs use
+# (deflate, LZW, JPEG-in-TIFF), no JPEG 2000, no zstd, no fax. MIT, image-rs.
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw", "jpeg"] }
+# Encoding what the bake writes: JPEG tiles.
+image = { workspace = true }
 tokio = { workspace = true, features = ["net", "time", "sync", "signal"] }
 url = { workspace = true }
 tracing = { workspace = true }
@@ -45,7 +50,8 @@ tempfile = { workspace = true }
 # archive coordinate, the writer) to the originals: see
 # `tests/pin_tile_server.rs`. The binary links none of it.
 tuile-tile-server = { version = "0.19.0", path = "../tuile-tile-server" }
-# A synthetic imagery pyramid: JPEG tiles.
-image = { workspace = true }
+# The GeoTIFFs the tests write themselves, by hand: their compressions.
+flate2 = "1"
+weezl = "0.1"
 # The paused clock the link's scheduler is tested under.
 tokio = { workspace = true, features = ["net", "time", "sync", "signal", "test-util", "io-util"] }

@@ -17,9 +17,12 @@
 
 pub mod compose;
 pub mod corridor;
+pub mod crs;
 pub mod digest;
 pub mod flight;
+pub mod geotiff;
 pub mod network;
+pub mod raster;
 pub mod scenario;
 pub mod server;
 pub mod terrain;
