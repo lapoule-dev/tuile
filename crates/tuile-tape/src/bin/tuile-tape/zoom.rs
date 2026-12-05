@@ -5,13 +5,13 @@
 //!
 //! A hand cannot make the same zoom twice, and the bug being chased only shows
 //! up in fast movement — so the movement has to come from a file. Replay this
-//! with `TUILE_REPLAY` and the viewer flies it frame for frame; add
-//! `TUILE_TRACE` and it writes the camera and every frame it drew into one
-//! MCAP, which is the thing to open afterwards.
+//! with `--replay` (the tape is at 60 Hz: `--replay-period 1/60`) and the viewer
+//! flies it on the wall clock; add `TUILE_TRACE` and it writes the camera and
+//! every frame it drew into one MCAP, which is the thing to open afterwards.
 //!
 //! ```text
 //! cargo run -p tuile-tape --bin tuile-tape -- zoom zoom.mcap
-//! TUILE_REPLAY=zoom.mcap TUILE_TRACE=trace.mcap cargo run --release -p tuile-wgpu-viewer
+//! TUILE_TRACE=trace.mcap cargo run --release -p tuile-wgpu-viewer -- --replay zoom.mcap --replay-period 1/60
 //! ```
 
 use tuile_tape::{Frame, Tape};
