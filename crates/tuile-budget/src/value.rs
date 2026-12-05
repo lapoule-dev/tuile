@@ -447,4 +447,45 @@ mod tests {
         assert!(at(2, false) < at(2, true));
         assert_eq!(at(2, true), at(1, false));
     }
+
+    /// The credit bound is the largest credit a held copy carries: that of
+    /// the table's largest credit at the smallest size a credit is given
+    /// for, a certain use; no copy, of any size, carries more.
+    #[test]
+    fn the_credit_bound_is_the_largest_credit_a_copy_carries() {
+        let v = Valuation::of(&Specification::interactive(), None);
+        let credit = |c, at, h, bytes| {
+            v.held_value(c, at, Micros::ZERO, Some((h, Bytes(bytes))), CERTAIN)
+                .0
+        };
+        let mut largest = 0u64;
+        for c in Class::ALL {
+            for at in 0..LEVELS {
+                for h in Held::ALL {
+                    largest = largest.max(credit(c, at, h, 1));
+                    for bytes in [v.ref_bytes / 3, v.ref_bytes, v.ref_bytes * 5] {
+                        assert!(u128::from(credit(c, at, h, bytes)) <= v.credit_bound());
+                    }
+                }
+            }
+        }
+        assert!(largest > 0, "the table gives a credit");
+        assert_eq!(v.credit_bound(), u128::from(largest));
+    }
+
+    /// Recency weighs a resource's time in thousandths: a weight of `w` ‰
+    /// adds `w` to the value per millisecond since the start.
+    #[test]
+    fn recency_weighs_a_resources_time_in_thousandths() {
+        let v = Valuation::of(&Specification::interactive(), None);
+        let at = crate::stats::level_index(9);
+        let w = v.recency(Class::Drape, at);
+        assert!(w > 0, "the drapes' time is weighed");
+        assert_eq!(Valuation::recency_at(Micros(3_000), w), 3 * u128::from(w));
+        assert_eq!(
+            v.held_value(Class::Drape, at, Micros(3_000), None, CERTAIN)
+                .0,
+            3 * u64::from(w)
+        );
+    }
 }

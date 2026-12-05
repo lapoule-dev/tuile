@@ -1735,6 +1735,14 @@ impl Arena {
         self.evict.room.len
     }
 
+    /// Test only: skews the room's count of `class`'s GPU bytes by `by`,
+    /// to see the step's recount (`Budget::room_drift`) catch a drift.
+    #[cfg(test)]
+    pub(crate) fn skew_room_bytes(&mut self, class: Class, by: Bytes) {
+        let b = &mut self.evict.room.bytes[class][0];
+        *b = b.plus(by);
+    }
+
     /// The time the members of group `g` were last needed at.
     fn group_time(&self, g: usize) -> Option<Micros> {
         match g {
@@ -3895,5 +3903,117 @@ mod tests {
         assert_eq!(parts(&a), 2, "even again: one part per class");
         assert!(a.room_consistent());
         assert_eq!(room_walked(&a, |_| true), room_scanned(&a, |_| true));
+    }
+
+    /// An arena of `n` terrain copies on the GPU, all needed at `now`, of
+    /// recency weighed by `spec`.
+    fn room_of(n: u64, spec: &crate::spec::Specification, now: Micros) -> (Arena, Ledger) {
+        let mut a = Arena::new(None);
+        let mut l = Ledger::default();
+        a.set_valuation(super::super::value::Valuation::of(spec, None));
+        assert_eq!(a.advance(now, &[]), Advance::Moved);
+        for i in 0..n {
+            let s = a.find_or_insert(mesh(i), Class::TerrainMesh, 9, now);
+            a.put_gpu(s, &mut l, gpu_of(10 + i));
+            a.set_distance(s, u32::try_from(n - i).unwrap());
+        }
+        (a, l)
+    }
+
+    /// The specification and time of a walk the clamp could tie: the
+    /// largest recency weight, thirteen days on.
+    fn clamped() -> (crate::spec::Specification, Micros) {
+        use crate::spec::{Rule, Term};
+        let mut spec = crate::spec::Specification::interactive();
+        spec.rules.push(Rule::always(Term::Recency, u32::MAX));
+        (spec, Micros(13 * 24 * 3_600 * 1_000_000))
+    }
+
+    /// The room counts its copies: as many as a scan finds, one fewer
+    /// when one leaves it.
+    #[test]
+    fn the_room_counts_the_copies_a_scan_finds() {
+        let (mut a, mut l) = room_of(3, &crate::spec::Specification::interactive(), Micros(1_000));
+        assert_eq!(a.room_len(), 3);
+        assert_eq!(a.room_len(), room_scanned(&a, |_| true).len());
+        let s = a.find(mesh(1)).unwrap();
+        a.take_gpu(s, &mut l);
+        assert_eq!(a.room_len(), 2, "a copy that left the GPU left the room");
+    }
+
+    /// The room's checker sees a room that is not what a scan of the slots
+    /// places in it: each of its parts, its bytes and its count, skewed
+    /// alone, makes it say so.
+    #[test]
+    fn the_room_checker_sees_each_of_its_drifts_alone() {
+        let (mut a, _l) = room_of(3, &crate::spec::Specification::interactive(), Micros(1_000));
+        assert!(a.room_consistent(), "a room the arena kept is consistent");
+
+        let b = a.evict.room.bytes[Class::TerrainMesh][0];
+        a.evict.room.bytes[Class::TerrainMesh][0] = b.plus(Bytes(1));
+        assert!(!a.room_consistent(), "its bytes skewed alone");
+        a.evict.room.bytes[Class::TerrainMesh][0] = b;
+        assert!(a.room_consistent());
+
+        let part = *a.evict.room.parts[0].keys().next().unwrap();
+        let gone = a.evict.room.parts[0]
+            .get_mut(&part)
+            .unwrap()
+            .pop_first()
+            .unwrap();
+        assert!(!a.room_consistent(), "a copy taken out of its part alone");
+        a.evict.room.parts[0].get_mut(&part).unwrap().insert(gone);
+        assert!(a.room_consistent());
+
+        a.evict.room.len += 1;
+        assert!(!a.room_consistent(), "its count skewed alone");
+        a.evict.room.len -= 1;
+        assert!(a.room_consistent());
+    }
+
+    /// A walk the clamp cannot tie merges its parts' heads and sorts
+    /// nothing, even where the recency term times the credit bound would
+    /// reach the clamp: what can tie is their sum.
+    #[test]
+    fn a_walk_the_clamp_cannot_tie_merges_its_parts() {
+        let spec = crate::spec::Specification::interactive();
+        let v = super::super::value::Valuation::of(&spec, None);
+        let bound = v.credit_bound();
+        let weight = v.recency(Class::TerrainMesh, level_index(9));
+        let mask = u128::from(VALUE_MASK);
+        // The least time whose recency term times the bound reaches the
+        // clamp.
+        let recency = mask.div_ceil(bound);
+        let t = Micros(u64::try_from((recency * 1_000).div_ceil(u128::from(weight))).unwrap());
+        let term = super::super::value::Valuation::recency_at(t, weight);
+        assert!(term * bound >= mask, "the product reaches the clamp");
+        assert!(term + bound < mask, "the sum does not");
+        let (a, _l) = room_of(3, &spec, t);
+        let mut walk = RoomWalk::default();
+        let first = a.next_room(&mut walk, |_| true).0;
+        assert!(matches!(walk, RoomWalk::Merged(..)), "the walk merges");
+        assert_eq!(first, room_scanned(&a, |_| true).first().copied());
+        assert_eq!(room_walked(&a, |_| true), room_scanned(&a, |_| true));
+    }
+
+    /// A sorted walk counts its work: the sort's copies and the one it
+    /// took on its first call; then each copy it passes, those that left
+    /// the room since the sort among them, and finds the next still in it.
+    #[test]
+    fn a_sorted_walk_counts_its_sort_and_passes_what_left_the_room() {
+        let (spec, days) = clamped();
+        let (mut a, mut l) = room_of(3, &spec, days);
+        let scanned = room_scanned(&a, |_| true);
+        assert_eq!(scanned.len(), 3);
+        let mut walk = RoomWalk::default();
+        let (first, looked) = a.next_room(&mut walk, |_| true);
+        assert!(matches!(walk, RoomWalk::Sorted(..)), "the walk sorts");
+        assert_eq!(first, Some(scanned[0]));
+        assert_eq!(looked, 3 + 1, "the three sorted and the one taken");
+        a.take_gpu(scanned[1].1, &mut l);
+        let (next, looked) = a.next_room(&mut walk, |_| true);
+        assert_eq!(next, Some(scanned[2]), "what left the room is passed");
+        assert_eq!(looked, 2, "the one passed and the one taken");
+        assert_eq!(a.next_room(&mut walk, |_| true), (None, 0));
     }
 }
