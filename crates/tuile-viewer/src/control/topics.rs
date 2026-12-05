@@ -19,6 +19,7 @@
 //! | `/fetch/done` | every load that landed | when, and how many bytes |
 //! | `/fetch/cancels` | every load the budget cancelled | when |
 //! | `/budget/dropped` | once, as the log closes | the messages the queue refused, per topic |
+//! | `/budget/handover` | once, as the log closes | per topic, the messages offered and what handing them over cost the thread that produced them |
 //!
 //! # Times
 //!
@@ -41,17 +42,22 @@
 //! A field the code cannot source is not written, never written as null or
 //! zero: see the pull request that added this module for the list.
 //!
-//! # Off the render thread
+//! # Off the stepping thread
 //!
-//! The step observer runs on the session's thread and builds JSON values
-//! there; the frame observer runs on the render thread and builds a small
-//! owned record; the load watcher runs on the load tasks. Each hands its
-//! message to a **writer thread** over a queue whose capacity is a
-//! parameter ([`TopicsOptions::queue`]) and goes on: encoding and file writes
+//! The step observer is called by the **geometry server's own thread** (it
+//! is [`GeometryServer::with_observer`](tuile_core::runtime::GeometryServer)'s
+//! observer, run at the end of each step); the frame observer by the render
+//! thread; the load watcher by the load tasks. Each copies what it needs
+//! into a plain owned record (ids as integers, enums as they are: no string,
+//! no JSON value) and offers it to a **writer thread** over a queue whose
+//! capacity is a parameter ([`TopicsOptions::queue`]), then goes on: every
+//! label lookup, every `format!`, every JSON value and the file's writes
 //! happen on the writer. A full queue never blocks a sender: the message is
 //! dropped and counted per topic, and `/budget/dropped` says how many when
 //! the log closes, so that a log with holes can be refused.
+//! `/budget/handover` says what each topic's hand-over cost.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -62,8 +68,8 @@ use serde_json::{json, Value};
 use tuile_core::budget::observe::labels;
 use tuile_core::budget::score::{Reason, Side};
 use tuile_core::budget::{
-    BudgetEvent, BudgetObserver, CancelReason, EvictReason, FrameRecord, Membership, Micros,
-    ResourceId, Role, StepRecord,
+    BudgetEvent, BudgetObserver, CancelReason, Class, EvictReason, FrameRecord, Membership, Micros,
+    ResourceId, Role, Source, StepRecord,
 };
 use tuile_core::runtime::{LoadCancel, LoadDone, LoadWatch};
 
@@ -77,19 +83,24 @@ pub struct TopicsOptions {
     pub queue: usize,
 }
 
-/// What handing the topics over cost the threads that produce them, as the
-/// run measured it: the render thread's part is `step` (the log's write of a
-/// step, pictures included) and `frame` (the frame observer's call).
+/// A count, a total and a worst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stat {
+    pub n: u64,
+    pub total: Duration,
+    pub max: Duration,
+}
+
+/// What handing the topics over cost the threads that produce them, as the
+/// run measured it: `step` is the whole call of the step observer (on the
+/// geometry server's thread), and each topic's own is the time to copy its
+/// record and offer it, whatever thread that was.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Handover {
-    /// Steps written, their total and their worst, on the render thread.
-    pub steps: u64,
-    pub step_total: Duration,
-    pub step_max: Duration,
-    /// Frame records handed over, their total and their worst.
-    pub frames: u64,
-    pub frame_total: Duration,
-    pub frame_max: Duration,
+    pub step: Stat,
+    /// Per topic: the messages offered (dropped ones included) and their
+    /// hand-over cost.
+    pub topics: Vec<(&'static str, Stat)>,
 }
 
 /// The topics that may be dropped, by index.
@@ -176,6 +187,9 @@ const CLOCK_JSON_SCHEMA: &str = r#"{"type":"object","description":"the budget cl
 const DROPPED_TOPIC: &str = "/budget/dropped";
 const DROPPED_SCHEMA: &str = "tuile.BudgetDropped";
 const DROPPED_JSON_SCHEMA: &str = r#"{"type":"object","description":"the messages the writer's queue refused, per topic","properties":{"version":{"type":"integer"},"queue":{"type":"integer"},"dropped":{"type":"object"}},"required":["version","queue","dropped"]}"#;
+const HANDOVER_TOPIC: &str = "/budget/handover";
+const HANDOVER_SCHEMA: &str = "tuile.BudgetHandover";
+const HANDOVER_JSON_SCHEMA: &str = r#"{"type":"object","description":"what handing each topic over cost the thread that produced it","properties":{"version":{"type":"integer"},"step":{"type":"object"},"topics":{"type":"object"}},"required":["version","step","topics"]}"#;
 
 /// What the senders and the writer share.
 pub(super) struct Shared {
@@ -190,8 +204,10 @@ pub(super) struct Shared {
     /// The budget clock's reading at the run's origin, once known.
     at_origin: AtomicI64,
     known: AtomicBool,
-    steps: Counter,
-    frames: Counter,
+    /// The step observer's whole call.
+    step: Counter,
+    /// Each topic's hand-over, in [`Topic::ALL`]'s order.
+    handover: [Counter; 7],
 }
 
 /// A count, a total and a worst, in nanoseconds.
@@ -210,12 +226,12 @@ impl Counter {
         self.max.fetch_max(ns, Ordering::Relaxed);
     }
 
-    fn read(&self) -> (u64, Duration, Duration) {
-        (
-            self.n.load(Ordering::Relaxed),
-            Duration::from_nanos(self.total.load(Ordering::Relaxed)),
-            Duration::from_nanos(self.max.load(Ordering::Relaxed)),
-        )
+    fn read(&self) -> Stat {
+        Stat {
+            n: self.n.load(Ordering::Relaxed),
+            total: Duration::from_nanos(self.total.load(Ordering::Relaxed)),
+            max: Duration::from_nanos(self.max.load(Ordering::Relaxed)),
+        }
     }
 }
 
@@ -229,8 +245,8 @@ impl Shared {
             frame: AtomicU64::new(0),
             at_origin: AtomicI64::new(0),
             known: AtomicBool::new(false),
-            steps: Counter::default(),
-            frames: Counter::default(),
+            step: Counter::default(),
+            handover: Default::default(),
         }
     }
 
@@ -248,21 +264,39 @@ impl Shared {
         u64::try_from(i128::from(self.wall_us()) + i128::from(at)).ok()
     }
 
-    pub(super) fn note_step(&self, took: Duration) {
-        self.steps.note(took);
+    pub(super) fn handover(&self) -> Handover {
+        Handover {
+            step: self.step.read(),
+            topics: Topic::ALL
+                .iter()
+                .map(|t| (t.name(), self.handover[t.index()].read()))
+                .collect(),
+        }
     }
 
-    pub(super) fn handover(&self) -> Handover {
-        let (steps, step_total, step_max) = self.steps.read();
-        let (frames, frame_total, frame_max) = self.frames.read();
-        Handover {
-            steps,
-            step_total,
-            step_max,
-            frames,
-            frame_total,
-            frame_max,
-        }
+    fn handover_json(&self) -> Value {
+        let us = |d: Duration| u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
+        let h = self.handover();
+        json!({
+            "version": 1,
+            "step": {"calls": h.step.n, "total_us": us(h.step.total), "worst_us": us(h.step.max)},
+            "topics": h.topics.iter().map(|(name, s)| {
+                ((*name).to_owned(), json!({
+                    "offered": s.n,
+                    "total_us": us(s.total),
+                    "worst_us": us(s.max),
+                }))
+            }).collect::<serde_json::Map<_, _>>(),
+        })
+    }
+
+    /// Hands a topic's record over: `build` copies it, `line` offers it, and
+    /// the topic's counter keeps what both cost.
+    fn hand(&self, line: &Line, topic: Topic, build: impl FnOnce() -> Cmd) {
+        let began = Instant::now();
+        let cmd = build();
+        line.offer(topic, cmd);
+        self.handover[topic.index()].note(began.elapsed());
     }
 
     fn dropped_counts(&self) -> Value {
@@ -292,6 +326,77 @@ struct FrameMsg {
     eyes: Vec<(u32, u32)>,
 }
 
+/// What every step topic's message carries besides its body.
+#[derive(Clone, Copy)]
+struct Head {
+    frame: u64,
+    step: u64,
+    now_us: u64,
+}
+
+/// One tile of the need, owned: ids as integers, enums as they are.
+struct NeedRow {
+    tile: u64,
+    class: Class,
+    level: u32,
+    member: Membership,
+    distance: f32,
+    sse_excess: f32,
+    parent: Option<u64>,
+    /// The imagery layers' (layer, `max_level`), when the tile wants imagery.
+    layers: Option<Vec<(u16, u32)>>,
+}
+
+struct EventRow {
+    kind: &'static str,
+    resource: ResourceId,
+    generation: u64,
+    bytes: Option<u64>,
+    failure: Option<&'static str>,
+}
+
+struct StartRow {
+    resource: ResourceId,
+    generation: u64,
+    class: Class,
+    source: Source,
+}
+
+/// A step's decisions, owned.
+struct DecisionsRec {
+    start: Vec<StartRow>,
+    cancel: Vec<(ResourceId, u64)>,
+    deliver: Vec<(ResourceId, u64)>,
+    compress: Vec<(ResourceId, u64)>,
+    evict: Vec<ResourceId>,
+    /// The evictions' reasons, as the step's score records carry them, in
+    /// their order.
+    evict_reasons: Vec<(ResourceId, Reason)>,
+    release: Vec<ResourceId>,
+    /// Counts in [`CancelReason::ALL`]'s order.
+    cancels: Vec<u32>,
+    /// Counts in [`EvictReason::ALL`]'s order, summed over the classes.
+    evictions: Vec<u32>,
+}
+
+struct DrapeRec {
+    layer: u16,
+    resource: ResourceId,
+    level: u32,
+    need: u32,
+}
+
+struct DrawItemRec {
+    mesh: ResourceId,
+    role: Role,
+    drapes: Vec<DrapeRec>,
+}
+
+struct DrawRec {
+    items: Vec<DrawItemRec>,
+    fade_us: u64,
+}
+
 /// What a sender hands the writer.
 enum Cmd {
     /// The log's own, as `SessionLog` has always written them.
@@ -313,7 +418,10 @@ enum Cmd {
         wall_us: u64,
     },
     /// The topics, each counted against the queue.
-    Value(Topic, Value),
+    Need(Head, Vec<NeedRow>),
+    Events(Head, Vec<EventRow>),
+    Decisions(Head, Box<DecisionsRec>),
+    Draw(Head, DrawRec),
     Frame(FrameMsg),
     Done {
         done: LoadDone,
@@ -325,7 +433,6 @@ enum Cmd {
     },
     Finish,
 }
-
 /// The way to the writer thread.
 #[derive(Clone)]
 pub(super) struct Line {
@@ -477,14 +584,21 @@ fn write_all(
                     &body.to_string(),
                 );
             }
-            Cmd::Value(topic, body) => {
-                counted(shared, slow);
-                tape.push_json(
-                    topic.name(),
-                    topic.schema(),
-                    topic.json_schema(),
-                    &body.to_string(),
-                );
+            Cmd::Need(head, rows) => {
+                let body = head_json(head, json!({"tiles": need_rows(&rows)}));
+                write_topic(&mut tape, shared, slow, Topic::Need, &body);
+            }
+            Cmd::Events(head, rows) => {
+                let body = head_json(head, json!({"events": event_rows(&rows)}));
+                write_topic(&mut tape, shared, slow, Topic::Events, &body);
+            }
+            Cmd::Decisions(head, rec) => {
+                let body = head_json(head, decisions_body(&rec));
+                write_topic(&mut tape, shared, slow, Topic::Decisions, &body);
+            }
+            Cmd::Draw(head, rec) => {
+                let body = head_json(head, draw_body(&rec));
+                write_topic(&mut tape, shared, slow, Topic::Draw, &body);
             }
             Cmd::Frame(m) => {
                 counted(shared, slow);
@@ -550,7 +664,30 @@ fn write_all(
         DROPPED_JSON_SCHEMA,
         &body.to_string(),
     );
+    tape.push_json(
+        HANDOVER_TOPIC,
+        HANDOVER_SCHEMA,
+        HANDOVER_JSON_SCHEMA,
+        &shared.handover_json().to_string(),
+    );
     tape.finish().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// A step topic's message, written.
+fn write_topic(
+    tape: &mut tuile_tape::Tape,
+    shared: &Shared,
+    slow: Duration,
+    topic: Topic,
+    body: &Value,
+) {
+    counted(shared, slow);
+    tape.push_json(
+        topic.name(),
+        topic.schema(),
+        topic.json_schema(),
+        &body.to_string(),
+    );
 }
 
 /// A topic message taken off the queue: its place is free, and a slow
@@ -623,8 +760,8 @@ fn membership(m: Membership) -> &'static str {
 /// mesh, its role, and each drape's resource and the level asked for it.
 type DrawKey = (ResourceId, Role, Vec<(ResourceId, u32)>);
 
-/// The observer: the step side on the session's thread, the frame side on
-/// the render thread. One of each is made, over the same writer.
+/// The observer: the step side on the geometry server's thread, the frame
+/// side on the render thread. One of each is made, over the same writer.
 pub(super) struct Sink {
     line: Line,
     /// The draw set last written, to say whether this step's changed. It
@@ -641,30 +778,27 @@ impl Sink {
         }
     }
 
-    fn head(&self, r: &StepRecord<'_>, mut body: Value) -> Value {
-        if let Some(o) = body.as_object_mut() {
-            o.insert("version".to_owned(), Value::from(1));
-            o.insert(
-                "frame".to_owned(),
-                Value::from(self.line.shared.frame.load(Ordering::Relaxed)),
-            );
-            o.insert("step".to_owned(), Value::from(r.step));
-            o.insert("now_us".to_owned(), Value::from(r.now.0));
+    fn head(&self, r: &StepRecord<'_>) -> Head {
+        Head {
+            frame: self.line.shared.frame.load(Ordering::Relaxed),
+            step: r.step,
+            now_us: r.now.0,
         }
-        body
-    }
-
-    fn offer(&self, topic: Topic, body: Value) {
-        self.line.offer(topic, Cmd::Value(topic, body));
     }
 }
 
 impl BudgetObserver for Sink {
     fn step(&mut self, r: &StepRecord<'_>) {
-        self.offer(Topic::Need, self.head(r, json!({"tiles": need_rows(r)})));
-        let events: Vec<Value> = r.events.iter().filter_map(event_row).collect();
-        self.offer(Topic::Events, self.head(r, json!({"events": events})));
-        self.offer(Topic::Decisions, self.head(r, decisions_body(r)));
+        let began = Instant::now();
+        let shared = &self.line.shared;
+        let head = self.head(r);
+        shared.hand(&self.line, Topic::Need, || Cmd::Need(head, copy_need(r)));
+        shared.hand(&self.line, Topic::Events, || {
+            Cmd::Events(head, r.events.iter().filter_map(copy_event).collect())
+        });
+        shared.hand(&self.line, Topic::Decisions, || {
+            Cmd::Decisions(head, Box::new(copy_decisions(r)))
+        });
         let key: Vec<DrawKey> = r
             .decisions
             .draw
@@ -680,58 +814,62 @@ impl BudgetObserver for Sink {
             .collect();
         if self.last_draw.as_ref() != Some(&key) {
             self.last_draw = Some(key);
-            self.offer(Topic::Draw, self.head(r, draw_body(r)));
+            shared.hand(&self.line, Topic::Draw, || Cmd::Draw(head, copy_draw(r)));
         }
+        shared.step.note(began.elapsed());
     }
 
     fn frame(&mut self, f: &FrameRecord<'_>) {
-        let began = Instant::now();
         let shared = &self.line.shared;
-        let msg = FrameMsg {
-            frame: shared.frame.load(Ordering::Relaxed),
-            render_frame: f.frame,
-            generation: f.generation,
-            now_us: shared.budget_us(),
-            uploaded: f.uploaded.iter().map(|(r, b)| (*r, b.0)).collect(),
-            deferred: f.deferred,
-            deferred_encode: f.deferred_encode,
-            upload_wall_us: f.upload_wall.0,
-            eyes: f.eyes.iter().map(|e| (e.lost, e.bare)).collect(),
-        };
-        self.line.offer(Topic::Frame, Cmd::Frame(msg));
-        shared.frames.note(began.elapsed());
+        shared.hand(&self.line, Topic::Frame, || {
+            Cmd::Frame(FrameMsg {
+                frame: shared.frame.load(Ordering::Relaxed),
+                render_frame: f.frame,
+                generation: f.generation,
+                now_us: shared.budget_us(),
+                uploaded: f.uploaded.iter().map(|(r, b)| (*r, b.0)).collect(),
+                deferred: f.deferred,
+                deferred_encode: f.deferred_encode,
+                upload_wall_us: f.upload_wall.0,
+                eyes: f.eyes.iter().map(|e| (e.lost, e.bare)).collect(),
+            })
+        });
     }
 }
 
-fn need_rows(r: &StepRecord<'_>) -> Vec<Value> {
+/// A step topic's message: the body, then the head every one carries.
+fn head_json(head: Head, mut body: Value) -> Value {
+    if let Some(o) = body.as_object_mut() {
+        o.insert("version".to_owned(), Value::from(1));
+        o.insert("frame".to_owned(), Value::from(head.frame));
+        o.insert("step".to_owned(), Value::from(head.step));
+        o.insert("now_us".to_owned(), Value::from(head.now_us));
+    }
+    body
+}
+
+// What the stepping thread copies: plain data, nothing formatted.
+
+fn copy_need(r: &StepRecord<'_>) -> Vec<NeedRow> {
     r.need
         .entries()
-        .map(|(m, t, n)| {
-            let mut row = json!({
-                "tile": format!("{:016x}", t.0),
-                "class": labels::class(n.class),
-                "level": n.level,
-                "list": membership(m),
-                "present": matches!(m, Membership::Drawn | Membership::Blocker),
-                "distance_m": num(n.distance),
-                "sse_excess": num(n.sse_excess),
-            });
-            if let Some(p) = n.parent {
-                row["parent"] = json!(format!("{:016x}", p.0));
-            }
-            if let Some(i) = &n.imagery {
-                row["drapes"] = json!(i
-                    .layers
-                    .iter()
-                    .map(|l| json!({"layer": l.layer.0, "max_level": l.max_level}))
-                    .collect::<Vec<_>>());
-            }
-            row
+        .map(|(m, t, n)| NeedRow {
+            tile: t.0,
+            class: n.class,
+            level: n.level,
+            member: m,
+            distance: n.distance,
+            sse_excess: n.sse_excess,
+            parent: n.parent.map(|p| p.0),
+            layers: n
+                .imagery
+                .as_ref()
+                .map(|i| i.layers.iter().map(|l| (l.layer.0, l.max_level)).collect()),
         })
         .collect()
 }
 
-fn event_row(e: &BudgetEvent) -> Option<Value> {
+fn copy_event(e: &BudgetEvent) -> Option<EventRow> {
     let (kind, resource, generation, bytes, failure) = match e {
         BudgetEvent::Loaded(r, g, cost) => ("loaded", *r, *g, Some(cost.gpu.0), None),
         BudgetEvent::Failed(r, g, f) => ("failed", *r, *g, None, Some(f.label())),
@@ -741,31 +879,140 @@ fn event_row(e: &BudgetEvent) -> Option<Value> {
         BudgetEvent::Compressed(r, g, b) => ("compressed", *r, *g, Some(b.0), None),
         _ => return None,
     };
-    let mut row = json!({
-        "kind": kind,
-        "resource": name(resource),
-        "generation": generation.0,
-    });
-    if let Some(b) = bytes {
-        row["bytes"] = json!(b);
-    }
-    if let Some(f) = failure {
-        row["failure"] = json!(f);
-    }
-    Some(row)
+    Some(EventRow {
+        kind,
+        resource,
+        generation: generation.0,
+        bytes,
+        failure,
+    })
 }
 
-fn decisions_body(r: &StepRecord<'_>) -> Value {
+fn copy_decisions(r: &StepRecord<'_>) -> DecisionsRec {
     let d = r.decisions;
     let st = &d.stats;
-    let pair = |(res, gen): &(ResourceId, tuile_core::budget::Generation)| json!({"resource": name(*res), "generation": gen.0});
+    let pairs = |v: &[(ResourceId, tuile_core::budget::Generation)]| -> Vec<(ResourceId, u64)> {
+        v.iter().map(|(res, gen)| (*res, gen.0)).collect()
+    };
+    DecisionsRec {
+        start: d
+            .start
+            .iter()
+            .map(|s| StartRow {
+                resource: s.resource,
+                generation: s.gen.0,
+                class: s.class,
+                source: s.source,
+            })
+            .collect(),
+        cancel: pairs(&d.cancel),
+        deliver: pairs(&d.deliver),
+        compress: pairs(&d.compress),
+        evict: d.evict.clone(),
+        evict_reasons: d
+            .scores
+            .iter()
+            .filter(|s| s.side == Side::Evict)
+            .map(|s| (s.resource, s.reason))
+            .collect(),
+        release: d.release.clone(),
+        cancels: CancelReason::ALL
+            .iter()
+            .map(|c| st.cancels[c.index()])
+            .collect(),
+        evictions: EvictReason::ALL
+            .iter()
+            .map(|e| {
+                tuile_core::budget::Class::ALL
+                    .iter()
+                    .map(|c| st.evictions[*c][e.index()])
+                    .sum()
+            })
+            .collect(),
+    }
+}
+
+fn copy_draw(r: &StepRecord<'_>) -> DrawRec {
+    let draw = &r.decisions.draw;
+    DrawRec {
+        items: draw
+            .items
+            .iter()
+            .map(|i| DrawItemRec {
+                mesh: i.mesh,
+                role: i.role,
+                drapes: i
+                    .drapes
+                    .iter()
+                    .map(|d| DrapeRec {
+                        layer: d.layer.0,
+                        resource: d.resource,
+                        level: d.level,
+                        need: d.need,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        fade_us: draw.fade.0,
+    }
+}
+
+// What the writer encodes: the labels, the names, the JSON.
+
+fn need_rows(rows: &[NeedRow]) -> Vec<Value> {
+    rows.iter()
+        .map(|n| {
+            let mut row = json!({
+                "tile": format!("{:016x}", n.tile),
+                "class": labels::class(n.class),
+                "level": n.level,
+                "list": membership(n.member),
+                "present": matches!(n.member, Membership::Drawn | Membership::Blocker),
+                "distance_m": num(n.distance),
+                "sse_excess": num(n.sse_excess),
+            });
+            if let Some(p) = n.parent {
+                row["parent"] = json!(format!("{p:016x}"));
+            }
+            if let Some(layers) = &n.layers {
+                row["drapes"] = json!(layers
+                    .iter()
+                    .map(|(layer, max_level)| json!({"layer": layer, "max_level": max_level}))
+                    .collect::<Vec<_>>());
+            }
+            row
+        })
+        .collect()
+}
+
+fn event_rows(rows: &[EventRow]) -> Vec<Value> {
+    rows.iter()
+        .map(|e| {
+            let mut row = json!({
+                "kind": e.kind,
+                "resource": name(e.resource),
+                "generation": e.generation,
+            });
+            if let Some(b) = e.bytes {
+                row["bytes"] = json!(b);
+            }
+            if let Some(f) = e.failure {
+                row["failure"] = json!(f);
+            }
+            row
+        })
+        .collect()
+}
+
+fn decisions_body(d: &DecisionsRec) -> Value {
+    let pair = |(res, gen): &(ResourceId, u64)| json!({"resource": name(*res), "generation": gen});
     let start: Vec<Value> = d
         .start
         .iter()
         .map(|s| {
             let mut row = json!({
                 "resource": name(s.resource),
-                "generation": s.gen.0,
+                "generation": s.generation,
                 "class": labels::class(s.class),
                 "source": s.source.label(),
             });
@@ -776,35 +1023,31 @@ fn decisions_body(r: &StepRecord<'_>) -> Value {
             row
         })
         .collect();
+    // The reason, where the step's score records carry one: the first.
+    let mut reasons: HashMap<ResourceId, Reason> = HashMap::with_capacity(d.evict_reasons.len());
+    for (resource, reason) in &d.evict_reasons {
+        reasons.entry(*resource).or_insert(*reason);
+    }
     let evict: Vec<Value> = d
         .evict
         .iter()
         .map(|e| {
             let mut row = json!({"resource": name(*e)});
-            // The reason, where the step's score records carry one.
-            if let Some(ev) = d
-                .scores
-                .iter()
-                .find(|s| s.side == Side::Evict && s.resource == *e)
-            {
-                row["reason"] = json!(Reason::label(ev.reason));
+            if let Some(reason) = reasons.get(e) {
+                row["reason"] = json!(Reason::label(*reason));
             }
             row
         })
         .collect();
     let cancels_by_reason: serde_json::Map<String, Value> = CancelReason::ALL
         .iter()
-        .map(|c| (c.label().to_owned(), Value::from(st.cancels[c.index()])))
+        .zip(&d.cancels)
+        .map(|(c, n)| (c.label().to_owned(), Value::from(*n)))
         .collect();
     let evictions_by_reason: serde_json::Map<String, Value> = EvictReason::ALL
         .iter()
-        .map(|e| {
-            let n: u32 = tuile_core::budget::Class::ALL
-                .iter()
-                .map(|c| st.evictions[*c][e.index()])
-                .sum();
-            (e.label().to_owned(), Value::from(n))
-        })
+        .zip(&d.evictions)
+        .map(|(e, n)| (e.label().to_owned(), Value::from(*n)))
         .collect();
     json!({
         "start": start,
@@ -818,21 +1061,20 @@ fn decisions_body(r: &StepRecord<'_>) -> Value {
     })
 }
 
-fn draw_body(r: &StepRecord<'_>) -> Value {
-    let draw = &r.decisions.draw;
+fn draw_body(draw: &DrawRec) -> Value {
     json!({
         "items": draw.items.iter().enumerate().map(|(index, i)| json!({
             "index": index,
             "mesh": name(i.mesh),
             "role": i.role.label(),
             "drapes": i.drapes.iter().map(|d| json!({
-                "layer": d.layer.0,
+                "layer": d.layer,
                 "resource": name(d.resource),
                 "level": d.level,
                 "need": d.need,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "fade_us": draw.fade.0,
+        "fade_us": draw.fade_us,
     })
 }
 
@@ -854,19 +1096,18 @@ impl LoadWatch for Watch {
     }
 
     fn done(&self, done: &LoadDone) {
-        let frame = self.0.shared.frame.load(Ordering::Relaxed);
-        self.0.offer(Topic::Done, Cmd::Done { done: *done, frame });
+        let shared = &self.0.shared;
+        let frame = shared.frame.load(Ordering::Relaxed);
+        shared.hand(&self.0, Topic::Done, || Cmd::Done { done: *done, frame });
     }
 
     fn cancelled(&self, cancel: &LoadCancel) {
-        let frame = self.0.shared.frame.load(Ordering::Relaxed);
-        self.0.offer(
-            Topic::Cancels,
-            Cmd::Cancel {
-                cancel: *cancel,
-                frame,
-            },
-        );
+        let shared = &self.0.shared;
+        let frame = shared.frame.load(Ordering::Relaxed);
+        shared.hand(&self.0, Topic::Cancels, || Cmd::Cancel {
+            cancel: *cancel,
+            frame,
+        });
     }
 }
 

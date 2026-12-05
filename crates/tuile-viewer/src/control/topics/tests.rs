@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tuile_core::budget::cost::Cost;
 use tuile_core::budget::{
-    BudgetEvent, Bytes, Decisions, DrapeChoice, DrawItem, Failure, Generation, LayerId, Micros,
-    NeedSet, Pressure, ResourceId, Role, StepRecord, Thermal, TileId, UvTransform,
+    BudgetEvent, Bytes, Decisions, DrapeChoice, DrawItem, Failure, Generation, ImageryNeed,
+    LayerId, LayerReach, Micros, Need, NeedSet, Pressure, ResourceId, Role, StepRecord, Thermal,
+    TileId, UvTransform,
 };
 
 use super::*;
@@ -386,4 +387,395 @@ fn a_frame_before_the_clock_is_known_has_no_time() {
     sink.frame(&record);
     let messages = rig.close();
     assert!(topic(&messages, "/budget/frame")[0].get("now_us").is_none());
+}
+
+/// The encoders as they were while the stepping thread built the JSON: the
+/// reference the writer's encoding of the copied records is held to.
+mod reference {
+    use super::*;
+
+    pub fn head(r: &StepRecord<'_>, frame: u64, mut body: Value) -> Value {
+        if let Some(o) = body.as_object_mut() {
+            o.insert("version".to_owned(), Value::from(1));
+            o.insert("frame".to_owned(), Value::from(frame));
+            o.insert("step".to_owned(), Value::from(r.step));
+            o.insert("now_us".to_owned(), Value::from(r.now.0));
+        }
+        body
+    }
+
+    pub fn need_rows(r: &StepRecord<'_>) -> Vec<Value> {
+        r.need
+            .entries()
+            .map(|(m, t, n)| {
+                let mut row = json!({
+                    "tile": format!("{:016x}", t.0),
+                    "class": labels::class(n.class),
+                    "level": n.level,
+                    "list": membership(m),
+                    "present": matches!(m, Membership::Drawn | Membership::Blocker),
+                    "distance_m": num(n.distance),
+                    "sse_excess": num(n.sse_excess),
+                });
+                if let Some(p) = n.parent {
+                    row["parent"] = json!(format!("{:016x}", p.0));
+                }
+                if let Some(i) = &n.imagery {
+                    row["drapes"] = json!(i
+                        .layers
+                        .iter()
+                        .map(|l| json!({"layer": l.layer.0, "max_level": l.max_level}))
+                        .collect::<Vec<_>>());
+                }
+                row
+            })
+            .collect()
+    }
+
+    pub fn event_row(e: &BudgetEvent) -> Option<Value> {
+        let (kind, resource, generation, bytes, failure) = match e {
+            BudgetEvent::Loaded(r, g, cost) => ("loaded", *r, *g, Some(cost.gpu.0), None),
+            BudgetEvent::Failed(r, g, f) => ("failed", *r, *g, None, Some(f.label())),
+            BudgetEvent::StoreMiss(r, g) => ("store_miss", *r, *g, None, None),
+            BudgetEvent::Drawable(r, g, b) => ("drawable", *r, *g, Some(b.0), None),
+            BudgetEvent::Discarded(r, g) => ("discarded", *r, *g, None, None),
+            BudgetEvent::Compressed(r, g, b) => ("compressed", *r, *g, Some(b.0), None),
+            _ => return None,
+        };
+        let mut row = json!({
+            "kind": kind,
+            "resource": name(resource),
+            "generation": generation.0,
+        });
+        if let Some(b) = bytes {
+            row["bytes"] = json!(b);
+        }
+        if let Some(f) = failure {
+            row["failure"] = json!(f);
+        }
+        Some(row)
+    }
+
+    pub fn decisions_body(r: &StepRecord<'_>) -> Value {
+        let d = r.decisions;
+        let st = &d.stats;
+        let pair = |(res, gen): &(ResourceId, Generation)| json!({"resource": name(*res), "generation": gen.0});
+        let start: Vec<Value> = d
+            .start
+            .iter()
+            .map(|s| {
+                let mut row = json!({
+                    "resource": name(s.resource),
+                    "generation": s.gen.0,
+                    "class": labels::class(s.class),
+                    "source": s.source.label(),
+                });
+                if let ResourceId::Drape { level, .. } | ResourceId::Sea { level, .. } = s.resource
+                {
+                    row["level"] = json!(level);
+                }
+                row
+            })
+            .collect();
+        let evict: Vec<Value> = d
+            .evict
+            .iter()
+            .map(|e| {
+                let mut row = json!({"resource": name(*e)});
+                if let Some(ev) = d
+                    .scores
+                    .iter()
+                    .find(|s| s.side == Side::Evict && s.resource == *e)
+                {
+                    row["reason"] = json!(Reason::label(ev.reason));
+                }
+                row
+            })
+            .collect();
+        let cancels_by_reason: serde_json::Map<String, Value> = CancelReason::ALL
+            .iter()
+            .map(|c| (c.label().to_owned(), Value::from(st.cancels[c.index()])))
+            .collect();
+        let evictions_by_reason: serde_json::Map<String, Value> = EvictReason::ALL
+            .iter()
+            .map(|e| {
+                let n: u32 = tuile_core::budget::Class::ALL
+                    .iter()
+                    .map(|c| st.evictions[*c][e.index()])
+                    .sum();
+                (e.label().to_owned(), Value::from(n))
+            })
+            .collect();
+        json!({
+            "start": start,
+            "cancel": d.cancel.iter().map(pair).collect::<Vec<_>>(),
+            "deliver": d.deliver.iter().map(pair).collect::<Vec<_>>(),
+            "compress": d.compress.iter().map(pair).collect::<Vec<_>>(),
+            "evict": evict,
+            "release": d.release.iter().map(|x| name(*x)).collect::<Vec<_>>(),
+            "cancels_by_reason": cancels_by_reason,
+            "evictions_by_reason": evictions_by_reason,
+        })
+    }
+
+    pub fn draw_body(r: &StepRecord<'_>) -> Value {
+        let draw = &r.decisions.draw;
+        json!({
+            "items": draw.items.iter().enumerate().map(|(index, i)| json!({
+                "index": index,
+                "mesh": name(i.mesh),
+                "role": i.role.label(),
+                "drapes": i.drapes.iter().map(|d| json!({
+                    "layer": d.layer.0,
+                    "resource": name(d.resource),
+                    "level": d.level,
+                    "need": d.need,
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "fade_us": draw.fade.0,
+        })
+    }
+
+    /// Every topic's message of a step, as the old step built them.
+    pub fn step(r: &StepRecord<'_>, frame: u64) -> [(&'static str, String); 4] {
+        let events: Vec<Value> = r.events.iter().filter_map(event_row).collect();
+        [
+            (
+                "/budget/need",
+                head(r, frame, json!({"tiles": need_rows(r)})).to_string(),
+            ),
+            (
+                "/budget/events",
+                head(r, frame, json!({"events": events})).to_string(),
+            ),
+            (
+                "/budget/decisions",
+                head(r, frame, decisions_body(r)).to_string(),
+            ),
+            ("/budget/draw", head(r, frame, draw_body(r)).to_string()),
+        ]
+    }
+}
+
+/// A view's worth of state: `tiles` tiles wanted (a third each of the
+/// others' kinds: with a parent, with imagery, a blocker, an ancestor, a
+/// candidate), the events of every kind, decisions of every list with
+/// scores for the evictions, and a draw set of meshes with two drapes each.
+struct Scene {
+    need: NeedSet,
+    events: Vec<BudgetEvent>,
+    decisions: Decisions,
+}
+
+fn scene(tiles: u64) -> Scene {
+    use tuile_core::budget::score::{ScoreEvent, Terms};
+    use tuile_core::budget::{Class, Source, Start, TexelFootprint};
+    let footprint = TexelFootprint::new(1_000.0, 1.0, 1_000.0, 1.0, 1.0).expect("a footprint");
+    let mut need = NeedSet::new();
+    for i in 0..tiles {
+        let member = Membership::ALL[(i % 4) as usize];
+        let mut n = Need::new(5 + (i % 3) as u32, Class::TerrainMesh)
+            .with_sse_excess(0.25 * i as f32 - 3.0)
+            .with_distance(1_234.5 + 17.25 * i as f32);
+        if i % 3 == 0 {
+            n = n.with_parent(tile(i / 3));
+        }
+        if i % 2 == 0 {
+            let mut img = ImageryNeed::base(footprint, 12);
+            img.layers.push(LayerReach {
+                layer: LayerId(1),
+                max_level: 9,
+            });
+            n = n.with_imagery(img);
+        }
+        need.list_mut(member).push((tile(i), n));
+    }
+    let events = vec![
+        BudgetEvent::Loaded(
+            ResourceId::Mesh(tile(1)),
+            Generation(3),
+            Cost::flat(Bytes(10)),
+        ),
+        BudgetEvent::Failed(ResourceId::Mesh(tile(2)), Generation(4), Failure::Permanent),
+        BudgetEvent::StoreMiss(ResourceId::Mesh(tile(3)), Generation(5)),
+        BudgetEvent::Drawable(ResourceId::Mesh(tile(1)), Generation(3), Bytes(10)),
+        BudgetEvent::Discarded(ResourceId::Mesh(tile(4)), Generation(6)),
+        BudgetEvent::Compressed(ResourceId::Mesh(tile(5)), Generation(7), Bytes(4)),
+        BudgetEvent::Retarget(Bytes(5)),
+    ];
+    let mut d = Decisions::default();
+    let sea = |t, level| ResourceId::Sea {
+        tile: tile(t),
+        layer: LayerId(0),
+        level,
+    };
+    for i in 0..tiles / 4 {
+        let (resource, class) = match i % 3 {
+            0 => (ResourceId::Mesh(tile(i)), Class::TerrainMesh),
+            1 => (ResourceId::drape(tile(i), LayerId(2), 4), Class::Drape),
+            _ => (sea(i, 3), Class::Drape),
+        };
+        d.start.push(Start {
+            resource,
+            gen: Generation(100 + i),
+            class,
+            source: if i % 2 == 0 {
+                Source::Network
+            } else {
+                Source::Local
+            },
+        });
+        d.cancel
+            .push((ResourceId::Mesh(tile(i + 1)), Generation(i)));
+        d.deliver
+            .push((ResourceId::Mesh(tile(i + 2)), Generation(i)));
+        d.compress
+            .push((ResourceId::Mesh(tile(i + 3)), Generation(i)));
+        d.release.push(ResourceId::Mesh(tile(i + 4)));
+        let evicted = ResourceId::Mesh(tile(i + 5));
+        d.evict.push(evicted);
+        // A reason for most, none for the others, twice for one.
+        if i % 5 != 0 {
+            for reason in [Reason::Sweep, Reason::Pressure] {
+                d.scores.push(ScoreEvent {
+                    resource: evicted,
+                    class: Class::TerrainMesh,
+                    level: 5,
+                    band: 0,
+                    side: Side::Evict,
+                    reason,
+                    terms: Terms::default(),
+                });
+            }
+        }
+        // A score that is not an eviction's names no reason.
+        d.scores.push(ScoreEvent {
+            resource: evicted,
+            class: Class::TerrainMesh,
+            level: 5,
+            band: 0,
+            side: Side::Preload,
+            reason: Reason::Preload,
+            terms: Terms::default(),
+        });
+        let mut item = DrawItem::new(
+            ResourceId::Mesh(tile(i)),
+            if i % 2 == 0 { Role::Exact } else { Role::Held },
+        );
+        for layer in 0..2u16 {
+            item.drapes.push(DrapeChoice {
+                resource: ResourceId::drape(tile(i), LayerId(layer), 3 + u32::from(layer)),
+                layer: LayerId(layer),
+                level: 3 + u32::from(layer),
+                need: 4,
+                capped: 0,
+                uv: UvTransform::IDENTITY,
+                sea: false,
+            });
+        }
+        d.draw.items.push(item);
+    }
+    d.stats.cancels = [2, 3, 5];
+    d.draw.fade = Micros(250_000);
+    Scene {
+        need,
+        events,
+        decisions: d,
+    }
+}
+
+/// The log's bytes did not change when the copying moved to the stepping
+/// thread and the encoding to the writer: every step topic's message,
+/// written by the sink and read back from the tape, is the very string the
+/// old encoders made of the same record.
+#[test]
+fn the_messages_are_the_bytes_the_old_encoders_made() {
+    let rig = Rig::new(64, Duration::ZERO);
+    let mut sink = Sink::new(rig.writer.line());
+    let s = scene(120);
+    let r = record(7, &s.need, &s.events, &s.decisions);
+    sink.step(&r);
+    let messages = rig.close();
+    for (name, expected) in reference::step(&r, 0) {
+        let written: Vec<&tuile_tape::Message> =
+            messages.iter().filter(|m| m.topic == name).collect();
+        assert_eq!(written.len(), 1, "{name} is written once");
+        assert_eq!(
+            std::str::from_utf8(&written[0].data).expect("UTF-8"),
+            expected,
+            "{name} differs from the old encoding"
+        );
+    }
+}
+
+/// `/budget/handover` closes the log: every topic's messages offered, and
+/// the step observer's calls.
+#[test]
+fn the_handover_is_written_as_the_log_closes() {
+    let rig = Rig::new(64, Duration::ZERO);
+    let mut sink = Sink::new(rig.writer.line());
+    let s = scene(12);
+    for step in 0..3 {
+        sink.step(&record(step, &s.need, &s.events, &s.decisions));
+    }
+    let messages = rig.close();
+    let body = &topic(&messages, "/budget/handover")[0];
+    assert_eq!(body["step"]["calls"], 3);
+    assert_eq!(body["topics"]["/budget/need"]["offered"], 3);
+    assert_eq!(body["topics"]["/budget/draw"]["offered"], 1, "one change");
+    assert_eq!(body["topics"]["/budget/frame"]["offered"], 0);
+    assert!(body["topics"]["/budget/need"]["worst_us"].is_u64());
+}
+
+/// What handing a step over costs the stepping thread, before and after:
+/// the old step built every topic's JSON there; the new one copies plain
+/// records. A view of five hundred tiles, a hundred and twenty-five starts,
+/// as many of each other list, a draw set of as many meshes with two drapes
+/// each. Printed, for a release run (`--nocapture`); asserts only that the
+/// work was done, since a time is not a thing to assert in a debug build.
+#[test]
+fn the_step_handover_before_and_after() {
+    const STEPS: u64 = 1_000;
+    const TILES: u64 = 500;
+    let s = scene(TILES);
+    let r = record(1, &s.need, &s.events, &s.decisions);
+
+    let rig = Rig::new(1 << 20, Duration::ZERO);
+    let mut sink = Sink::new(rig.writer.line());
+    let mut after = Vec::with_capacity(STEPS as usize);
+    for step in 0..STEPS {
+        let r = record(step, &s.need, &s.events, &s.decisions);
+        let began = Instant::now();
+        sink.step(&r);
+        after.push(began.elapsed());
+    }
+    let mut before = Vec::with_capacity(STEPS as usize);
+    for _ in 0..STEPS {
+        let began = Instant::now();
+        let built = reference::step(&r, 0);
+        before.push(began.elapsed());
+        assert_eq!(built.len(), 4);
+    }
+    let messages = rig.close();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| m.topic == "/budget/need")
+            .count(),
+        STEPS as usize,
+        "nothing was dropped"
+    );
+    let figures = |name: &str, mut v: Vec<Duration>| {
+        v.sort_unstable();
+        let total: Duration = v.iter().sum();
+        eprintln!(
+            "step hand-over, {name}: {TILES} tiles, {STEPS} steps: mean {:?}, median {:?}, p99 {:?}, worst {:?}",
+            total / u32::try_from(v.len()).unwrap_or(1),
+            v[v.len() / 2],
+            v[v.len() * 99 / 100],
+            v[v.len() - 1],
+        );
+    };
+    figures("before (the old encoders on the stepping thread)", before);
+    figures("after (plain records copied)", after);
 }

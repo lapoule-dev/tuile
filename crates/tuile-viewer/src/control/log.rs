@@ -163,14 +163,6 @@ impl SessionLog {
     /// One step: its camera, its state, what each observer read, and the
     /// pictures it keeps.
     pub(super) fn write(&mut self, state: &State, app: &App) {
-        let began = matches!(self.out, Out::Threaded(_)).then(std::time::Instant::now);
-        self.write_step(state, app);
-        if let (Some(began), Out::Threaded(t)) = (began, &self.out) {
-            t.shared().note_step(began.elapsed());
-        }
-    }
-
-    fn write_step(&mut self, state: &State, app: &App) {
         self.out
             .camera(crate::app::offscreen::frame_of(&app.camera()));
         self.out.json(
