@@ -8,7 +8,7 @@
 # (wanted → started), the transfer and decode (started → loaded), the wait for a draw slot (loaded → drawable), the
 # upload (drawable → uploaded), or the last wait for an exact draw (uploaded → first exact)?
 #
-# Reads `lifecycle.parquet` of the valid runs of one scenario digest (§3.6). Without `BENCH_STORE` it runs on a
+# Reads `lifecycle.parquet` of the valid runs of one scenario digest (§3.6), one wait per `(resource, wanted_us)`. Without `BENCH_STORE` it runs on a
 # synthetic store (`bench.synth`): invented numbers, with planted effects, that say nothing about the engine.
 
 # %%
@@ -28,13 +28,14 @@ print(o.scenario, o.digest, {short(v): len(f) for v, f in by_version.items()}, "
 # %% [markdown]
 # ## The waterfall: median time since "wanted", stage by stage, one panel per version
 #
-# Bar segments are the differences between the medians of successive milestones. The diamond is the p95 of the whole
+# Bar segments are the differences between the medians of successive milestones, one wait per resource and wanted
+# instant (a cancelled attempt followed by another is one wait, §3.7); each stage has its own colour and its own hatch. The diamond is the p95 of the whole
 # trip (wanted → first exact): the tail is what a viewer waits for.
 
 # %%
 w = waterfall(by_version)
 stages = ["wanted", "started", "loaded", "drawable", "uploaded", "first exact"]
-stage_style = [("#E69F00", ""), ("#0072B2", "//"), ("#56B4E9", ".."), ("#999999", "xx"), ("#CC79A7", "")]
+stage_style = [("#E69F00", ""), ("#56B4E9", "///"), ("#F0E442", "xxx"), ("#009E73", "ooo"), ("#CC79A7", "\\\\\\")]
 levels = sorted(w["tile_level"].unique())
 xmax = float(w[w["milestone"] == "first exact"]["p95_s"].max()) * 1.08
 
@@ -49,7 +50,7 @@ for ax, v in zip(np.atleast_1d(axes), o.versions):
         width = med[stages[i]] - med[stages[i - 1]]
         colour, hatch = stage_style[i - 1]
         ax.barh(range(len(levels)), width, left=med[stages[i - 1]], height=0.62, color=colour, hatch=hatch,
-                edgecolor="white", linewidth=0.6, label=f"{stages[i - 1]} → {stages[i]}")
+                edgecolor="black", linewidth=0.5, label=f"{stages[i - 1]} → {stages[i]}")
     p95 = np.array([wv[(wv["tile_level"] == lv) & (wv["milestone"] == "first exact")]["p95_s"].iloc[0] for lv in levels])
     ax.plot(p95, range(len(levels)), "D", color="black", markersize=5, label="p95 of the whole trip")
     ax.set_yticks(range(len(levels)), [str(lv) for lv in levels])
@@ -92,9 +93,10 @@ show(fig, "01b_p95_by_level")
 #
 # - **First figure.** Compare the widths of one colour across panels at the same level: a wider segment is where that
 #   version spends more time. Segments are medians, so a stage that is slow only sometimes shows in the diamond (the
-#   p95 of the whole trip) and not in the bar.
+#   p95 of the whole trip) and not in the bar. A wait's "started" is the first request of the pair, so a cancel and
+#   its restart show as a longer wanted → started or started → loaded, not as two waits.
 # - **Second figure.** A line above another with no band touching it is a real change at that level; touching bands are
 #   noise at three repetitions.
-# - **Limits.** Only attempts drawn exact are counted here; cancelled, evicted and still-pending ones are left out and
-#   are reported by `never_drawn` in `summary.json`. "Loaded" is `decoded_us`: the specification may keep decoding and
+# - **Limits.** Only waits that ended in an exact draw are counted here; the others are `never_drawn` in `summary.json`.
+#   "Loaded" is `decoded_us`: the specification may keep decoding and
 #   loading as one stage (§9).

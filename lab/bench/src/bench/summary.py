@@ -87,6 +87,13 @@ def read_summary(data: bytes, where: str = "summary.json") -> Summary:
 
 
 @dataclass(frozen=True)
+class TimelineSegment:
+    kind: str
+    start_s: float
+    end_s: float
+
+
+@dataclass(frozen=True)
 class Timeline:
     run: str
     valid: bool
@@ -94,6 +101,9 @@ class Timeline:
     tape_s: npt.NDArray[np.float64]
     wall_s: npt.NDArray[np.float64]
     frame_s: npt.NDArray[np.float64]
+    segments: tuple[TimelineSegment, ...]
+    ground_speed_mps: npt.NDArray[np.float64]
+    agl_m: npt.NDArray[np.float64]
     holes_fraction: npt.NDArray[np.float64]
     download_delay_s: npt.NDArray[np.float64]
     download_waiting: npt.NDArray[np.int64]
@@ -109,8 +119,10 @@ def parse_timeline(raw: object, where: str = "timeline.json") -> Timeline:
             raise FieldError(f"{where}: field {name!r} has {len(v)} entries, expected frames = {n}")
         return np.asarray(v, dtype=np.float64)
 
-    return Timeline(o.string("run"), o.boolean("valid"), n, arr("tape_s"), arr("wall_s"), arr("frame_s"),
-                    arr("holes_fraction"), arr("download_delay_s"), arr("download_waiting").astype(np.int64))
+    segments = tuple(TimelineSegment(g.string("kind"), g.number("start_s"), g.number("end_s"))
+                     for g in o.objs("segments"))
+    return Timeline(o.string("run"), o.boolean("valid"), n, arr("tape_s"), arr("wall_s"), arr("frame_s"), segments,
+                    arr("ground_speed_mps"), arr("agl_m"), arr("holes_fraction"), arr("download_delay_s"), arr("download_waiting").astype(np.int64))
 
 
 def read_timeline(data: bytes, where: str = "timeline.json") -> Timeline:
