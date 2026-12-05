@@ -224,8 +224,7 @@ fn streaming_run() {
         asked.tiles.load(Ordering::SeqCst) > 0,
         "the session asked for nothing at all: the counter counts nothing"
     );
-    run.fly(tape(dir.path(), 66), Pace::Frame)
-        .expect("flies");
+    run.fly(tape(dir.path(), 66), Pace::Frame).expect("flies");
     let mut steps = 0;
     while run.flying() && steps < 600 {
         run.step();
