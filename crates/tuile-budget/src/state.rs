@@ -521,6 +521,9 @@ struct LoadPayload {
     /// A derivation (`Source::Derived`): neither a store's read, which the
     /// slot's flags tell, nor the network.
     derived: bool,
+    /// The decoded bytes the present decoded gate counted the copy at when
+    /// it admitted the load (#484); zero for a load it did not admit.
+    counted: Bytes,
 }
 
 /// What a slot keeps that no full scan reads.
@@ -2303,6 +2306,25 @@ impl Arena {
         self.retally(s, tally);
     }
 
+    /// Records the decoded bytes the gate counted the load in flight for
+    /// `s` at, admitting it ([`Arena::admit`]): what its copy is held at
+    /// once it lands, and what it counts for while it flies.
+    pub fn admit_load(&mut self, s: Slot, counted: Bytes) {
+        if let Some(l) = self.load.get_mut(&s.0) {
+            l.counted = counted;
+        }
+        self.admit(s, true);
+    }
+
+    /// The decoded bytes the gate counted the load in flight for `s` at,
+    /// if it admitted one.
+    pub fn counted(&self, s: Slot) -> Option<Bytes> {
+        self.load
+            .get(&s.0)
+            .map(|l| l.counted)
+            .filter(|_| self.admitted(s) && self.loading(s))
+    }
+
     /// The decoded copies the gate has not admitted that the present need
     /// waits to upload ([`Spare::Claim`]): whether there is any.
     pub fn any_claim(&self) -> bool {
@@ -2821,6 +2843,7 @@ impl Arena {
                         started,
                         epoch,
                         derived: source == Source::Derived,
+                        counted: Bytes::ZERO,
                     },
                 );
                 self.set(s, LOADING, true);

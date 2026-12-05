@@ -671,9 +671,14 @@ impl Budget {
             epoch,
         };
         self.set_loading(now, s, key, w, load, presence);
-        // What the gate let through is held once it lands; a preload's
-        // copy is not (the tier lets it go first).
-        self.arena.admit(s, !preload);
+        // What the gate let through is held once it lands, at the size it
+        // was counted at; a preload's copy is not (the tier lets it go
+        // first).
+        if preload {
+            self.arena.admit(s, false);
+        } else {
+            self.arena.admit_load(s, copy);
+        }
         if w.urgency >= Urgency::Candidate {
             d.scores.push(self.load_event(*r, class, w, key.tier));
         }
@@ -764,10 +769,8 @@ impl Budget {
             let flying = a
                 .loading_slots()
                 .inspect(|_| looked += 1)
-                .filter(|&s| a.admitted(s))
-                .fold(Bytes::ZERO, |x, s| {
-                    x.plus(self.start_decoded(a.id(s), a.class(s), a.level(s), a.landed(s)))
-                });
+                .filter_map(|s| a.counted(s))
+                .fold(Bytes::ZERO, Bytes::plus);
             st.work = st.work.saturating_add(looked);
             held.plus(flying)
         });

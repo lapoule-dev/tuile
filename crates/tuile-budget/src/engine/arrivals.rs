@@ -94,6 +94,8 @@ impl Budget {
             return;
         };
         let class = self.arena.class(s);
+        // What the gate admitted the load at, read before the load ends.
+        let counted = self.arena.counted(s);
         // The answer of a down origin: its resources that back off are
         // retried (`origin`). Not an expired copy's load, which the store
         // may have served for an origin that cannot answer.
@@ -129,6 +131,13 @@ impl Budget {
                 delivered_before: false,
             },
         );
+        // An admission is for the size the gate counted (#484): a copy that
+        // lands larger has not passed the gate at its size. It lands as a
+        // claim, and asks the gate at its own size in the step's order —
+        // held if there is room, else let go last when the tier must.
+        if counted.is_some_and(|c| cost.transfer > c) && self.cfg.policy != Policy::Batch {
+            self.arena.admit(s, false);
+        }
         let cold = self.arena.cold_mut(s);
         cold.failures = 0;
         cold.store_missed = false;

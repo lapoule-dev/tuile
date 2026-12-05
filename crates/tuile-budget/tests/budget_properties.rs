@@ -1045,45 +1045,39 @@ fn landing() -> impl Strategy<Value = Landing> {
 proptest! {
     #![proptest_config(config())]
 
-    /// #484 under the hold: once a mesh has landed at a size, every mesh
-    /// lands at that size, from a quarter of a mesh to one and a half times
-    /// the tier's target — and the decoded copies never exceed the larger
-    /// of the target and that one copy, with what is in transit, at any
-    /// step. What the gate admits fits the target; a copy larger than the
-    /// target starts alone on the floor clause and is held alone. The view
-    /// is fixed and the GPU full: copies past the GPU's room wait decoded,
-    /// wanted, and those the GPU evicts come back to the gate. Copies that
-    /// land larger than the gate counted them and a drop of the target are
-    /// outside this bound.
+    /// #484 under the hold: meshes land at any size, from a quarter of a
+    /// mesh to one and a half times the tier's target, whatever they were
+    /// counted at — and the decoded copies never exceed the larger of the
+    /// target and the largest copy landed, with what is in transit, at any
+    /// step. What the gate admits fits the target, a copy that lands larger
+    /// than counted waits as a claim until the gate has room for it, and a
+    /// copy larger than the target starts or is admitted alone on the floor
+    /// clause. The view is fixed and the GPU full: copies past the GPU's
+    /// room wait decoded, wanted, and those the GPU evicts come back to the
+    /// gate. A drop of the target is outside this bound.
     #[test]
     fn the_decoded_tier_holds_what_its_gate_counts(
-        quarters in 1u64..25,
         script in prop::collection::vec(landing(), 1..160)
     ) {
-        let size = Bytes(MESH.0 / 4 * quarters);
+        let quarter = MESH.0 / 4;
         let mut c = Rig::interactive_config();
         c.target[Class::TerrainMesh] = Bytes(MESH.0 * 2);
         c.overflow[Class::TerrainMesh] = Bytes::ZERO;
         c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3);
         c.decoded_target = Bytes(MESH.0 * 4);
         let target = c.decoded_target;
-        let bound = |transit: Bytes| target.max(size).plus(transit);
+        let mut largest = Bytes::ZERO;
         let mut r = Rig::new(c);
         let tiles: Vec<_> = (0..8).map(|x| t(3, x, 0)).collect();
-        let first = drawn(&tiles[..1]);
-        let _ = r.step(&first);
-        for (x, g) in std::mem::take(&mut r.pending) {
-            r.b.on_loaded(x, g, tuile_budget::cost::Cost::flat(size));
-        }
         let need = drawn(&tiles);
         for op in &script {
             match *op {
                 Landing::Step => {
                     let d = r.step(&need);
                     prop_assert!(
-                        d.stats.decoded <= bound(d.stats.in_transit),
-                        "decoded {:?} over the target {:?}, one copy {:?}, + in transit {:?}",
-                        d.stats.decoded, target, size, d.stats.in_transit
+                        d.stats.decoded <= target.max(largest).plus(d.stats.in_transit),
+                        "decoded {:?} over the target {:?}, the largest copy {:?}, + in transit {:?}",
+                        d.stats.decoded, target, largest, d.stats.in_transit
                     );
                     r.upload(&d);
                 }
@@ -1093,6 +1087,8 @@ proptest! {
                     for (x, g) in done {
                         if m.chance(60) {
                             r.pending.remove(&x);
+                            let size = Bytes(quarter * (m.next() % 24 + 1));
+                            largest = largest.max(size);
                             r.b.on_loaded(x, g, tuile_budget::cost::Cost::flat(size));
                         }
                     }

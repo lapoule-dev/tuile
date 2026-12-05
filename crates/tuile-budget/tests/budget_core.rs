@@ -1987,6 +1987,96 @@ mod tiers {
         );
     }
 
+    /// #484: an admission is for the size the gate counted. A mesh that
+    /// lands larger than it was counted lands as a claim and asks the gate
+    /// at its own size: a tier of two and a half meshes, the GPU full of a
+    /// drawn tile's, two tiles start at a mesh each; one lands at two. Its
+    /// size does not fit beside the other, so it is the copy the tier lets
+    /// go of, never the one the gate admitted. Wanted again, it is counted
+    /// at the size it landed at, which does not fit: no resource lands over
+    /// its count twice.
+    #[test]
+    fn a_copy_that_lands_larger_than_counted_waits_as_a_claim() {
+        let large = Bytes(MESH.0 * 2);
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(MESH.0 * 5 / 2);
+        let target = c.decoded_target;
+        let mut r = Rig::new(c);
+        no_reserve(&mut r);
+        let (a, b, f) = (t(3, 0, 0), t(3, 1, 0), t(3, 2, 0));
+        r.settle(&drawn(&[a]), 30);
+        let all = drawn(&[a, b, f]);
+        let d = r.step(&all);
+        let started: Vec<_> = d.start.iter().map(|s| s.resource).collect();
+        assert!(
+            started.contains(&mesh(b)) && started.contains(&mesh(f)),
+            "both tiles start: {started:?}"
+        );
+        land_at(
+            &mut r,
+            &[(mesh(b), Cost::flat(large)), (mesh(f), est(mesh(f)))],
+        );
+        let d = r.step(&all);
+        assert!(
+            d.stats.decoded <= target.plus(d.stats.in_transit),
+            "{RED}: {:?} decoded over the target {target:?}: the copy that landed larger \
+             than counted was held",
+            d.stats.decoded
+        );
+        assert!(
+            d.release.contains(&mesh(b)) && !d.release.contains(&mesh(f)),
+            "{RED}: the tier let go of {:?}",
+            d.release
+        );
+        // Wanted again beside the copy the gate holds, it is counted at the
+        // size it landed at: it does not fit, and is not started to land
+        // over its count a second time.
+        let mut again = 0;
+        for _ in 0..10 {
+            let d = r.step(&all);
+            again += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert_eq!(
+            again, 0,
+            "{RED}: started again at a count it was seen to land over"
+        );
+    }
+
+    /// #484: a copy that lands larger than counted, with room for it, is
+    /// admitted at its own size: the gate counts it whole for the next
+    /// start. A tier of two and a half meshes, the GPU full of a drawn
+    /// tile's: a tile counted at one mesh lands at two and is held; the
+    /// next tile finds no room beside it.
+    #[test]
+    fn a_copy_that_lands_larger_than_counted_is_admitted_at_its_size_when_it_fits() {
+        let large = Bytes(MESH.0 * 2);
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(MESH.0 * 5 / 2);
+        let mut r = Rig::new(c);
+        no_reserve(&mut r);
+        let (a, b, f) = (t(3, 0, 0), t(3, 1, 0), t(3, 2, 0));
+        r.settle(&drawn(&[a]), 30);
+        let d = r.step(&drawn(&[a, b]));
+        assert!(
+            d.start.iter().any(|s| s.resource == mesh(b)),
+            "the tile starts"
+        );
+        land_at(&mut r, &[(mesh(b), Cost::flat(large))]);
+        for _ in 0..3 {
+            let d = r.step(&drawn(&[a, b]));
+            assert!(!d.release.contains(&mesh(b)), "{RED}: {:?}", d.release);
+        }
+        let d = r.step(&drawn(&[a, b, f]));
+        assert!(
+            d.start.iter().all(|s| s.resource != mesh(f)),
+            "{RED}: a tile started beside a copy held at twice its count: {:?}",
+            d.start
+        );
+    }
+
     /// I15: a stored tile is read locally, without a network slot.
     #[test]
     fn a_stored_tile_is_read_locally_without_a_network_slot() {
