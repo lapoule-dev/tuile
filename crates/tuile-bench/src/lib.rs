@@ -6,12 +6,14 @@
 //! - [`scenario`]: a scenario file, read and checked;
 //! - [`compose`]: a scenario made into a tape's frames, every height above
 //!   the ground resolved against a [`tuile_tape::follow::Ground`];
+//! - [`flight`]: the flight as composed, one row per frame, as Parquet;
 //! - [`terrain`]: that ground, read from a quantized-mesh terrain source.
 //!
 //! [`write_tape`] writes the frames as a tape that states its own wall frame
 //! period, which is what wall-clock playback reads.
 
 pub mod compose;
+pub mod flight;
 pub mod scenario;
 pub mod terrain;
 
