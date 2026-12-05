@@ -3,6 +3,7 @@
 
 #![doc = include_str!("../README.md")]
 
+mod counters;
 mod ledger;
 
 use std::path::{Path, PathBuf};
@@ -97,9 +98,20 @@ pub struct StoreConfig {
     /// origin's content can get; `None` keeps such entries until the tiers
     /// evict them on capacity alone.
     pub default_ttl: Option<Duration>,
+    /// The disk tier's write buffer, bytes: what a [keeping](FoyerStore::keeping)
+    /// store lets pile up between a `put` and the disk taking it. A store that
+    /// keeps never has more than this enqueued and not yet written, so it never
+    /// loses an entry to the buffer being full; the cost is that `put` waits for
+    /// the disk when it is ahead of it by this much. A store that is only a
+    /// cache ([`FoyerStore::with_config`]) keeps the library's own buffer and
+    /// drops under pressure, by design.
+    pub write_buffer_bytes: usize,
 }
 
 impl StoreConfig {
+    /// The write buffer of [`StoreConfig::at`]: 64 MiB.
+    pub const WRITE_BUFFER: usize = 64 << 20;
+
     /// Defaults sized for a globe session: a modest memory tier over a large
     /// disk tier, since the point of the disk is to be bigger than RAM.
     pub fn at(dir: impl AsRef<Path>) -> Self {
@@ -111,6 +123,7 @@ impl StoreConfig {
             // immutable, but a persistent store should not promise forever to
             // an origin that never said anything.
             default_ttl: Some(Duration::from_secs(7 * 24 * 60 * 60)),
+            write_buffer_bytes: Self::WRITE_BUFFER,
         }
     }
 }
@@ -124,6 +137,8 @@ pub struct FoyerStore {
     /// What it holds of the tiles, by group and level (`ledger`).
     ledger: Arc<ledger::Ledger>,
     dir: PathBuf,
+    /// What the disk tier's library reports having let go of.
+    counters: counters::Counters,
 }
 
 /// The memory tier's word to the ledger: an entry let go of may be on the
@@ -208,6 +223,15 @@ impl FoyerStore {
         self.ledger.settle(|key| self.cache.contains(key));
     }
 
+    /// Writes the disk tier's library dropped instead of making: entries that
+    /// did not fit its write buffer or its queue. Zero for a
+    /// [keeping](FoyerStore::keeping) store, whose `put` never lets that
+    /// happen; for a store that is only a cache, the count of what it forgot
+    /// under pressure, by design.
+    pub fn dropped_writes(&self) -> u64 {
+        self.counters.dropped()
+    }
+
     /// Builds a store with an explicit configuration.
     ///
     /// An entry reaches the disk when the memory tier lets go of it: what is
@@ -241,7 +265,7 @@ impl FoyerStore {
         // taken.
         let engine = match policy {
             foyer::HybridCachePolicy::WriteOnInsertion => BlockEngineConfig::new(device)
-                .with_buffer_pool_size(64 << 20)
+                .with_buffer_pool_size(cfg.write_buffer_bytes)
                 .with_submit_queue_size_threshold(usize::MAX / 2),
             foyer::HybridCachePolicy::WriteOnEviction => BlockEngineConfig::new(device),
         };
@@ -250,7 +274,9 @@ impl FoyerStore {
         let engine = engine.with_reinsertion_filter(
             StorageFilter::new().with_condition(Reclaimed(Arc::clone(&heard))),
         );
+        let counters = counters::Counters::default();
         let cache = HybridCacheBuilder::new()
+            .with_metrics_registry(Box::new(counters.clone()))
             .with_event_listener(Arc::new(LetGo(Arc::clone(&heard))))
             .with_policy(policy)
             .memory(cfg.memory_bytes)
@@ -274,6 +300,7 @@ impl FoyerStore {
             default_ttl: cfg.default_ttl,
             ledger: heard,
             dir: cfg.dir,
+            counters,
         })
     }
 }
@@ -652,6 +679,7 @@ mod tests {
             memory_bytes: 1 << 20,
             disk_bytes: 16 << 20,
             default_ttl: None,
+            write_buffer_bytes: StoreConfig::WRITE_BUFFER,
         }
     }
 
@@ -881,6 +909,7 @@ mod tests {
             memory_bytes: 1 << 20,
             disk_bytes: 64 << 20,
             default_ttl: None,
+            write_buffer_bytes: StoreConfig::WRITE_BUFFER,
         })
         .await
         .expect("store");
@@ -951,6 +980,7 @@ mod tests {
             memory_bytes: 1 << 20,
             disk_bytes: 1 << 30,
             default_ttl: None,
+            write_buffer_bytes: StoreConfig::WRITE_BUFFER,
         })
         .await
         .expect("store");
@@ -987,6 +1017,7 @@ mod tests {
             memory_bytes: 1 << 20,
             disk_bytes: 256 << 20,
             default_ttl: None,
+            write_buffer_bytes: StoreConfig::WRITE_BUFFER,
         };
         let first = FoyerStore::keeping(cfg()).await.expect("store");
         for i in 0..10 {
@@ -1021,6 +1052,7 @@ mod tests {
             memory_bytes: 256 << 20,
             disk_bytes: 4 << 30,
             default_ttl: None,
+            write_buffer_bytes: StoreConfig::WRITE_BUFFER,
         };
         let first = if keeping {
             FoyerStore::keeping(cfg()).await
@@ -1079,6 +1111,7 @@ mod tests {
             memory_bytes: 256 << 20,
             disk_bytes: 4 << 30,
             default_ttl: None,
+            write_buffer_bytes: StoreConfig::WRITE_BUFFER,
         };
         let first = SuspendableStore::open(cfg()).await.expect("store");
         for i in 0..TILES {

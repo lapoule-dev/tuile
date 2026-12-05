@@ -113,6 +113,7 @@ pub async fn tile_store(cache: &Path) -> Result<TileStore, Error> {
                     memory_bytes: 256 << 20,
                     disk_bytes: 32 << 30,
                     default_ttl: None,
+                    write_buffer_bytes: tuile_storage_foyer::StoreConfig::WRITE_BUFFER,
                 })
                 .await?;
             let kept = Arc::new(tuile_repository::Kept::new(get, Arc::new(blocks.clone())));

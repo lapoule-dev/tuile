@@ -257,6 +257,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     memory_bytes: 256 << 20,
                     disk_bytes: 32 << 30,
                     default_ttl: None,
+                    write_buffer_bytes: tuile_storage_foyer::StoreConfig::WRITE_BUFFER,
                 })
                 .await?;
             let get = Arc::new(tuile_repository::Kept::new(
