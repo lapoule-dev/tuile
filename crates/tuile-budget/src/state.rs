@@ -701,6 +701,9 @@ pub(super) struct Arena {
     /// few, so kept apart rather than in two columns.
     ranks: SortedMap<u32, (Urgency, Rank)>,
     cold: Vec<Cold>,
+    /// The decoded bytes its last copy landed at, by slot (zero: none
+    /// landed yet): what a start of it brings once it is known.
+    landed: Vec<Bytes>,
     /// The bytes of the GPU copies, per class, by level
     /// (`stats::level_index` of each slot's level): kept as `put_gpu` and
     /// `take_gpu` charge and credit the ledger, so a step reads it without
@@ -828,6 +831,7 @@ impl Default for Arena {
             load: SortedMap::default(),
             ranks: SortedMap::default(),
             cold: Vec::new(),
+            landed: Vec::new(),
             gpu_by_level: PerClass::splat([Bytes::ZERO; LEVELS]),
             gpu_tiles_by_level: PerClass::splat([0; LEVELS]),
             cpu_by_level: PerClass::splat([Bytes::ZERO; LEVELS]),
@@ -923,6 +927,7 @@ impl Arena {
                     "a freed slot kept a decoded copy's cost"
                 );
                 self.cold[i] = Cold::default();
+                self.landed[i] = Bytes::ZERO;
                 s
             }
             None => {
@@ -937,6 +942,7 @@ impl Arena {
                 self.gpu.push(Gpu::default());
                 self.cpu.push(CpuPayload::default());
                 self.cold.push(Cold::default());
+                self.landed.push(Bytes::ZERO);
                 s
             }
         };
@@ -974,6 +980,7 @@ impl Arena {
         grow(&mut self.gpu);
         grow(&mut self.cpu);
         grow(&mut self.cold);
+        grow(&mut self.landed);
     }
 
     /// Whether the columns' room is far more than the tracked resources
@@ -1023,6 +1030,7 @@ impl Arena {
                 self.gpu.swap(w, i);
                 self.cpu.swap(w, i);
                 self.cold.swap(w, i);
+                self.landed.swap(w, i);
             }
             w += 1;
         }
@@ -1039,6 +1047,7 @@ impl Arena {
         cut(&mut self.gpu, w, room);
         cut(&mut self.cpu, w, room);
         cut(&mut self.cold, w, room);
+        cut(&mut self.landed, w, room);
         // No slot is free: the list is emptied and its room given back
         // with the columns' (keeping room for every live slot to be freed
         // costs 4 B a slot, which the shrunk budget's ratchet counts; the
@@ -2618,6 +2627,11 @@ impl Arena {
         self.transit.get(&s.0).copied()
     }
 
+    /// The decoded bytes `s`'s last copy landed at, if one landed.
+    pub fn landed(&self, s: Slot) -> Option<Bytes> {
+        Some(self.landed[s.i()]).filter(|b| *b != Bytes::ZERO)
+    }
+
     pub fn cpu(&self, s: Slot) -> Option<CpuCopy> {
         self.has_cpu(s).then(|| {
             let c = self.cpu[s.i()];
@@ -2736,6 +2750,7 @@ impl Arena {
         // The decoded tier holds what crossed: the RGBA8 a GPU encode
         // reads, not the blocks it will hold.
         l.decoded = l.decoded.plus(c.cost.transfer);
+        self.landed[s.i()] = c.cost.transfer;
         let (class, at) = (self.class(s), level_index(self.level(s)));
         self.cpu_by_level[class][at] = self.cpu_by_level[class][at].plus(c.cost.transfer);
         self.cpu_tiles_by_level[class][at] += 1;

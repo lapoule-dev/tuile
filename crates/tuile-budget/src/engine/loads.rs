@@ -539,7 +539,15 @@ impl Budget {
         if preload && !eff.batch && !self.preload_has_place(eff, key, class, size, run) {
             return Tried::Lane;
         }
-        if !preload && !eff.batch && !self.present_has_decoded_room(eff, w, size.1, run, d, st) {
+        // What the decoded tier will hold of a present start: its own size
+        // where its need tells it, its class's estimate where it does not.
+        let copy = if preload || eff.batch {
+            size.1
+        } else {
+            let known = self.arena.find(*r).and_then(|s| self.arena.landed(s));
+            self.start_decoded(*r, class, w.level, known)
+        };
+        if !preload && !eff.batch && !self.present_has_decoded_room(eff, w, copy, run, d, st) {
             return Tried::Own;
         }
         let source = match key.tier {
@@ -595,7 +603,7 @@ impl Budget {
                 u.take(class, size);
             }
         } else if let Some(u) = run.present_decoded.as_mut() {
-            *u = u.plus(size.1);
+            *u = u.plus(copy);
         }
         d.start.push(Start {
             resource: *r,
@@ -648,7 +656,8 @@ impl Budget {
     /// Whether a start of the present need has room for its copy in the
     /// decoded tier (#484): beside what the tier releases for none
     /// (`Arena::firm_decoded`) and the copies every load in flight will
-    /// bring, within the tier's target. A copy started under this gate is
+    /// bring, each at its own size (`start_decoded`), within the tier's
+    /// target. A copy started under this gate is
     /// never released for the target (`release_decoded`): it waits,
     /// decoded, for its upload, and is not read again. With nothing firm
     /// and nothing in flight one copy starts whatever the target, so a
@@ -671,7 +680,7 @@ impl Budget {
             let mut looked = 0u32;
             let flying = a.loading_slots().fold(Bytes::ZERO, |x, s| {
                 looked += 1;
-                x.plus(self.ahead_size(a.class(s)).1)
+                x.plus(self.start_decoded(a.id(s), a.class(s), a.level(s), a.landed(s)))
             });
             st.work = st.work.saturating_add(looked);
             firm.plus(flying)

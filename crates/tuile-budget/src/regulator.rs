@@ -64,6 +64,10 @@ pub struct Envelope {
     /// view's own copies — drapes at the levels the eye is at — do not
     /// tell.
     mean_ahead: PerClass<u64>,
+    /// The mean decoded size of a landed copy brought to its class's base
+    /// texture ([`Self::learn_scaled`]), per class (0: none seen yet): the
+    /// bytes the client holds per texel, which a copy's own side scales.
+    mean_base_decoded: PerClass<u64>,
 }
 
 /// A mean an eighth of the way to `bytes` (the first sets it).
@@ -91,6 +95,32 @@ impl Envelope {
     pub fn learn(&mut self, class: Class, bytes: Bytes, decoded: Bytes) {
         self.mean[class] = towards(self.mean[class], bytes.0);
         self.mean_decoded[class] = towards(self.mean_decoded[class], decoded.0);
+    }
+
+    /// Learns the decoded size of a landed copy of `class` whose texture
+    /// holds `units` where its class's base texture holds `base`: the mean
+    /// is kept at the base's size, an eighth of the way to it.
+    pub fn learn_scaled(&mut self, class: Class, decoded: Bytes, units: Bytes, base: Bytes) {
+        let at_base = decoded.scaled(base.0, units.0.max(1));
+        self.mean_base_decoded[class] = towards(self.mean_base_decoded[class], at_base.0);
+    }
+
+    /// The decoded size of a copy of `class` whose texture holds `units`
+    /// where the base texture holds `base`: the mean learnt at the base's
+    /// size ([`Self::learn_scaled`]) scaled to it, `fallback` taken as the
+    /// base's size before any copy landed.
+    pub fn estimate_scaled(
+        &self,
+        class: Class,
+        units: Bytes,
+        base: Bytes,
+        fallback: Bytes,
+    ) -> Bytes {
+        let at_base = match self.mean_base_decoded[class] {
+            0 => fallback,
+            m => Bytes(m),
+        };
+        at_base.scaled(units.0, base.0.max(1))
     }
 
     /// Learns the size of a preload's delivered copy of `class`.

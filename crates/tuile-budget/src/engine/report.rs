@@ -244,6 +244,51 @@ impl Budget {
         (gpu, gpu.scaled(mean_decoded.0, mean.0.max(1)))
     }
 
+    /// A drape's texture and its class's base texture, as the RGBA8 their
+    /// sides hold with their chains: the base an imagery tile's side, a
+    /// drape `r` on a tile at `level` that side doubled for each imagery
+    /// level it climbs above its tile, up to the cap
+    /// ([`BudgetConfig::imagery_cap`]). `None` for what is not a drape:
+    /// its size is known only once it lands.
+    ///
+    /// [`BudgetConfig::imagery_cap`]: crate::BudgetConfig::imagery_cap
+    pub(super) fn drape_units(&self, r: ResourceId, level: u32) -> Option<(Bytes, Bytes)> {
+        use crate::cost::{drape_cost, TextureFormat};
+        let ResourceId::Drape { level: imagery, .. } = r else {
+            return None;
+        };
+        let up = imagery.saturating_sub(level).min(self.cfg.imagery_cap());
+        let tile = self.cfg.imagery_tile_px;
+        let side = tile.checked_shl(up).unwrap_or(tile);
+        let units = drape_cost(side, side, TextureFormat::Rgba8).transfer;
+        let base = drape_cost(tile, tile, TextureFormat::Rgba8).transfer;
+        Some((units, base))
+    }
+
+    /// The decoded bytes a start of `r`, of `class` on a tile at `level`,
+    /// brings: once it landed, the size it landed at (`known`); before, a
+    /// drape's from its side ([`Self::drape_units`]) at the decoded bytes
+    /// per texel the class's copies landed at; anything else, its class's
+    /// estimate ([`Self::ahead_size`]).
+    pub(super) fn start_decoded(
+        &self,
+        r: ResourceId,
+        class: Class,
+        level: u32,
+        known: Option<Bytes>,
+    ) -> Bytes {
+        if let Some(b) = known {
+            return b;
+        }
+        match self.drape_units(r, level) {
+            Some((units, base)) => {
+                let fallback = self.ahead_size(class).1;
+                self.envelope.estimate_scaled(class, units, base, fallback)
+            }
+            None => self.ahead_size(class).1,
+        }
+    }
+
     /// The decoded bytes of one view: what the protected set's copies hold
     /// decoded, at the sizes delivered (`regulator`'s means). The decoded
     /// tier keeps that much for the view to work in — the copies of a view

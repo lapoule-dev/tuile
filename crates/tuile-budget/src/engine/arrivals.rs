@@ -108,6 +108,12 @@ impl Budget {
         if source == Source::Local {
             st.network_bytes_avoided = st.network_bytes_avoided.plus(cost.gpu);
         }
+        // The decoded bytes per texel a drape landed at: what the next
+        // drapes' starts are counted at, each at its own side.
+        if let Some((units, base)) = self.drape_units(r, self.arena.level(s)) {
+            self.envelope
+                .learn_scaled(class, cost.transfer, units, base);
+        }
         self.arena.put_cpu(
             s,
             &mut self.ledger,
