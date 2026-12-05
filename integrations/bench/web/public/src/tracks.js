@@ -11,14 +11,12 @@ export const TRACKS = [
   { id: 'agl', key: 'agl_m', label: 'Height above ground', unit: 'm' },
 ];
 
-const KINDS = new Set(['path', 'hold', 'zoom', 'orbit']);
-
-/** Check the optional segments array: ordered, each with a known kind and start <= end. Throws a readable error. */
+/** Check the optional segments array: ordered, each with a kind (any name: the composer grows kinds) and start <= end. Throws a readable error. */
 export function validateSegments(segments) {
   if (!Array.isArray(segments)) throw new Error('timeline.json: segments must be an array');
   let last = -Infinity;
   for (const s of segments) {
-    if (!s || !KINDS.has(s.kind)) throw new Error(`timeline.json: unknown segment kind ${JSON.stringify(s && s.kind)}`);
+    if (!s || typeof s.kind !== 'string' || s.kind === '') throw new Error('timeline.json: a segment needs a kind');
     if (!(Number.isFinite(s.start_s) && Number.isFinite(s.end_s) && s.start_s <= s.end_s)) throw new Error('timeline.json: a segment needs start_s <= end_s');
     if (s.start_s < last - 1e-9) throw new Error('timeline.json: segments must be in order');
     last = s.end_s;

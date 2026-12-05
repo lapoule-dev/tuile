@@ -24,7 +24,12 @@ test('the segment holding an instant: boundaries belong to the next segment, the
 
 test('segments are checked: kind, order, start before end', () => {
   assert.deepEqual(validateSegments(segs), segs);
-  assert.throws(() => validateSegments([{ kind: 'flip', start_s: 0, end_s: 1 }]), /unknown segment kind/);
+  assert.throws(() => validateSegments([{ start_s: 0, end_s: 1 }]), /needs a kind/);
+  assert.throws(() => validateSegments([{ kind: '', start_s: 0, end_s: 1 }]), /needs a kind/);
+  assert.throws(() => validateSegments([{ kind: 'path', start_s: 0 }]), /start_s <= end_s/);
+  // A kind the page does not know is shown by its own name, never refused.
+  const grown = [{ kind: 'flyover', start_s: 0, end_s: 1 }];
+  assert.deepEqual(validateSegments(grown), grown);
   assert.throws(() => validateSegments([{ kind: 'path', start_s: 2, end_s: 1 }]), /start_s <= end_s/);
   assert.throws(() => validateSegments([segs[1], segs[0]]), /in order/);
   assert.throws(() => validateSegments('x'), /array/);
@@ -50,7 +55,7 @@ test('a timeline without segments or tracks still loads, one with bad ones does 
   assert.doesNotThrow(() => validateTimeline(base));
   assert.doesNotThrow(() => validateTimeline({ ...base, segments: segs, ground_speed_mps: z(), agl_m: z() }));
   assert.throws(() => validateTimeline({ ...base, agl_m: [1] }), /agl_m must have 3 entries/);
-  assert.throws(() => validateTimeline({ ...base, segments: [{ kind: 'nope', start_s: 0, end_s: 1 }] }), /segment kind/);
+  assert.throws(() => validateTimeline({ ...base, segments: [{ start_s: 0, end_s: 1 }] }), /needs a kind/);
 });
 
 test('the stack is three panes; one picture alone is one pane at full size', () => {
