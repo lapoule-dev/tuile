@@ -10,12 +10,17 @@
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
     "serve": "node serve.mjs",
-    "samples": "node samples/make-samples.mjs"
+    "samples": "node samples/make-samples.mjs",
+    "stage": "node scripts/stage.mjs",
+    "render-config": "node scripts/render-config.mjs",
+    "deploy": "npm run stage && npm run render-config && wrangler deploy -c wrangler.generated.toml"
   },
   "dependencies": {
     "mp4box": "2.6.0"
   },
   "devDependencies": {
-    "mp4-muxer": "5.2.2"
+    "miniflare": "4.20260730.0",
+    "mp4-muxer": "5.2.2",
+    "wrangler": "4.171.0"
   }
 }

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+
+# The bench's edge worker: the comparison page and a read-only view of the
+# object store. This file is a template: `npm run render-config` fills the
+# `__NAME__` placeholders from values given at deploy time and writes
+# wrangler.generated.toml, which is what is deployed. No account identifier,
+# bucket name or domain is kept in the repository. See worker/README.md.
+name = "tuile-bench"
+main = "worker/src/index.js"
+compatibility_date = "2026-04-01"
+
+# No public development route: the worker answers only on its custom domain,
+# behind the access policy, and never on a workers.dev address or a preview URL.
+workers_dev = false
+preview_urls = false
+
+routes = [{ pattern = "__BENCH_DOMAIN__", custom_domain = true }]
+
+# The page, served through the worker so that every request carries the
+# verified token: the worker runs first for every path.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+
+# The store, read-only by use (the worker has no write call), no access key.
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "__BENCH_BUCKET__"
+
+[vars]
+ACCESS_TEAM = "__ACCESS_TEAM__"
+ACCESS_AUD = "__ACCESS_AUD__"
