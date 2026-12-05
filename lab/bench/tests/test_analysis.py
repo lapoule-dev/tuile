@@ -64,7 +64,7 @@ def test_a_change_is_bigger_the_more_levels_a_coarser_one_comes_back(store: Stor
     sw = swaps({BASELINE.version: anomaly_tables(valid_runs(store, SCENARIO, DIGEST, BASELINE.version))})
     tex = sw[sw["detector"] == "texture_change"]
     med = tex.groupby("gap")["magnitude"].median()
-    assert med[-2] > med[-1] > med[1]
+    assert med[-2] > med[-1] > 2 * med[1]  # a coarser level coming back is the large change
     cancel = tex.groupby("after_cancel")["magnitude"].median()
     assert cancel[True] > 1.2 * cancel[False]
     assert (tex["change"] == [change_class(a, b) for a, b in zip(tex["level_from"], tex["level_to"])]).all()
