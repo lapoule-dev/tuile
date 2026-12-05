@@ -150,7 +150,7 @@ fn lives(messages: &[tuile_tape::Message]) -> BTreeMap<String, Life> {
     for m in topic(messages, "/budget/need") {
         let now = m["now_us"].as_u64().expect("now_us");
         for t in m["tiles"].as_array().expect("tiles") {
-            if t["present"] == true && t["class"] == "terrain_mesh" {
+            if t["class"] == "terrain_mesh" {
                 let key = format!("mesh/{}", t["tile"].as_str().expect("tile"));
                 first(&mut lives.entry(key).or_default().wanted, now);
             }
@@ -257,7 +257,10 @@ fn whole_life() {
             eprintln!("skipping GPU test: no usable adapter ({why})");
             return;
         }
-        Err(other) => panic!("the run did not start: {other}"),
+        Err(other) => {
+            Err::<(), _>(other).expect("the run did not start");
+            return;
+        }
     };
     let settled = run.settle(SETTLE_BOUND);
     assert!(settled.settled, "the made-up ground never settled");
