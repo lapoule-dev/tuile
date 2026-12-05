@@ -240,10 +240,10 @@ fn streaming_run() {
     assert!(!verdict.reasons.contains(&"tape_unfinished"), "{verdict:?}");
     // Whether the buffer filled and grew is a figure of the run: under the
     // load of a session coming up it may, and the run is valid all the
-    // same. The ordinary run of this fixture, with a prompt sink, is valid
-    // whatever the pre-roll said.
-    assert!(!verdict.reasons.contains(&"readback_full"), "{verdict:?}");
-    assert!(verdict.valid, "{verdict:?}");
+    // same: no reason is raised. (The deterministic proof that a buffer starting
+    // too small is still a valid run is in the offscreen tests; whether this
+    // run fills its buffer depends on the load of the machine.)
+    assert!(verdict.reasons.is_empty(), "{verdict:?}");
     assert_eq!(verdict.readback_slots_start, verdict.depth.slots);
     assert_eq!(
         verdict.readback_slots,
