@@ -17,6 +17,7 @@
 use super::playback::Step;
 use super::App;
 use glam::DVec3;
+use tuile_camera::GlobeCamera;
 use tuile_tape::session::{FrameContext, SkyState, UploadFrame};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 
@@ -36,7 +37,12 @@ pub(crate) struct Replayed {
 /// format — see the module documentation.
 #[derive(Default)]
 pub(super) struct Recording {
+    /// The tape being flown: a camera path put in place of the camera.
     pub(super) tape: Option<tuile_tape::Tape>,
+    /// The session being recorded: the camera drawn with each frame, beside
+    /// its clocks, its input and its pictures. Apart from [`Self::tape`], so
+    /// that a flown tape can be recorded as a session.
+    pub(super) session: Option<tuile_tape::Tape>,
     /// How the tape is flown when it is on the wall clock ([`Pace::Wall`]);
     /// none is one pose a drawn frame ([`Pace::Frame`]).
     pub(super) playback: Option<super::playback::Playback>,
@@ -77,15 +83,13 @@ impl App {
                 Err(e) => tracing::error!("the trace was not closed: {e}"),
             }
         }
-        let Some(tape) = self.recording.tape.take() else {
+        // A tape flown has nothing to write; saying "written" there would be a
+        // claim about the disk that is simply untrue.
+        self.recording.tape = None;
+        self.recording.playback = None;
+        let Some(tape) = self.recording.session.take() else {
             return;
         };
-        let recording = tape.is_recording();
-        // A replay has nothing to write; saying "written" there would be a
-        // claim about the disk that is simply untrue.
-        if !recording {
-            return;
-        }
         match tape.finish() {
             Ok(0) => {}
             Ok(frames) => tracing::info!(frames, "camera path written"),
@@ -112,51 +116,57 @@ impl App {
             self.atmosphere.clock.set_rate(replayed.rate, replayed.wall);
             return;
         }
-        let Some(tape) = self.recording.tape.as_mut() else {
-            return;
-        };
-        let camera = &mut self.controller.camera;
-        if let (Some(playback), false) = (self.recording.playback.as_mut(), tape.is_recording()) {
-            match playback.step(tape, super::wall_seconds()) {
-                Step::Show(frame) => {
-                    camera.position = DVec3::from_array(frame.position);
-                    camera.direction = DVec3::from_array(frame.direction);
-                    camera.up = DVec3::from_array(frame.up);
-                    camera.fovy = frame.fovy;
-                }
-                // The last pose was drawn on the frame before this one.
-                Step::Ended if !self.recording.finished => {
-                    self.recording.finished = true;
-                    let (_, frames) = tape.progress();
-                    tracing::info!(frames, "camera path flown to the end");
-                }
-                Step::Ended => {}
-            }
-            return;
-        }
-        if tape.is_recording() {
-            tape.push(tuile_tape::Frame {
+        self.recording
+            .drive(&mut self.controller.camera, super::wall_seconds());
+    }
+}
+
+impl Recording {
+    /// Flies the tape being flown, if there is one, and writes the camera
+    /// the frame is drawn with into the session being recorded, if there is
+    /// one: both at once, a scripted flight recorded as a session. The
+    /// camera written is the one flown to, never the one the gestures made.
+    pub(super) fn drive(&mut self, camera: &mut GlobeCamera, now: f64) {
+        self.fly(camera, now);
+        if let Some(session) = self.session.as_mut() {
+            session.push(tuile_tape::Frame {
                 position: camera.position.to_array(),
                 direction: camera.direction.to_array(),
                 up: camera.up.to_array(),
                 fovy: camera.fovy,
             });
-            return;
         }
-        match tape.next_frame() {
-            Some(frame) => {
-                camera.position = DVec3::from_array(frame.position);
-                camera.direction = DVec3::from_array(frame.direction);
-                camera.up = DVec3::from_array(frame.up);
-                camera.fovy = frame.fovy;
-            }
+    }
+
+    /// Puts the camera of the tape being flown on `camera`, at wall time
+    /// `now`, and says so when the tape is over.
+    fn fly(&mut self, camera: &mut GlobeCamera, now: f64) {
+        let Some(tape) = self.tape.as_mut() else {
+            return;
+        };
+        let mut put = |frame: tuile_tape::Frame| {
+            camera.position = DVec3::from_array(frame.position);
+            camera.direction = DVec3::from_array(frame.direction);
+            camera.up = DVec3::from_array(frame.up);
+            camera.fovy = frame.fovy;
+        };
+        let frame = match self.playback.as_mut() {
+            Some(playback) => match playback.step(tape, now) {
+                Step::Show(frame) => Some(frame),
+                Step::Ended => None,
+            },
+            None => tape.next_frame(),
+        };
+        match frame {
+            Some(frame) => put(frame),
             // Winding up on its own is what makes a tape usable in a script: a
             // reproduction that needs someone to close a window is one nobody
-            // runs twice.
-            None if !self.recording.finished => {
-                self.recording.finished = true;
-                let (flown, _) = tape.progress();
-                tracing::info!(frames = flown, "camera path flown to the end");
+            // runs twice. (On the wall clock, the last pose was drawn on the
+            // frame before this one.)
+            None if !self.finished => {
+                self.finished = true;
+                let (_, frames) = tape.progress();
+                tracing::info!(frames, "camera path flown to the end");
             }
             None => {}
         }
@@ -178,12 +188,7 @@ impl App {
 
     /// Notes an input event for the recording, if one is being written.
     pub(super) fn note_the_input(&mut self, event: &WindowEvent) {
-        if !self
-            .recording
-            .tape
-            .as_ref()
-            .is_some_and(tuile_tape::Tape::is_recording)
-        {
+        if self.recording.session.is_none() {
             return;
         }
         if let Some(said) = described(event) {
@@ -194,12 +199,9 @@ impl App {
     /// Writes what the frame just drawn was drawn under, beside the camera
     /// [`Self::run_the_tape`] pushed for it.
     pub(super) fn record_the_session_frame(&mut self) {
-        let Some(tape) = self.recording.tape.as_mut() else {
+        let Some(tape) = self.recording.session.as_mut() else {
             return;
         };
-        if !tape.is_recording() {
-            return;
-        }
         let Some(active) = self.active.as_ref() else {
             return;
         };
@@ -302,10 +304,7 @@ fn described(event: &WindowEvent) -> Option<String> {
 impl App {
     /// Whether the session is being recorded.
     pub(super) fn is_recording(&self) -> bool {
-        self.recording
-            .tape
-            .as_ref()
-            .is_some_and(tuile_tape::Tape::is_recording)
+        self.recording.session.is_some()
     }
 
     /// Starts recording the session, or closes the recording: the key `O`
@@ -317,7 +316,7 @@ impl App {
         if !on {
             let frames = self
                 .recording
-                .tape
+                .session
                 .as_ref()
                 .map_or(0, tuile_tape::Tape::frames);
             self.close_the_tape();
@@ -338,7 +337,7 @@ impl App {
         crate::recording::salvage_any_abandoned_journal(&path.to_string_lossy());
         match tuile_tape::Tape::recording(&path) {
             Ok(tape) => {
-                self.recording.tape = Some(tape);
+                self.recording.session = Some(tape);
                 self.start_the_pictures();
                 self.say(&format!("recording to {}", path.display()));
             }
@@ -372,7 +371,8 @@ impl App {
     fn finish_the_pictures(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(mut pictures) = self.recording.pictures.take() {
-            if let (Some(active), Some(tape)) = (self.active.as_ref(), self.recording.tape.as_mut())
+            if let (Some(active), Some(tape)) =
+                (self.active.as_ref(), self.recording.session.as_mut())
             {
                 pictures.pump(&active.gpu, tape, true);
             }
@@ -390,12 +390,96 @@ impl App {
     pub(super) fn picture_due(&mut self) -> Option<u64> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let index = self.recording.tape.as_ref()?.frames().checked_sub(1)?;
+            let index = self.recording.session.as_ref()?.frames().checked_sub(1)?;
             let wall = self.recording.wall;
             let pictures = self.recording.pictures.as_mut()?;
             pictures.due(wall).then_some(index)
         }
         #[cfg(target_arch = "wasm32")]
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tuile_tape::{Frame, Pace, Tape};
+
+    /// A tape of 25 frames at 24 a second: the camera is `k` metres east at
+    /// frame `k`.
+    fn flown(dir: &std::path::Path) -> Tape {
+        let file = dir.join("flight.mcap");
+        let mut tape = Tape::recording(&file).expect("tape");
+        tape.set_pace(Pace::per_second(24).expect("pace"))
+            .expect("pace");
+        for k in 0..25 {
+            tape.push(Frame {
+                position: [f64::from(k), 0.0, 0.0],
+                direction: [0.0, 1.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                fovy: 1.0,
+            });
+        }
+        tape.finish().expect("finish");
+        Tape::replaying(&file).expect("replay")
+    }
+
+    fn camera() -> GlobeCamera {
+        GlobeCamera {
+            position: DVec3::new(-1.0, 7.0, 7.0),
+            direction: DVec3::X,
+            up: DVec3::Z,
+            fovy: 0.5,
+        }
+    }
+
+    /// A tape flown on the wall clock is recorded as a session: the camera
+    /// written is the one the tape put in place, frame for frame as drawn —
+    /// here five draws a second against a tape of 24 — not the gestures'.
+    #[test]
+    fn a_flown_tape_is_recorded_as_a_session() {
+        let dir = tempfile::tempdir().expect("dir");
+        let tape = flown(dir.path());
+        let session = dir.path().join("session.mcap");
+        let mut recording = Recording {
+            playback: Some(super::super::playback::Playback::new(&tape, None).expect("playback")),
+            tape: Some(tape),
+            session: Some(Tape::recording(&session).expect("session")),
+            ..Recording::default()
+        };
+        let mut camera = camera();
+        let mut at = Vec::new();
+        for n in 0..8 {
+            let now = 100.0 + f64::from(n) * 0.2;
+            recording.drive(&mut camera, now);
+            at.push((now - 100.0, camera.position.x));
+            if recording.finished {
+                break;
+            }
+        }
+        // Six poses, 0.0 to 1.0 s, then the end is noticed on the next draw.
+        assert_eq!(at.len(), 7, "{at:?}");
+        assert!(recording.finished);
+        recording
+            .session
+            .take()
+            .expect("session")
+            .finish()
+            .expect("finish");
+        let mut written = Tape::replaying(&session).expect("session replays");
+        // Six cameras written, one for each pose shown, none for the draw
+        // that found the tape over... which left the camera where it was and
+        // was still written once: seven.
+        assert_eq!(written.progress().1, 7);
+        for (k, (t, x)) in at.iter().enumerate() {
+            let frame = written.next_frame().expect("a frame");
+            assert!((frame.position[0] - x).abs() < 1e-12, "frame {k}");
+            if k < 6 {
+                let want = (t * 24.0).min(24.0);
+                assert!((x - want).abs() < 1e-9, "{x} against {want} at {t}");
+            }
+        }
+        // The tape flown was left alone: the camera is where it ended.
+        assert_eq!(camera.position.x, 24.0);
     }
 }

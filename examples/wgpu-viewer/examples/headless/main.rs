@@ -43,7 +43,7 @@
 //! | `--idle S` | after settling, wait up to `S` seconds for every load and upload to land (drapes included, which the settling does not see), and say how long it took |
 //! | `--hold S` | then keep the view still for `S` seconds more, logged: what a still view costs |
 //!
-//! A run's log flies again in the application: `TUILE_REPLAY=<log>.mcap`.
+//! A run's log flies again in the application: `--replay <log>.mcap`.
 //!
 //! The runner sends the application's telemetry when the variables say so,
 //! as the application does (`OTEL_EXPORTER_OTLP_ENDPOINT`,
