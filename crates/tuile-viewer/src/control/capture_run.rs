@@ -242,7 +242,19 @@ fn streaming_run() {
     // same: no reason is raised. (The deterministic proof that a buffer starting
     // too small is still a valid run is in the offscreen tests; whether this
     // run fills its buffer depends on the load of the machine.)
-    assert!(verdict.reasons.is_empty(), "{verdict:?}");
+    // Not `capture_slowed_render`: that is a judgement of the machine's
+    // timing, and on a software device (the checks' runner) one frame's copy
+    // waited 4 s behind queued drawing, a time the render thread does spend
+    // and the verdict rightly reports. What this test holds is that nothing
+    // was lost: no frame missed, no buffer refused at its bound, the tape
+    // flown to its end.
+    assert!(
+        verdict
+            .reasons
+            .iter()
+            .all(|r| *r == "capture_slowed_render"),
+        "{verdict:?}"
+    );
     assert_eq!(verdict.readback_slots_start, verdict.depth.slots);
     assert_eq!(
         verdict.readback_slots,
