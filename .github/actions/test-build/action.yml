@@ -4,14 +4,31 @@ name: Test build
 description: >-
   The one build of the workspace's tests: every test binary, in the `ci-test`
   profile (Cargo.toml: optimised, debug assertions and overflow checks on),
-  packed by nextest into one archive and uploaded as the artifact
-  `test-archive`. The jobs that run tests (`.github/actions/test-archive`)
-  download it instead of compiling. Leaves the compiled dependencies in
-  target/, so a step after it (the doc tests) reuses them.
+  packed by nextest into one archive and put in the runner's object store
+  (`scripts/ci-store.py`) at
+  `test-archive/<owner>/<repo>/<run id>/test-archive.tar.zst`.
+  The jobs that run tests (`.github/actions/test-archive`) get it from there
+  instead of compiling. Leaves the compiled dependencies in target/, so a
+  step after it (the doc tests) reuses them.
 runs:
   using: composite
   steps:
     - uses: ./.github/actions/linux-host
+    # The store first: a store that refuses the archive fails the job in
+    # seconds, not after the build. Its bucket is TUILE_CI_STORE_BUCKET (the
+    # workflow's, from a repository variable), never the compile cache's; its
+    # credentials and region may be the compile cache's that linux-host
+    # exports (the script's header has the order). Without a bucket or
+    # credentials this fails with one line naming what the job must be given.
+    # No fallback to GitHub's artifacts, whose quota the archive exhausted.
+    - name: Check the runner's object store
+      shell: bash
+      run: |
+        for v in TUILE_CI_STORE_KEY_ID TUILE_CI_STORE_SECRET; do
+          [ -z "${!v:-}" ] || echo "::add-mask::${!v}"
+        done
+        python3 "$GITHUB_WORKSPACE/scripts/ci-store.py" check \
+          "$GITHUB_REPOSITORY/$GITHUB_RUN_ID/check-$GITHUB_JOB-$GITHUB_RUN_ATTEMPT"
     - uses: ./.github/actions/rust-toolchain
     - uses: Swatinem/rust-cache@v2
       with:
@@ -35,12 +52,12 @@ runs:
         cargo nextest archive --workspace --cargo-profile ci-test
         --archive-file "$RUNNER_TEMP/test-archive.tar.zst"
         && ls -l "$RUNNER_TEMP/test-archive.tar.zst"
-    - uses: actions/upload-artifact@v4
-      with:
-        name: test-archive
-        path: ${{ runner.temp }}/test-archive.tar.zst
-        compression-level: 0
-        retention-days: 1
-        if-no-files-found: error
-        # A re-run of the job replaces the archive of the failed attempt.
-        overwrite: true
+    # Keyed by the run, not the attempt: a re-run of only the failed test
+    # jobs finds the archive of the first attempt; a re-run of this job
+    # replaces it. Nothing deletes it: it lives until the store's expiry.
+    - name: Put the archive in the runner's object store
+      shell: bash
+      run: >-
+        python3 "$GITHUB_WORKSPACE/scripts/ci-store.py" put
+        "$RUNNER_TEMP/test-archive.tar.zst"
+        "$GITHUB_REPOSITORY/$GITHUB_RUN_ID/test-archive.tar.zst"

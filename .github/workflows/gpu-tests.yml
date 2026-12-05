@@ -30,6 +30,10 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
   # The job's size is the runner's: see ci.yml.
+  # The test archive's store: see ci.yml.
+  TUILE_CI_STORE_BUCKET: ${{ vars.TUILE_CI_STORE_BUCKET }}
+  TUILE_CI_STORE_REGION: ${{ vars.TUILE_CI_STORE_REGION }}
+  TUILE_CI_STORE_ENDPOINT: ${{ vars.TUILE_CI_STORE_ENDPOINT }}
 
 jobs:
   build:

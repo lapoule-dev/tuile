@@ -17,6 +17,18 @@ use tuile_farm::concat::{count_frames, write_test_segment};
 
 const SPS: &[u8] = &[0x67, 0x64, 0x00, 0x0c, 0xac, 0xd9, 0x42];
 
+/// The `tuile-farm` binary these tests drive.
+///
+/// The path cargo fixes at compile time is where the binary was built. Tests
+/// run from a test archive are on another machine, where that path does not
+/// exist; nextest then gives the binary's real place at run time. Without it
+/// (plain `cargo test`), the compile-time path is the right one.
+fn farm_binary() -> PathBuf {
+    std::env::var_os("NEXTEST_BIN_EXE_tuile-farm")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_tuile-farm")))
+}
+
 /// A fake `blender`: `--python-expr` is the probe (or a diagnostic);
 /// otherwise it prints like Blender, writes an error to stderr, and copies
 /// `$FIXTURES/<a>-<b>.mp4` to `--video` — unless told to fail or hang.
@@ -75,7 +87,7 @@ impl Rig {
     }
 
     fn command(&self, out: &str, env: &[(&str, &str)]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tuile-farm"));
+        let mut cmd = Command::new(farm_binary());
         cmd.arg("render")
             .env_clear()
             .env(
