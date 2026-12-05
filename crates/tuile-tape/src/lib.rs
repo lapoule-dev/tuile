@@ -17,8 +17,17 @@ pub enum TapeError {
     Mcap(#[from] mcap::McapError),
     #[error("not a camera path: {0}")]
     NotAPath(String),
+    /// A time was asked of a tape that states no frame period, and none was
+    /// given.
+    #[error("this tape states no frame period, and none was given: it cannot be played on the wall clock")]
+    NoPace,
+    /// A pose was asked of a tape that is being written.
+    #[error("a tape being recorded has no poses to read back")]
+    NotReplaying,
 }
 pub mod follow;
+pub mod pace;
+pub use pace::{Pace, Pose};
 pub mod path;
 pub mod scan;
 pub mod session;
@@ -124,6 +133,29 @@ impl Clock {
         }
         Ok(None)
     }
+}
+
+/// The frame period a tape's bytes state, if they do: its metadata record,
+/// read through the summary (the footer's index), not by streaming the data.
+fn stated_pace(bytes: &[u8]) -> Result<Option<Pace>, TapeError> {
+    let Some(summary) = mcap::Summary::read(bytes)? else {
+        return Ok(None);
+    };
+    for index in &summary.metadata_indexes {
+        if index.name != pace::PACE_RECORD {
+            continue;
+        }
+        let record = mcap::read::metadata(bytes, index)?;
+        let text = record.metadata.get(pace::PACE_KEY).ok_or_else(|| {
+            TapeError::NotAPath(format!(
+                "{} states no {}",
+                pace::PACE_RECORD,
+                pace::PACE_KEY
+            ))
+        })?;
+        return Pace::from_text(text).map(Some).map_err(TapeError::NotAPath);
+    }
+    Ok(None)
 }
 
 /// One frame's camera. ECEF metres; `direction` and `up` are unit vectors;
@@ -259,6 +291,8 @@ enum Inner {
     Replaying {
         frames: Vec<Frame>,
         at: usize,
+        /// The frame period the tape states, if it does.
+        pace: Option<Pace>,
     },
 }
 
@@ -400,7 +434,11 @@ impl Tape {
                 path.as_ref().display()
             )));
         }
-        Ok(Self(Inner::Replaying { frames, at: 0 }))
+        Ok(Self(Inner::Replaying {
+            frames,
+            at: 0,
+            pace: stated_pace(&bytes)?,
+        }))
     }
 
     /// Appends one frame. Buffered; see [`Tape::finish`].
@@ -470,6 +508,59 @@ impl Tape {
             Clock::to_json(clock).as_bytes(),
         )?;
         Ok(())
+    }
+
+    /// States the wall time one frame lasts, as one metadata record
+    /// ([`pace::PACE_RECORD`]). Nothing else in the tape changes, and a tape
+    /// that never calls this is byte for byte what it was.
+    pub fn set_pace(&mut self, pace: Pace) -> Result<(), TapeError> {
+        let Inner::Recording { writer, .. } = &mut self.0 else {
+            return Ok(());
+        };
+        writer.write_metadata(&mcap::records::Metadata {
+            name: pace::PACE_RECORD.to_owned(),
+            metadata: std::collections::BTreeMap::from([(
+                pace::PACE_KEY.to_owned(),
+                pace.to_text(),
+            )]),
+        })?;
+        Ok(())
+    }
+
+    /// The frame period a tape being replayed states, if it states one.
+    pub fn pace(&self) -> Option<Pace> {
+        match &self.0 {
+            Inner::Replaying { pace, .. } => *pace,
+            Inner::Recording { .. } => None,
+        }
+    }
+
+    /// The period a wall-clock playback uses: the tape's own when it states
+    /// one, else `given`; else the tape is refused ([`TapeError::NoPace`]).
+    /// Nothing is assumed.
+    pub fn pace_or(&self, given: Option<Pace>) -> Result<Pace, TapeError> {
+        self.pace().or(given).ok_or(TapeError::NoPace)
+    }
+
+    /// The camera `seconds` into a replay on the wall clock, interpolated
+    /// between frames ([`pace::pose_at`]), and whether the tape is over. The
+    /// period is the tape's, or `given` when it states none.
+    pub fn pose_at(&self, seconds: f64, given: Option<Pace>) -> Result<Pose, TapeError> {
+        let pace = self.pace_or(given)?;
+        let Inner::Replaying { frames, .. } = &self.0 else {
+            return Err(TapeError::NotReplaying);
+        };
+        Ok(pace::pose_at(frames, pace, seconds))
+    }
+
+    /// How long a replay lasts on the wall clock: its last frame is shown
+    /// at this time, seconds. The period is the tape's, or `given`.
+    pub fn duration_s(&self, given: Option<Pace>) -> Result<f64, TapeError> {
+        let pace = self.pace_or(given)?;
+        let Inner::Replaying { frames, .. } = &self.0 else {
+            return Err(TapeError::NotReplaying);
+        };
+        Ok(pace.time_of(frames.len() as u64 - 1))
     }
 
     /// Appends the picture that frame produced.
@@ -588,7 +679,7 @@ impl Tape {
 
     /// The next recorded frame, or `None` at the end of the path.
     pub fn next_frame(&mut self) -> Option<Frame> {
-        let Inner::Replaying { frames, at } = &mut self.0 else {
+        let Inner::Replaying { frames, at, .. } = &mut self.0 else {
             return None;
         };
         let frame = frames.get(*at).copied()?;
@@ -601,7 +692,7 @@ impl Tape {
     /// known future a replay announces. `None` past the end, and while
     /// recording.
     pub fn peek(&self, k: usize) -> Option<Frame> {
-        let Inner::Replaying { frames, at } = &self.0 else {
+        let Inner::Replaying { frames, at, .. } = &self.0 else {
             return None;
         };
         frames.get((*at + k).checked_sub(1)?).copied()
@@ -610,7 +701,7 @@ impl Tape {
     /// How far a replay has got, as `(flown, total)`.
     pub fn progress(&self) -> (usize, usize) {
         match &self.0 {
-            Inner::Replaying { frames, at } => (*at, frames.len()),
+            Inner::Replaying { frames, at, .. } => (*at, frames.len()),
             Inner::Recording { written, .. } => {
                 let n = *written as usize;
                 (n, n)
