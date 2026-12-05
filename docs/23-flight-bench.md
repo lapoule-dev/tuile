@@ -270,7 +270,10 @@ One JSON object. To be written (L9), except where marked.
 | `counts.frames_drawn` | integer | frames the render loop drew |
 | `counts.frames_captured` | integer | frames encoded into `frames.mp4` |
 | `counts.aux_frames` | integer | frames with all aux planes |
+| `counts.frames_refused`, `counts.frames_lost` | integer | frames refused at the buffer's bound, and frames handed over and not delivered |
+| `counts.readback_slots_start`, `counts.readback_slots` | integer | the readback buffer's slots at the first frame and at the last |
 | `counts.readback_high_water` | integer | most slots in flight at once |
+| `counts.readback_bytes`, `counts.readback_bytes_max` | integer | what the buffer held at the end, and its bound |
 | `counts.requests`, `counts.requests_outside_coverage` | integer | requests the corridor server answered, and those outside every declared coverage |
 | `counts.capture_render_us_max` | integer | most µs any frame spent on the render thread for capture |
 | `validity.valid` | boolean | §4 |
@@ -292,8 +295,10 @@ One JSON object. To be written (L9), except where marked.
 **Keys on every new message** (to be written):
 
 - `version`;
-- `frame`, the drawn frame's index from 0;
-- `step`, where the message comes from a budget step;
+- `frame`, the drawn frame's ordinal from 0. It is not the step's index: a step
+  draws no frame, one, or two;
+- `step`, the log's step index, on every per-frame message and wherever the
+  message comes from a budget step;
 - `now_us`, on every budget and fetch message (below).
 
 **Times**
@@ -331,22 +336,23 @@ as `/budget/dropped`. A run whose counts are not all zero is invalid (§4).
 |---|---|---|---|---|---|
 | `/camera` | `tuile.Camera` | tape sink | every drawn frame | `position` [m, ECEF], `direction`, `up` (unit), `fovy` (rad), `hold` (frames) | exists today, `crates/tuile-tape/src/lib.rs:169` |
 | `/clock` | `tuile.Clock` | tape | once | `start_utc` (Unix s), `seconds_per_frame` (s) | exists today, `crates/tuile-tape/src/lib.rs:30` |
-| `/viewer/frame` | `tuile.ViewerFrame` | tape sink | every drawn frame | `wall` (Unix s), `instant` (Unix s), `rate`, `offset` (s), `viewport` (px), `scale`, `render_origin` (m, ECEF) | exists today for a window (`crates/tuile-tape/src/session.rs:44`, written at `crates/tuile-viewer/src/app/tape.rs:186`); to be written for the headless run (L2) |
-| `/viewer/uploads` | `tuile.ViewerUploads` | tape sink | every drawn frame | as `UploadFrame` (`crates/tuile-tape/src/session.rs:50`): bytes, counts, `encode_gpu_us`, `upload_wall_us` | exists today for a window; to be written for the headless run (L2) |
-| `/viewer/pace` | `tuile.ViewerPace` | tape sink | every drawn frame | `pace` (`"wall"`/`"frame"`), `tape_s` (s since the tape's first pose: the instant whose pose was drawn), `tape_frame` (the tape frame at or before it), `frame_us` (render thread µs for the frame), `capture_us` (render thread µs spent on capture) | to be written (L1b, `capture_us` L2) |
+| `/viewer/frame` | `tuile.ViewerFrame` | tape sink | every drawn frame | `wall` (Unix s), `instant` (Unix s), `rate`, `offset` (s), `viewport` (px), `scale`, `render_origin` (m, ECEF) | exists today for a window (`crates/tuile-tape/src/session.rs:44`, written at `crates/tuile-viewer/src/app/tape.rs:186`); written for each drawn frame of a headless run (#515) |
+| `/viewer/uploads` | `tuile.ViewerUploads` | tape sink | every drawn frame | as `UploadFrame` (`crates/tuile-tape/src/session.rs:50`): bytes, counts, `encode_gpu_us`, `upload_wall_us` | exists today for a window; written for each drawn frame of a headless run (#515) |
+| `/viewer/pace` | `tuile.ViewerPace` | headless log | every drawn frame | `drawn` (frames drawn so far), `frame_us` (render thread µs for the frame). With a tape: `pace` (`"wall"`/`"frame"`), `tape_frame` (the tape frame at or before the instant whose pose was drawn), `tape_s` (s since the tape's first pose; left out when the tape states no period and is flown a pose a frame). With a streaming capture: `capture_us` (render thread µs spent on capture, a grown slot's allocation included), `captured` (whether this frame got a slot), `readback_in_flight` (slots in flight after it) | written (#503, whole in #515) |
+| `/viewer/capture` | `tuile.ViewerCapture` | headless log | once, when the log closes | the capture's verdict (§4): `valid`, `reasons`, `unevaluated`; `frames_drawn`, `frames_captured`, `frames_refused` (no slot at the bound), `frames_lost` (handed over and not delivered); `readback_slots_start`, `readback_slots`, `readback_grown_at` (frames), `readback_high_water`, `readback_bytes`, `readback_bytes_max`; `capture_us_p99`, `capture_us_max`, `capture_bound_us` (absent when it could not be derived), `hold_frames`; `depth`: {`p50_us`, `p99_us`, `period_s`, `slots`}, what the starting depth was derived from; `latency`: {`p99_us`, `max_us`}, the run's own | written (#515) |
 | `/state` | `tuile.HeadlessState` | headless log | every step | the scripting snapshot, the metrics, the eyes' scans | exists today, `crates/tuile-viewer/src/control/log.rs:97` |
 | `/budget/step` | `tuile.Observed` | headless observer | every step | the budget's aggregates | exists today, `crates/tuile-viewer/src/control/log.rs:153` |
-| `/budget/need` | `tuile.BudgetNeed` | budget sink | every step | `tiles`: [{`tile`, `class`, `level`, `parent` (when it has one), `list` (`drawn`/`blocker`/`ancestor`/`candidate`: the need's `Membership`, `crates/tuile-budget/src/need.rs`), `present` (bool: `list` is `drawn` or `blocker` — the present view's own want, without the fallback ancestors and without what is asked ahead), `drapes`: [{`layer`, `max_level`}] the level the need reaches per layer, `distance_m`, `sse_excess`}] | to be written (L0) |
-| `/budget/events` | `tuile.BudgetEvents` | budget sink | every step | `events`: [{`kind` (`loaded`/`failed`/`store_miss`/`drawable`/`discarded`/`compressed`, `BudgetEvent`), `resource`, `generation`, `bytes`, `failure` (on `failed`)}] | to be written (L0) |
-| `/budget/decisions` | `tuile.BudgetDecisions` | budget sink | every step | `start`: [{`resource`, `generation`, `class`, `source`, `level` (drape and sea only: a mesh's id holds none)}]; `cancel`, `deliver`, `compress`: [{`resource`, `generation`}]; `evict`: [{`resource`, `reason` (where the step's score records carry one)}]; `release`: [`resource`]; `cancels_by_reason`, `evictions_by_reason`: {reason: count} over the step | to be written (L0) |
+| `/budget/need` | `tuile.BudgetNeed` | budget sink | every step | `tiles`: [{`tile`, `class`, `level`, `parent` (when it has one), `list` (`drawn`/`blocker`/`ancestor`/`candidate`: the need's `Membership`, `crates/tuile-budget/src/need.rs`), `present` (bool: `list` is `drawn` or `blocker` — the present view's own want, without the fallback ancestors and without what is asked ahead), `drapes`: [{`layer`, `max_level`}] the level the need reaches per layer, `distance_m`, `sse_excess`}] | written (#512) |
+| `/budget/events` | `tuile.BudgetEvents` | budget sink | every step | `events`: [{`kind` (`loaded`/`failed`/`store_miss`/`drawable`/`discarded`/`compressed`, `BudgetEvent`), `resource`, `generation`, `bytes`, `failure` (on `failed`)}] | written (#512) |
+| `/budget/decisions` | `tuile.BudgetDecisions` | budget sink | every step | `start`: [{`resource`, `generation`, `class`, `source`, `level` (drape and sea only: a mesh's id holds none)}]; `cancel`, `deliver`, `compress`: [{`resource`, `generation`}]; `evict`: [{`resource`, `reason` (where the step's score records carry one)}]; `release`: [`resource`]; `cancels_by_reason`, `evictions_by_reason`: {reason: count} over the step | written (#512) |
 | `/budget/exchanges` | `tuile.BudgetExchanges` | budget sink, plus the fetcher's count (below) | every step that tried one | one entry per attempt (below) | to be written (L0, after #480) |
-| `/budget/frame` | `tuile.BudgetFrame` | budget sink | every drawn frame | the `FrameRecord`: `render_frame`, `generation` (the step whose draw set was drawn), `uploaded`: [{`resource`, `bytes`}], `deferred`, `deferred_encode`, `upload_wall_us`, `eyes`: [{`lost`, `bare`}] | to be written (L0) |
-| `/budget/draw` | `tuile.BudgetDraw` | budget sink | every step whose draw set changed (an item's mesh, role or drapes; the fade alone does not count) | `items`: [{`index`, `mesh`, `role` (`exact`/`held`/`fallback`, `crates/tuile-budget/src/decisions.rs:37`), `drapes`: [{`layer`, `resource`, `level`, `need`}] as the `DrawSet` has them}], `fade_us` | to be written (L0) |
-| `/fetch/cancels` | `tuile.FetchCancels` | the loader's watch | every cancel it carried out | `resource`, `generation` | to be written (L0) |
-| `/fetch/done` | `tuile.FetchDone` | the loader's watch | every load it handed over | `resource`, `generation`, `bytes` (as delivered) | to be written (L0) |
-| `/budget/clock` | `tuile.BudgetClock` | budget sink | once, the log's first message | `budget_us_at_origin`: the budget clock's reading at the run's origin | to be written (L0) |
-| `/budget/dropped` | `tuile.BudgetDropped` | budget sink | once, when the log closes | per topic, the messages the writer's queue refused | to be written (L0) |
-| `/budget/handover` | `tuile.BudgetHandover` | budget sink | once, when the log closes | `step`: {`calls`, `total_us`, `worst_us`}, what the step observer's whole call cost the thread that decides; `topics`: per topic {`offered` (dropped ones included), `total_us`, `worst_us`}, what copying its record and offering it cost the thread that produced it | to be written (L0) |
+| `/budget/frame` | `tuile.BudgetFrame` | budget sink | every drawn frame | the `FrameRecord`: `render_frame`, `generation` (the step whose draw set was drawn), `uploaded`: [{`resource`, `bytes`}], `deferred`, `deferred_encode`, `upload_wall_us`, `eyes`: [{`lost`, `bare`}] | written (#512) |
+| `/budget/draw` | `tuile.BudgetDraw` | budget sink | every step whose draw set changed (an item's mesh, role or drapes; the fade alone does not count) | `items`: [{`index`, `mesh`, `role` (`exact`/`held`/`fallback`, `crates/tuile-budget/src/decisions.rs:37`), `drapes`: [{`layer`, `resource`, `level`, `need`}] as the `DrawSet` has them}], `fade_us` | written (#512) |
+| `/fetch/cancels` | `tuile.FetchCancels` | the loader's watch | every cancel it carried out | `resource`, `generation` | written (#512) |
+| `/fetch/done` | `tuile.FetchDone` | the loader's watch | every load it handed over | `resource`, `generation`, `bytes` (as delivered) | written (#512) |
+| `/budget/clock` | `tuile.BudgetClock` | budget sink | once, the log's first message | `budget_us_at_origin`: the budget clock's reading at the run's origin | written (#512) |
+| `/budget/dropped` | `tuile.BudgetDropped` | budget sink | once, when the log closes | per topic, the messages the writer's queue refused | written (#512) |
+| `/budget/handover` | `tuile.BudgetHandover` | budget sink | once, when the log closes | `step`: {`calls`, `total_us`, `worst_us`}, what the step observer's whole call cost the thread that decides; `topics`: per topic {`offered` (dropped ones included), `total_us`, `worst_us`}, what copying its record and offering it cost the thread that produced it | written (#512) |
 
 **`/budget/exchanges`: one entry per exchange attempt**
 
@@ -701,29 +707,48 @@ shows a kind it does not know by its name and never refuses a run for it.
 
 ## 4. Validity of a run
 
-**The invariant** (to be written, L2): *every drawn frame has its picture and
-its aux planes, and the render never waits on capture.*
+**The invariant** (the picture: #515; the aux planes: L5): *every drawn frame
+has its picture and its aux planes, and the render never waits on capture.*
 
 **How the run holds it**
 
-- Capture goes through `ReadbackRing` only. The blocking read of the headless
-  eyes (`crates/tuile-viewer/src/app/offscreen.rs:135`) is replaced, and the
-  black-ground scan runs on the mapped frame, off the render thread.
-- The readback buffer's depth is derived, not stated:
-  `ceil(encode_p99 / frame_period) + 1` slots.
-  - `encode_p99` is the encoder's measured latency over the run's first
-    second.
+- Capture goes through `ReadbackRing` only: a frame's copy is asked for and
+  the render goes on. A worker hands each frame, in order, to the run's sink
+  (the encoder), and the black-ground scan runs there, off the render thread.
+  The scripted, synchronous eye of the existing tests is the same mechanism
+  with one slot and a waiting read.
+- The readback buffer's starting depth is derived, not stated:
+  `ceil(p99 / frame_period) + 1` slots.
+  - `p99` is the latency of a calibration pre-roll: probe frames at the run's
+    size, through the run's own path to the sink, on a device of their own
+    before the application exists. It asks the world for nothing, and nothing
+    of the scene moves before frame 0.
+  - The pre-roll cannot know the run's latency. So when a frame finds every
+    slot in flight, the buffer gains a slot and the frame is captured, without
+    a wait, up to `readback_bytes_max`: a runner option with no default, set
+    from the machine the run is on.
+  - The allocation of a new slot is on the render thread and counted in
+    `capture_us`, judged like the rest.
   - A slot holds the colour frame and the aux planes of the same frame
-    together.
-- When every slot is in flight, the frame is still drawn without waiting. The
-  missed capture is recorded.
+    together (L5).
+- Only at that bound is a capture refused. The frame is still drawn without
+  waiting, the sink is told of the gap in its place, and the run is invalid.
+- A buffer that filled, grew and lost nothing is a valid run. The verdict says
+  where it started, where it ended and at which frames it grew.
+- The verdict is evaluated or the run is not valid: what could not be judged
+  (no bound for want of two still frames) is listed in `validity.unevaluated`,
+  and a run with anything there is not counted.
+- Not measured yet: the card's own time for the copies. `capture_us` times the
+  calls on the render thread, not what the card does behind them. A timestamp
+  query around the frame's passes and the copies comes with the aux planes
+  (L5).
 
 **A run is invalid**, and says why in `validity.reasons`, when:
 
 | Reason | Condition |
 |---|---|
-| `frame_missed` | `frames_captured < frames_drawn`, or `aux_frames < frames_drawn` |
-| `readback_full` | `readback_high_water == readback_slots` at any frame |
+| `frame_missed` | `frames_captured < frames_drawn` (a frame refused at the bound, or handed over and not delivered), or `aux_frames < frames_drawn` |
+| `readback_full` | any frame refused for want of a slot with the buffer at `readback_bytes_max` (`frames_refused > 0`) |
 | `capture_slowed_render` | any frame's `capture_us` above `capture_bound_us`. The bound is a runner option, defaulting to the spread of `frame_us` over the run's hold frames (its 99th percentile minus its median): capture work smaller than the frame's own jitter cannot be what slowed it |
 | `corridor_incomplete` | any request for a tile inside a layer's declared coverage that no archive holds (§3.1) |
 | `source_outside_corridor` | any request to the loopback server for a route that is not the corridor's, or any request leaving the loopback |
