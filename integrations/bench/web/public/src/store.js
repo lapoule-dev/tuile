@@ -52,14 +52,15 @@ export async function listScenarios(base, fetchFn = fetch) {
   return out;
 }
 
-const REQUIRED_SERIES = ['tape_s', 'wall_s', 'frame_s', 'holes_fraction', 'download_delay_s'];
+const REQUIRED_SERIES = ['tape_s', 'wall_s', 'frame_s', 'holes_fraction', 'download_delay_s', 'download_waiting'];
 export const DETECTORS = ['hole_missing', 'hole_coarse', 'hole_texture_late', 'flicker', 'texture_change', 'vertex_change'];
 
 /** Check a `timeline.json` against its schema; throws a readable error. Returns it. */
 export function validateTimeline(t) {
   const fail = (m) => { throw new Error(`timeline.json: ${m}`); };
-  if (!t || t.schema !== 1) fail('schema must be 1');
+  if (!t || t.schema !== 1) fail(`schema ${t && t.schema} is not one this page reads (it reads 1): update the page, or the checker's output`);
   if (typeof t.valid !== 'boolean' || !Array.isArray(t.reasons)) fail('valid and reasons are required');
+  if (!Array.isArray(t.detector_order) || !t.detector_order.length) fail('detector_order is required');
   if (!Number.isInteger(t.frames) || t.frames < 1) fail('frames must be a positive integer');
   for (const k of REQUIRED_SERIES) {
     if (!Array.isArray(t[k]) || t[k].length !== t.frames) fail(`${k} must have ${t.frames} entries`);
@@ -92,24 +93,29 @@ export async function loadRun(base, key, fetchFn = fetch) {
 }
 
 /**
- * Whether two runs may be set against each other: same scenario digest, same
- * GPU and driver (specification, section 6), same picture size for a diff.
- * Returns `{ ok: true }` or `{ ok: false, reason }`.
+ * Whether two runs may be set against each other. Returns
+ * `{ ok, reason?, warnings: [] }`:
+ *
+ * - not ok (nothing to show): different scenario digest (different flights),
+ *   different picture size (no difference picture);
+ * - ok with a warning: different GPU or driver. The specification (section 6)
+ *   says the page refuses; the owner's decision is to show the pair loudly
+ *   marked instead, and to keep any comparison of figures off.
  */
 export function comparable(a, b) {
   const sa = a.scenario;
   const sb = b.scenario;
   if (sa.name !== sb.name || sa.digest !== sb.digest) {
-    return { ok: false, reason: 'the two runs fly different scenarios: their flights do not compare' };
-  }
-  if (a.host.gpu !== b.host.gpu || a.host.driver !== b.host.driver) {
-    return {
-      ok: false,
-      reason: `different GPU class: "${a.host.gpu}" (${a.host.driver}) against "${b.host.gpu}" (${b.host.driver}); runs compare only on the same GPU class`,
-    };
+    return { ok: false, reason: 'the two runs fly different scenarios: their flights do not compare', warnings: [] };
   }
   const [wa, ha] = a.render.viewport;
   const [wb, hb] = b.render.viewport;
-  if (wa !== wb || ha !== hb) return { ok: false, reason: `different picture sizes: ${wa}x${ha} against ${wb}x${hb}` };
-  return { ok: true };
+  if (wa !== wb || ha !== hb) return { ok: false, reason: `different picture sizes: ${wa}x${ha} against ${wb}x${hb}`, warnings: [] };
+  const warnings = [];
+  if (a.host.gpu !== b.host.gpu || a.host.driver !== b.host.driver) {
+    warnings.push(
+      `DIFFERENT GPU CLASS: "${a.host.gpu}" (${a.host.driver}) against "${b.host.gpu}" (${b.host.driver}). The difference picture mixes hardware with engine changes, and the anomaly figures of the two runs are not comparable.`,
+    );
+  }
+  return { ok: true, warnings };
 }

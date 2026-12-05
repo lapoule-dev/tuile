@@ -7,7 +7,7 @@ strips along tape time. The contract it reads is `docs/23-flight-bench.md`
 
 No build step: plain ES modules, JSDoc, the browser's own APIs. One runtime
 dependency (`mp4box`, a demuxer), one development dependency (`mp4-muxer`, used
-only by the sample generator), both pinned, lockfile committed.
+only by the sample generator), both pinned, lockfile committed. `mp4-muxer` is deprecated upstream (superseded by `mediabunny`, MPL-2.0); it is used only to regenerate the sample runs, never by the page, and `mediabunny` would replace it if it stops working.
 
 ## Run it
 
@@ -54,6 +54,9 @@ by the checker beside `anomalies.parquet`:
   "reasons": [string],               // manifest validity.reasons
   "pace": "wall",
   "wall_period_s": number,
+  "tape_period": "1/30" | null,      // the tape's own pace as an exact rational, when it states one
+  "detector_order": ["holes", "download_delay", "flicker", "texture_change", "vertex_change"],
+                                     // the strips, in the owner's order; ids the page does not know are ignored
   "frames": N,                       // drawn frames; every array below has N entries
   "tape_s":  [number],               // per frame, from /viewer/pace; ascending
   "wall_s":  [number],               // seconds since the first drawn frame
@@ -67,11 +70,12 @@ by the checker beside `anomalies.parquet`:
     }
   },
   "holes_fraction":   [number],      // the three hole detectors together, a pixel counted once
-  "download_delay_s": [number]       // see below
+  "download_delay_s": [number],      // see below
+  "download_waiting": [integer]      // how many such tiles are waiting at this frame (shown on hover)
 }
 ```
 
-Frame *n* of the arrays is sample *n* of `frames.mp4`. Two series are not
+Frame *n* of the arrays is sample *n* of `frames.mp4`. Unknown keys are ignored; a `schema` the page does not know is refused with a message. Two series are not
 columns of `anomalies.parquet`, and are for the checker to define:
 
 - `holes_fraction`: the union of the three hole detectors (the specification
@@ -109,8 +113,15 @@ columns of `anomalies.parquet`, and are for the checker to define:
   seek; the white line is the instant. Next/previous anomaly jumps to the start
   of the next flagged episode on either side (a download delay counts above
   0.25 s, a page choice).
-- **Refusals.** Two runs are not shown against each other when their scenario
-  digest, GPU and driver, or picture size differ (specification, section 6).
+- **What is not shown.** Two runs of different scenario digests (different
+  flights) or picture sizes (no difference picture) are not shown.
+  Runs from different GPU classes are shown, under a loud banner: the
+  difference picture then mixes hardware with engine changes and the anomaly
+  figures are not comparable. Specification section 6 says the page refuses
+  them ("The page refuses to set two runs against each other otherwise"); the
+  owner decided on the banner, and the specification is to be corrected.
+  Any comparison of figures (medians, spread) stays off in that case; the page
+  has no such view yet.
 
 Keys: Space play/pause (at tape pace), Left/Right step New by one frame,
 Shift+Left/Right step Before, A / Shift+A next / previous anomaly.
@@ -128,14 +139,15 @@ scrolls.
 ## The sample store
 
 `npm run samples` writes a store laid out as section 3.2: one scenario, runs
-of three engine versions (one on another GPU, to see the refusal), an invalid
+of three engine versions (one on another GPU, to see the banner), an invalid
 run, and an unfinished one (no manifest). The pictures are synthetic shapes
 (see `samples/scene.js`): before has a hole (3.0 to 4.2 s) and a late drape
 (7.0 to 7.6 s); new has a flicker (6.0 to 6.5 s), a coarse patch (1.0 to
 1.4 s), and a 0.5 s stall (8.0 s), and draws the moving probe 6 px lower;
 the two runs draw 300 and 228 frames.
 
-The mp4 files are encoded by the browser's own H.264 encoder in a headless
+The sample store is generated on demand and not committed; only the 46 kB
+clip `test/fixtures/frames-61.mp4` is. The mp4 files are encoded by the browser's own H.264 encoder in a headless
 Chrome (`samples/encode.html`) and muxed by the pinned `mp4-muxer`; no
 ffmpeg. `CHROME=/path/to/chromium npm run samples` picks the browser. A frame
 counter is drawn into each picture (top left) so a decoded frame can be checked

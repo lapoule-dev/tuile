@@ -18,6 +18,11 @@ export const STRIPS = [
   { id: 'vertex_change', label: 'Vertices change', unit: 'of the screen', values: (tl) => tl.detectors.vertex_change.fraction, flagAbove: 0, scale: 'pct' },
 ];
 
+/** The strips in the order the run's `detector_order` gives; ids the page does not know are ignored. */
+export function orderedStrips(tl) {
+  return tl.detector_order.map((id) => STRIPS.find((s) => s.id === id)).filter(Boolean);
+}
+
 /** Episode starts of a run, each strip's own (for "next anomaly"), ascending. */
 export function anomalyStarts(tl) {
   return STRIPS

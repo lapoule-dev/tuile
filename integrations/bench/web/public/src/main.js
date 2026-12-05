@@ -9,7 +9,7 @@ import { gainFromSlider, Renderer, scaleLabel, sliderFromGain } from './diff.js'
 import { FrameSource } from './frames.js';
 import { formatSelection, parseSelection } from './state.js';
 import { comparable, listRuns, listScenarios, loadRun } from './store.js';
-import { anomalyStarts, describe, drawStrip, sharedMax, STRIPS } from './timeline.js';
+import { anomalyStarts, describe, drawStrip, orderedStrips, sharedMax } from './timeline.js';
 
 const $ = (id) => document.getElementById(id);
 const SIDES = ['before', 'next'];
@@ -170,6 +170,7 @@ async function apply(t0) {
   const invalid = SIDES.filter((s) => !app.run[s].timeline.valid);
   const messages = [];
   if (!verdict.ok) messages.push(`These two runs are not shown against each other: ${verdict.reason}.`);
+  messages.push(...verdict.warnings);
   for (const s of invalid) {
     messages.push(`${s === 'before' ? 'Before' : 'New'} run is INVALID (${app.run[s].timeline.reasons.join(', ') || 'no reason given'}): it is kept and shown, never counted in a comparison.`);
   }
@@ -201,7 +202,7 @@ async function apply(t0) {
 function buildStrips() {
   for (const side of SIDES) {
     const host = $(`strips-${SIDE_ID[side]}`);
-    host.replaceChildren(...STRIPS.map((strip) => {
+    host.replaceChildren(...orderedStrips(app.run[side].timeline).map((strip) => {
       const row = document.createElement('div');
       row.className = 'strow';
       row.innerHTML = '<div class="lab"></div><canvas></canvas><div class="val"></div>';
@@ -229,7 +230,7 @@ function drawStrips() {
     const tl = app.run[side]?.timeline;
     if (!tl) continue;
     const rows = $(`strips-${SIDE_ID[side]}`).querySelectorAll('.strow');
-    STRIPS.forEach((strip, i) => {
+    orderedStrips(tl).forEach((strip, i) => {
       const max = sharedMax(strip, SIDES.map((s) => app.run[s].timeline));
       drawStrip(rows[i].querySelector('canvas'), tl, strip, max, app.tMax, !tl.valid);
     });
@@ -371,8 +372,10 @@ function updateInfo(at = frames()) {
     chip.textContent = `${title.toUpperCase()}${tl.valid ? '' : ' (INVALID)'} · ${run.manifest.engine.version}`;
     chip.style.background = tl.valid ? '' : 'rgba(190, 20, 20, 0.85)';
     const rows = $(`strips-${id}`).querySelectorAll('.strow');
-    STRIPS.forEach((strip, k) => {
-      rows[k].querySelector('.val').textContent = f.index >= 0 ? describe(strip, tl, f.index) : '';
+    orderedStrips(tl).forEach((strip, k) => {
+      const cell = rows[k].querySelector('.val');
+      cell.textContent = f.index >= 0 ? describe(strip, tl, f.index) : '';
+      cell.title = f.index >= 0 && strip.id === 'download_delay' ? `${tl.download_waiting[f.index]} tile(s) waiting at this frame` : '';
     });
   });
   $('chip-d').textContent = 'DIFFERENCE';

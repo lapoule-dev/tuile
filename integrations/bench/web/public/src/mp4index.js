@@ -58,6 +58,17 @@ export function avcConfig(moov) {
   throw new Error('the video is not H.264 (no avcC box): the bench writes H.264');
 }
 
+/** Refuse a file where sample n would not be drawn frame n. */
+export function checkSamples(samples) {
+  if (!samples.length) throw new Error('frames.mp4 has no samples');
+  for (let i = 1; i < samples.length; i += 1) {
+    if (samples[i].cts < samples[i - 1].cts) {
+      throw new Error('frames.mp4 reorders its samples (B-frames): sample n is not drawn frame n');
+    }
+  }
+  if (!samples[0].key) throw new Error('frames.mp4 does not start on a key frame');
+}
+
 /**
  * Open `frames.mp4`: its sample table and decoder configuration.
  * Returns { width, height, codec, description, samples: [{ offset, size, key }] }.
@@ -83,11 +94,6 @@ export async function openIndex(url, fetchFn = fetch) {
   if (!track) throw new Error(`${url}: no video track`);
   const raw = file.getTrackSamplesInfo(track.id);
   const samples = raw.map((s) => ({ offset: s.offset, size: s.size, key: !!s.is_sync, cts: s.cts, dts: s.dts }));
-  for (let i = 1; i < samples.length; i += 1) {
-    if (samples[i].cts < samples[i - 1].cts) {
-      throw new Error('frames.mp4 reorders its samples (B-frames): sample n is not drawn frame n');
-    }
-  }
-  if (!samples[0].key) throw new Error('frames.mp4 does not start on a key frame');
+  checkSamples(samples);
   return { width: track.video.width, height: track.video.height, ...avcConfig(moov), samples };
 }

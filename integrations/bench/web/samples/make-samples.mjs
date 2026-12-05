@@ -87,6 +87,7 @@ function timelineFor(side, version, run, valid, reasons) {
   const detectors = Object.fromEntries(names.map((n) => [n, { pixels: [], fraction: [], magnitude: [], events: [] }]));
   const holes = [];
   const delay = [];
+  const waiting = [];
   instants.forEach((t, n) => {
     const d = scene.detectorsAt(side, t, n);
     for (const name of names) {
@@ -96,7 +97,9 @@ function timelineFor(side, version, run, valid, reasons) {
       detectors[name].events.push(d[name].events);
     }
     holes.push(Math.min(1, d.hole_missing.fraction + d.hole_coarse.fraction + d.hole_texture_late.fraction));
-    delay.push(scene.downloadDelayAt(side, t));
+    const w = scene.downloadDelayAt(side, t);
+    delay.push(w);
+    waiting.push(w > 0 ? 1 + (n % 3) : 0);
   });
   return {
     schema: 1,
@@ -107,6 +110,8 @@ function timelineFor(side, version, run, valid, reasons) {
     reasons,
     pace: 'wall',
     wall_period_s: 1 / version.fps,
+    tape_period: '1/60',
+    detector_order: ['holes', 'download_delay', 'flicker', 'texture_change', 'vertex_change'],
     frames: instants.length,
     tape_s: instants,
     wall_s: instants,
@@ -114,6 +119,7 @@ function timelineFor(side, version, run, valid, reasons) {
     detectors,
     holes_fraction: holes,
     download_delay_s: delay,
+    download_waiting: waiting,
   };
 }
 

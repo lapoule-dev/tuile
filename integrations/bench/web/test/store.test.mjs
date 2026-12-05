@@ -32,7 +32,8 @@ function timeline(over = {}) {
     schema: 1, run: 'r', valid: true, reasons: [], frames: n,
     tape_s: [0, 0.1, 0.2], wall_s: [0, 0.1, 0.2], frame_s: [0.1, 0.1, 0.1],
     detectors: Object.fromEntries(DETECTORS.map((d) => [d, det()])),
-    holes_fraction: z(), download_delay_s: z(), ...over,
+    holes_fraction: z(), download_delay_s: z(), download_waiting: z(),
+    detector_order: ['holes', 'download_delay', 'flicker', 'texture_change', 'vertex_change'], ...over,
   };
 }
 
@@ -75,10 +76,19 @@ test('a timeline is checked: lengths, order, detectors, schema', () => {
   assert.throws(() => validateTimeline(timeline({ valid: undefined })), /valid/);
 });
 
-test('two runs compare only on one scenario digest, one GPU class and one picture size', () => {
-  assert.deepEqual(comparable(manifest(), manifest()), { ok: true });
+test('an unknown schema is refused with a message, unknown keys are ignored', () => {
+  assert.throws(() => validateTimeline(timeline({ schema: 2 })), /schema 2 is not one this page reads/);
+  assert.doesNotThrow(() => validateTimeline(timeline({ future_field: { a: 1 } })));
+  assert.throws(() => validateTimeline(timeline({ detector_order: [] })), /detector_order/);
+});
+
+test('different scenarios or picture sizes cannot be shown; a different GPU is shown with a loud warning', () => {
+  assert.deepEqual(comparable(manifest(), manifest()), { ok: true, warnings: [] });
   assert.match(comparable(manifest(), manifest({ scenario: { name: 's', digest: 'other' } })).reason, /different scenarios/);
-  assert.match(comparable(manifest(), manifest({ host: { gpu: 'H', driver: 'D 1' } })).reason, /GPU class/);
-  assert.match(comparable(manifest(), manifest({ host: { gpu: 'G', driver: 'D 2' } })).reason, /GPU class/);
   assert.match(comparable(manifest(), manifest({ render: { viewport: [1280, 720] } })).reason, /picture sizes/);
+  for (const host of [{ gpu: 'H', driver: 'D 1' }, { gpu: 'G', driver: 'D 2' }]) {
+    const v = comparable(manifest(), manifest({ host }));
+    assert.equal(v.ok, true);
+    assert.match(v.warnings[0], /DIFFERENT GPU CLASS.*not comparable/);
+  }
 });

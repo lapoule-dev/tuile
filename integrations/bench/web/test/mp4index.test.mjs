@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { avcConfig, fetchRange, findMoov, openIndex } from '../public/src/mp4index.js';
+import { avcConfig, checkSamples, fetchRange, findMoov, openIndex } from '../public/src/mp4index.js';
 
 const file = await readFile(new URL('./fixtures/frames-61.mp4', import.meta.url));
 
@@ -70,4 +70,13 @@ test('a server that ignores the range still gives the right bytes', async () => 
 
 test('a video that is not H.264 is refused', () => {
   assert.throws(() => avcConfig(new Uint8Array(64)), /not H\.264/);
+});
+
+test('B-frames are refused: a sample whose picture time goes back means sample n is not frame n', () => {
+  const ok = [0, 1, 2, 3].map((c, i) => ({ cts: c, key: i === 0 }));
+  assert.doesNotThrow(() => checkSamples(ok));
+  const reordered = [0, 2, 1, 3].map((c, i) => ({ cts: c, key: i === 0 }));
+  assert.throws(() => checkSamples(reordered), /B-frames/);
+  assert.throws(() => checkSamples([{ cts: 0, key: false }]), /key frame/);
+  assert.throws(() => checkSamples([]), /no samples/);
 });
