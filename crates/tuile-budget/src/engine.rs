@@ -1645,4 +1645,114 @@ mod tests {
             .resource(ResourceId::Mesh(r))
             .is_some_and(|x| x.gpu == Bytes::ZERO));
     }
+
+    fn drape(level: u32) -> ResourceId {
+        ResourceId::drape(TileId(1), crate::LayerId(0), level)
+    }
+
+    fn worn(level: u32) -> crate::decisions::DrapeChoice {
+        crate::decisions::DrapeChoice {
+            resource: drape(level),
+            layer: crate::LayerId(0),
+            level,
+            need: level,
+            capped: 0,
+            uv: crate::UvTransform::IDENTITY,
+            sea: false,
+        }
+    }
+
+    /// A budget whose fades hold `drape(3)` in a ramp: a mesh that wore it
+    /// wears `drape(4)`, the fade started now, the arena at its time.
+    fn fading() -> Budget {
+        let mut b = Budget::new(BudgetConfig::interactive(Bytes::mib(64))).unwrap();
+        let mesh = ResourceId::Mesh(TileId(1));
+        b.fades.note(mesh, worn(3));
+        let now = [worn(4)];
+        b.fades.step(
+            crate::fade::Clock {
+                now: Micros(1_000),
+                hold: Micros(1_000_000),
+                driver: crate::FadeDriver::Time,
+                start: crate::FadeStart::EVERY_CHANGE,
+                rested: None,
+            },
+            false,
+            |m| (m == mesh).then(|| now.iter()),
+            |_| true,
+            crate::fade::Places {
+                parent: |_| None,
+                rect: |_| None,
+                ratio: |_| 0.0,
+                landed: |_| true,
+            },
+        );
+        assert!(b.fades.holds_firm(drape(3)), "the ramp holds the old drape");
+        assert!(!b.fades.holds_firm(drape(4)));
+        b.arena.advance(Micros(1_000), &[]);
+        b
+    }
+
+    /// The firm marks' checker sees a mark the fades do not hold, and a
+    /// drape they hold left unmarked.
+    #[test]
+    fn the_firm_marks_checker_sees_a_mark_off_the_ramps() {
+        let mut b = fading();
+        let held = b
+            .arena
+            .find_or_insert(drape(3), Class::Drape, 3, Micros(1_000));
+        let free = b
+            .arena
+            .find_or_insert(drape(4), Class::Drape, 4, Micros(1_000));
+        assert!(!b.firm_marked(), "a drape a ramp holds, unmarked");
+        b.arena.mark(held, crate::state::Mark::Firm, true);
+        assert!(b.firm_marked(), "the marks are the ramps'");
+        b.arena.mark(free, crate::state::Mark::Firm, true);
+        assert!(!b.firm_marked(), "a mark no ramp holds");
+    }
+
+    /// A slot made for a drape a ramp holds is marked firm, so the room
+    /// of the step's own work never takes it; a slot made for another
+    /// drape is not.
+    #[test]
+    fn a_slot_made_for_a_drape_a_ramp_holds_is_marked_firm() {
+        let mut b = fading();
+        let held = b
+            .arena
+            .find_or_insert(drape(3), Class::Drape, 3, Micros(1_000));
+        b.mark_firm_made(held);
+        let free = b
+            .arena
+            .find_or_insert(drape(4), Class::Drape, 4, Micros(1_000));
+        b.mark_firm_made(free);
+        assert!(b.arena.marked(held, crate::state::Mark::Firm));
+        assert!(!b.arena.marked(free, crate::state::Mark::Firm));
+        assert!(b.firm_marked());
+    }
+
+    /// The step's recount of the room sees the arena's count of a class's
+    /// bytes drift from its residents' GPU copies, and names the class,
+    /// the bytes counted and the bytes found.
+    #[test]
+    fn the_rooms_recount_sees_its_bytes_drift() {
+        let mut b = Budget::new(BudgetConfig::interactive(Bytes::mib(64))).unwrap();
+        let now = Micros(1_000);
+        b.arena.advance(now, &[]);
+        let s = b
+            .arena
+            .find_or_insert(ResourceId::Mesh(TileId(7)), Class::TerrainMesh, 9, now);
+        let gpu = crate::state::Gpu {
+            gen: crate::types::Generation(1),
+            bytes: Bytes(100),
+            epoch: 0,
+        };
+        b.arena.put_gpu(s, &mut b.ledger, gpu);
+        assert_eq!(b.arena.room_len(), 1, "the copy is in the room");
+        assert_eq!(b.room_drift(), None);
+        b.arena.skew_room_bytes(Class::TerrainMesh, Bytes(5));
+        assert_eq!(
+            b.room_drift(),
+            Some((Class::TerrainMesh, Bytes(105), Bytes(100)))
+        );
+    }
 }

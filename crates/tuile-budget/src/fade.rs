@@ -2204,4 +2204,19 @@ mod tests {
         assert!(!never.is_valid());
         assert!(gathering().is_valid());
     }
+
+    /// What a step moved in the drapes a ramp holds is each drape that
+    /// came in or went out, once, in resource order — whichever of the old
+    /// and the new set holds the smaller resource first.
+    #[test]
+    fn the_firm_drapes_a_step_moved_are_each_named_once_in_order() {
+        let mut f = Fades::default();
+        let old: BTreeMap<ResourceId, ()> = [dr(2), dr(5)].into_iter().map(|r| (r, ())).collect();
+        f.firm = [dr(1), dr(5), dr(7)].into_iter().map(|r| (r, ())).collect();
+        f.note_firm(&old);
+        assert_eq!(
+            f.firm_moved(),
+            [(dr(1), true), (dr(2), false), (dr(7), true)]
+        );
+    }
 }
