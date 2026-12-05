@@ -938,3 +938,213 @@ fn measure_the_chord_terms() {
     );
     println!("{}", rows.join("\n"));
 }
+
+/// **Measurement: what stays with no stitch.** The fine block beside its
+/// level-5 control and beside the level-3 fan, each drawn stitched and not:
+/// every pair's largest departure in the geometry view, 8% inside the
+/// tiles, from afar, sun 20° and 45°, the bright ground.
+#[test]
+fn measure_what_stays_unstitched() {
+    let Some(gpu) = gpu() else { return };
+    let t = TileId::from_terrain;
+    let fine_ids: Vec<TileId> = (16..20u64)
+        .flat_map(|y| (16..20u64).map(move |x| t(5, x, y)))
+        .collect();
+    let control_ids: Vec<TileId> = (16..20u64)
+        .flat_map(|y| (12..16u64).map(move |x| t(5, x, y)))
+        .collect();
+    *FLAT_COLOUR.lock().expect("the colour") = [40, 70, 120];
+    let fine = fans(&fine_ids, true, None);
+    let control = fans(&control_ids, true, None);
+    let coarse = fans(&[t(3, 3, 4)], true, None);
+    for (camera_name, camera, lon, lat) in cameras() {
+        for elevation in [45f64, 20.0] {
+            let light = sun(lon, lat, elevation.to_radians(), 90f64.to_radians());
+            let geometry = camera.uniform(VIEWS[0].1, light);
+            let draw = |west: &[(TileId, DecodedTileContent)], stitched: bool| {
+                drawn_as(&gpu, &[&fine, west], &camera, &geometry, None, stitched)
+            };
+            let (control_s, control_u) = (draw(&control, true), draw(&control, false));
+            let (coarse_s, coarse_u) = (draw(&coarse, true), draw(&coarse, false));
+            let d = |a: &Picture, b: &Picture| largest_deviation_inside(a, b, &camera);
+            if let Some(dir) = std::env::var_os("TUILE_CHORD_PICTURES") {
+                for (name, p) in [("control-u", &control_u), ("coarse-u", &coarse_u)] {
+                    let bytes: Vec<u8> =
+                        p.0.iter()
+                            .map(|v| v.round().clamp(0.0, 255.0) as u8)
+                            .collect();
+                    image::GrayImage::from_raw(SIZE, SIZE, bytes)
+                        .expect("image")
+                        .save(std::path::Path::new(&dir).join(format!(
+                            "{}-sun{elevation}-{name}.png",
+                            camera_name.replace(' ', "-")
+                        )))
+                        .expect("save");
+                }
+            }
+            println!(
+                "{camera_name}, sun {elevation}: control unstitched vs stitched {:.2}; \
+                 coarse stitched vs control stitched {:.2}; coarse unstitched vs control \
+                 stitched {:.2}; coarse unstitched vs control unstitched {:.2}",
+                d(&control_u, &control_s),
+                d(&coarse_s, &control_s),
+                d(&coarse_u, &control_s),
+                d(&coarse_u, &control_u),
+            );
+            let (near, far, close) = deviation_by_distance(&coarse_u, &control_u, &camera);
+            let (near_s, far_s, _) = deviation_by_distance(&coarse_s, &control_s, &camera);
+            println!(
+                "  unstitched: {near:.2} at the {close} samples within 2 px of the border's \
+                 pixel, {far:.2} at the others; stitched: {near_s:.2} and {far_s:.2}"
+            );
+        }
+    }
+}
+
+/// The tiles of `level` over longitudes `lon` and latitudes `lat`
+/// (degrees, on the level's grid), as [`fans`].
+fn block(level: u32, lon: (f64, f64), lat: (f64, f64)) -> Vec<(TileId, DecodedTileContent)> {
+    let size = 180.0 / f64::from(1u32 << level);
+    let xs = ((lon.0 + 180.0) / size).round() as u64..((lon.1 + 180.0) / size).round() as u64;
+    let ys = ((lat.0 + 90.0) / size).round() as u64..((lat.1 + 90.0) / size).round() as u64;
+    let ids: Vec<TileId> = ys
+        .flat_map(|y| xs.clone().map(move |x| TileId::from_terrain(level, x, y)))
+        .collect();
+    fans(&ids, true, None)
+}
+
+/// **Measurement: a level change at the limb.** Seen from 25 000 km over
+/// the equator at 55.5°W, north up: the limb runs down the picture's right
+/// side near 22.5°E, and the equator across its middle row. North of it
+/// level-5 fans from 0° to 45°E; south of it level-3 fans, or level-5 ones
+/// for the control. Read: the silhouette (each row's outermost drawn
+/// pixel) against the control's, near the border row; and the light's step
+/// across the border row against the step inside each band, in the
+/// geometry view and under the physical air, sun 20° and 45° from the east
+/// at the limb.
+#[test]
+fn measure_a_level_change_at_the_limb() {
+    let Some(gpu) = gpu() else { return };
+    *FLAT_COLOUR.lock().expect("the colour") = [40, 70, 120];
+    let lon_c = -55.5f64;
+    let camera = Camera::above(lon_c.to_radians(), 0.0, 2.5e7, DVec3::Z, 28.0);
+    let fine = block(5, (0.0, 45.0), (0.0, 11.25));
+    let control = block(5, (0.0, 45.0), (-22.5, 0.0));
+    let coarse = block(3, (0.0, 45.0), (-22.5, 0.0));
+    let border_row = camera
+        .pixel(ground(22.5f64.to_radians() - 0.3, 0.0, 0.0))
+        .map(|p| p.1)
+        .expect("the border in the picture");
+    let rightmost = |p: &Picture, row: u32| {
+        (0..SIZE)
+            .rev()
+            .find(|c| p.0[(row * SIZE + c) as usize] > 0.0)
+            .unwrap_or(0) as i32
+    };
+    // The step across row `r` beyond what the slope either side carries,
+    // the mean over the columns `cols`.
+    let step_at = |p: &Picture, r: u32, cols: std::ops::Range<u32>| {
+        let at = |row: u32, col: u32| p.0[(row * SIZE + col) as usize];
+        let n = cols.len() as f32;
+        cols.map(|c| {
+            let across = at(r + 1, c) - at(r - 2, c);
+            let carried = 0.5 * ((at(r - 2, c) - at(r - 5, c)) + (at(r + 4, c) - at(r + 1, c)));
+            (across - carried).abs()
+        })
+        .sum::<f32>()
+            / n
+    };
+    for elevation in [20f64, 45.0] {
+        let light = sun(
+            22.5f64.to_radians(),
+            0.0,
+            elevation.to_radians(),
+            90f64.to_radians(),
+        );
+        for (view_name, params, air) in [("geometry", VIEWS[0].1, false), ("air", VIEWS[1].1, true)]
+        {
+            let view = camera.uniform(params, light);
+            let sky = camera.sky(light);
+            let seen = drawn(&gpu, &[&fine, &coarse], &camera, &view, air.then_some(&sky));
+            let want = drawn(
+                &gpu,
+                &[&fine, &control],
+                &camera,
+                &view,
+                air.then_some(&sky),
+            );
+            let limb = rightmost(&want, border_row);
+            let cols = (limb - 60).max(8) as u32..(limb - 8) as u32;
+            let (across, across_control) = (
+                step_at(&seen, border_row, cols.clone()),
+                step_at(&want, border_row, cols.clone()),
+            );
+            let inside = step_at(&seen, border_row - 12, cols.clone()).max(step_at(
+                &seen,
+                border_row + 12,
+                cols.clone(),
+            ));
+            let mut silhouette = String::new();
+            if !air {
+                let rows = border_row - 10..border_row + 11;
+                let moved: Vec<i32> = rows
+                    .clone()
+                    .map(|r| rightmost(&seen, r) - rightmost(&want, r))
+                    .collect();
+                silhouette = format!(
+                    "; silhouette against the control, rows {} to {} (border {border_row}): {moved:?}",
+                    rows.start, rows.end - 1
+                );
+            }
+            println!(
+                "sun {elevation}, {view_name}: limb at column {limb}; step across the border \
+                 {across:.2}/255 (control {across_control:.2}), inside {inside:.2}{silhouette}"
+            );
+        }
+    }
+}
+
+/// The largest departure of [`largest_deviation_inside`]'s samples, split
+/// by how far each sample's pixel is from the border's pixel at its
+/// latitude (the fine block's west side): within 2 pixels, and farther.
+fn deviation_by_distance(seen: &Picture, want: &Picture, camera: &Camera) -> (f32, f32, usize) {
+    let (mut near, mut far, mut close) = (0.0f32, 0.0f32, 0);
+    for x in [16u64, 17] {
+        for y in 16..20u64 {
+            let r = rect_of(TileId::from_terrain(5, x, y));
+            let west = rect_of(TileId::from_terrain(5, 16, y)).west;
+            for (u, v) in [
+                (0.5, 0.5),
+                (0.08, 0.5),
+                (0.92, 0.5),
+                (0.5, 0.08),
+                (0.5, 0.92),
+                (0.08, 0.08),
+                (0.08, 0.92),
+                (0.92, 0.08),
+                (0.92, 0.92),
+            ] {
+                let lat = r.south + v * r.height();
+                let p = ground(r.west + u * r.width(), lat, 0.0);
+                let (Some(px), Some(edge)) =
+                    (camera.pixel(p), camera.pixel(ground(west, lat, 0.0)))
+                else {
+                    continue;
+                };
+                if let (Some(a), Some(b)) = (seen.at(camera, p), want.at(camera, p)) {
+                    let d = (a - b).abs();
+                    let apart = (px.0 as i64 - edge.0 as i64)
+                        .abs()
+                        .max((px.1 as i64 - edge.1 as i64).abs());
+                    if apart <= 2 {
+                        near = near.max(d);
+                        close += 1;
+                    } else {
+                        far = far.max(d);
+                    }
+                }
+            }
+        }
+    }
+    (near, far, close)
+}
