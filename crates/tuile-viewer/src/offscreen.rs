@@ -220,6 +220,8 @@ pub(crate) struct Bringing {
     pub tilesets_on: Vec<i64>,
     /// Whether the device may switch its imagery compression under the run.
     pub switchable: bool,
+    /// What a headless run watches the session with, if it asks.
+    pub instruments: Option<crate::native::launch::Instruments>,
 }
 
 /// The application, up on its offscreen eyes.
@@ -246,7 +248,18 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         profile,
         tilesets_on,
         switchable,
+        instruments,
     } = bringing;
+    let (attached, frame_watch) = match instruments {
+        Some(i) => (
+            Some(Arc::new(crate::native::launch::Attached {
+                step: std::sync::Mutex::new(Some(i.step)),
+                watch: i.watch,
+            })),
+            Some(i.frame),
+        ),
+        None => (None, None),
+    };
     let gpu = pollster::block_on(tuile_wgpu::GpuContext::headless_choosing(
         start.imagery_compression,
         switchable,
@@ -289,6 +302,7 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
             None,
         ))
         .1,
+        instruments: attached,
     };
     let launch = crate::native::launch::start(&handle, plan.clone());
     let launch = if profile.hold_window_until_warm {
@@ -335,6 +349,9 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
     };
     let mut app = App::new(config, launch);
     app.speak_through(said);
+    if let Some(watch) = frame_watch {
+        app.watch_frames(watch);
+    }
     app.start_offscreen(gpu, start.size, start.scale, rig);
     Ok(Brought {
         app,
@@ -397,6 +414,7 @@ impl OffscreenViewer {
             profile,
             tilesets_on: Vec::new(),
             switchable: false,
+            instruments: None,
         })?;
         Ok(Self {
             app: brought.app,

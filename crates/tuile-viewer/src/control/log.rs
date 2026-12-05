@@ -69,9 +69,50 @@ const STATE_JSON_SCHEMA: &str = r#"{
 const OBSERVED_SCHEMA: &str = "tuile.Observed";
 const OBSERVED_JSON_SCHEMA: &str = r#"{"type": "object"}"#;
 
+/// Where a log's messages go: the tape, written where the step runs, or —
+/// when the run asked for the budget's topics — a writer thread that owns the
+/// tape, so that the render thread hands over and goes on.
+enum Out {
+    Direct(tuile_tape::Tape),
+    Threaded(super::topics::Threaded),
+}
+
+impl Out {
+    fn camera(&mut self, frame: tuile_tape::Frame) {
+        match self {
+            Out::Direct(tape) => tape.push(frame),
+            Out::Threaded(t) => t.camera(frame),
+        }
+    }
+
+    fn json(&mut self, topic: &str, schema: &'static str, json_schema: &'static str, json: String) {
+        match self {
+            Out::Direct(tape) => tape.push_json(topic, schema, json_schema, &json),
+            Out::Threaded(t) => t.json(topic, schema, json_schema, json),
+        }
+    }
+
+    fn image(&mut self, topic: Option<&str>, pixels: &[u8], size: (u32, u32)) {
+        match self {
+            Out::Direct(tape) => match topic {
+                Some(topic) => tape.push_image_on(topic, pixels, size.0, size.1),
+                None => tape.push_image(pixels, size.0, size.1),
+            },
+            Out::Threaded(t) => t.image(topic, pixels, size),
+        }
+    }
+
+    fn finish(self) -> Result<(), String> {
+        match self {
+            Out::Direct(tape) => tape.finish().map(|_| ()).map_err(|e| e.to_string()),
+            Out::Threaded(t) => t.finish(),
+        }
+    }
+}
+
 /// A run being written down.
 pub(super) struct SessionLog {
-    tape: tuile_tape::Tape,
+    out: Out,
     path: PathBuf,
     pictures: Pictures,
     eyes: usize,
@@ -81,30 +122,68 @@ impl SessionLog {
     pub(super) fn open(path: &Path, pictures: Pictures, eyes: usize) -> Result<Self, String> {
         let tape = tuile_tape::Tape::recording(path).map_err(|e| e.to_string())?;
         Ok(Self {
-            tape,
+            out: Out::Direct(tape),
             path: path.to_path_buf(),
             pictures,
             eyes,
         })
     }
 
+    /// A log whose tape sits on a writer thread, and the instruments that
+    /// feed the budget's topics into it ([`super::topics`]).
+    pub(super) fn open_with_topics(
+        path: &Path,
+        pictures: Pictures,
+        eyes: usize,
+        options: &super::topics::TopicsOptions,
+    ) -> Result<(Self, crate::native::launch::Instruments), String> {
+        let tape = tuile_tape::Tape::recording(path).map_err(|e| e.to_string())?;
+        let writer = super::topics::Threaded::start(tape, options.queue, std::time::Duration::ZERO)?;
+        let instruments = super::topics::instruments(&writer.line());
+        Ok((
+            Self {
+                out: Out::Threaded(writer),
+                path: path.to_path_buf(),
+                pictures,
+                eyes,
+            },
+            instruments,
+        ))
+    }
+
+    /// What handing the topics over cost, when this log has any.
+    pub(super) fn handover(&self) -> Option<super::topics::Handover> {
+        match &self.out {
+            Out::Direct(_) => None,
+            Out::Threaded(t) => Some(t.shared().handover()),
+        }
+    }
+
     /// One step: its camera, its state, what each observer read, and the
     /// pictures it keeps.
     pub(super) fn write(&mut self, state: &State, app: &App) {
-        self.tape
-            .push(crate::app::offscreen::frame_of(&app.camera()));
-        self.tape.push_json(
+        let began = matches!(self.out, Out::Threaded(_)).then(std::time::Instant::now);
+        self.write_step(state, app);
+        if let (Some(began), Out::Threaded(t)) = (began, &self.out) {
+            t.shared().note_step(began.elapsed());
+        }
+    }
+
+    fn write_step(&mut self, state: &State, app: &App) {
+        self.out
+            .camera(crate::app::offscreen::frame_of(&app.camera()));
+        self.out.json(
             "/state",
             STATE_SCHEMA,
             STATE_JSON_SCHEMA,
-            &state.to_json().to_string(),
+            state.to_json().to_string(),
         );
         for (topic, reading) in &state.observed {
-            self.tape.push_json(
+            self.out.json(
                 topic,
                 OBSERVED_SCHEMA,
                 OBSERVED_JSON_SCHEMA,
-                &reading.to_string(),
+                reading.to_string(),
             );
         }
         let keep = match self.pictures {
@@ -116,23 +195,23 @@ impl SessionLog {
             return;
         }
         for eye in 0..self.eyes {
-            let Some((pixels, (width, height))) = app.eye_pixels(eye) else {
+            let Some((pixels, size)) = app.eye_pixels(eye) else {
                 continue;
             };
             if self.eyes == 1 {
                 // Where a trace keeps its frames: `tuile-scan-black` reads
                 // this log as it reads one.
-                self.tape.push_image(pixels, width, height);
+                self.out.image(None, pixels, size);
             } else {
-                self.tape
-                    .push_image_on(&format!("/eye/{eye}/frame"), pixels, width, height);
+                self.out
+                    .image(Some(&format!("/eye/{eye}/frame")), pixels, size);
             }
         }
     }
 
     /// Closes the file; says where it is.
     pub(super) fn finish(self) -> Result<PathBuf, String> {
-        self.tape.finish().map_err(|e| e.to_string())?;
+        self.out.finish()?;
         Ok(self.path)
     }
 }

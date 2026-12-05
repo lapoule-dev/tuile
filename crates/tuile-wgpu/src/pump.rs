@@ -232,6 +232,9 @@ pub struct ContentPump {
     throughput: f64,
     /// Where each frame's record goes: the session's meter.
     meter: Option<SharedMeter>,
+    /// A host's own watcher of every frame's record, beside the meter
+    /// ([`Self::watch`]).
+    watcher: Option<Box<dyn tuile_core::budget::BudgetObserver + Send>>,
     /// How many seas a frame derives ([`Self::set_sea_pacing`]).
     sea_pacing: SeaPacing,
     /// Drapes evicted since the last resolve: their wearers let go of them
@@ -398,6 +401,7 @@ impl ContentPump {
             landing_seconds: LANDING_MORPH_SECONDS,
             throughput: ASSUMED_BYTES_PER_MS,
             meter: None,
+            watcher: None,
             sea_pacing: SeaPacing::DEFAULT,
             undress_wearers: Vec::new(),
             encode_bucket: EncodeBucket::default(),
@@ -512,6 +516,14 @@ impl ContentPump {
     /// signals say of the uploads, the deadline and the coverage (§16.2).
     pub fn observe(&mut self, meter: SharedMeter) {
         self.meter = Some(meter);
+    }
+
+    /// Hands every frame's record to `observer` too, after the meter: what a
+    /// host that records a session puts beside its steps. Watch-only, called
+    /// on the render thread: hand the record to another thread. None by
+    /// default, and then a frame pays one test of an `Option`.
+    pub fn watch(&mut self, observer: Box<dyn tuile_core::budget::BudgetObserver + Send>) {
+        self.watcher = Some(observer);
     }
 
     /// Draws every mesh at `level` the pump holds behind the draw set, each
@@ -1103,27 +1115,33 @@ impl ContentPump {
         self.totals.deferred_encode += u64::from(deferred_encode);
         self.totals.encoded_tiles += u64::from(encoded_tiles);
         self.totals.encode_blocks += encode_blocks;
-        if let Some(meter) = &self.meter {
-            if let Ok(mut meter) = meter.lock() {
-                use tuile_core::budget::BudgetObserver;
-                meter.frame(&FrameRecord {
-                    frame: self.frame,
-                    generation: self.generation_selected,
-                    deadline,
-                    uploaded: &uploaded,
-                    deferred,
-                    deferred_encode,
-                    encoded_tiles,
-                    encode_blocks,
-                    encode_gpu: tuile_core::budget::Micros(encode_gpu_micros),
-                    encode_share: self.encode_share,
-                    encode_carry: self.encode_bucket.carry,
-                    upload_wall: tuile_core::budget::Micros(wall.as_micros() as u64),
-                    eyes: &[EyeCoverage {
-                        lost: self.lost,
-                        bare: self.bare,
-                    }],
-                });
+        if self.meter.is_some() || self.watcher.is_some() {
+            use tuile_core::budget::BudgetObserver;
+            let record = FrameRecord {
+                frame: self.frame,
+                generation: self.generation_selected,
+                deadline,
+                uploaded: &uploaded,
+                deferred,
+                deferred_encode,
+                encoded_tiles,
+                encode_blocks,
+                encode_gpu: tuile_core::budget::Micros(encode_gpu_micros),
+                encode_share: self.encode_share,
+                encode_carry: self.encode_bucket.carry,
+                upload_wall: tuile_core::budget::Micros(wall.as_micros() as u64),
+                eyes: &[EyeCoverage {
+                    lost: self.lost,
+                    bare: self.bare,
+                }],
+            };
+            if let Some(meter) = &self.meter {
+                if let Ok(mut meter) = meter.lock() {
+                    meter.frame(&record);
+                }
+            }
+            if let Some(watcher) = self.watcher.as_mut() {
+                watcher.frame(&record);
             }
         }
         uploaded.len()

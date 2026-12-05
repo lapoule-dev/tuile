@@ -334,6 +334,9 @@ pub struct App {
     active: Option<Active>,
     /// The session, once it is up: its stream and the globe's handles.
     session: Option<crate::shell::Started>,
+    /// A watcher of every frame's budget record, handed to the pump when
+    /// it is made ([`App::watch_frames`]); none unless a headless run asks.
+    frame_watch: Option<Box<dyn tuile_core::budget::BudgetObserver + Send>>,
     /// The host's 3D Tiles drawn over the globe: sources of the session's
     /// scene, each leaving it when dropped — see [`crate::surface`].
     surfaces: Vec<crate::surface::Surface>,
@@ -566,6 +569,7 @@ impl App {
             air: config.air.viewer,
             active: None,
             session: None,
+            frame_watch: None,
             surfaces: Vec::new(),
             surfaces_drawn: Vec::new(),
             credits: credits::Credits::default(),
