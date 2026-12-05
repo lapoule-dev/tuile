@@ -16,7 +16,7 @@ const sel = {
 
 test('a selection survives the address bar', () => {
   const back = parseSelection('?' + formatSelection(sel));
-  assert.deepEqual(back, { ...sel, t: 12.3456 });
+  assert.deepEqual(back, { ...sel, t: 12.3456, split: undefined, z: undefined, x: undefined, y: undefined });
 });
 
 test('the link is readable: a run reference keeps its slash', () => {
@@ -35,4 +35,9 @@ test('anything malformed is dropped rather than trusted', () => {
 
 test('an empty selection is an empty query', () => {
   assert.equal(formatSelection({}), '');
+});
+
+test('the split and the view are in the link', () => {
+  const back = parseSelection('?' + formatSelection({ split: 0.6, z: 4, x: 100.1234, y: 50 }));
+  assert.deepEqual([back.split, back.z, back.x, back.y], [0.6, 4, 100.123, 50]);
 });

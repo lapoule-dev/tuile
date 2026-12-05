@@ -93,6 +93,25 @@ export async function loadRun(base, key, fetchFn = fetch) {
 }
 
 /**
+ * What the repetitions view needs of a run, without its video or its
+ * timeline: `{ id, valid, reasons, summary, host }`. A run whose manifest
+ * cannot be read is an error, not a silent omission.
+ */
+export async function loadRunMeta(base, key, fetchFn = fetch) {
+  const manifest = await getJson(base, `${key}/manifest.json`, fetchFn);
+  if (!manifest.value) throw new Error(`${key} has no manifest.json (status ${manifest.status})`);
+  const summary = await getJson(base, `${key}/summary.json`, fetchFn);
+  const m = manifest.value;
+  return {
+    id: m.run?.id ?? key.split('/').at(-1),
+    valid: m.validity?.valid === true,
+    reasons: m.validity?.reasons ?? [],
+    summary: summary.value,
+    host: m.host ?? {},
+  };
+}
+
+/**
  * Whether two runs may be set against each other. Returns
  * `{ ok, reason?, warnings: [] }`:
  *

@@ -5,10 +5,12 @@
 // each run's anomaly strips along tape time.
 
 import { frameAt, neighbourEpisode, stallThreshold, tapeRange } from './align.js';
-import { gainFromSlider, Renderer, scaleLabel, sliderFromGain } from './diff.js';
+import { differenceLabel, gainFromSlider, pixelDifference, Renderer, scaleLabel, sliderFromGain } from './diff.js';
+import { FIGURES, repetitionsReport } from './figures.js';
 import { FrameSource } from './frames.js';
 import { formatSelection, parseSelection } from './state.js';
-import { comparable, listRuns, listScenarios, loadRun } from './store.js';
+import { comparable, listRuns, listScenarios, loadRun, loadRunMeta } from './store.js';
+import { panBy, paneToSource, resolve, sourcePixel, viewFromQuery, viewToQuery, zoomAt, zoomLabel } from './view.js';
 import { anomalyStarts, describe, drawStrip, orderedStrips, sharedMax } from './timeline.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +36,14 @@ const app = {
   playing: false,
   gain: 8,
   markAny: true,
+  split: 0.5,
+  view: { fit: true },
+  pane: { w: 400, h: 220 },
+  src: { w: 640, h: 360 },
+  topNext: false,
+  statsAt: 0,
+  thresh: 1,
+  hover: null,
   renderer: null,
   dirty: false,
   busy: false,
@@ -65,6 +75,8 @@ function updateUrl() {
     next: app.sel.next,
     t: app.t,
     gain: app.gain,
+    split: app.split,
+    ...viewToQuery(app.view),
   };
   try {
     history.replaceState(null, '', `?${formatSelection(sel)}${BASE === '/store' ? '' : `&store=${BASE}`}`);
@@ -205,9 +217,12 @@ function buildStrips() {
     host.replaceChildren(...orderedStrips(app.run[side].timeline).map((strip) => {
       const row = document.createElement('div');
       row.className = 'strow';
-      row.innerHTML = '<div class="lab"></div><canvas></canvas><div class="val"></div>';
-      row.querySelector('.lab').textContent = strip.label;
-      row.querySelector('.lab').title = `${strip.label}: per frame, along tape time (${strip.unit})`;
+      row.innerHTML = '<div class="lab"><span class="name"></span><span class="fig"></span></div><canvas></canvas><div class="val"></div>';
+      row.querySelector('.name').textContent = strip.label;
+      const figure = FIGURES.find((f) => f.id === strip.id);
+      const value = figure ? figure.get(app.run[side].summary) : undefined;
+      row.querySelector('.fig').textContent = Number.isFinite(value) ? `${formatFigure(value)} ${figure.unit}` : 'no figure';
+      row.querySelector('.lab').title = `${strip.label}: per frame, along tape time (${strip.unit}). The figure is the run's summary.json value${figure ? ` (${figure.unit})` : ''}.`;
       const canvas = row.querySelector('canvas');
       const seek = (ev) => {
         const r = canvas.getBoundingClientRect();
@@ -237,25 +252,30 @@ function drawStrips() {
   }
 }
 
+function formatFigure(v) {
+  return v === 0 ? '0' : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+}
+
 // ---- layout ---------------------------------------------------------------
 
 function layout() {
   const run = app.run.before;
   if (!run) return;
   const [vw, vh] = run.manifest.render.viewport;
-  const aspect = vw / vh;
+  app.src = { w: vw, h: vh };
   const stage = $('stage');
   const narrow = matchMedia('(max-width: 860px)').matches;
   const availH = stage.clientHeight - 16;
-  const availW = stage.clientWidth - 24;
+  const availW = stage.clientWidth - 24 - 10;
+  // The pictures' share of the width; the strips keep at least 380 px.
+  let paneW = Math.floor(availW * app.split);
+  if (!narrow) paneW = Math.max(240, Math.min(paneW, availW - 380));
   let paneH = Math.floor(availH / 3);
-  let paneW = Math.floor(paneH * aspect);
-  const maxW = narrow ? availW : Math.floor(availW * 0.46);
-  if (paneW > maxW) {
-    paneW = maxW;
-    paneH = Math.floor(paneW / aspect);
+  if (narrow) {
+    paneW = availW;
+    paneH = Math.max(150, Math.floor((availW * vh) / vw));
   }
-  if (narrow) paneH = Math.max(paneH, 150);
+  app.pane = { w: paneW, h: paneH };
   const dpr = window.devicePixelRatio || 1;
   app.renderer.resize(Math.round(paneW * dpr), Math.round(paneH * dpr));
   const gl = $('gl');
@@ -333,11 +353,18 @@ async function renderOnce() {
   }));
   if (gen !== app.generation) return;
   const noVideo = !app.source.before || !app.source.next;
+  const v = resolve(app.view, app.pane, app.src);
   app.renderer.draw({
     gain: app.gain,
     markAny: app.markAny,
+    topNext: app.topNext,
     missing: at.map((f) => f.missing || noVideo),
+    dpr: window.devicePixelRatio || 1,
+    centre: [v.cx, v.cy],
+    scale: v.scale,
   });
+  updateDifference(at, noVideo);
+  $('zoom').textContent = zoomLabel(app.view, app.pane, app.src, window.devicePixelRatio || 1);
   $('nofr-b').hidden = !at[0].missing;
   $('nofr-n').hidden = !at[1].missing;
   $('scrub').value = String(app.t);
@@ -369,8 +396,10 @@ function updateInfo(at = frames()) {
       info.append(' ', bad);
     }
     const chip = $(`chip-${id}`);
-    chip.textContent = `${title.toUpperCase()}${tl.valid ? '' : ' (INVALID)'} · ${run.manifest.engine.version}`;
-    chip.style.background = tl.valid ? '' : 'rgba(190, 20, 20, 0.85)';
+    const flipped = id === 'b' && app.topNext;
+    const shownRun = flipped ? app.run.next : run;
+    chip.textContent = `${flipped ? 'NEW (BLINK)' : title.toUpperCase()}${shownRun.timeline.valid ? '' : ' (INVALID)'} · ${shownRun.manifest.engine.version}`;
+    chip.style.background = shownRun.timeline.valid ? '' : 'rgba(190, 20, 20, 0.85)';
     const rows = $(`strips-${id}`).querySelectorAll('.strow');
     orderedStrips(tl).forEach((strip, k) => {
       const cell = rows[k].querySelector('.val');
@@ -461,13 +490,233 @@ new ResizeObserver(() => layout()).observe($('stage'));
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key;
-  if (k === ' ') setPlaying(!app.playing);
+  if (k === 'Escape') closeOverlay();
+  else if (!$('overlay').hidden) return;
+  else if (k === ' ') setPlaying(!app.playing);
   else if (k === 'ArrowLeft') stepSide(e.shiftKey ? 'before' : 'next', -1);
   else if (k === 'ArrowRight') stepSide(e.shiftKey ? 'before' : 'next', 1);
   else if (k === 'a' || k === 'A') jumpAnomaly(e.shiftKey ? -1 : 1);
+  else if (k === 'b' || k === 'B') toggleBlink();
+  else if (k === '0' || k === 'Home') fitView();
+  else if (k === 'r' || k === 'R') openOverlay('reps');
+  else if (k === 'l' || k === 'L') openOverlay('legend');
   else return;
   e.preventDefault();
 });
+
+// ---- zoom, pan, pixel readout, blink --------------------------------------
+
+function fitView() {
+  app.view = { fit: true };
+  requestRender();
+  updateUrlSoon();
+}
+
+function toggleBlink() {
+  app.topNext = !app.topNext;
+  $('blink').setAttribute('aria-pressed', String(app.topNext));
+  updateInfo();
+  requestRender();
+}
+
+/** Pane index and pane-local position (CSS pixels) of a pointer event on the canvas. */
+function panePoint(ev) {
+  const r = $('gl').getBoundingClientRect();
+  const x = ev.clientX - r.left;
+  const y = ev.clientY - r.top;
+  const pane = Math.min(2, Math.max(0, Math.floor(y / app.pane.h)));
+  return { pane, px: x, py: y - pane * app.pane.h };
+}
+
+$('gl').addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  const { px, py } = panePoint(ev);
+  const factor = Math.exp(-ev.deltaY * (ev.deltaMode === 1 ? 0.05 : 0.0022) * (ev.ctrlKey ? 4 : 1));
+  app.view = zoomAt(app.view, app.pane, app.src, px, py, factor);
+  requestRender();
+  updateUrlSoon();
+  showPixel(ev);
+}, { passive: false });
+
+let drag = null;
+$('gl').addEventListener('pointerdown', (ev) => {
+  $('gl').setPointerCapture(ev.pointerId);
+  drag = { x: ev.clientX, y: ev.clientY };
+  $('gl').classList.add('dragging');
+});
+$('gl').addEventListener('pointermove', (ev) => {
+  if (drag) {
+    app.view = panBy(app.view, app.pane, app.src, ev.clientX - drag.x, ev.clientY - drag.y);
+    drag = { x: ev.clientX, y: ev.clientY };
+    requestRender();
+    updateUrlSoon();
+  }
+  showPixel(ev);
+});
+const endDrag = () => {
+  drag = null;
+  $('gl').classList.remove('dragging');
+};
+$('gl').addEventListener('pointerup', endDrag);
+$('gl').addEventListener('pointercancel', endDrag);
+$('gl').addEventListener('pointerleave', () => { app.hover = null; $('pixel').textContent = 'Point at a picture to read a pixel.'; });
+$('gl').addEventListener('dblclick', fitView);
+
+let hoverQueued = false;
+function showPixel(ev) {
+  app.hover = { clientX: ev.clientX, clientY: ev.clientY };
+  if (hoverQueued) return;
+  hoverQueued = true;
+  requestAnimationFrame(() => {
+    hoverQueued = false;
+    if (app.hover) updatePixel(app.hover);
+  });
+}
+
+/** The pixel under the pointer: its position, its value in Before and New, and the difference in code values. */
+function updatePixel(h) {
+  const out = $('pixel');
+  const { px, py } = panePoint(h);
+  const [sx, sy] = paneToSource(app.view, app.pane, app.src, px, py);
+  const pix = sourcePixel(sx, sy, app.src);
+  if (!pix) {
+    out.textContent = 'outside the picture';
+    return;
+  }
+  const at = frames();
+  const [x, y] = pix;
+  const read = (i) => (at[i].missing || !app.source[SIDES[i]] ? null : app.renderer.readPixel(i, x, y));
+  const a = read(0);
+  const b = read(1);
+  const fmt = (v) => (v ? `rgb(${v.join(', ')})` : 'no frame');
+  let line = `pixel (${x}, ${y})\nBefore ${fmt(a)}   New ${fmt(b)}`;
+  if (a && b) {
+    const d = pixelDifference(a, b);
+    line += `\ndifference ${d.d.join(', ')} (largest ${d.max} of 255)`;
+  }
+  out.textContent = line;
+}
+
+/** The count of differing pixels and the largest difference, at this frame; throttled while playing. */
+function updateDifference(at, noVideo) {
+  const out = $('diffcount');
+  if (noVideo) {
+    out.textContent = 'no pictures to compare';
+    return;
+  }
+  if (at.some((f) => f.missing)) {
+    out.textContent = 'no frame on one side at this instant: nothing to compare';
+    return;
+  }
+  const now = performance.now();
+  if (app.playing && now - app.statsAt < 300) return;
+  app.statsAt = now;
+  out.textContent = differenceLabel(app.renderer.difference(app.thresh));
+}
+
+$('thresh').addEventListener('input', (e) => {
+  const v = Math.round(Number(e.target.value));
+  if (v >= 1 && v <= 255) {
+    app.thresh = v;
+    app.statsAt = 0;
+    requestRender();
+  }
+});
+$('fit').addEventListener('click', fitView);
+$('blink').addEventListener('click', toggleBlink);
+$('split').addEventListener('input', (e) => {
+  app.split = Number(e.target.value);
+  layout();
+  updateUrlSoon();
+});
+
+// ---- legend and repetitions ------------------------------------------------
+
+function openOverlay(which) {
+  $('overlay').hidden = false;
+  $('legend').hidden = which !== 'legend';
+  $('reps').hidden = which !== 'reps';
+  if (which === 'reps') loadRepetitions();
+}
+function closeOverlay() {
+  $('overlay').hidden = true;
+}
+$('open-legend').addEventListener('click', () => openOverlay('legend'));
+$('open-reps').addEventListener('click', () => openOverlay('reps'));
+$('overlay').addEventListener('click', (ev) => {
+  if (ev.target === $('overlay') || ev.target.classList.contains('close')) closeOverlay();
+});
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+async function loadRepetitions() {
+  const body = $('reps-body');
+  body.replaceChildren(el('p', '', 'Loading the runs of both versions...'));
+  const { scenario, digest } = app.sel;
+  const versions = [$('b-version').value, $('n-version').value];
+  try {
+    const sides = await Promise.all(versions.map((v) => Promise.all((app.runs[v] ?? []).map((r) => loadRunMeta(BASE, `runs/${scenario}/${digest}/${v}/${r}`)))));
+    const classes = [...new Set(sides.flat().map((r) => `${r.host.gpu} | ${r.host.driver}`))];
+    renderRepetitions(body, versions, sides, repetitionsReport(sides[0], sides[1], classes));
+  } catch (e) {
+    body.replaceChildren(el('p', 'why', e.message));
+  }
+}
+
+function range(f) {
+  return f ? `${formatFigure(f.median)}` : '-';
+}
+
+function renderRepetitions(body, versions, sides, report) {
+  const root = el('div', 'reps');
+  root.append(el('p', '', `Scenario ${app.sel.scenario}. Before: ${versions[0]}. New: ${versions[1]}. Each figure is the median of a version's valid runs with its spread (min to max); two versions differ on a figure only when their ranges do not overlap. Lower is better.`));
+  if (versions[0] === versions[1]) root.append(el('p', 'why', 'The same version is on both sides.'));
+  if (!report.compared) {
+    const why = el('div', 'why');
+    why.append(el('b', '', 'Figures are not compared: '), report.why.join('; '), '.');
+    root.append(why);
+  }
+  const table = el('table', 'reps');
+  const head = table.createTHead().insertRow();
+  for (const h of ['Figure', `Before (${report.valid.before} valid)`, `New (${report.valid.next} valid)`, 'Verdict']) head.append(el('th', '', h));
+  const tb = table.createTBody();
+  for (const f of report.figures) {
+    const row = tb.insertRow();
+    row.insertCell().textContent = `${f.label} (${f.unit})`;
+    for (const side of [f.before, f.next]) {
+      const c = row.insertCell();
+      c.append(el('div', '', range(side)));
+      c.append(el('div', 'range', side ? `${formatFigure(side.min)} to ${formatFigure(side.max)}, n=${side.n}` : 'no value'));
+    }
+    const v = row.insertCell();
+    if (!report.compared) v.append(el('span', 'verdict same', 'not compared'));
+    else if (f.differs) v.append(el('span', `verdict differs-${f.direction}`, `differs: New is ${f.direction}`));
+    else v.append(el('span', 'verdict same', 'does not differ'));
+  }
+  root.append(table);
+  ['Before', 'New'].forEach((title, i) => {
+    root.append(el('h3', '', `${title}: ${versions[i]}, ${sides[i].length} run${sides[i].length === 1 ? '' : 's'}`));
+    const ul = el('ul');
+    for (const r of sides[i]) {
+      const li = el('li', '', `${r.id} `);
+      if (r.valid) li.append('valid');
+      else li.append(el('span', 'bad', `INVALID: ${r.reasons.join(', ') || 'no reason given'}`), ' (listed, not in the figures)');
+      ul.append(li);
+    }
+    root.append(ul);
+  });
+  body.replaceChildren(root);
+}
+
+// The split and the view from the address, else the defaults.
+if (app.sel.split !== undefined && app.sel.split >= 0.3 && app.sel.split <= 0.85) app.split = app.sel.split;
+$('split').value = String(app.split);
+app.view = viewFromQuery({ z: app.sel.z, x: app.sel.x, y: app.sel.y });
 
 // The gain from the address, else the default.
 if (app.sel.gain !== undefined && app.sel.gain >= 1 && app.sel.gain <= 255) app.gain = app.sel.gain;
