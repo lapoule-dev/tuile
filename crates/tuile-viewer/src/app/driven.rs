@@ -20,7 +20,10 @@ use super::App;
 pub(crate) struct CaptureEnd {
     pub(crate) tally: super::capture::Tally,
     pub(crate) slots: usize,
+    pub(crate) slots_start: usize,
+    pub(crate) grown_at: Vec<u64>,
     pub(crate) bytes: u64,
+    pub(crate) bytes_max: u64,
     pub(crate) latencies: Vec<u64>,
 }
 
@@ -143,6 +146,7 @@ impl App {
     pub(crate) fn start_capture(
         &mut self,
         basis: &super::capture::DepthBasis,
+        bytes_max: u64,
         sink: Box<dyn super::capture::FrameSink>,
     ) -> Result<(), String> {
         let active = self
@@ -152,7 +156,7 @@ impl App {
         let super::screen::Screen::Offscreen(offscreen) = &mut active.screen else {
             return Err("only an offscreen screen is captured".to_owned());
         };
-        offscreen.start_streaming(&active.gpu, basis, sink)
+        offscreen.start_streaming(&active.gpu, basis, bytes_max, sink)
     }
 
     /// What each frame drawn since the last call cost its capture.
@@ -180,7 +184,10 @@ impl App {
         Some(CaptureEnd {
             tally: capture.tally(),
             slots: capture.slots(),
+            slots_start: capture.slots_start(),
+            grown_at: capture.grown_at().to_vec(),
             bytes: capture.bytes(),
+            bytes_max: capture.bytes_max(),
             latencies: capture.latencies().to_vec(),
         })
     }

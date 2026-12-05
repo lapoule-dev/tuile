@@ -15,7 +15,10 @@
 //!   thread never waits: with every slot in flight the frame is still drawn,
 //!   not captured, and the sink is told its index. The depth of the buffer
 //!   is derived from the latency the pipeline measures on itself before the
-//!   first frame ([`derive_depth`]); nothing in it is a stated number.
+//!   first frame ([`derive_depth`]) and is only where it starts: a frame that
+//!   finds every slot in flight adds a slot and is captured, up to a bound in
+//!   bytes the caller states ([`CaptureSettings::readback_bytes_max`]). A
+//!   frame is missed only when the bound is reached.
 //!
 //! One thread renders, the GPU maps, one worker reads, scans and feeds the
 //! sink. A frame's tag is its index among the frames drawn, from 0 — the
@@ -62,6 +65,9 @@ pub type SinkFactory = Arc<dyn Fn(SinkRole) -> Box<dyn FrameSink> + Send + Sync>
 #[derive(Clone)]
 pub struct CaptureSettings {
     pub sink: SinkFactory,
+    /// The most GPU memory the readback buffer may hold, bytes. Stated by the
+    /// caller, from the machine it runs on: nothing here chooses it.
+    pub readback_bytes_max: u64,
     /// What a frame's capture may cost the render thread, microseconds,
     /// before the run is invalid. Left out, it is derived from the run's own
     /// still frames: the spread of their frame times.
@@ -69,23 +75,29 @@ pub struct CaptureSettings {
 }
 
 impl CaptureSettings {
-    /// Captures into the sinks `factory` makes.
-    pub fn new(factory: impl Fn(SinkRole) -> Box<dyn FrameSink> + Send + Sync + 'static) -> Self {
+    /// Captures into the sinks `factory` makes, in a buffer that grows up to
+    /// `readback_bytes_max` bytes.
+    pub fn new(
+        readback_bytes_max: u64,
+        factory: impl Fn(SinkRole) -> Box<dyn FrameSink> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             sink: Arc::new(factory),
+            readback_bytes_max,
             capture_bound_us: None,
         }
     }
 
     /// Captures and throws every frame away.
-    pub fn discarding() -> Self {
-        Self::new(|_| Box::new(Discard))
+    pub fn discarding(readback_bytes_max: u64) -> Self {
+        Self::new(readback_bytes_max, |_| Box::new(Discard))
     }
 }
 
 impl std::fmt::Debug for CaptureSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CaptureSettings")
+            .field("readback_bytes_max", &self.readback_bytes_max)
             .field("capture_bound_us", &self.capture_bound_us)
             .finish_non_exhaustive()
     }
@@ -254,6 +266,11 @@ pub(crate) struct Tally {
 pub(crate) struct Capture {
     ring: ReadbackRing,
     streaming: bool,
+    /// The slots the ring began with, and the bytes it may grow to.
+    slots_start: usize,
+    bytes_max: u64,
+    /// The frames that found every slot in flight and gained a slot.
+    grown_at: Vec<u64>,
     began: Instant,
     pending: VecDeque<Pending>,
     waiting: BTreeMap<u64, MappedFrame>,
@@ -275,19 +292,32 @@ pub(crate) struct Capture {
 impl Capture {
     /// One slot, a waiting poll, the scan awaited by the step.
     pub(crate) fn synchronous() -> Self {
-        Self::new(1, false, None)
+        Self::new((1, 1), 1, 0, false, None)
     }
 
-    /// `slots` of buffer, frames given to `sink`.
-    pub(crate) fn streaming(slots: usize, sink: Box<dyn FrameSink>) -> Self {
-        Self::new(slots, true, Some(sink))
+    /// `slots` of buffer to begin with, growing to `bytes_max` bytes for
+    /// frames of `size`; frames given to `sink`.
+    pub(crate) fn streaming(
+        size: (u32, u32),
+        slots: usize,
+        bytes_max: u64,
+        sink: Box<dyn FrameSink>,
+    ) -> Self {
+        Self::new(size, slots, bytes_max, true, Some(sink))
     }
 
-    fn new(slots: usize, streaming: bool, sink: Option<Box<dyn FrameSink>>) -> Self {
+    fn new(
+        size: (u32, u32),
+        slots: usize,
+        bytes_max: u64,
+        streaming: bool,
+        sink: Option<Box<dyn FrameSink>>,
+    ) -> Self {
         let slots = slots.max(1);
-        // The hand-over's capacity is the buffer's: what is in flight is
-        // bounded by the slots, so it cannot fill.
-        let (jobs, queue) = sync_channel::<Job>(slots);
+        // The hand-over's capacity is the most slots the buffer can come to:
+        // what is in flight is bounded by them, so it cannot fill.
+        let most = ((bytes_max / ReadbackRing::slot_bytes(size).max(1)) as usize).max(slots);
+        let (jobs, queue) = sync_channel::<Job>(most);
         let (finished, done) = channel();
         let gaps = Gaps::default();
         let worker = {
@@ -300,6 +330,9 @@ impl Capture {
         Self {
             ring: ReadbackRing::new(slots),
             streaming,
+            slots_start: slots,
+            bytes_max,
+            grown_at: Vec::new(),
             began: Instant::now(),
             pending: VecDeque::new(),
             waiting: BTreeMap::new(),
@@ -341,6 +374,18 @@ impl Capture {
         self.ring.bytes()
     }
 
+    pub(crate) fn bytes_max(&self) -> u64 {
+        self.bytes_max
+    }
+
+    pub(crate) fn slots_start(&self) -> usize {
+        self.slots_start
+    }
+
+    pub(crate) fn grown_at(&self) -> &[u64] {
+        &self.grown_at
+    }
+
     pub(crate) fn latencies(&self) -> &[u64] {
         &self.latencies
     }
@@ -380,7 +425,16 @@ impl Capture {
         let tag = self.tally.drawn;
         self.tally.drawn += 1;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let captured = self.ring.capture(gpu, &mut encoder, texture, size, tag);
+        let mut captured = self.ring.capture(gpu, &mut encoder, texture, size, tag);
+        // Every slot in flight: the buffer gains one, the frame is captured,
+        // nothing waits. Only the bound stops it; the allocation is inside
+        // this frame's `capture_us`.
+        let grown = (self.ring.slots() as u64 + 1) * ReadbackRing::slot_bytes(size);
+        if !captured && self.streaming && grown <= self.bytes_max {
+            self.ring.grow(gpu, size);
+            self.grown_at.push(tag);
+            captured = self.ring.capture(gpu, &mut encoder, texture, size, tag);
+        }
         let in_flight = self.ring.in_flight();
         if captured {
             gpu.queue.submit([encoder.finish()]);
@@ -604,7 +658,8 @@ fn derive_depth(
         width: size.0,
         height: size.1,
     };
-    let mut probe = Capture::streaming(1, (settings.sink)(SinkRole::Probe));
+    // The probes need no growth: one goes at a time.
+    let mut probe = Capture::streaming(size, 1, 0, (settings.sink)(SinkRole::Probe));
     probe.reserve(gpu, size);
     let tick = Duration::from_secs_f64(period_s);
     let began = Instant::now();
