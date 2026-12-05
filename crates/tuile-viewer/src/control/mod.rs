@@ -79,6 +79,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+pub use crate::app::playback::Pace;
 pub use log::{BudgetTopics, Observer, Pictures};
 pub use series::{Action, Finger, Pressure, Series};
 pub use tuile_core::metrics::Snapshot;
@@ -753,10 +754,13 @@ impl Headless {
         }
     }
 
-    /// Flies a recorded camera path, one camera a frame, as `TUILE_REPLAY`
-    /// does; the run goes on from where it ends.
-    pub fn fly(&mut self, tape: tuile_tape::Tape) {
-        self.app.fly(tape);
+    /// Flies a recorded camera path at `pace`: one camera a frame
+    /// ([`Pace::Frame`], as `TUILE_REPLAY` always did) or the camera at the
+    /// wall time elapsed ([`Pace::Wall`]); the run goes on from where it
+    /// ends. Refused when the pace is the wall's and the tape states no
+    /// frame period and none is given.
+    pub fn fly(&mut self, tape: tuile_tape::Tape, pace: Pace) -> Result<(), String> {
+        self.app.fly(tape, pace)
     }
 
     /// Whether a tape given to [`Headless::fly`] still has cameras to fly.
