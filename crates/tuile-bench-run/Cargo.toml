@@ -1,0 +1,38 @@
+[package]
+name = "tuile-bench-run"
+description = "The flight bench's run: the headless viewer's captured frames encoded into the run's film, sample n being drawn frame n"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# A tool, never linked by a renderer and by nothing else: it joins the viewer
+# to the film's encoders, so that neither depends on the other, and keeps
+# both out of `tuile-bench`'s test binaries.
+[dependencies]
+tuile-viewer = { version = "0.19.0", path = "../tuile-viewer", default-features = false, features = ["offscreen", "control"] }
+tuile-film-native = { version = "0.19.0", path = "../tuile-film-native" }
+tuile-mp4 = { version = "0.19.0", path = "../tuile-mp4" }
+
+# The Mac's own encoder.
+[target.'cfg(target_os = "macos")'.dependencies]
+tuile-film-native = { version = "0.19.0", path = "../tuile-film-native", features = ["videotoolbox"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# A synthetic world for a whole run: a flat heightfield and one grey picture,
+# served in process.
+async-trait = { workspace = true }
+bytes = { workspace = true }
+image = { workspace = true }
+pollster = { workspace = true }
+tuile-core = { version = "0.19.0", path = "../tuile-core" }
+tuile-tape = { version = "0.19.0", path = "../tuile-tape" }
+tuile-terrain = { version = "0.19.0", path = "../tuile-terrain" }
+tuile-wgpu = { version = "0.19.0", path = "../tuile-wgpu" }
+wgpu = { workspace = true }

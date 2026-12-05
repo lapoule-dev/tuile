@@ -9749,6 +9749,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-bench-run"
+version = "0.19.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "image",
+ "pollster",
+ "tempfile",
+ "tuile-core",
+ "tuile-film-native",
+ "tuile-mp4",
+ "tuile-tape",
+ "tuile-terrain",
+ "tuile-viewer",
+ "tuile-wgpu",
+ "wgpu",
+]
+
+[[package]]
 name = "tuile-bevy"
 version = "0.19.0"
 dependencies = [

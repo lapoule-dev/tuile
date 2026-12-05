@@ -45,6 +45,8 @@ tuile/
 │   ├── tuile-film-native/     # a film rendered natively to an mp4
 │   ├── tuile-radiometry/      # radiometric harmonisation of imagery tiles
 │   ├── tuile-mp4/             # H.264 samples into an mp4, in memory
+│   │   — the flight bench
+│   ├── tuile-bench-run/       # a headless run's frames encoded into its film while drawn, sample n frame n
 │   │   — storage and serving
 │   ├── tuile-tile-server/     # the source-tile store: PMTiles archives per zone and layer on object storage
 │   ├── tuile-repository/      # repositories over the buckets; the read API as request → reply
