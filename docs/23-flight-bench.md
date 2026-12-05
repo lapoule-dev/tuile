@@ -121,6 +121,7 @@ corridors/<corridor>/<corridor-digest>/corridor.toml
 corridors/<corridor>/<corridor-digest>/<layer>.pmtiles
 scenarios/<scenario>/<scenario-digest>/scenario.toml
 scenarios/<scenario>/<scenario-digest>/tape.mcap
+scenarios/<scenario>/<scenario-digest>/flight.parquet
 runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/manifest.json
 runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/session.mcap
 runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/aux.mcap
@@ -336,7 +337,7 @@ Written by the checker. To be written (L8a).
 | `generation` | uint64, nullable | | |
 | `urgency_first` | utf8 | urgency when first wanted | `/budget/need` |
 | `present_first` | bool | first wanted by the present view | `/budget/need` |
-| `wanted_us` | int64 | first step it was wanted | `/budget/need` |
+| `wanted_us` | int64 | the step the resource entered the need for the wait this attempt serves; attempts that follow one another without the resource leaving the need share it | `/budget/need` |
 | `requested_us` | int64, nullable | `start` | `/budget/decisions` |
 | `source` | utf8, nullable | `network`, `store`, … | `/budget/decisions` |
 | `first_byte_us`, `fetched_us` | int64, nullable | | `/fetch/done` |
@@ -370,6 +371,20 @@ zero pixels included. Written by the checker. To be written (L8a–e).
 | `magnitude` | float32, nullable | the detector's unit (§5) at the worst flagged pixel |
 | `events` | uint32 | separate connected regions flagged |
 | `worst_resource` | utf8, nullable | the resource under the worst flagged region |
+| `segment` | uint16 | the scenario segment the frame's `tape_s` falls in (`flight.parquet`, §3.8) |
+| `ground_speed_mps` | float32 | the camera's speed over the ground at `tape_s`, interpolated from `flight.parquet` |
+| `agl_m` | float32 | the camera's height above the ground at `tape_s`, interpolated from `flight.parquet` |
+| `level_from`, `level_to` | uint32, nullable | on `flicker`, `texture_change` and `vertex_change` rows with `events` > 0: under the worst flagged region, the level drawn in the previous frame and the level drawn in this one. The drape's imagery level for `texture_change`, the mesh's tile level for `vertex_change`, and for `flicker` the two identities' levels |
+| `role_to` | utf8, nullable | same rows: the role of the draw item now under the worst region (`exact`, `held`, `fallback`) |
+| `after_cancel` | bool, nullable | same rows: the resource now drawn under the worst region had an earlier generation cancelled |
+
+The per-frame columns (`tape_s`, `wall_s`, `frame_s`, `segment`,
+`ground_speed_mps`, `agl_m`) repeat on each detector's row of the frame.
+
+The cause of a visible change is read from the last four columns, not stored
+as a name: a finer level arrived (`level_to` > `level_from`), a coarser one
+came back (`level_to` < `level_from`), or another resource of the same level
+took the place; and whether it follows a cancel.
 
 **`summary.json`**: the five figures in the owner's order. Each figure is one
 number plus its parts; all are computed over the frames of the flight, holds
@@ -382,10 +397,14 @@ included. To be written (L8a–e).
    - Parts: `missing`, `coarse`, `texture_late` (same unit), and `share`,
      `screen_seconds` over the flight's duration.
 2. **`download_delay`**
-   - Over the `lifecycle.parquet` rows whose `present_first` is true:
-     `first_exact_us − wanted_us`, in seconds.
+   - Over the `lifecycle.parquet` rows whose `present_first` is true, one
+     value per `(resource, wanted_us)`: the earliest `first_exact_us` among
+     the rows that share them, minus `wanted_us`, in seconds. A cancelled
+     attempt followed by another is one wait, not two.
    - Value: `p95_s`.
-   - Parts: `p50_s`, `max_s`, `never_drawn` (count), and per `tile_level`
+   - Parts: `p50_s`, `max_s`, `never_drawn` (the count of such
+     `(resource, wanted_us)` with no `first_exact_us` at all: the view moved
+     on, or the run ended, first), and per `tile_level`
      `{p50_s, p95_s, count}`.
 3. **`flicker`**
    - Value: `per_minute`, the count of flicker events (§5) per minute of flight.
@@ -419,6 +438,9 @@ written (L8a–e); until then the page's sample runs carry it.
   "tape_s": [0.0, 0.016, 0.033],
   "wall_s": [0.0, 0.016, 0.033],
   "frame_s": [0.016, 0.017, 0.016],
+  "segments": [{ "kind": "hold", "start_s": 0.0, "end_s": 3.0 }],
+  "ground_speed_mps": [0.0, 0.0, 0.0],
+  "agl_m": [150.0, 150.0, 150.0],
   "detector_order": ["holes", "download_delay", "flicker", "texture_change", "vertex_change"],
   "detectors": {
     "hole_missing": { "pixels": [0, 0, 412], "fraction": [0.0, 0.0, 0.0032], "magnitude": [null, null, 1.0], "events": [0, 0, 2] }
@@ -435,7 +457,11 @@ written (L8a–e); until then the page's sample runs carry it.
   the manifest's `render.pace` and `render.wall_period_s`. `tape_period` is
   the tape's own period as the exact fraction it states, or null when it
   states none.
-- `tape_s`, `wall_s` and `frame_s` are the columns of `anomalies.parquet`.
+- `tape_s`, `wall_s`, `frame_s`, `ground_speed_mps` and `agl_m` are the
+  columns of `anomalies.parquet`.
+- `segments` are the scenario's segments in order, each with its kind and the
+  tape instants it starts and ends at (`flight.parquet`): where on the flight
+  a frame is, and under which motion.
 - `detectors` has one entry per detector of `anomalies.parquet` (the example
   shows one), each with that table's `pixels`, `fraction`, `magnitude` and
   `events` columns.
@@ -512,6 +538,26 @@ seconds = 30
 
 **Waypoints**: `<lon>,<lat>,<height|agl=height>:<heading>,<pitch>[:<speed>]`,
 in degrees, metres and m/s (#494).
+
+**`flight.parquet`**: the flight as composed, one row per tape frame, written
+by the composer beside the tape. The composer is the one place that knows
+both the camera and the ground under it; the checker and the lab read the
+motion from here instead of deriving it again. To be written (L7).
+
+| Column | Type | Unit / meaning |
+|---|---|---|
+| `tape_frame` | uint64 | the tape frame's index |
+| `tape_s` | float64 | its instant: index × the tape's period |
+| `segment` | uint16 | index of the scenario segment it belongs to |
+| `segment_kind` | utf8 | `path`, `hold`, `zoom`, `orbit` |
+| `lon_deg`, `lat_deg` | float64 | the camera's position |
+| `height_m` | float64 | its ellipsoid height |
+| `ground_m` | float64 | the ground's ellipsoid height under it, from the corridor's terrain |
+| `agl_m` | float64 | `height_m − ground_m` |
+| `ground_speed_mps` | float64 | speed over the ground track |
+| `vertical_speed_mps` | float64 | positive upwards |
+| `heading_deg`, `pitch_deg` | float64 | where the camera looks |
+| `turn_rate_dps` | float64 | rate of change of the heading |
 
 **Rules**
 
