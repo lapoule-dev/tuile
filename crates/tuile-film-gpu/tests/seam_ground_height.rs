@@ -127,6 +127,45 @@ fn ocean_mesh(coord: TileCoord) -> Mesh {
     }
 }
 
+/// A coarse tile served dense, as a terrain service serves land: the
+/// ellipsoid's own grid (`tuile_terrain::Ellipsoid::tile`), lit by the
+/// geodetic vertical. Its sides have a vertex wherever a level-5 tile's
+/// corner falls, and more between: the finer statement at those corners is
+/// the fan's, at the vertices between them the coarse tile's.
+fn dense_mesh(coord: TileCoord) -> Mesh {
+    let quantized = tuile_terrain::decode(&tuile_terrain::Ellipsoid::tile(coord)).expect("decode");
+    let rect = GeographicTilingScheme::default().tile_rect(coord);
+    let content = tuile_terrain::to_ground(&quantized, &rect);
+    let built = content.meshes.first().expect("a mesh");
+    let origin = content.local_origin_ecef;
+    let normals: Vec<[f32; 3]> = built
+        .positions
+        .iter()
+        .map(|p| {
+            let g = tuile_core::geo::ecef_to_geodetic(origin + glam::Vec3::from(*p).as_dvec3());
+            enu_frame(Geodetic { height: 0.0, ..g })
+                .z_axis
+                .as_vec3()
+                .to_array()
+        })
+        .collect();
+    let flat3 = |values: &[[f32; 3]]| le(&values.iter().flatten().copied().collect::<Vec<_>>());
+    Mesh {
+        origin_ecef: origin.to_array(),
+        positions: flat3(&built.positions),
+        normals: flat3(&normals),
+        uvs: built
+            .uvs
+            .as_deref()
+            .map(|uvs| le(&uvs.iter().flatten().copied().collect::<Vec<_>>()))
+            .unwrap_or_default(),
+        indices: le(&built.indices),
+        index_count: built.indices.len() as u32,
+        base_color_factor: [1.0; 4],
+        water: None,
+    }
+}
+
 fn key_of(coord: TileCoord) -> TileKey {
     TileKey {
         id: TileId::from_terrain(coord.level, coord.x, coord.y).0,
@@ -223,7 +262,8 @@ fn sun(elevation: f64) -> glam::Vec3 {
 }
 
 /// `tiles`, stitched as a film stitches them, drawn by one film with the
-/// ground one `colour`, `physical` air or none.
+/// ground one `colour`, `physical` air or none; the tiles coarser than
+/// level 5 fans, or `dense`.
 fn drawn(
     gpu: &(wgpu::Device, wgpu::Queue),
     tiles: &[TileCoord],
@@ -231,6 +271,7 @@ fn drawn(
     colour: [u8; 3],
     to_sun: glam::Vec3,
     physical: bool,
+    dense: bool,
 ) -> Vec<u8> {
     let look = Look {
         to_sun,
@@ -250,7 +291,11 @@ fn drawn(
     let mut stitching = Stitching::default();
     let mut keys = Vec::new();
     for coord in tiles {
-        let mesh = ocean_mesh(*coord);
+        let mesh = if dense && coord.level < 5 {
+            dense_mesh(*coord)
+        } else {
+            ocean_mesh(*coord)
+        };
         let key = key_of(*coord);
         let texture = film.create_albedo(4, 4);
         film.write_rgba(&texture, &[colour[0], colour[1], colour[2], 255].repeat(16));
@@ -394,44 +439,24 @@ fn largest_deviation(seen: &[u8], want: &[u8], view: &BakedView) -> f32 {
     most
 }
 
-/// **Ratchets, owed to the drawn-chord change**: the bounds of the two
-/// cases the derived bound does not hold — level 3, from afar, the bright
-/// ground, at sun 20° and at sun 45° — which may only go down.
-///
-/// At sun 20° the case read 15.79/255 off before the lift and 3.57 after
-/// on this Mac (2.93 on the software rasteriser), against 2.07 for the
-/// same frame without air (a derived bound of 2.57). At sun 45° it read
-/// 21.89 before and 1.07 after on this Mac, 1.79 on the software
-/// rasteriser against 1.07 without air there (a derived bound of 1.57).
-/// They are held apart as one family, the limb's: the border here sits 3°
-/// inside the limb, where the air changes fastest with where a sample
-/// lands, and the with-air and no-air readings swap between the two
-/// rasterisers (1.07 and 1.79 at sun 45°), so each reading there carries
-/// about one level of its own. Both are read as the drawn position's
-/// residual, not proven: the fine tiles are drawn on the coarse side's
-/// chord, up to 122 km under the ground; the ocean-dark twins of both
-/// read 1.07 at most. At the strict bound, these cases are the red test the
-/// drawn-chord change starts from.
-///
-/// Each is the larger of its two rasterisers' readings plus one level of
-/// the green channel (0.72 of luma), the largest single step two
-/// separately quantised pictures can differ by.
-const LIMB_RATCHETS: [(f64, f32); 2] = [(20.0, 4.3), (45.0, 2.5)];
-
 /// **Fine tiles beside a coarser one read as beside their own level.**
-/// Against a level-4 and a level-3 side, the sun 45° and 20° high, over a
-/// bright ground and over an ocean-dark one, from above and from afar,
-/// every border tile and the row behind is compared with the same tiles
-/// beside level-5 ones, under the physical atmosphere.
+/// Against a level-4 and a level-3 side, each served as fans and dense,
+/// the sun 45° and 20° high, over a bright ground and over an ocean-dark
+/// one, from above and from afar, every border tile and the row behind is
+/// compared with the same tiles beside level-5 ones, under the physical
+/// atmosphere.
 ///
-/// The bound is what the same frame drawn without air departs there — the
-/// fine tiles pinned to a coarse side are drawn on its chord, and lit by
-/// the pins' shared normals, which this change leaves as they are — and
-/// 1/255 at least, plus half a level: the two pictures are quantised to
-/// whole sRGB levels separately, so their departures can differ by half a
-/// level without the air adding anything. What is asked is that the air
-/// adds nothing to what the frame without it already shows. Two cases are
-/// held by [`LIMB_RATCHETS`] instead.
+/// The bound, every case alike: what the same frame drawn without air
+/// departs there, and 1/255 at least, plus half a level — the two pictures
+/// are quantised to whole sRGB levels separately, so their departures can
+/// differ by half a level without the air adding anything. What is asked is
+/// that the air adds nothing to what the frame without it already shows.
+///
+/// The level-3 fan from afar, on the bright ground, read 3.57 at sun 20°
+/// against 2.07 without air (on the software rasteriser 2.93), and the dense
+/// level-3 tile up to 27 at sun 20°, while the coarsest tile at a point
+/// decided where the fine tiles' corners were drawn: on its chord, and the
+/// air read the ground at the lift the finest tile's chord gave it.
 #[test]
 fn fine_tiles_beside_a_coarser_one_read_as_beside_their_level() {
     let Some(gpu) = device() else { return };
@@ -442,25 +467,30 @@ fn fine_tiles_beside_a_coarser_one_read_as_beside_their_level() {
         for (camera_name, view) in cameras() {
             for elevation in [45f64, 20.0] {
                 let to_sun = sun(elevation.to_radians());
-                let with = |west: &[TileCoord], physical: bool| {
+                let with = |west: &[TileCoord], physical: bool, dense: bool| {
                     let tiles: Vec<TileCoord> = fine.iter().chain(west).copied().collect();
-                    drawn(&gpu, &tiles, &view, colour, to_sun, physical)
+                    drawn(&gpu, &tiles, &view, colour, to_sun, physical, dense)
                 };
-                let (want, bare) = (with(&wests[0].1, true), with(&wests[0].1, false));
+                let (want, bare) = (
+                    with(&wests[0].1, true, false),
+                    with(&wests[0].1, false, false),
+                );
                 if let Some(dir) = std::env::var_os("TUILE_SEAM_PICTURES") {
                     image::RgbaImage::from_raw(WIDTH, HEIGHT, want.clone())
                         .expect("image")
                         .save(std::path::Path::new(&dir).join("film-control.png"))
                         .expect("save");
                 }
-                for (name, west) in &wests[1..] {
-                    let seen = with(west, true);
+                for ((name, west), dense) in wests[1..].iter().flat_map(|w| [(w, false), (w, true)])
+                {
+                    let seen = with(west, true, dense);
                     // Set to a directory, the level-3 case's pictures are
                     // written there: to look at, never compared.
                     if let Some(dir) = std::env::var_os("TUILE_SEAM_PICTURES") {
                         let at = std::path::Path::new(&dir).join(format!(
-                            "film-{}-{}-sun{elevation}-{}.png",
+                            "film-{}{}-{}-sun{elevation}-{}.png",
                             name.replace(' ', ""),
+                            if dense { "-dense" } else { "" },
                             camera_name.replace(' ', "-"),
                             if colour[0] < 10 { "ocean" } else { "bright" }
                         ));
@@ -470,20 +500,12 @@ fn fine_tiles_beside_a_coarser_one_read_as_beside_their_level() {
                             .expect("save");
                     }
                     let most = largest_deviation(&seen, &want, &view);
-                    let apart = largest_deviation(&with(west, false), &bare, &view);
-                    let ratchet = LIMB_RATCHETS
-                        .iter()
-                        .find(|(sun, _)| {
-                            *name == "level 3"
-                                && camera_name == "from afar"
-                                && elevation == *sun
-                                && colour[0] > 10
-                        })
-                        .map(|(_, bound)| *bound);
-                    let bound = ratchet.unwrap_or(apart.max(1.0) + 0.5);
+                    let apart = largest_deviation(&with(west, false, dense), &bare, &view);
+                    let bound = apart.max(1.0) + 0.5;
                     let case = format!(
-                        "{name}, {camera_name}, sun {elevation}°, ground {colour:?}: {most:.2} \
-                         (no air {apart:.2}, bound {bound:.2})"
+                        "{name} {}, {camera_name}, sun {elevation}°, ground {colour:?}: {most:.2} \
+                         (no air {apart:.2}, bound {bound:.2})",
+                        if dense { "dense" } else { "fans" }
                     );
                     if most > bound {
                         failed.push(case.clone());
