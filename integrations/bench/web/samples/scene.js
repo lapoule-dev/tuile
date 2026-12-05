@@ -7,7 +7,7 @@
 // the anomalies written are the ones drawn.
 //
 // The scene is a ground patch seen from above: a grid of 4 x 3 tiles over a
-// gradient, a ring of markers that orbits with the tape instant, and a probe
+// gradient, a circle of markers that orbits with the tape instant, and a probe
 // that crosses the picture. Known differences between the two versions:
 //
 //   - "before" draws tile (1,1) as a hole (black) for tape 3.0 to 4.2 s;
@@ -70,7 +70,7 @@ export function drawFrame(ctx, side, t, n) {
       ctx.fillRect(c * tw, r * th, tw, th);
     }
   }
-  // Markers on a ring, turning with the tape.
+  // Markers on a circle, turning with the tape.
   for (let k = 0; k < 8; k += 1) {
     const a = t * 0.6 + (k * Math.PI) / 4;
     ctx.fillStyle = '#e8e8f0';
@@ -160,4 +160,21 @@ export function downloadDelayAt(side, t) {
   if (side === 'before' && t >= 2.0 && t < 3.0) return t - 2.0 + 0.1;
   if (side === 'next' && t >= 5.5 && t < 6.0) return 0.5;
   return 0;
+}
+
+// The scenario's segments and the motion along them (what the run's
+// timeline.json carries as `segments`, `ground_speed_mps` and `agl_m`).
+export const SEGMENTS = [
+  { kind: 'path', start_s: 0.0, end_s: 2.5 },
+  { kind: 'hold', start_s: 2.5, end_s: 4.5 },
+  { kind: 'zoom', start_s: 4.5, end_s: 7.0 },
+  { kind: 'orbit', start_s: 7.0, end_s: 10.0 },
+];
+
+/** Ground speed (m/s) and height above the ground (m) at tape instant `t`. */
+export function motionAt(t) {
+  if (t < 2.5) return { speed: 8 + 4 * t, agl: 150 - 12 * t };
+  if (t < 4.5) return { speed: 0, agl: 120 };
+  if (t < 7.0) return { speed: 0, agl: 120 + ((t - 4.5) / 2.5) * 480 };
+  return { speed: 15, agl: 600 + ((t - 7.0) / 3.0) * 200 };
 }

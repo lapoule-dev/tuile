@@ -5,11 +5,14 @@
 // each run's anomaly strips along tape time.
 
 import { frameAt, neighbourEpisode, stallThreshold, tapeRange } from './align.js';
-import { gainFromSlider, Renderer, scaleLabel, sliderFromGain } from './diff.js';
+import { differenceLabel, gainFromSlider, pixelDifference, Renderer, scaleLabel, sliderFromGain } from './diff.js';
+import { FIGURES, repetitionsReport } from './figures.js';
 import { FrameSource } from './frames.js';
 import { formatSelection, parseSelection } from './state.js';
-import { comparable, listRuns, listScenarios, loadRun } from './store.js';
-import { anomalyStarts, describe, drawStrip, orderedStrips, sharedMax } from './timeline.js';
+import { comparable, listRuns, listScenarios, loadRun, loadRunMeta } from './store.js';
+import { panBy, paneToSource, resolve, sourcePixel, viewFromQuery, viewToQuery, zoomAt, zoomLabel } from './view.js';
+import { anomalyStarts, describe, drawSegmentBar, drawStrip, drawTrack, orderedStrips, sharedMax } from './timeline.js';
+import { arrangementForKey, arrangementPanes, blinkArrangement, rangeLabel, segmentAt, TRACKS, trackRange } from './tracks.js';
 
 const $ = (id) => document.getElementById(id);
 const SIDES = ['before', 'next'];
@@ -34,6 +37,15 @@ const app = {
   playing: false,
   gain: 8,
   markAny: true,
+  split: 0.5,
+  view: { fit: true },
+  pane: { w: 400, h: 220 },
+  src: { w: 640, h: 360 },
+  topNext: false,
+  arr: 'stack',
+  statsAt: 0,
+  thresh: 1,
+  hover: null,
   renderer: null,
   dirty: false,
   busy: false,
@@ -65,6 +77,9 @@ function updateUrl() {
     next: app.sel.next,
     t: app.t,
     gain: app.gain,
+    split: app.split,
+    arrangement: app.arr === 'stack' ? undefined : app.arr,
+    ...viewToQuery(app.view),
   };
   try {
     history.replaceState(null, '', `?${formatSelection(sel)}${BASE === '/store' ? '' : `&store=${BASE}`}`);
@@ -202,26 +217,44 @@ async function apply(t0) {
 function buildStrips() {
   for (const side of SIDES) {
     const host = $(`strips-${SIDE_ID[side]}`);
-    host.replaceChildren(...orderedStrips(app.run[side].timeline).map((strip) => {
+    const tl0 = app.run[side].timeline;
+    const seek = (canvas, ev) => setTime(((ev.clientX - canvas.getBoundingClientRect().left) / canvas.getBoundingClientRect().width) * app.tMax);
+    const bar = document.createElement('div');
+    bar.className = 'segbar';
+    bar.innerHTML = '<div class="lab"></div><canvas></canvas><div class="val"></div>';
+    bar.querySelector('.lab').textContent = tl0.segments ? 'Segment' : '';
+    const rows = orderedStrips(tl0).map((strip) => {
       const row = document.createElement('div');
       row.className = 'strow';
-      row.innerHTML = '<div class="lab"></div><canvas></canvas><div class="val"></div>';
-      row.querySelector('.lab').textContent = strip.label;
-      row.querySelector('.lab').title = `${strip.label}: per frame, along tape time (${strip.unit})`;
+      row.innerHTML = '<div class="lab"><span class="name"></span><span class="fig"></span></div><canvas></canvas><div class="val"></div>';
+      row.querySelector('.name').textContent = strip.label;
+      const figure = FIGURES.find((f) => f.id === strip.id);
+      const value = figure ? figure.get(app.run[side].summary) : undefined;
+      row.querySelector('.fig').textContent = Number.isFinite(value) ? `${formatFigure(value)} ${figure.unit}` : 'no figure';
+      row.querySelector('.lab').title = `${strip.label}: per frame, along tape time (${strip.unit}). The figure is the run's summary.json value${figure ? ` (${figure.unit})` : ''}.`;
       const canvas = row.querySelector('canvas');
-      const seek = (ev) => {
-        const r = canvas.getBoundingClientRect();
-        setTime(((ev.clientX - r.left) / r.width) * app.tMax);
-      };
       canvas.addEventListener('pointerdown', (ev) => {
         canvas.setPointerCapture(ev.pointerId);
-        seek(ev);
-        const move = (e2) => seek(e2);
+        seek(canvas, ev);
+        const move = (e2) => seek(canvas, e2);
         canvas.addEventListener('pointermove', move);
         canvas.addEventListener('pointerup', () => canvas.removeEventListener('pointermove', move), { once: true });
       });
       return row;
-    }));
+    });
+    const tracks = TRACKS.filter((t) => tl0[t.key]).map((t) => {
+      const row = document.createElement('div');
+      row.className = 'strow track';
+      row.dataset.track = t.id;
+      row.innerHTML = '<div class="lab"><span class="name"></span><span class="fig"></span></div><canvas></canvas><div class="val"></div>';
+      row.querySelector('.name').textContent = t.label;
+      row.querySelector('.fig').textContent = rangeLabel(trackRange(tl0[t.key]), t.unit);
+      row.querySelector('.lab').title = `${t.label} (${t.unit}) along tape time, drawn between its own minimum and maximum.`;
+      const canvas = row.querySelector('canvas');
+      canvas.addEventListener('pointerdown', (ev) => seek(canvas, ev));
+      return row;
+    });
+    host.replaceChildren(...(tl0.segments ? [bar] : []), ...rows, ...tracks);
   }
 }
 
@@ -229,12 +262,23 @@ function drawStrips() {
   for (const side of SIDES) {
     const tl = app.run[side]?.timeline;
     if (!tl) continue;
-    const rows = $(`strips-${SIDE_ID[side]}`).querySelectorAll('.strow');
+    const host = $(`strips-${SIDE_ID[side]}`);
+    const rows = host.querySelectorAll('.strow:not(.track)');
+    const bar = host.querySelector('.segbar canvas');
+    if (bar) drawSegmentBar(bar, tl, app.tMax);
+    for (const row of host.querySelectorAll('.strow.track')) {
+      const t = TRACKS.find((x) => x.id === row.dataset.track);
+      drawTrack(row.querySelector('canvas'), tl, tl[t.key], trackRange(tl[t.key]), app.tMax);
+    }
     orderedStrips(tl).forEach((strip, i) => {
       const max = sharedMax(strip, SIDES.map((s) => app.run[s].timeline));
       drawStrip(rows[i].querySelector('canvas'), tl, strip, max, app.tMax, !tl.valid);
     });
   }
+}
+
+function formatFigure(v) {
+  return v === 0 ? '0' : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
 }
 
 // ---- layout ---------------------------------------------------------------
@@ -243,30 +287,36 @@ function layout() {
   const run = app.run.before;
   if (!run) return;
   const [vw, vh] = run.manifest.render.viewport;
-  const aspect = vw / vh;
+  app.src = { w: vw, h: vh };
   const stage = $('stage');
   const narrow = matchMedia('(max-width: 860px)').matches;
   const availH = stage.clientHeight - 16;
-  const availW = stage.clientWidth - 24;
+  const availW = stage.clientWidth - 24 - 10;
+  // The pictures' share of the width; the strips keep at least 380 px.
+  let paneW = Math.floor(availW * app.split);
+  if (!narrow) paneW = Math.max(240, Math.min(paneW, availW - 380));
   let paneH = Math.floor(availH / 3);
-  let paneW = Math.floor(paneH * aspect);
-  const maxW = narrow ? availW : Math.floor(availW * 0.46);
-  if (paneW > maxW) {
-    paneW = maxW;
-    paneH = Math.floor(paneW / aspect);
+  if (narrow) {
+    paneW = availW;
+    paneH = Math.max(150, Math.floor((availW * vh) / vw));
   }
-  if (narrow) paneH = Math.max(paneH, 150);
+  // The side panels keep a third of the height each, whatever the arrangement.
+  const panelH = paneH;
+  const count = arrangementPanes(app.arr, app.topNext).length;
+  // One picture alone fills the picture area (on a narrow screen it keeps its aspect).
+  const h = count === 1 && !narrow ? availH : paneH;
+  app.pane = { w: paneW, h };
   const dpr = window.devicePixelRatio || 1;
-  app.renderer.resize(Math.round(paneW * dpr), Math.round(paneH * dpr));
+  app.renderer.resize(Math.round(paneW * dpr), Math.round(h * dpr), count);
   const gl = $('gl');
   gl.style.width = `${paneW}px`;
-  gl.style.height = `${paneH * 3}px`;
-  for (const id of ['b', 'd', 'n']) $(`panel-${id}`).style.height = `${paneH}px`;
-  ['b', 'd', 'n'].forEach((id, i) => {
-    $(`chip-${id}`).style.top = `${i * paneH + 6}px`;
-  });
-  $('nofr-b').style.top = `${paneH / 2 - 8}px`;
-  $('nofr-n').style.top = `${2 * paneH + paneH / 2 - 8}px`;
+  gl.style.height = `${h * count}px`;
+  for (const id of ['b', 'd', 'n']) $(`panel-${id}`).style.height = `${panelH}px`;
+  for (let i = 0; i < 3; i += 1) {
+    $(`chip-${i}`).hidden = i >= count;
+    $(`chip-${i}`).style.top = `${i * h + 6}px`;
+    $(`nofr-${i}`).style.top = `${i * h + h / 2 - 8}px`;
+  }
   drawStrips();
   updateCursor();
   requestRender();
@@ -333,13 +383,30 @@ async function renderOnce() {
   }));
   if (gen !== app.generation) return;
   const noVideo = !app.source.before || !app.source.next;
+  const v = resolve(app.view, app.pane, app.src);
+  const panes = arrangementPanes(app.arr, app.topNext);
   app.renderer.draw({
     gain: app.gain,
     markAny: app.markAny,
+    panes,
     missing: at.map((f) => f.missing || noVideo),
+    dpr: window.devicePixelRatio || 1,
+    centre: [v.cx, v.cy],
+    scale: v.scale,
   });
-  $('nofr-b').hidden = !at[0].missing;
-  $('nofr-n').hidden = !at[1].missing;
+  updateDifference(at, noVideo);
+  $('zoom').textContent = zoomLabel(app.view, app.pane, app.src, window.devicePixelRatio || 1);
+  for (let i = 0; i < 3; i += 1) {
+    const p = panes[i];
+    const note = $(`nofr-${i}`);
+    let text = '';
+    if (p) {
+      if (p.mode === 1) text = panes.length === 1 && (at[0].missing || at[1].missing) ? 'no frame on one side at this instant' : '';
+      else if (at[p.mode === 2 || p.topNext ? 1 : 0].missing) text = 'no frame at this instant';
+    }
+    note.hidden = !text;
+    note.textContent = text;
+  }
   $('scrub').value = String(app.t);
   $('time').textContent = `tape ${app.t.toFixed(3)} s / ${app.tMax.toFixed(2)} s`;
   updateCursor();
@@ -368,18 +435,39 @@ function updateInfo(at = frames()) {
       bad.textContent = `INVALID: ${tl.reasons.join(', ')}`;
       info.append(' ', bad);
     }
-    const chip = $(`chip-${id}`);
-    chip.textContent = `${title.toUpperCase()}${tl.valid ? '' : ' (INVALID)'} · ${run.manifest.engine.version}`;
-    chip.style.background = tl.valid ? '' : 'rgba(190, 20, 20, 0.85)';
-    const rows = $(`strips-${id}`).querySelectorAll('.strow');
+    const rows = $(`strips-${id}`).querySelectorAll('.strow:not(.track)');
+    for (const row of $(`strips-${id}`).querySelectorAll('.strow.track')) {
+      const t = TRACKS.find((x) => x.id === row.dataset.track);
+      row.querySelector('.val').textContent = f.index >= 0 ? `${Number(tl[t.key][f.index]).toFixed(1)} ${t.unit}` : '';
+    }
+    const seg = segmentAt(tl.segments, app.t);
+    $(`strips-${id}`).querySelector('.segbar .val')?.replaceChildren(seg ? seg.kind : '');
     orderedStrips(tl).forEach((strip, k) => {
       const cell = rows[k].querySelector('.val');
       cell.textContent = f.index >= 0 ? describe(strip, tl, f.index) : '';
       cell.title = f.index >= 0 && strip.id === 'download_delay' ? `${tl.download_waiting[f.index]} tile(s) waiting at this frame` : '';
     });
   });
-  $('chip-d').textContent = 'DIFFERENCE';
+  updateChips();
   $('b-back').disabled = $('b-fwd').disabled = $('n-back').disabled = $('n-fwd').disabled = !app.run.before;
+}
+
+/** The chip of each picture drawn: what it shows, from which version, and loudly when that run is invalid. */
+function updateChips() {
+  if (!app.run.before || !app.run.next) return;
+  arrangementPanes(app.arr, app.topNext).forEach((p, i) => {
+    const chip = $(`chip-${i}`);
+    if (p.mode === 1) {
+      chip.textContent = 'DIFFERENCE';
+      chip.style.background = '';
+      return;
+    }
+    const next = p.mode === 2 || p.topNext;
+    const run = next ? app.run.next : app.run.before;
+    const name = next ? (p.mode === 0 ? 'NEW (BLINK)' : 'NEW') : 'BEFORE';
+    chip.textContent = `${name}${run.timeline.valid ? '' : ' (INVALID)'} · ${run.manifest.engine.version}`;
+    chip.style.background = run.timeline.valid ? '' : 'rgba(190, 20, 20, 0.85)';
+  });
 }
 
 function setPlaying(on) {
@@ -461,13 +549,252 @@ new ResizeObserver(() => layout()).observe($('stage'));
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key;
-  if (k === ' ') setPlaying(!app.playing);
+  if (k === 'Escape') closeOverlay();
+  else if (!$('overlay').hidden) return;
+  else if (k === ' ') setPlaying(!app.playing);
   else if (k === 'ArrowLeft') stepSide(e.shiftKey ? 'before' : 'next', -1);
   else if (k === 'ArrowRight') stepSide(e.shiftKey ? 'before' : 'next', 1);
   else if (k === 'a' || k === 'A') jumpAnomaly(e.shiftKey ? -1 : 1);
+  else if (arrangementForKey(k)) setArrangement(arrangementForKey(k));
+  else if (k === 'b' || k === 'B') toggleBlink();
+  else if (k === '0' || k === 'Home') fitView();
+  else if (k === 'r' || k === 'R') openOverlay('reps');
+  else if (k === 'l' || k === 'L') openOverlay('legend');
   else return;
   e.preventDefault();
 });
+
+// ---- zoom, pan, pixel readout, blink --------------------------------------
+
+function fitView() {
+  app.view = { fit: true };
+  requestRender();
+  updateUrlSoon();
+}
+
+function toggleBlink() {
+  if (app.arr === 'stack') {
+    app.topNext = !app.topNext;
+    $('blink').setAttribute('aria-pressed', String(app.topNext));
+  } else {
+    // One picture alone: Before and New flip in place, at full size.
+    setArrangement(blinkArrangement(app.arr));
+    return;
+  }
+  updateInfo();
+  requestRender();
+}
+
+function setArrangement(arr) {
+  app.arr = arr;
+  for (const a of ['stack', 'before', 'diff', 'next']) $(`arr-${a}`).setAttribute('aria-pressed', String(a === arr));
+  layout();
+  updateInfo();
+  updateUrlSoon();
+}
+
+/** Pane index and pane-local position (CSS pixels) of a pointer event on the canvas. */
+function panePoint(ev) {
+  const r = $('gl').getBoundingClientRect();
+  const x = ev.clientX - r.left;
+  const y = ev.clientY - r.top;
+  const count = arrangementPanes(app.arr, app.topNext).length;
+  const pane = Math.min(count - 1, Math.max(0, Math.floor(y / app.pane.h)));
+  return { pane, px: x, py: y - pane * app.pane.h };
+}
+
+$('gl').addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  const { px, py } = panePoint(ev);
+  const factor = Math.exp(-ev.deltaY * (ev.deltaMode === 1 ? 0.05 : 0.0022) * (ev.ctrlKey ? 4 : 1));
+  app.view = zoomAt(app.view, app.pane, app.src, px, py, factor);
+  requestRender();
+  updateUrlSoon();
+  showPixel(ev);
+}, { passive: false });
+
+let drag = null;
+$('gl').addEventListener('pointerdown', (ev) => {
+  $('gl').setPointerCapture(ev.pointerId);
+  drag = { x: ev.clientX, y: ev.clientY };
+  $('gl').classList.add('dragging');
+});
+$('gl').addEventListener('pointermove', (ev) => {
+  if (drag) {
+    app.view = panBy(app.view, app.pane, app.src, ev.clientX - drag.x, ev.clientY - drag.y);
+    drag = { x: ev.clientX, y: ev.clientY };
+    requestRender();
+    updateUrlSoon();
+  }
+  showPixel(ev);
+});
+const endDrag = () => {
+  drag = null;
+  $('gl').classList.remove('dragging');
+};
+$('gl').addEventListener('pointerup', endDrag);
+$('gl').addEventListener('pointercancel', endDrag);
+$('gl').addEventListener('pointerleave', () => { app.hover = null; $('pixel').textContent = 'Point at a picture to read a pixel.'; });
+$('gl').addEventListener('dblclick', fitView);
+
+let hoverQueued = false;
+function showPixel(ev) {
+  app.hover = { clientX: ev.clientX, clientY: ev.clientY };
+  if (hoverQueued) return;
+  hoverQueued = true;
+  requestAnimationFrame(() => {
+    hoverQueued = false;
+    if (app.hover) updatePixel(app.hover);
+  });
+}
+
+/** The pixel under the pointer: its position, its value in Before and New, and the difference in code values. */
+function updatePixel(h) {
+  const out = $('pixel');
+  const { px, py } = panePoint(h);
+  const [sx, sy] = paneToSource(app.view, app.pane, app.src, px, py);
+  const pix = sourcePixel(sx, sy, app.src);
+  if (!pix) {
+    out.textContent = 'outside the picture';
+    return;
+  }
+  const at = frames();
+  const [x, y] = pix;
+  const read = (i) => (at[i].missing || !app.source[SIDES[i]] ? null : app.renderer.readPixel(i, x, y));
+  const a = read(0);
+  const b = read(1);
+  const fmt = (v) => (v ? `rgb(${v.join(', ')})` : 'no frame');
+  let line = `pixel (${x}, ${y})\nBefore ${fmt(a)}   New ${fmt(b)}`;
+  if (a && b) {
+    const d = pixelDifference(a, b);
+    line += `\ndifference ${d.d.join(', ')} (largest ${d.max} of 255)`;
+  }
+  out.textContent = line;
+}
+
+/** The count of differing pixels and the largest difference, at this frame; throttled while playing. */
+function updateDifference(at, noVideo) {
+  const out = $('diffcount');
+  if (noVideo) {
+    out.textContent = 'no pictures to compare';
+    return;
+  }
+  if (at.some((f) => f.missing)) {
+    out.textContent = 'no frame on one side at this instant: nothing to compare';
+    return;
+  }
+  const now = performance.now();
+  if (app.playing && now - app.statsAt < 300) return;
+  app.statsAt = now;
+  out.textContent = differenceLabel(app.renderer.difference(app.thresh));
+}
+
+$('thresh').addEventListener('input', (e) => {
+  const v = Math.round(Number(e.target.value));
+  if (v >= 1 && v <= 255) {
+    app.thresh = v;
+    app.statsAt = 0;
+    requestRender();
+  }
+});
+for (const a of ['stack', 'before', 'diff', 'next']) $(`arr-${a}`).addEventListener('click', () => setArrangement(a));
+$('fit').addEventListener('click', fitView);
+$('blink').addEventListener('click', toggleBlink);
+$('split').addEventListener('input', (e) => {
+  app.split = Number(e.target.value);
+  layout();
+  updateUrlSoon();
+});
+
+// ---- legend and repetitions ------------------------------------------------
+
+function openOverlay(which) {
+  $('overlay').hidden = false;
+  $('legend').hidden = which !== 'legend';
+  $('reps').hidden = which !== 'reps';
+  if (which === 'reps') loadRepetitions();
+}
+function closeOverlay() {
+  $('overlay').hidden = true;
+}
+$('open-legend').addEventListener('click', () => openOverlay('legend'));
+$('open-reps').addEventListener('click', () => openOverlay('reps'));
+$('overlay').addEventListener('click', (ev) => {
+  if (ev.target === $('overlay') || ev.target.classList.contains('close')) closeOverlay();
+});
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+async function loadRepetitions() {
+  const body = $('reps-body');
+  body.replaceChildren(el('p', '', 'Loading the runs of both versions...'));
+  const { scenario, digest } = app.sel;
+  const versions = [$('b-version').value, $('n-version').value];
+  try {
+    const sides = await Promise.all(versions.map((v) => Promise.all((app.runs[v] ?? []).map((r) => loadRunMeta(BASE, `runs/${scenario}/${digest}/${v}/${r}`)))));
+    const classes = [...new Set(sides.flat().map((r) => `${r.host.gpu} | ${r.host.driver}`))];
+    renderRepetitions(body, versions, sides, repetitionsReport(sides[0], sides[1], classes));
+  } catch (e) {
+    body.replaceChildren(el('p', 'why', e.message));
+  }
+}
+
+function range(f) {
+  return f ? `${formatFigure(f.median)}` : '-';
+}
+
+function renderRepetitions(body, versions, sides, report) {
+  const root = el('div', 'reps');
+  root.append(el('p', '', `Scenario ${app.sel.scenario}. Before: ${versions[0]}. New: ${versions[1]}. Each figure is the median of a version's valid runs with its spread (min to max); two versions differ on a figure only when their ranges do not overlap. Lower is better.`));
+  if (versions[0] === versions[1]) root.append(el('p', 'why', 'The same version is on both sides.'));
+  if (!report.compared) {
+    const why = el('div', 'why');
+    why.append(el('b', '', 'Figures are not compared: '), report.why.join('; '), '.');
+    root.append(why);
+  }
+  const table = el('table', 'reps');
+  const head = table.createTHead().insertRow();
+  for (const h of ['Figure', `Before (${report.valid.before} valid)`, `New (${report.valid.next} valid)`, 'Verdict']) head.append(el('th', '', h));
+  const tb = table.createTBody();
+  for (const f of report.figures) {
+    const row = tb.insertRow();
+    row.insertCell().textContent = `${f.label} (${f.unit})`;
+    for (const side of [f.before, f.next]) {
+      const c = row.insertCell();
+      c.append(el('div', '', range(side)));
+      c.append(el('div', 'range', side ? `${formatFigure(side.min)} to ${formatFigure(side.max)}, n=${side.n}` : 'no value'));
+    }
+    const v = row.insertCell();
+    if (!report.compared) v.append(el('span', 'verdict same', 'not compared'));
+    else if (f.differs) v.append(el('span', `verdict differs-${f.direction}`, `differs: New is ${f.direction}`));
+    else v.append(el('span', 'verdict same', 'does not differ'));
+  }
+  root.append(table);
+  ['Before', 'New'].forEach((title, i) => {
+    root.append(el('h3', '', `${title}: ${versions[i]}, ${sides[i].length} run${sides[i].length === 1 ? '' : 's'}`));
+    const ul = el('ul');
+    for (const r of sides[i]) {
+      const li = el('li', '', `${r.id} `);
+      if (r.valid) li.append('valid');
+      else li.append(el('span', 'bad', `INVALID: ${r.reasons.join(', ') || 'no reason given'}`), ' (listed, not in the figures)');
+      ul.append(li);
+    }
+    root.append(ul);
+  });
+  body.replaceChildren(root);
+}
+
+// The split and the view from the address, else the defaults.
+if (app.sel.split !== undefined && app.sel.split >= 0.3 && app.sel.split <= 0.85) app.split = app.sel.split;
+$('split').value = String(app.split);
+app.view = viewFromQuery({ z: app.sel.z, x: app.sel.x, y: app.sel.y });
+app.arr = app.sel.arrangement ?? 'stack';
+for (const a of ['stack', 'before', 'diff', 'next']) $(`arr-${a}`).setAttribute('aria-pressed', String(a === app.arr));
 
 // The gain from the address, else the default.
 if (app.sel.gain !== undefined && app.sel.gain >= 1 && app.sel.gain <= 255) app.gain = app.sel.gain;
