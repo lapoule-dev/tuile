@@ -391,9 +391,117 @@ pub fn i420_to_nv12(i420: &[u8], (width, height): (usize, usize)) -> Vec<u8> {
     out
 }
 
+/// Fixed-point BT.709 limited range, in 1/65536: the luma weights are
+/// 219/255 × (0.2126, 0.7152, 0.0722), the chroma ones 224/255 × the colour
+/// differences (each chroma row sums to 0).
+const LUMA: [i32; 3] = [11966, 40254, 4064];
+const CB: [i32; 3] = [-6597, -22187, 28784];
+const CR: [i32; 3] = [28784, -26147, -2637];
+
+/// The rows `rows` of an RGBA picture `w` wide as planar BT.709 limited
+/// range: luma rows into `luma`, the chroma rows they cover into `u` and `v`.
+fn i420_rows(
+    rgba: &[u8],
+    w: usize,
+    rows: std::ops::Range<usize>,
+    luma: &mut [u8],
+    u: &mut [u8],
+    v: &mut [u8],
+) {
+    let weigh = |k: &[i32; 3], r: i32, g: i32, b: i32| k[0] * r + k[1] * g + k[2] * b;
+    for (i, y) in rows.clone().enumerate() {
+        let row = &rgba[y * w * 4..(y + 1) * w * 4];
+        for (out, px) in luma[i * w..(i + 1) * w]
+            .iter_mut()
+            .zip(row.chunks_exact(4))
+        {
+            let (r, g, b) = (i32::from(px[0]), i32::from(px[1]), i32::from(px[2]));
+            *out = (16 + ((weigh(&LUMA, r, g, b) + (1 << 15)) >> 16)) as u8;
+        }
+    }
+    let cw = w / 2;
+    for (i, cy) in (rows.start / 2..rows.end / 2).enumerate() {
+        let top = &rgba[2 * cy * w * 4..(2 * cy + 1) * w * 4];
+        let bottom = &rgba[(2 * cy + 1) * w * 4..(2 * cy + 2) * w * 4];
+        for cx in 0..cw {
+            let sum = |c: usize| {
+                i32::from(top[8 * cx + c])
+                    + i32::from(top[8 * cx + 4 + c])
+                    + i32::from(bottom[8 * cx + c])
+                    + i32::from(bottom[8 * cx + 4 + c])
+            };
+            let (r, g, b) = (sum(0), sum(1), sum(2));
+            // Four pixels summed: their mean is a further quarter.
+            u[i * cw + cx] = (128 + ((weigh(&CB, r, g, b) + (1 << 17)) >> 18)) as u8;
+            v[i * cw + cx] = (128 + ((weigh(&CR, r, g, b) + (1 << 17)) >> 18)) as u8;
+        }
+    }
+}
+
+/// A tightly packed RGBA picture (alpha ignored) as planar 4:2:0, BT.709,
+/// limited range — what the film's encoders are handed — each chroma sample
+/// the mean of its four pixels. In fixed point, the rows split over
+/// `threads` threads. Both sides even.
+pub fn rgba_to_i420(rgba: &[u8], (w, h): (u32, u32), threads: usize) -> Vec<u8> {
+    let (w, h) = (w as usize & !1, h as usize & !1);
+    let mut out = vec![0u8; w * h + 2 * (w / 2) * (h / 2)];
+    if w < 2 || h < 2 || rgba.len() < w * h * 4 {
+        return out;
+    }
+    let (luma, chroma) = out.split_at_mut(w * h);
+    let (u, v) = chroma.split_at_mut((w / 2) * (h / 2));
+    // Bands of whole chroma rows.
+    let band = (h / 2).div_ceil(threads.max(1)) * 2;
+    std::thread::scope(|scope| {
+        let (mut luma, mut u, mut v) = (luma, u, v);
+        let mut y = 0;
+        while y < h {
+            let end = (y + band).min(h);
+            let (l_band, l_rest) = std::mem::take(&mut luma).split_at_mut((end - y) * w);
+            let (u_band, u_rest) = std::mem::take(&mut u).split_at_mut((end - y) / 2 * (w / 2));
+            let (v_band, v_rest) = std::mem::take(&mut v).split_at_mut((end - y) / 2 * (w / 2));
+            (luma, u, v) = (l_rest, u_rest, v_rest);
+            let rows = y..end;
+            if y == 0 && end == h {
+                i420_rows(rgba, w, rows, l_band, u_band, v_band);
+            } else {
+                scope.spawn(move || i420_rows(rgba, w, rows, l_band, u_band, v_band));
+            }
+            y = end;
+        }
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Black, white and grey land on the range's ends and middle; the
+    /// primaries on BT.709's limited-range values; split over threads or
+    /// not, the same planes.
+    #[test]
+    fn rgba_becomes_bt709_limited_range() {
+        let pixel = |rgb: [u8; 3]| {
+            let rgba: Vec<u8> = (0..4)
+                .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
+                .collect();
+            let p = rgba_to_i420(&rgba, (2, 2), 1);
+            (p[0], p[4], p[5])
+        };
+        assert_eq!(pixel([0, 0, 0]), (16, 128, 128));
+        assert_eq!(pixel([255, 255, 255]), (235, 128, 128));
+        assert_eq!(pixel([128, 128, 128]), (126, 128, 128));
+        assert_eq!(pixel([255, 0, 0]), (63, 102, 240));
+        assert_eq!(pixel([0, 255, 0]), (173, 42, 26));
+        assert_eq!(pixel([0, 0, 255]), (32, 240, 118));
+        let (w, h) = (34u32, 22u32);
+        let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 31 % 253) as u8).collect();
+        assert_eq!(
+            rgba_to_i420(&rgba, (w, h), 1),
+            rgba_to_i420(&rgba, (w, h), 4)
+        );
+    }
 
     /// Each plane's rows at the buffer's pitch, the planes one after the
     /// other — and a buffer as wide as the picture takes it as it is.

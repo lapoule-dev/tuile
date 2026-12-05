@@ -13,6 +13,7 @@ pub mod discs;
 pub mod encode;
 pub mod engine;
 pub mod extract;
+pub mod live;
 pub mod meter;
 #[cfg(all(target_os = "linux", feature = "nvenc"))]
 pub mod nvenc;

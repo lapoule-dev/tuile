@@ -9,6 +9,8 @@
 //!   reordered frames). H.264 High, HEVC Main or Main10.
 //! - [`VtFilm`]: a render's [`Sink`] on [`encode`] — H.264, or the HEVC
 //!   Main10 mezzanine the final stage reads.
+//! - [`VtLive`]: a film encoded while it is drawn ([`crate::live`]): H.264,
+//!   no reordering, a constant quantiser, on the same session as [`encode`].
 //! - [`Decoder`]: a film's samples back to pictures (NV12, or P010 for a
 //!   ten-bit stream), in the order they are shown.
 //! - [`compress_profile`]: the final stage on a Mac, decoder to encoder.
@@ -58,8 +60,9 @@ use objc2_video_toolbox::{
     kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AllowOpenGOP,
     kVTCompressionPropertyKey_AverageBitRate, kVTCompressionPropertyKey_ColorPrimaries,
     kVTCompressionPropertyKey_DataRateLimits, kVTCompressionPropertyKey_ExpectedFrameRate,
-    kVTCompressionPropertyKey_MaxKeyFrameInterval,
+    kVTCompressionPropertyKey_MaxAllowedFrameQP, kVTCompressionPropertyKey_MaxKeyFrameInterval,
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+    kVTCompressionPropertyKey_MinAllowedFrameQP,
     kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
     kVTCompressionPropertyKey_ProfileLevel, kVTCompressionPropertyKey_Quality,
     kVTCompressionPropertyKey_RealTime, kVTCompressionPropertyKey_TransferFunction,
@@ -69,10 +72,11 @@ use objc2_video_toolbox::{
     VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord, VTDecompressionSession,
     VTEncodeInfoFlags, VTSessionSetProperty,
 };
-use tuile_mp4::film::{FilmWriter, Written};
+use tuile_mp4::film::{Entry, FilmWriter, Written};
 
 use crate::compress::Stream;
 use crate::encode::{node_spec, Frame, Input, NodeCodec, Out, Rate, Spec};
+use crate::live::{LiveBackend, LiveSpec, Packet};
 use crate::sink::Sink;
 use crate::Error;
 
@@ -220,6 +224,8 @@ struct Unit {
     /// On a key frame, the stream's parameter sets (VPS, SPS, PPS for
     /// HEVC; SPS, PPS for H.264).
     sets: Vec<Vec<u8>>,
+    /// When the encoder handed it back.
+    done: Instant,
 }
 
 /// The parameter sets of a format description, and the length of the NAL
@@ -306,6 +312,7 @@ unsafe fn unit_of(sample: &CMSampleBuffer, hevc: bool) -> Result<Unit, String> {
             key,
             shown,
             sets,
+            done: Instant::now(),
         })
     }
 }
@@ -313,6 +320,9 @@ unsafe fn unit_of(sample: &CMSampleBuffer, hevc: bool) -> Result<Unit, String> {
 /// What the encoder's callback is handed.
 struct Context {
     hevc: bool,
+    /// A frame's duration in the session's time scale: a picture's
+    /// presentation time over it is the frame it is shown as.
+    ticks: u64,
     units: Sender<Result<Unit, String>>,
 }
 
@@ -334,7 +344,11 @@ unsafe extern "C-unwind" fn encoded(
         // SAFETY: `sample` is valid for the length of this call, and
         // everything read from it is copied before returning.
         unsafe { unit_of(&*sample, context.hevc) }
-    };
+    }
+    .map(|mut unit| {
+        unit.shown /= context.ticks.max(1);
+        unit
+    });
     let _ = context
         .units
         .send(unit.map_err(|why| format!("VideoToolbox: {why}")));
@@ -355,8 +369,31 @@ impl Drop for Session {
     }
 }
 
-/// A session opened for `spec`, and where its pictures come back.
-fn open(spec: &Spec) -> Result<(Session, Receiver<Result<Unit, String>>), String> {
+/// How a session is asked to run beside what its [`Spec`] says: the
+/// clock its pictures are stamped on, and for a film encoded while it is
+/// drawn, a constant quantiser and latency before quality.
+struct Tuning {
+    /// A frame's duration, `num / den` seconds.
+    period: (u32, u32),
+    /// A constant quantiser, in place of the spec's rate.
+    qp: Option<u8>,
+    real_time: bool,
+}
+
+impl Tuning {
+    /// A film's: `fps` frames a second, the spec's rate, quality first.
+    fn film(spec: &Spec) -> Self {
+        Self {
+            period: (1, spec.fps.max(1)),
+            qp: None,
+            real_time: false,
+        }
+    }
+}
+
+/// A session opened for `spec`, tuned by `tuning`, and where its pictures
+/// come back.
+fn open(spec: &Spec, tuning: &Tuning) -> Result<(Session, Receiver<Result<Unit, String>>), String> {
     let hevc = match spec.out {
         Out::H264 => false,
         Out::Hevc => true,
@@ -372,8 +409,13 @@ fn open(spec: &Spec) -> Result<(Session, Receiver<Result<Unit, String>>), String
             spec.input.bit_depth()
         ));
     }
+    let (num, den) = (tuning.period.0.max(1), tuning.period.1.max(1));
     let (units, received) = channel();
-    let context = Box::into_raw(Box::new(Context { hevc, units }));
+    let context = Box::into_raw(Box::new(Context {
+        hevc,
+        ticks: u64::from(num),
+        units,
+    }));
     let (width, height) = spec.size;
     let codec = if hevc {
         kCMVideoCodecType_HEVC
@@ -408,7 +450,6 @@ fn open(spec: &Spec) -> Result<(Session, Receiver<Result<Unit, String>>), String
             context,
         }
     };
-    let fps = spec.fps.max(1);
     let yes: &CFType = CFBoolean::new(true);
     let no: &CFType = CFBoolean::new(false);
     // SAFETY: the system's constants.
@@ -419,17 +460,23 @@ fn open(spec: &Spec) -> Result<(Session, Receiver<Result<Unit, String>>), String
             (true, false) => kVTProfileLevel_HEVC_Main_AutoLevel,
         }
     };
-    // A key frame is forced at every GOP's first frame (`encode`); the
-    // encoder's own interval is left wider than that, or with frames
+    // A key frame is forced at every GOP's first frame (`Encoding::push`);
+    // the encoder's own interval is left wider than that, or with frames
     // reordered it places its key a B-group early.
     let interval = CFNumber::new_i32(spec.gop.saturating_mul(2).min(i32::MAX as u32) as i32);
-    let interval_seconds = CFNumber::new_f64(f64::from(2 * spec.gop) / f64::from(fps));
-    let per_second = CFNumber::new_i32(fps as i32);
+    let interval_seconds =
+        CFNumber::new_f64(f64::from(2 * spec.gop) * f64::from(num) / f64::from(den));
+    let per_second = if num == 1 {
+        CFNumber::new_i32(den as i32)
+    } else {
+        CFNumber::new_f64(f64::from(den) / f64::from(num))
+    };
     // A constant quality, or a mean with its ceiling: so many bytes in any
     // one second. Not both — measured on an M2, a session given a ceiling
     // ignores the quality it is asked and holds a mean of its own — so a
     // constant-quality film has no ceiling here, and its whole size is
-    // what the profile's cap holds (`crate::compress::deliver`).
+    // what the profile's cap holds (`crate::compress::deliver`). A
+    // constant quantiser, when tuned for one, takes the place of both.
     // SAFETY: the system's constants.
     let (rate_key, rate_value, ceiling): (&CFString, CFRetained<CFNumber>, Option<u32>) = unsafe {
         match spec.rate {
@@ -445,47 +492,59 @@ fn open(spec: &Spec) -> Result<(Session, Receiver<Result<Unit, String>>), String
             ),
         }
     };
-    let limits = ceiling.map(|ceiling| {
+    let constant = tuning.qp.map(|qp| CFNumber::new_i32(i32::from(qp)));
+    let limits = ceiling.filter(|_| constant.is_none()).map(|ceiling| {
         CFArray::from_retained_objects(&[
             CFNumber::new_f64(f64::from(ceiling) / 8.0),
             CFNumber::new_f64(1.0),
         ])
     });
     let reorder = if spec.b_frames > 0 { yes } else { no };
+    let real_time = if tuning.real_time { yes } else { no };
+    let set = |key: &CFString, value: &CFType| -> Result<(), String> {
+        // SAFETY: a key the system defines, and a value of the type it takes.
+        let status = unsafe { VTSessionSetProperty(&session.session, key, Some(value)) };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(format!("VideoToolbox: setting {key} failed ({status})"))
+        }
+    };
     // SAFETY: the system's constants, present on any macOS that has
     // VideoToolbox; values of the types the keys take.
     unsafe {
-        let required: [(&CFString, &CFType); 10] = [
-            // Not a live stream: quality before latency.
-            (kVTCompressionPropertyKey_RealTime, no),
-            (kVTCompressionPropertyKey_AllowFrameReordering, reorder),
-            (kVTCompressionPropertyKey_ProfileLevel, profile),
-            (rate_key, &rate_value),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, &interval),
-            (
-                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
-                &interval_seconds,
-            ),
-            (kVTCompressionPropertyKey_ExpectedFrameRate, &per_second),
-            // What the planes are: BT.709, as the render converts them.
-            (
-                kVTCompressionPropertyKey_ColorPrimaries,
-                kCVImageBufferColorPrimaries_ITU_R_709_2,
-            ),
-            (
-                kVTCompressionPropertyKey_TransferFunction,
-                kCVImageBufferTransferFunction_ITU_R_709_2,
-            ),
-            (
-                kVTCompressionPropertyKey_YCbCrMatrix,
-                kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-            ),
-        ];
-        for (key, value) in required {
-            let status = VTSessionSetProperty(&session.session, key, Some(value));
-            if status != 0 {
-                return Err(format!("VideoToolbox: setting {key} failed ({status})"));
-            }
+        // A film: quality before latency. A live film: latency first.
+        set(kVTCompressionPropertyKey_RealTime, real_time)?;
+        set(kVTCompressionPropertyKey_AllowFrameReordering, reorder)?;
+        set(kVTCompressionPropertyKey_ProfileLevel, profile)?;
+        if constant.is_none() {
+            set(rate_key, &rate_value)?;
+        }
+        set(kVTCompressionPropertyKey_MaxKeyFrameInterval, &interval)?;
+        set(
+            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+            &interval_seconds,
+        )?;
+        set(kVTCompressionPropertyKey_ExpectedFrameRate, &per_second)?;
+        // What the planes are: BT.709, as the render converts them.
+        set(
+            kVTCompressionPropertyKey_ColorPrimaries,
+            kCVImageBufferColorPrimaries_ITU_R_709_2,
+        )?;
+        set(
+            kVTCompressionPropertyKey_TransferFunction,
+            kCVImageBufferTransferFunction_ITU_R_709_2,
+        )?;
+        set(
+            kVTCompressionPropertyKey_YCbCrMatrix,
+            kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+        )?;
+        if let Some(constant) = &constant {
+            // The same quantiser as the lowest and the highest a frame may
+            // take: constant. Refused by an encoder that cannot hold it,
+            // and then the session is not opened.
+            set(kVTCompressionPropertyKey_MinAllowedFrameQP, constant)?;
+            set(kVTCompressionPropertyKey_MaxAllowedFrameQP, constant)?;
         }
         if let Some(limits) = &limits {
             check(
@@ -520,6 +579,106 @@ fn open(spec: &Spec) -> Result<(Session, Receiver<Result<Unit, String>>), String
     Ok((session, received))
 }
 
+/// A session at work: pictures pushed one at a time, the pictures it has
+/// encoded taken as they come, the rest at the end. The film's [`encode`]
+/// and a live film's [`VtLive`] both drive one.
+struct Encoding {
+    session: Session,
+    units: Receiver<Result<Unit, String>>,
+    key_frame: CFRetained<CFDictionary<CFString, CFType>>,
+    input: Input,
+    size: (usize, usize),
+    gop: u64,
+    period: (u32, u32),
+}
+
+// SAFETY: an encoding is used by one thread at a time, the one that owns
+// it; the session and the key-frame options are the system's reference-
+// counted objects, which may be used from any thread, and the callback's
+// context is read only by the encoder's own thread while the session lives,
+// and freed after it is invalidated.
+unsafe impl Send for Encoding {}
+
+impl Encoding {
+    fn open(spec: &Spec, tuning: &Tuning) -> Result<Self, String> {
+        let (session, units) = open(spec, tuning)?;
+        // SAFETY: the system's constant.
+        let force = unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame };
+        let key_frame =
+            CFDictionary::<CFString, CFType>::from_slices(&[force], &[CFBoolean::new(true)]);
+        Ok(Self {
+            session,
+            units,
+            key_frame,
+            input: spec.input,
+            size: spec.size,
+            gop: u64::from(spec.gop.max(1)),
+            period: (tuning.period.0.max(1), tuning.period.1.max(1)),
+        })
+    }
+
+    /// Picture `data` (tightly packed in the spec's input layout), shown
+    /// as frame `shown`; an IDR when `key`, and on every GOP's first frame.
+    fn push(&self, data: &[u8], shown: u64, key: bool) -> Result<(), String> {
+        let buffer = picture_buffer(self.input, self.size, data)?;
+        let options = (key || shown % self.gop == 0).then(|| self.key_frame.as_opaque());
+        let (num, den) = (i64::from(self.period.0), self.period.1 as i32);
+        // SAFETY: the session is ours and valid; the buffer is retained by
+        // the encoder for as long as it needs it.
+        check(
+            unsafe {
+                self.session.session.encode_frame(
+                    &buffer,
+                    CMTime::new(shown as i64 * num, den),
+                    CMTime::new(num, den),
+                    options,
+                    null_mut(),
+                    null_mut(),
+                )
+            },
+            "encoding a picture",
+        )
+    }
+
+    /// The pictures encoded since the last call, without waiting.
+    fn ready(&self) -> Vec<Result<Unit, String>> {
+        self.units.try_iter().collect()
+    }
+
+    /// Every picture still held, once the encoder has handed back all it
+    /// was given; the session closed.
+    fn complete(self) -> Result<Vec<Result<Unit, String>>, String> {
+        // SAFETY: the session is ours; this returns once every picture given
+        // has been called back.
+        check(
+            unsafe { self.session.session.complete_frames(kCMTimeInvalid) },
+            "finishing",
+        )?;
+        let rest = self.ready();
+        drop(self.session);
+        Ok(rest)
+    }
+}
+
+/// The sample entry of a stream of `out` at `size`, from its first
+/// picture's parameter sets.
+fn entry_of(out: Out, (width, height): (u16, u16), unit: &Unit) -> Result<Entry, String> {
+    match out {
+        Out::H264 => {
+            let [sps, pps, ..] = unit.sets.as_slice() else {
+                return Err("VideoToolbox: the first picture came without parameter sets".into());
+            };
+            tuile_mp4::film::avc1(width, height, sps, pps)
+        }
+        _ => {
+            let sets: Vec<&[u8]> = unit.sets.iter().map(Vec::as_slice).collect();
+            let record = tuile_mp4::spatial::hevc_record(&sets).map_err(|e| e.to_string())?;
+            tuile_mp4::film::hvc1(width, height, &record)
+        }
+    }
+    .map_err(|e| e.to_string())
+}
+
 /// Encodes `frames` as `spec` says into a film at `path`. Returns what was
 /// written and the seconds spent.
 pub fn encode(
@@ -528,36 +687,21 @@ pub fn encode(
     path: &Path,
 ) -> Result<(Written, f64), String> {
     let began = Instant::now();
-    let (session, units) = open(spec)?;
+    let encoding = Encoding::open(spec, &Tuning::film(spec))?;
     let fps = spec.fps.max(1) as i32;
-    let (width, height) = (
+    let size = (
         u16::try_from(spec.size.0).map_err(|e| e.to_string())?,
         u16::try_from(spec.size.1).map_err(|e| e.to_string())?,
     );
     let mut writer: Option<FilmWriter> = None;
     let mut written = 0u64;
-    let mut drain = |writer: &mut Option<FilmWriter>| -> Result<(), String> {
-        while let Ok(unit) = units.try_recv() {
+    let mut take = |writer: &mut Option<FilmWriter>,
+                    units: Vec<Result<Unit, String>>|
+     -> Result<(), String> {
+        for unit in units {
             let unit = unit?;
             if writer.is_none() {
-                let entry = match spec.out {
-                    Out::H264 => {
-                        let [sps, pps, ..] = unit.sets.as_slice() else {
-                            return Err(
-                                "VideoToolbox: the first picture came without parameter sets"
-                                    .into(),
-                            );
-                        };
-                        tuile_mp4::film::avc1(width, height, sps, pps)
-                    }
-                    _ => {
-                        let sets: Vec<&[u8]> = unit.sets.iter().map(Vec::as_slice).collect();
-                        let record =
-                            tuile_mp4::spatial::hevc_record(&sets).map_err(|e| e.to_string())?;
-                        tuile_mp4::film::hvc1(width, height, &record)
-                    }
-                }
-                .map_err(|e| e.to_string())?;
+                let entry = entry_of(spec.out, size, &unit)?;
                 if let Some(dir) = path.parent() {
                     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                 }
@@ -572,43 +716,15 @@ pub fn encode(
         }
         Ok(())
     };
-    // SAFETY: the system's constant.
-    let force = unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame };
-    let key_frame =
-        CFDictionary::<CFString, CFType>::from_slices(&[force], &[CFBoolean::new(true)]);
-    let gop = u64::from(spec.gop.max(1));
     let mut sent = 0u64;
     for frame in frames {
         let frame = frame?;
-        let buffer = picture_buffer(spec.input, spec.size, &frame.data)?;
-        let options = (frame.key || frame.shown % gop == 0).then(|| key_frame.as_opaque());
-        // SAFETY: the session is ours and valid; the buffer is retained by
-        // the encoder for as long as it needs it.
-        check(
-            unsafe {
-                session.session.encode_frame(
-                    &buffer,
-                    CMTime::new(frame.shown as i64, fps),
-                    CMTime::new(1, fps),
-                    options,
-                    null_mut(),
-                    null_mut(),
-                )
-            },
-            "encoding a picture",
-        )?;
+        encoding.push(&frame.data, frame.shown, frame.key)?;
         sent += 1;
-        drain(&mut writer)?;
+        take(&mut writer, encoding.ready())?;
     }
-    // SAFETY: the session is ours; this returns once every picture given
-    // has been called back.
-    check(
-        unsafe { session.session.complete_frames(kCMTimeInvalid) },
-        "finishing",
-    )?;
-    drain(&mut writer)?;
-    drop(drain);
-    drop(session);
+    let rest = encoding.complete()?;
+    take(&mut writer, rest)?;
     if written != sent {
         return Err(format!(
             "VideoToolbox gave back {written} of {sent} pictures"
@@ -619,6 +735,106 @@ pub fn encode(
         .finish()
         .map_err(|e| e.to_string())?;
     Ok((film, began.elapsed().as_secs_f64()))
+}
+
+/// A live film's backend on the Mac's encoder (see [`crate::live`]): H.264
+/// High, no reordering, a constant quantiser on H.264's scale, every
+/// picture's time on the film's exact period, and the session asked for
+/// latency first when `real_time`. The encoder works on its own hardware,
+/// asynchronously: a picture handed in returns at once, and comes back
+/// encoded on the encoder's thread.
+pub struct VtLive {
+    encoding: Option<Encoding>,
+    size: (u16, u16),
+    described: bool,
+}
+
+impl VtLive {
+    pub fn open(spec: &LiveSpec, real_time: bool) -> Result<Self, String> {
+        let size = (spec.size.0 as usize, spec.size.1 as usize);
+        let (num, den) = (spec.period.num.max(1), spec.period.den.max(1));
+        let vt = Spec {
+            out: Out::H264,
+            bit_depth: 8,
+            input: Input::Iyuv,
+            size,
+            fps: (f64::from(den) / f64::from(num)).round().max(1.0) as u32,
+            preset: 1,
+            // Not read: the quantiser is constant.
+            rate: Rate::Vbr { average: 0, max: 0 },
+            gop: spec.gop,
+            b_frames: 0,
+            lookahead: 0,
+            spatial_aq: false,
+            temporal_aq: false,
+            multipass: false,
+        };
+        let tuning = Tuning {
+            period: (num, den),
+            qp: Some(spec.quantiser),
+            real_time,
+        };
+        Ok(Self {
+            encoding: Some(Encoding::open(&vt, &tuning)?),
+            size: (
+                u16::try_from(size.0).map_err(|e| e.to_string())?,
+                u16::try_from(size.1).map_err(|e| e.to_string())?,
+            ),
+            described: false,
+        })
+    }
+
+    fn packets(&mut self, units: Vec<Result<Unit, String>>) -> Result<Vec<Packet>, String> {
+        let mut out = Vec::with_capacity(units.len());
+        for unit in units {
+            let unit = unit?;
+            let entry = if self.described {
+                None
+            } else {
+                self.described = true;
+                Some(entry_of(Out::H264, self.size, &unit)?)
+            };
+            out.push(Packet {
+                data: unit.data,
+                key: unit.key,
+                shown: unit.shown,
+                entry,
+                done: unit.done,
+            });
+        }
+        Ok(out)
+    }
+}
+
+impl LiveBackend for VtLive {
+    fn codec(&self) -> &'static str {
+        "h264"
+    }
+    fn name(&self) -> &'static str {
+        "videotoolbox"
+    }
+    fn picture(&mut self, n: u64, i420: &[u8], key: bool) -> Result<(), String> {
+        self.encoding
+            .as_ref()
+            .ok_or("the encoder is finished")?
+            .push(i420, n, key)
+    }
+    fn ready(&mut self) -> Result<Vec<Packet>, String> {
+        let units = self
+            .encoding
+            .as_ref()
+            .ok_or("the encoder is finished")?
+            .ready();
+        self.packets(units)
+    }
+    fn finish(&mut self) -> Result<Vec<Packet>, String> {
+        let units = self
+            .encoding
+            .take()
+            .ok_or("the encoder is finished")?
+            .complete()?;
+        self.packets(units)
+    }
 }
 
 /// What a render node asks of VideoToolbox.
@@ -1494,5 +1710,169 @@ mod tests {
         };
         assert!(e.lhvc.is_some(), "the second eye's layer");
         assert!(faststart(&out));
+    }
+
+    /// The bits of frame `n`'s code: one block of `BLOCK` pixels a bit, on
+    /// the picture's first row of blocks.
+    const BLOCK: usize = 32;
+    const BITS: usize = 12;
+
+    /// Frame `n`'s picture, RGBA: its index written in blocks (white for a
+    /// one, dark for a zero) over ground that moves.
+    fn coded(n: u64, (w, h): (usize, usize)) -> Vec<u8> {
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let v = if y < BLOCK && x < BITS * BLOCK {
+                    if n >> (x / BLOCK) & 1 == 1 {
+                        235
+                    } else {
+                        40
+                    }
+                } else {
+                    (60 + (x + 3 * n as usize) % 120 + y / 4) as u8
+                };
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&[v, v / 2 + 60, 255 - v, 255]);
+            }
+        }
+        rgba
+    }
+
+    /// The code read back from a decoded picture's luma: each block's
+    /// middle, bright or dark.
+    fn read_code(luma: &[u8], w: usize) -> u64 {
+        (0..BITS)
+            .map(|bit| {
+                let (cx, cy) = (bit * BLOCK + BLOCK / 2, BLOCK / 2);
+                u64::from(luma[cy * w + cx] > 128) << bit
+            })
+            .sum()
+    }
+
+    /// Each NAL unit of a length-prefixed sample.
+    fn nal_units(sample: &[u8]) -> Vec<&[u8]> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at + 4 <= sample.len() {
+            let len = u32::from_be_bytes(sample[at..at + 4].try_into().expect("four")) as usize;
+            out.push(&sample[at + 4..at + 4 + len]);
+            at += 4 + len;
+        }
+        out
+    }
+
+    /// The slice type of an H.264 slice NAL unit (after its header):
+    /// `first_mb_in_slice` and `slice_type`, two Exp-Golomb codes, read past
+    /// any emulation prevention byte.
+    fn slice_type(unit: &[u8]) -> u32 {
+        let mut rbsp = Vec::new();
+        let mut zeros = 0;
+        for &b in &unit[1..] {
+            if zeros >= 2 && b == 3 {
+                zeros = 0;
+                continue;
+            }
+            zeros = if b == 0 { zeros + 1 } else { 0 };
+            rbsp.push(b);
+        }
+        let mut bit = 0usize;
+        let mut read = || {
+            let b = rbsp[bit / 8] >> (7 - bit % 8) & 1;
+            bit += 1;
+            u32::from(b)
+        };
+        let mut ue = || {
+            let mut leading = 0;
+            while read() == 0 {
+                leading += 1;
+            }
+            (0..leading).fold(0u32, |v, _| v << 1 | read()) + (1 << leading) - 1
+        };
+        let _first_mb = ue();
+        ue() % 5
+    }
+
+    /// **A live film by the Mac's encoder is frame-exact**: decoded, sample
+    /// `n` shows the code of frame `n`; a gap is the placeholder's colour at
+    /// its own index; every slice is I or P (no B-frame), nothing is
+    /// reordered, the key frames are the GOP's; and each picture is within
+    /// the quantiser's step of what was handed in.
+    #[test]
+    fn a_live_film_by_the_mac_s_encoder_is_frame_exact() {
+        use crate::live::{LiveEncoder, Output};
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("live.mp4");
+        let size = (512usize, 256usize);
+        let gaps = [17u64, 18];
+        let spec = LiveSpec {
+            size: (size.0 as u32, size.1 as u32),
+            period: tuile_mp4::film::Period::per_second(30),
+            gop: 10,
+            quantiser: 20,
+            placeholder: [255, 0, 255],
+            threads: 2,
+        };
+        let backend = VtLive::open(&spec, true).expect("opens");
+        let mut live = LiveEncoder::open(spec.clone(), Box::new(backend), Output::File(path.clone()));
+        let frames = 40u64;
+        for n in 0..frames {
+            if gaps.contains(&n) {
+                live.gap(n);
+            } else {
+                live.picture(n, &coded(n, size), spec.size);
+            }
+        }
+        let report = live.finish();
+        assert!(report.whole(), "{report:?}");
+        assert_eq!(report.placeholders, gaps);
+        let t = track(&path);
+        assert_eq!(t.samples.len() as u64, frames);
+        assert!(
+            t.samples.iter().all(|s| s.composition == 0) && t.start == 0,
+            "reordered"
+        );
+        assert_eq!(keys(&t), (0..frames).step_by(10).collect::<Vec<_>>());
+        let mut file = std::fs::File::open(&path).expect("film");
+        let stream = Stream::of(t.clone()).expect("stream");
+        for n in 0..t.samples.len() {
+            let sample = stream.sample(&mut file, n).expect("sample");
+            for unit in nal_units(&sample) {
+                if matches!(unit[0] & 0x1f, 1 | 5) {
+                    let kind = slice_type(unit);
+                    assert!(kind == 0 || kind == 2, "sample {n}: slice type {kind}");
+                }
+            }
+        }
+        // The step of H.264's quantiser at `qp`: what a sample may be off by.
+        let step = 0.625 * 2f64.powf(f64::from(spec.quantiser) / 6.0);
+        let placeholder: Vec<u8> = (0..size.0 * size.1)
+            .flat_map(|_| [255u8, 0, 255, 255])
+            .collect();
+        let placeholder = crate::encode::rgba_to_i420(&placeholder, spec.size, 1);
+        let luma = size.0 * size.1;
+        let decoder = Decoder::of(&stream).expect("decoder");
+        let mut file = std::fs::File::open(&path).expect("film");
+        let mut seen = 0u64;
+        decoder
+            .decode_all(&stream, &mut file, |frame| {
+                let n = frame.shown;
+                let source = if gaps.contains(&n) {
+                    placeholder.clone()
+                } else {
+                    assert_eq!(read_code(&frame.data[..luma], size.0), n, "frame {n}");
+                    crate::encode::rgba_to_i420(&coded(n, size), spec.size, 1)
+                };
+                let error: f64 = frame.data[..luma]
+                    .iter()
+                    .zip(&source[..luma])
+                    .map(|(&a, &b)| f64::from(a.abs_diff(b)))
+                    .sum::<f64>()
+                    / luma as f64;
+                assert!(error <= step, "frame {n}: {error:.2} off, step {step:.2}");
+                seen += 1;
+                Ok(())
+            })
+            .expect("decodes");
+        assert_eq!(seen, frames);
     }
 }
