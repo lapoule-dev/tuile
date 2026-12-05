@@ -74,19 +74,23 @@ use tuile_film::ground::Ground;
 /// placed as if they reached the pole, a few degrees off at 52°N. The
 /// pack's drapes move, so its digest; its size, the selections and every
 /// frame's ground are the same.
+/// And again once the finest tile with a vertex at a point decides it (the
+/// stitch's rule): the ground read along a seam is the finer tile's. Of the
+/// 768 heights the survey reads, 391 move, by 0.19 m at most and 17 by more
+/// than a centimetre; the pack, the scene and every selection are the same.
 const RECORDED: &str = concat!(
     "{\"frames\":12,\"viewport\":[960,540],\"scene\":\"cb6dbb6b0f25b499\",\"pack_sha256\":\"a2c",
     "afb25158470cedc7c98c8f1f3b0e7b48c99d62ed3209e9bda666596904efe\",\"pack_bytes\":81384,\"sur",
     "vey_selections\":[\"695dfb50e1629ca4\",\"fa2ea7dfb3590923\",\"d67c0f3a55b4823b\",\"d67c0f3",
     "a55b4823b\",\"d87843c3f9c106a3\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a4\",\"40a650076e0f2",
     "011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",\"107f35b921999aaf\"]",
-    ",\"grounds\":[\"b07e0a99408d8d6f\",\"513d75aa8e50fa40\",\"0114fe5235f5c387\",\"43cf3d3bad4",
-    "80967\",\"7782a402064475bd\",\"74c058dff38bcd46\",\"d8f54af70d83926c\",\"f9b9884ad7c30752",
-    "\",\"7cc4fd63515a01aa\",\"c7f5a9b10940d6fa\",\"4e5feef85b6129fb\",\"93b2918a309da7f4\"],\"b",
-    "ake_selections\":[\"d230e4cf0d49dd86\",\"792210c85473191b\",\"dbc11687c65471cb\",\"dbc1168",
-    "7c65471cb\",\"0577ebb7dd71ddfc\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a4\",\"40a650076e0f2",
-    "011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",\"107f35b921999aaf\"]",
-    "}",
+    ",\"grounds\":[\"88ac47c4072eb033\",\"8e8bd02e2759e6fd\",\"827106de6f6d7403\",\"c6271c20c2a",
+    "6e800\",\"a31938fd3e8c23db\",\"6175936aa6e853a4\",\"32a8115ac62dea25\",\"dc1ad0bafc62a3c6",
+    "\",\"b15e74a5af196b9a\",\"55243ea8a5b7552d\",\"9fba99e1feb3d26e\",\"ae3546cb698eaac9\"],\"",
+    "bake_selections\":[\"d230e4cf0d49dd86\",\"792210c85473191b\",\"dbc11687c65471cb\",\"dbc116",
+    "87c65471cb\",\"0577ebb7dd71ddfc\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a4\",\"40a650076e0f",
+    "2011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",\"107f35b921999aaf\"",
+    "]}",
 );
 
 /// Places a side the ground's height is read at, each frame.
