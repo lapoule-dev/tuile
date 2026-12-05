@@ -2906,4 +2906,177 @@ mod tests {
             );
         }
     }
+
+    /// The levels a scripted zoom draws the ground at: from the first to
+    /// the last, three level changes deep.
+    const ZOOM_LEVELS: (u32, u32) = (12, 15);
+
+    /// The tiles a camera at `eye` draws under level-`level` tile `x`, `y`:
+    /// a tile refined while the eye is nearer its middle than twice its
+    /// size, down to the zoom's last level.
+    fn zoom_select(eye: DVec3, level: u32, x: u64, y: u64, out: &mut Vec<(u32, u64, u64)>) {
+        let size = PI / 2f64.powi(level as i32);
+        let (lon, lat) = (
+            -PI + (x as f64 + 0.5) * size,
+            -PI / 2.0 + (y as f64 + 0.5) * size,
+        );
+        let middle = geodetic_to_ecef(Geodetic {
+            lon,
+            lat,
+            height: relief(level, lon, lat),
+        });
+        if level < ZOOM_LEVELS.1 && (middle - eye).length() < 2.0 * size * 6.371e6 {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                zoom_select(eye, level + 1, 2 * x + dx, 2 * y + dy, out);
+            }
+        } else {
+            out.push((level, x, y));
+        }
+    }
+
+    /// A drawn vertex of one frame: where it is in the Earth's frame,
+    /// whether it is on one of its tile's sides, and whether its tile is the
+    /// finest of every tile whose ground touches that point.
+    type ZoomVertex = (DVec3, bool, bool);
+    /// One frame of the zoom: each drawn tile, its vertices by texture
+    /// coordinate.
+    type ZoomFrame = HashMap<(u32, u64, u64), HashMap<(u32, u32), ZoomVertex>>;
+
+    /// One frame of the zoom, from `eye`, every tile `spacings(level)`
+    /// spacings a side: each tile drawn, each of its vertices by texture
+    /// coordinate.
+    fn zoom_frame(spacings: &dyn Fn(u32) -> usize, eye: DVec3) -> ZoomFrame {
+        let (x, y) = (X >> 2, Y >> 2);
+        let mut cells = Vec::new();
+        for x in x - 3..=x + 3 {
+            for y in y - 3..=y + 3 {
+                zoom_select(eye, ZOOM_LEVELS.0, x, y, &mut cells);
+            }
+        }
+        let made = on_the_lattice(
+            cells
+                .iter()
+                .map(|&(l, x, y)| (l, x, y, tile(l, x, y, spacings(l), None)))
+                .collect(),
+        );
+        let deep = |c: &(u32, u64, u64)| {
+            let s = ZOOM_LEVELS.1 - c.0;
+            [c.1 << s, c.2 << s, (c.1 + 1) << s, (c.2 + 1) << s].map(|v| v as f64)
+        };
+        let boxes: Vec<[f64; 4]> = cells.iter().map(deep).collect();
+        stitched(&made)
+            .iter()
+            .zip(&boxes)
+            .map(|(m, b)| {
+                let mesh = &m.3.meshes[0];
+                let uvs = mesh.uvs.as_ref().expect("uvs");
+                let vertices = mesh
+                    .positions
+                    .iter()
+                    .zip(uvs)
+                    .map(|(p, uv)| {
+                        let (px, py) = (
+                            b[0] + f64::from(uv[0]) * (b[2] - b[0]),
+                            b[1] + (1.0 - f64::from(uv[1])) * (b[3] - b[1]),
+                        );
+                        let finest = boxes
+                            .iter()
+                            .zip(&cells)
+                            .filter(|(o, _)| o[0] <= px && px <= o[2] && o[1] <= py && py <= o[3])
+                            .all(|(_, c)| c.0 <= m.0);
+                        let on_side =
+                            |uv: &[f32; 2]| (0..4).any(|s| place(s, *uv).0.abs() < ON_THE_EDGE);
+                        let at = m.3.local_origin_ecef + Vec3::from(*p).as_dvec3();
+                        (
+                            (uv[0].to_bits(), uv[1].to_bits()),
+                            (at, on_side(uv), finest),
+                        )
+                    })
+                    .collect();
+                ((m.0, m.1, m.2), vertices)
+            })
+            .collect()
+    }
+
+    /// **A tile's vertex stays where it is while the tile is the finest at
+    /// its point.** A camera falls from 12 km to 800 m over a point and
+    /// climbs back, the ground drawn by levels 12 to 15 as it nears, each
+    /// frame stitched afresh: every tile sparse (two triangles), a dense
+    /// level 12 beside sparse finer tiles, and every tile dense. Of every
+    /// tile drawn in two frames running, no vertex on its sides whose tile
+    /// is the finest of the tiles touching its point in both frames moves,
+    /// and nothing inside it moves unless a vertex on its sides did: a
+    /// tile's own statement moves only where a finer one now has a vertex
+    /// at the same point, and its band follows. While the coarsest tile at a point decided, such vertices
+    /// moved by up to 317 m (34 pixels of a 1080-row picture at 60°), each
+    /// time a coarser neighbour came or went.
+    #[test]
+    fn a_vertex_stays_while_its_tile_is_the_finest_at_its_point() {
+        let kinds: [(&str, &dyn Fn(u32) -> usize); 3] = [
+            ("sparse", &|_| 1),
+            ("dense coarse beside sparse", &|l| {
+                if l == ZOOM_LEVELS.0 {
+                    8
+                } else {
+                    1
+                }
+            }),
+            ("dense", &|_| 8),
+        ];
+        let size = PI / 2f64.powi(ZOOM_LEVELS.0 as i32);
+        let (x, y) = ((X >> 2) as f64 + 0.37, (Y >> 2) as f64 + 0.61);
+        let (lon, lat) = (-PI + x * size, -PI / 2.0 + y * size);
+        let steps = 24;
+        let height =
+            |i: i32| 12_000.0 * (800.0f64 / 12_000.0).powf(f64::from(i) / f64::from(steps));
+        let heights: Vec<f64> = (0..=steps).chain((0..steps).rev()).map(height).collect();
+        for (name, spacings) in kinds {
+            let mut last: Option<HashMap<_, HashMap<_, ZoomVertex>>> = None;
+            let (mut moved, mut changes) = (Vec::new(), 0usize);
+            for (frame, h) in heights.iter().enumerate() {
+                let eye = geodetic_to_ecef(Geodetic {
+                    lon,
+                    lat,
+                    height: relief(ZOOM_LEVELS.1, lon, lat) + h,
+                });
+                let now = zoom_frame(spacings, eye);
+                if let Some(was) = &last {
+                    changes += usize::from(
+                        was.len() != now.len() || was.keys().any(|k| !now.contains_key(k)),
+                    );
+                    for (cell, a) in was {
+                        let Some(b) = now.get(cell) else { continue };
+                        let shift = |uv, pa: &DVec3| {
+                            let (pb, ..) = b.get(uv)?;
+                            Some((*pb - *pa).length()).filter(|d| *d > 1.0e-3)
+                        };
+                        // A side that took a finer statement slides the
+                        // band behind it; with no vertex of its sides
+                        // moved, nothing inside moves either.
+                        let side_moved = a
+                            .iter()
+                            .any(|(uv, (pa, side, _))| *side && shift(uv, pa).is_some());
+                        for (uv, (pa, side, fine_a)) in a {
+                            let Some(d) = shift(uv, pa) else { continue };
+                            let fine_b = b.get(uv).is_some_and(|v| v.2);
+                            if (*side && *fine_a && fine_b) || (!*side && !side_moved) {
+                                moved.push(format!("frame {frame}, tile {cell:?}: {d:.2} m"));
+                            }
+                        }
+                    }
+                }
+                last = Some(now);
+            }
+            assert!(
+                changes >= 30,
+                "{name}: the zoom changed the drawn set only {changes} times"
+            );
+            assert!(
+                moved.is_empty(),
+                "{name}: {} vertices moved where their tile is the finest: {}",
+                moved.len(),
+                moved.iter().take(8).cloned().collect::<Vec<_>>().join("; ")
+            );
+        }
+    }
 }
