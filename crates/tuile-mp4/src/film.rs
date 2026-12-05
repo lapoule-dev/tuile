@@ -661,26 +661,78 @@ pub struct Written {
     pub bytes: u64,
 }
 
+/// The time between two frames of a film: an exact fraction of a second,
+/// reduced (`1/60`, `1001/30000`), never a float.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Period {
+    pub num: u32,
+    pub den: u32,
+}
+
+impl Period {
+    /// `num / den` seconds, reduced; `None` when either is zero.
+    pub fn new(num: u32, den: u32) -> Option<Self> {
+        if num == 0 || den == 0 {
+            return None;
+        }
+        let (mut a, mut b) = (num, den);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        Some(Self {
+            num: num / a,
+            den: den / a,
+        })
+    }
+
+    /// One `fps`-th of a second.
+    pub fn per_second(fps: u32) -> Self {
+        Self {
+            num: 1,
+            den: fps.max(1),
+        }
+    }
+}
+
 impl FilmWriter {
     /// A film at `path` of `entry` (an `avc1`, `hvc1` or `av01`), `fps`
     /// frames a second.
     pub fn create(path: impl Into<PathBuf>, entry: Codec, fps: u32) -> Result<Self, Mp4Error> {
+        Self::create_timed(path, entry, Period::per_second(fps))
+    }
+
+    /// A film at `path` of `entry`, one frame every `period`: the track's
+    /// timescale is the period's denominator (in `TICKS` ticks each) and
+    /// every frame lasts its numerator, so the frame rate is exact.
+    pub fn create_timed(
+        path: impl Into<PathBuf>,
+        entry: Codec,
+        period: Period,
+    ) -> Result<Self, Mp4Error> {
         let path = path.into();
         if size_of(&entry).is_none() {
             return Err(Mp4Error::Atom("not a video sample entry".into()));
         }
+        let (Some(ticks), Some(timescale)) = (
+            period.num.max(1).checked_mul(crate::TICKS),
+            period.den.max(1).checked_mul(crate::TICKS),
+        ) else {
+            return Err(Mp4Error::Atom(format!(
+                "a period of {}/{} s has no timescale",
+                period.num, period.den
+            )));
+        };
         let mut spill_path = path.clone().into_os_string();
         spill_path.push(".samples");
         let spill_path = PathBuf::from(spill_path);
         let spill = BufWriter::new(File::create(&spill_path).map_err(io)?);
-        let ticks = crate::TICKS;
         Ok(Self {
             path,
             spill,
             spill_path,
             entry: dressed(entry),
             ticks,
-            timescale: fps.max(1) * ticks,
+            timescale,
             sizes: Vec::new(),
             sync: Vec::new(),
             shown: Vec::new(),
@@ -917,6 +969,40 @@ mod tests {
         }
         w.finish().expect("finish");
         path
+    }
+
+    /// A frame rate given as a whole number and the same rate as a period
+    /// write the same film, byte for byte; a period that is not a whole
+    /// fraction of a second is kept exact: its denominator the timescale,
+    /// its numerator each frame's duration.
+    #[test]
+    fn a_period_is_an_exact_frame_rate() {
+        let dir = tempfile::tempdir().expect("dir");
+        let frames = [(0, true, 0), (1, false, 2), (2, false, 1), (3, true, 3)];
+        let by_fps = std::fs::read(written(dir.path(), "fps.mp4", &frames)).expect("film");
+        let timed = |name: &str, period: Period| {
+            let path = dir.path().join(name);
+            let entry = avc1(64, 48, SPS, PPS).expect("entry");
+            let mut w = FilmWriter::create_timed(&path, entry, period).expect("writer");
+            for &(tag, key, shown) in &frames {
+                w.push(&[0, 0, 0, 2, 0x65, tag], key, shown).expect("push");
+            }
+            w.finish().expect("finish");
+            std::fs::read(path).expect("film")
+        };
+        let period = Period::new(2, 60).expect("a period");
+        assert_eq!(period, Period::per_second(30), "reduced");
+        assert_eq!(timed("timed.mp4", period), by_fps);
+        let ntsc = timed("ntsc.mp4", Period::new(1001, 30_000).expect("a period"));
+        let track = read_track(&mut std::io::Cursor::new(ntsc))
+            .expect("reads")
+            .expect("a track");
+        assert_eq!(track.timescale, 30_000 * crate::TICKS);
+        assert!(track
+            .samples
+            .iter()
+            .all(|s| s.duration == 1001 * crate::TICKS));
+        assert_eq!(Period::new(0, 30), None);
     }
 
     /// The index before the pictures, the colour said, and nothing left
