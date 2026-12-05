@@ -6,7 +6,8 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { listPrefix, parseRange, resolveUnder } from '../lib-files.mjs';
+import { listPrefix, resolveUnder } from '../lib-files.mjs';
+import { parseRange } from '../worker/src/range.js';
 
 test('byte ranges: closed, open-ended, suffix, and the unsatisfiable', () => {
   assert.deepEqual(parseRange('bytes=0-15', 100), { start: 0, end: 15 });
