@@ -382,11 +382,21 @@ impl Spec {
 /// Where a client's tile address lies in an archive: a geographic layer is
 /// stored one level down (two tiles at level 0 do not fit one archive tile),
 /// the project's convention for such layers; a web-mercator one as it is.
+///
+/// This is a copy of `tuile_tile_server::Grid::to_archive`, kept here so that
+/// the bench's binary links none of the tile server's stack.
+/// `tests/pin_tile_server.rs` is what holds it to the original.
 pub fn archive_coord(role: Role, level: u32, x: u64, y: u64) -> Option<TileCoord> {
-    let z = match role {
-        Role::Terrain => level.checked_add(1)?,
-        Role::Imagery => level,
+    // The grid's own bounds, as the tile server checks them: a geographic
+    // level has twice as many columns as rows, and stops one level short.
+    let (z, columns) = match role {
+        Role::Terrain => (level.checked_add(1)?, 2u64.checked_shl(level)?),
+        Role::Imagery => (level, 1u64.checked_shl(level)?),
     };
+    let rows = 1u64.checked_shl(level)?;
+    if x >= columns || y >= rows {
+        return None;
+    }
     TileCoord::new(
         u8::try_from(z).ok()?,
         u32::try_from(x).ok()?,
@@ -399,6 +409,11 @@ pub fn archive_coord(role: Role, level: u32, x: u64, y: u64) -> Option<TileCoord
 /// address `(level, x, y)`. Tiles go in by tile id, so what is written does
 /// not depend on the order they are given in: the same tiles give the same
 /// bytes. A tile that does not fit the grid is an error, never skipped.
+///
+/// The writer is the tile server's `archive::write_raw` in the bench's own
+/// words (same tile type, no compression, same header fix);
+/// `tests/pin_tile_server.rs` is what holds the two to each other: what one
+/// writes the other reads, tile for tile.
 pub fn write_archive(
     path: &Path,
     role: Role,
@@ -483,7 +498,14 @@ impl AsyncBackend for MemBackend {
     }
 }
 
-type Reader = AsyncPmTilesReader<MemBackend, HashMapCache>;
+/// An archive read from memory.
+pub type Reader = AsyncPmTilesReader<MemBackend, HashMapCache>;
+
+/// Opens an archive held in `bytes`. Tiles are read with
+/// [`archive_coord`]'s coordinates.
+pub async fn open_reader(bytes: Bytes) -> PmtResult<Reader> {
+    Reader::try_from_cached_source(MemBackend(bytes), HashMapCache::default()).await
+}
 
 /// How a corridor is opened.
 #[derive(Debug, Clone, Copy, Default)]
@@ -586,7 +608,7 @@ impl Corridor {
         let mut layers = Vec::with_capacity(bytes.len());
         for (layer, data) in bytes {
             let size = data.len() as u64;
-            let reader = Reader::try_from_cached_source(MemBackend(data), HashMapCache::default())
+            let reader = open_reader(data)
                 .await
                 .map_err(|e| format!("layer {}: {}: {e}", layer.name, layer.archive))?;
             let header = reader.get_header();
