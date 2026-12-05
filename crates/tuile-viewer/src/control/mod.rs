@@ -24,8 +24,13 @@
 //!   from a memory a test states ([`Device`]).
 //!
 //! Only the ends differ from a window: the frame is drawn into a texture per
-//! eye ([`Eyes`]) and read back after every frame, and every eye is scanned
-//! for ground left the clear colour.
+//! eye ([`Eyes`]) and read back after every frame through the readback
+//! buffer, and every eye is scanned for ground left the clear colour. The
+//! read-back has two policies, chosen by who drives ([`Start::capture`]):
+//! synchronous — the step waits for its frame and its scan, so [`State::eyes`]
+//! and [`Headless::picture`] are the frame just drawn — or streaming into a
+//! [`FrameSink`], which never waits and judges itself
+//! ([`Headless::capture_verdict`]).
 //!
 //! # Reading it
 //!

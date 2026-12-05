@@ -111,10 +111,16 @@ pub struct Kept {
 pub struct Keep {
     pub frames: Arc<Mutex<Vec<Kept>>>,
     pub gaps: Arc<Mutex<Vec<u64>>>,
+    /// Every index the sink was told of, frame or gap, in the order it was
+    /// told.
+    pub order: Arc<Mutex<Vec<u64>>>,
 }
 
 impl FrameSink for Keep {
     fn accept(&mut self, frame: u64, rgba: &[u8], size: (u32, u32)) {
+        if let Ok(mut order) = self.order.lock() {
+            order.push(frame);
+        }
         if let Ok(mut frames) = self.frames.lock() {
             frames.push(Kept {
                 frame,
@@ -125,6 +131,9 @@ impl FrameSink for Keep {
     }
 
     fn missed(&mut self, frame: u64) {
+        if let Ok(mut order) = self.order.lock() {
+            order.push(frame);
+        }
         if let Ok(mut gaps) = self.gaps.lock() {
             gaps.push(frame);
         }
@@ -452,6 +461,9 @@ impl Capture {
         }
     }
 
+    // `try_send` gives the job back when it fails, whole, so that its slot
+    // can be given back: the error is as large as the job on purpose.
+    #[allow(clippy::result_large_err)]
     fn send(&mut self, frame: MappedFrame, pending: &Pending) {
         let job = Job {
             frame,
