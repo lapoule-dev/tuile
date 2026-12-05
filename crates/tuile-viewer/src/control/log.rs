@@ -73,7 +73,7 @@ const OBSERVED_JSON_SCHEMA: &str = r#"{"type": "object"}"#;
 /// when the run asked for the budget's topics — a writer thread that owns the
 /// tape, so that the render thread hands over and goes on.
 enum Out {
-    Direct(tuile_tape::Tape),
+    Direct(Box<tuile_tape::Tape>),
     Threaded(super::topics::Threaded),
 }
 
@@ -104,7 +104,7 @@ impl Out {
 
     fn finish(self) -> Result<(), String> {
         match self {
-            Out::Direct(tape) => tape.finish().map(|_| ()).map_err(|e| e.to_string()),
+            Out::Direct(tape) => (*tape).finish().map(|_| ()).map_err(|e| e.to_string()),
             Out::Threaded(t) => t.finish(),
         }
     }
@@ -122,7 +122,7 @@ impl SessionLog {
     pub(super) fn open(path: &Path, pictures: Pictures, eyes: usize) -> Result<Self, String> {
         let tape = tuile_tape::Tape::recording(path).map_err(|e| e.to_string())?;
         Ok(Self {
-            out: Out::Direct(tape),
+            out: Out::Direct(Box::new(tape)),
             path: path.to_path_buf(),
             pictures,
             eyes,

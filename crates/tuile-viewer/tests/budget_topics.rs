@@ -224,8 +224,21 @@ fn chain(l: &Life) -> Option<[(&'static str, u64); 7]> {
     ])
 }
 
+/// The headless run is built for a main thread: a test thread's default
+/// stack is too small for its debug frames, so the run gets the main thread's.
+const STACK: usize = 8 * 1024 * 1024;
+
 #[test]
 fn one_tiles_whole_life_reads_back_from_the_headless_log() {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(whole_life)
+        .expect("a thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn whole_life() {
     let dir = tempfile::tempdir().expect("a directory");
     let log = dir.path().join("session.mcap");
     let mut start = Start::new(Arc::new(Fixture), dir.path().join("store"));
