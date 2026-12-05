@@ -28,47 +28,107 @@ pub(crate) fn open_trace() -> Option<tuile_tape::Tape> {
     }
 }
 
-/// Opens a camera path from `--record` (`record`), `TUILE_RECORD` or
-/// `TUILE_REPLAY`, the first that is set.
+/// The tapes a session opens at its start: the one flown, how, and the
+/// one written.
+#[derive(Default)]
+pub(crate) struct Opened {
+    /// A camera path put in place of the camera.
+    pub flown: Option<tuile_tape::Tape>,
+    /// On the wall clock, when it is.
+    pub playback: Option<crate::app::playback::Playback>,
+    /// The session recorded.
+    pub written: Option<tuile_tape::Tape>,
+}
+
+/// Opens the tape to fly and the session to record, each if asked, both
+/// if both are: a scripted flight recorded with its pictures.
 ///
-/// Recording wins if both are: replaying *into* the file being written is the
-/// one combination that cannot mean anything. A path that will not open is
+/// The session is `--record`'s file, else `TUILE_RECORD`'s. The tape to fly
+/// is `--replay`'s, which is on the wall clock: the tape's own frame period,
+/// or `--replay-period`'s when it states none, and refused with neither; else
+/// `TUILE_REPLAY`'s, which is on the wall clock when the tape states its
+/// period and one pose a drawn frame when it does not, as it always was.
+/// Replaying *into* the file being written is the one combination that
+/// cannot mean anything, and is refused. A path that will not open is
 /// reported and ignored — a viewer that refuses to start because a debugging
 /// aid is missing helps nobody.
 ///
 /// A recording is a session's (`tuile_tape::session`): beside the camera,
 /// each frame's clocks, viewport, atmosphere and input.
-pub(crate) fn open_tape(record: Option<&std::path::Path>) -> Option<tuile_tape::Tape> {
-    let record = record
+pub(crate) fn open_tapes(settings: &RecordSettings) -> Opened {
+    opened_from(
+        settings,
+        std::env::var("TUILE_RECORD").ok(),
+        std::env::var("TUILE_REPLAY").ok(),
+    )
+}
+
+/// [`open_tapes`], the two environment variables read by the caller.
+fn opened_from(
+    settings: &RecordSettings,
+    env_record: Option<String>,
+    env_replay: Option<String>,
+) -> Opened {
+    let record = settings
+        .path
+        .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
-        .or_else(|| std::env::var("TUILE_RECORD").ok());
-    if let Some(path) = record {
-        salvage_any_abandoned_journal(&path);
-        return match tuile_tape::Tape::recording(&path) {
-            Ok(tape) => {
-                tracing::info!(path, "recording the camera path");
-                Some(tape)
-            }
-            Err(e) => {
-                tracing::error!(path, "cannot record the camera path: {e}");
-                None
-            }
-        };
+        .or(env_record);
+    let (replay, named) = match &settings.replay {
+        Some(path) => (Some(path.to_string_lossy().into_owned()), true),
+        None => (env_replay, false),
+    };
+    let mut opened = Opened::default();
+    if let (Some(record), Some(replay)) = (&record, &replay) {
+        if record == replay {
+            tracing::error!(path = replay, "cannot replay into the file being recorded");
+            return Opened {
+                written: open_session(record),
+                ..Opened::default()
+            };
+        }
     }
-    if let Ok(path) = std::env::var("TUILE_REPLAY") {
-        return match tuile_tape::Tape::replaying(&path) {
-            Ok(tape) => {
-                let (_, frames) = tape.progress();
-                tracing::info!(path, frames, "replaying a camera path");
-                Some(tape)
+    opened.written = record.as_deref().and_then(open_session);
+    let Some(path) = replay else {
+        return opened;
+    };
+    let tape = match tuile_tape::Tape::replaying(&path) {
+        Ok(tape) => tape,
+        Err(e) => {
+            tracing::error!(path, "cannot replay the camera path: {e}");
+            return opened;
+        }
+    };
+    let (_, frames) = tape.progress();
+    tracing::info!(path, frames, "replaying a camera path");
+    if named {
+        match crate::app::playback::Playback::new(&tape, settings.replay_period) {
+            Ok(playback) => opened.playback = Some(playback),
+            Err(why) => {
+                tracing::error!(path, "cannot replay the camera path: {why}");
+                return opened;
             }
-            Err(e) => {
-                tracing::error!(path, "cannot replay the camera path: {e}");
-                None
-            }
-        };
+        }
+    } else {
+        opened.playback = crate::app::playback::Playback::of_a_replay(&tape);
     }
-    None
+    opened.flown = Some(tape);
+    opened
+}
+
+/// The session `path` names, opened for writing.
+fn open_session(path: &str) -> Option<tuile_tape::Tape> {
+    salvage_any_abandoned_journal(path);
+    match tuile_tape::Tape::recording(path) {
+        Ok(tape) => {
+            tracing::info!(path, "recording the camera path");
+            Some(tape)
+        }
+        Err(e) => {
+            tracing::error!(path, "cannot record the camera path: {e}");
+            None
+        }
+    }
 }
 
 /// Turns a journal left behind by a session that died into the MCAP file it
@@ -191,6 +251,12 @@ impl PictureSettings {
 pub(crate) struct RecordSettings {
     /// The file `--record` named, if it did: recorded from the start.
     pub path: Option<std::path::PathBuf>,
+    /// The tape `--replay` named, if it did: flown on the wall clock, and
+    /// recorded if `--record` is given too.
+    pub replay: Option<std::path::PathBuf>,
+    /// `--replay-period`: the wall time one frame of that tape lasts, when
+    /// the tape states none.
+    pub replay_period: Option<tuile_tape::Pace>,
     pub pictures: PictureSettings,
 }
 
@@ -251,5 +317,114 @@ mod tests {
                 "{fps:?} {scale:?} {codec:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod opened_tests {
+    use super::*;
+    use tuile_tape::{Frame, Pace, Tape};
+
+    /// A tape of 10 frames, stating `pace` if it is given one.
+    fn tape(dir: &std::path::Path, name: &str, pace: Option<Pace>) -> std::path::PathBuf {
+        let file = dir.join(name);
+        let mut tape = Tape::recording(&file).expect("tape");
+        if let Some(pace) = pace {
+            tape.set_pace(pace).expect("pace");
+        }
+        for k in 0..10 {
+            tape.push(Frame {
+                position: [f64::from(k), 0.0, 0.0],
+                direction: [0.0, 1.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                fovy: 1.0,
+            });
+        }
+        tape.finish().expect("finish");
+        file
+    }
+
+    fn settings(
+        record: Option<&std::path::Path>,
+        replay: Option<&std::path::Path>,
+    ) -> RecordSettings {
+        RecordSettings {
+            path: record.map(std::path::Path::to_path_buf),
+            replay: replay.map(std::path::Path::to_path_buf),
+            ..RecordSettings::default()
+        }
+    }
+
+    /// A tape named to fly and a session to record are both opened: the
+    /// scripted flight is recorded, the recording does not replace the replay.
+    #[test]
+    fn a_tape_to_fly_and_a_session_to_record_are_both_opened() {
+        let dir = tempfile::tempdir().expect("dir");
+        let flown = tape(
+            dir.path(),
+            "flight.mcap",
+            Some(Pace::per_second(24).expect("pace")),
+        );
+        let session = dir.path().join("session.mcap");
+        let opened = opened_from(&settings(Some(&session), Some(&flown)), None, None);
+        assert!(
+            opened.flown.as_ref().is_some_and(|t| !t.is_recording()),
+            "no tape to fly"
+        );
+        assert!(opened.playback.is_some(), "not on the wall clock");
+        assert!(
+            opened.written.as_ref().is_some_and(Tape::is_recording),
+            "no session"
+        );
+    }
+
+    /// The environment names them the same way, and a tape that states no
+    /// period is flown one pose a frame, as it always was.
+    #[test]
+    fn the_environment_flies_and_records_too() {
+        let dir = tempfile::tempdir().expect("dir");
+        let flown = tape(dir.path(), "old.mcap", None);
+        let session = dir.path().join("session.mcap");
+        let opened = opened_from(
+            &RecordSettings::default(),
+            Some(session.to_string_lossy().into_owned()),
+            Some(flown.to_string_lossy().into_owned()),
+        );
+        assert!(opened.flown.is_some() && opened.written.is_some());
+        assert!(
+            opened.playback.is_none(),
+            "a tape without a period is one pose a frame"
+        );
+    }
+
+    /// `--replay` is on the wall clock: a tape that states no period is
+    /// refused unless `--replay-period` gives one.
+    #[test]
+    fn a_named_tape_without_a_period_needs_one_to_be_given() {
+        let dir = tempfile::tempdir().expect("dir");
+        let flown = tape(dir.path(), "old.mcap", None);
+        let session = dir.path().join("session.mcap");
+        let refused = opened_from(&settings(Some(&session), Some(&flown)), None, None);
+        assert!(refused.flown.is_none(), "flown without a period");
+        assert!(refused.written.is_some(), "the session is still recorded");
+        let given = RecordSettings {
+            replay_period: Pace::per_second(24).ok(),
+            ..settings(None, Some(&flown))
+        };
+        let opened = opened_from(&given, None, None);
+        assert!(opened.flown.is_some() && opened.playback.is_some());
+    }
+
+    /// Replaying into the file being written is refused.
+    #[test]
+    fn a_tape_is_not_replayed_into_itself() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = tape(
+            dir.path(),
+            "same.mcap",
+            Some(Pace::per_second(24).expect("pace")),
+        );
+        let opened = opened_from(&settings(Some(&file), Some(&file)), None, None);
+        assert!(opened.flown.is_none());
     }
 }
