@@ -35,7 +35,7 @@ S, I64, U64, U32, U16, F64, F32, B = (pa.string(), pa.int64(), pa.uint64(), pa.u
 LIFECYCLE: tuple[Col, ...] = (
     Col("resource", S), Col("kind", S), Col("class", S), Col("tile", U64), Col("tile_level", U32),
     Col("layer", U16, True), Col("imagery_level", U32, True), Col("generation", U64, True),
-    Col("urgency_first", S), Col("present_first", B), Col("wanted_us", I64),
+    Col("list_first", S), Col("present_first", B), Col("wanted_us", I64),
     Col("requested_us", I64, True), Col("source", S, True),
     Col("first_byte_us", I64, True), Col("fetched_us", I64, True), Col("decoded_us", I64, True),
     Col("drawable_us", I64, True), Col("uploaded_us", I64, True),
