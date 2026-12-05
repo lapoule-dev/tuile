@@ -8,6 +8,9 @@
 mod budget_screen;
 mod budget_window;
 #[cfg(feature = "offscreen")]
+// The streaming policy, its settings, sinks and pre-roll are what `control`
+// drives; the build with `offscreen` alone has the synchronous read only.
+#[cfg_attr(not(feature = "control"), allow(dead_code))]
 pub(crate) mod capture;
 mod command;
 mod compression;

@@ -224,7 +224,7 @@ fn streaming_run() {
         asked.tiles.load(Ordering::SeqCst) > 0,
         "the session asked for nothing at all: the counter counts nothing"
     );
-    run.fly(tape(dir.path(), 66), Pace::Wall(None))
+    run.fly(tape(dir.path(), 66), Pace::Frame)
         .expect("flies");
     let mut steps = 0;
     while run.flying() && steps < 600 {
@@ -304,7 +304,7 @@ fn streaming_run() {
     // The poses drawn are the tape's, in order.
     let flown: Vec<f64> = pace.iter().filter_map(|p| p["tape_s"].as_f64()).collect();
     assert!(flown.windows(2).all(|w| w[0] <= w[1]), "{flown:?}");
-    assert!(pace.iter().all(|p| p["pace"] == "wall"));
+    assert!(pace.iter().all(|p| p["pace"] == "frame"));
     let closing = closing.expect("the verdict closes the log");
     assert_eq!(closing["frames_drawn"], verdict.frames_drawn);
 }
