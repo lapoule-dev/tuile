@@ -18,6 +18,7 @@ pub enum TapeError {
     #[error("not a camera path: {0}")]
     NotAPath(String),
 }
+pub mod follow;
 pub mod path;
 pub mod scan;
 pub mod session;
