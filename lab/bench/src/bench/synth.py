@@ -17,7 +17,7 @@ Three engine versions fly one scenario (hold, path, zoom out, zoom in, orbit), t
 For every version the screen is more often wrong while zooming in and orbiting, and the size of a visible change grows
 with the level gap, most when a coarser level comes back, and more after a cancel.
 
-The last version also has one invalid repetition (``ring_full``, figures inflated tenfold so that counting it would
+The last version also has one invalid repetition (``readback_full``, figures inflated tenfold so that counting it would
 show) and its replacement; ``SLOW_FINE`` has one unfinished directory (no ``manifest.json``). The scenario's
 ``flight.parquet`` is written beside nothing else: the scenario's other files are not generated.
 """
@@ -404,7 +404,7 @@ def write_run(root: Path, plan: Plan, repetition: int, seed: int, stamp: str, in
     resources = [r for r in lc["resource"] if r.startswith("mesh/")][:200]
     an = anomalies(rng, plan, noise, wall, frame_s, cancels, resources, flight_table())
     summary, timeline = summary_and_timeline(run_id, not invalid, lc, an)
-    timeline["reasons"] = ["ring_full"] if invalid else []
+    timeline["reasons"] = ["readback_full"] if invalid else []
     pq.write_table(table_from_frame(lc, LIFECYCLE), d / "lifecycle.parquet")
     pq.write_table(table_from_frame(an, ANOMALIES), d / "anomalies.parquet")
     (d / "summary.json").write_text(json.dumps(summary, indent=1))
@@ -424,14 +424,14 @@ def write_run(root: Path, plan: Plan, repetition: int, seed: int, stamp: str, in
                  "memory_bytes": 32 << 30},
         "render": {"viewport": [1920, 1080], "refresh_hz": 60.0, "pace": "wall", "wall_period_s": 1 / 30,
                    "scene_instant_utc": "2026-06-21T10:00:00Z"},
-        "capture": {"codec": "h264", "qp": 20, "gop": 30, "b_frames": 0, "ring_slots": 4, "aux_divisor": 4,
+        "capture": {"codec": "h264", "qp": 20, "gop": 30, "b_frames": 0, "readback_slots": 4, "aux_divisor": 4,
                     "depth_steps_per_octave": 2048},
         "network": {"profile": "fibre", "digest": "0123456789abcdef", "seed": 1},
         "sources": [{"role": "terrain", "source": "synthetic", "licence": "none", "attribution": "synthetic",
                      "archive": "terrain.pmtiles", "sha256": "0" * 64}],
-        "counts": {"frames_drawn": n, "frames_captured": n, "aux_frames": n, "ring_high_water": 4 if invalid else 2,
+        "counts": {"frames_drawn": n, "frames_captured": n, "aux_frames": n, "readback_high_water": 4 if invalid else 2,
                    "capture_render_us_max": 300},
-        "validity": {"valid": not invalid, "reasons": ["ring_full"] if invalid else []},
+        "validity": {"valid": not invalid, "reasons": ["readback_full"] if invalid else []},
         "checker": {"version": plan.version, "options": {"min_level_deficit": 1, "luma_noise": 2.0, "vertex_px": 4.0}},
         "files": files,
     }
