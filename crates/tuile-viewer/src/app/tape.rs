@@ -14,6 +14,7 @@
 //! ([`Replayed`]) puts back the camera *and* the two clocks, so the frame is
 //! lit as it was, whatever the wall says now.
 
+use super::playback::Step;
 use super::App;
 use glam::DVec3;
 use tuile_tape::session::{FrameContext, SkyState, UploadFrame};
@@ -36,6 +37,9 @@ pub(crate) struct Replayed {
 #[derive(Default)]
 pub(super) struct Recording {
     pub(super) tape: Option<tuile_tape::Tape>,
+    /// How the tape is flown when it is on the wall clock ([`Pace::Wall`]);
+    /// none is one pose a drawn frame ([`Pace::Frame`]).
+    pub(super) playback: Option<super::playback::Playback>,
     pub(super) trace: Option<tuile_tape::Tape>,
     /// Set when a replay reaches the end of its tape, so the session can wind
     /// up on its own. A reproduction that needs a human to close the window is
@@ -112,6 +116,24 @@ impl App {
             return;
         };
         let camera = &mut self.controller.camera;
+        if let (Some(playback), false) = (self.recording.playback.as_mut(), tape.is_recording()) {
+            match playback.step(tape, super::wall_seconds()) {
+                Step::Show(frame) => {
+                    camera.position = DVec3::from_array(frame.position);
+                    camera.direction = DVec3::from_array(frame.direction);
+                    camera.up = DVec3::from_array(frame.up);
+                    camera.fovy = frame.fovy;
+                }
+                // The last pose was drawn on the frame before this one.
+                Step::Ended if !self.recording.finished => {
+                    self.recording.finished = true;
+                    let (_, frames) = tape.progress();
+                    tracing::info!(frames, "camera path flown to the end");
+                }
+                Step::Ended => {}
+            }
+            return;
+        }
         if tape.is_recording() {
             tape.push(tuile_tape::Frame {
                 position: camera.position.to_array(),

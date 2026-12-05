@@ -116,7 +116,10 @@ impl App {
             .as_secs_f64();
         let horizons = self.predicting.predictor.config().horizons_s.clone();
         let refresh = f64::from(self.refresh_hz.max(1));
-        // A replay: its next frames, one a display frame.
+        // A replay: its next frames, one a display frame — or, on the wall
+        // clock, its pose at the elapsed time plus each horizon.
+        let wall = super::wall_seconds();
+        let playback = self.recording.playback.as_ref();
         let replayed: Option<Vec<(f64, GlobeCamera)>> = self
             .recording
             .tape
@@ -126,8 +129,14 @@ impl App {
                 horizons
                     .iter()
                     .filter_map(|tau| {
-                        let k = (tau * refresh).round().max(1.0) as usize;
-                        tape.peek(k).map(|f| {
+                        let frame = match playback {
+                            Some(playback) => playback.ahead(tape, wall, *tau),
+                            None => {
+                                let k = (tau * refresh).round().max(1.0) as usize;
+                                tape.peek(k)
+                            }
+                        };
+                        frame.map(|f| {
                             (
                                 *tau,
                                 GlobeCamera {
