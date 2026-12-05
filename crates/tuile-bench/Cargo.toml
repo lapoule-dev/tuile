@@ -19,6 +19,11 @@ tuile-tape = { version = "0.19.0", path = "../tuile-tape" }
 tuile-core = { version = "0.19.0", path = "../tuile-core", features = ["http"] }
 tuile-terrain = { version = "0.19.0", path = "../tuile-terrain" }
 glam = { workspace = true }
+# The flight as composed, written as Parquet (`flight`): the same versions and
+# features as `tuile-record`'s sidecar, so the workspace compiles them once.
+arrow-array = "58.4.0"
+arrow-schema = "58.4.0"
+parquet = { version = "58.4.0", default-features = false, features = ["arrow", "snap"] }
 serde = { workspace = true }
 toml = "1.1"
 tokio = { workspace = true }

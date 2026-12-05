@@ -275,7 +275,7 @@ fn orbit_waypoints(
 
 /// WGS84: the meridian's and the prime vertical's radii of curvature at a
 /// latitude, metres.
-fn radii(lat_deg: f64) -> (f64, f64) {
+pub(crate) fn radii(lat_deg: f64) -> (f64, f64) {
     const A: f64 = 6_378_137.0;
     const E2: f64 = 0.006_694_379_990_14;
     let s = lat_deg.to_radians().sin();
