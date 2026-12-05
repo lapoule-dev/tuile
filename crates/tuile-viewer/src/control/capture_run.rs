@@ -239,22 +239,44 @@ fn streaming_run() {
     assert!(!verdict.reasons.contains(&"tape_unfinished"), "{verdict:?}");
     // Whether the buffer filled and grew is a figure of the run: under the
     // load of a session coming up it may, and the run is valid all the
-    // same: no reason is raised. (The deterministic proof that a buffer starting
-    // too small is still a valid run is in the offscreen tests; whether this
-    // run fills its buffer depends on the load of the machine.)
-    // Not `capture_slowed_render`: that is a judgement of the machine's
-    // timing, and on a software device (the checks' runner) one frame's copy
-    // waited 4 s behind queued drawing, a time the render thread does spend
-    // and the verdict rightly reports. What this test holds is that nothing
-    // was lost: no frame missed, no buffer refused at its bound, the tape
-    // flown to its end.
-    assert!(
-        verdict
-            .reasons
-            .iter()
-            .all(|r| *r == "capture_slowed_render"),
-        "{verdict:?}"
+    // same. (The deterministic proof that a buffer starting too small is
+    // still a valid run is in the offscreen tests.)
+    //
+    // The verdict is a wall-clock one. On a card the ordinary run of this
+    // fixture is valid whole: no reason, nothing unevaluated. On a CPU
+    // rasteriser shared with other jobs (the checks' runner) one frame's copy
+    // waited 4 s behind queued drawing, which the render thread does spend
+    // and the verdict rightly reports, so there `capture_slowed_render` is
+    // tolerated and nothing else. The log says which branch ran.
+    let adapter = pollster::block_on(tuile_wgpu::GpuContext::headless())
+        .ok()
+        .and_then(|gpu| gpu.adapter_info().cloned());
+    let software = adapter
+        .as_ref()
+        .is_none_or(|info| info.device_type == wgpu::DeviceType::Cpu);
+    eprintln!(
+        "adapter: {} ({}); verdict asserted {}",
+        adapter
+            .as_ref()
+            .map_or("unknown", |info| info.name.as_str()),
+        if software { "software" } else { "hardware" },
+        if software {
+            "but for capture_slowed_render"
+        } else {
+            "whole"
+        },
     );
+    if software {
+        assert!(
+            verdict
+                .reasons
+                .iter()
+                .all(|r| *r == "capture_slowed_render"),
+            "{verdict:?}"
+        );
+    } else {
+        assert!(verdict.valid, "{verdict:?}");
+    }
     assert_eq!(verdict.readback_slots_start, verdict.depth.slots);
     assert_eq!(
         verdict.readback_slots,
