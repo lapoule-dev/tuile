@@ -95,11 +95,11 @@ test('different scenarios or picture sizes cannot be shown; a different GPU is s
 
 test('run metadata for the repetitions view: validity, reasons, summary, GPU', async () => {
   const f = fakeStore({
-    'runs/s/d/v/r1/manifest.json': { run: { id: 'r1' }, validity: { valid: false, reasons: ['ring_full'] }, host: { gpu: 'G', driver: 'D' } },
+    'runs/s/d/v/r1/manifest.json': { run: { id: 'r1' }, validity: { valid: false, reasons: ['readback_full'] }, host: { gpu: 'G', driver: 'D' } },
     'runs/s/d/v/r1/summary.json': { holes: { screen_seconds: 1 } },
   });
   const m = await loadRunMeta('/store', 'runs/s/d/v/r1', f);
-  assert.deepEqual([m.id, m.valid, m.reasons, m.host.gpu, m.summary.holes.screen_seconds], ['r1', false, ['ring_full'], 'G', 1]);
+  assert.deepEqual([m.id, m.valid, m.reasons, m.host.gpu, m.summary.holes.screen_seconds], ['r1', false, ['readback_full'], 'G', 1]);
   await assert.rejects(loadRunMeta('/store', 'runs/s/d/v/none', f), /no manifest/);
   const noSummary = await loadRunMeta('/store', 'runs/s/d/v/r1', fakeStore({ 'runs/s/d/v/r1/manifest.json': { run: { id: 'r1' }, validity: { valid: true, reasons: [] } } }));
   assert.equal(noSummary.summary, null);

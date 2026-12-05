@@ -31,9 +31,9 @@ test('two sides differ only when their ranges do not overlap', () => {
 });
 
 test('an invalid run is listed with its reasons, never dropped', () => {
-  const { valid, invalid } = splitRuns([run('r1', true, 1), run('r2', false, 9, 0, ['ring_full']), run('r3', true, 1)]);
+  const { valid, invalid } = splitRuns([run('r1', true, 1), run('r2', false, 9, 0, ['readback_full']), run('r3', true, 1)]);
   assert.deepEqual(valid.map((r) => r.id), ['r1', 'r3']);
-  assert.deepEqual(invalid, [{ id: 'r2', reasons: ['ring_full'] }]);
+  assert.deepEqual(invalid, [{ id: 'r2', reasons: ['readback_full'] }]);
 });
 
 test('the report compares medians and spreads of the valid runs only, and names the figures that differ', () => {
@@ -51,7 +51,7 @@ test('the report compares medians and spreads of the valid runs only, and names 
 });
 
 test('fewer than three valid runs on a side: no comparison, and the report says so', () => {
-  const before = [run('a1', true, 1), run('a2', true, 1), run('a3', false, 1, 0, ['ring_full'])];
+  const before = [run('a1', true, 1), run('a2', true, 1), run('a3', false, 1, 0, ['readback_full'])];
   const next = [run('b1', true, 0), run('b2', true, 0), run('b3', true, 0)];
   const r = repetitionsReport(before, next, ['G | D']);
   assert.equal(r.compared, false);

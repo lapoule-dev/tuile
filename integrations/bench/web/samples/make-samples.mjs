@@ -198,7 +198,7 @@ const runs = [
   ['before', scene.VERSIONS.before, '20261120T100000Z-r1-d4e5f6', true, [], GPU, 0],
   ['before', scene.VERSIONS.before, '20261120T101000Z-r2-a7b8c9', true, [], GPU, 1],
   ['before', scene.VERSIONS.before, '20261120T102000Z-r3-0d1e2f', true, [], GPU, 2],
-  ['next', scene.VERSIONS.next, '20261201T100000Z-r1-0a1b2c', false, ['ring_full', 'frame_missed'], GPU, 0],
+  ['next', scene.VERSIONS.next, '20261201T100000Z-r1-0a1b2c', false, ['readback_full', 'frame_missed'], GPU, 0],
   ['next', scene.VERSIONS.next, '20261201T101000Z-r2-3d4e5f', true, [], GPU, 0],
   ['next', scene.VERSIONS.next, '20261201T102000Z-r3-6a7b8c', true, [], GPU, 1],
   ['next', scene.VERSIONS.next, '20261201T103000Z-r4-9d0e1f', true, [], GPU, 2],
