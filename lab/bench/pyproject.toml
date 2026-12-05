@@ -40,9 +40,3 @@ target-version = "py310"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-# The synthetic-run generator is test and notebook support, written as array code: numpy's overloads for
-# np.where with None and object arrays do not type-check. Everything the notebooks and the tests read is strict.
-[[tool.mypy.overrides]]
-module = ["bench.synth"]
-ignore_errors = true

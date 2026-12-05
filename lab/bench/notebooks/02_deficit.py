@@ -7,17 +7,18 @@
 # that is too coarse, or imagery that is too late (the three hole detectors together), and what was the camera doing
 # there: how fast over the ground, and how high above it? Is a version worse everywhere, or only in one kind of motion?
 #
-# Reads `timeline.json` (the per-frame share of the aux plane flagged by any hole detector, a pixel counted once) and
-# `anomalies.parquet` of the valid runs. **Asked of the specification:** `anomalies.parquet` columns `ground_speed_mps`
-# and `agl_m` (the camera's speed over the ground track, m/s, and its height above the terrain below it, m, on every
-# row of the frame). Frames of different runs are matched by tape instant (§6), never by frame number.
+# Reads `timeline.json` of the valid runs: per frame, the share of the aux plane flagged by any hole detector (a pixel
+# counted once), the camera's ground speed and height above the ground, and the scenario's segments (`flight.parquet`,
+# §3.8). A zoom is "out" when the camera climbs and "in" when it falls. Frames of different runs are matched by tape
+# instant (§6), never by frame number.
 
 # %%
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import PowerNorm
 
-from bench.analysis import AGL_EDGES_M, SPEED_EDGES_MPS, aligned_band, deficit_grid, frame_tables
+from bench.analysis import (AGL_EDGES_M, MOTIONS, SPEED_EDGES_MPS, aligned_band, deficit_by_motion, deficit_grid,
+                            frame_tables)
 from bench.repetitions import valid_runs
 from bench.view import open_store, short, show, style
 
@@ -53,6 +54,13 @@ top.set_ylim(0, 40)
 top.set_yticks([0, 0.25, 0.5, 1, 2, 5, 10, 20], ["0", "0.25", "0.5", "1", "2", "5", "10", "20"])
 top.set_ylabel("share of the screen wrong (%)")
 top.set_title("Holes along the flight", loc="left", fontweight="bold")
+ref_segments = ref.assign(seg=(ref["motion"] != ref["motion"].shift()).cumsum()).groupby("seg")
+for _, g in ref_segments:
+    a, b = float(g["tape_s"].iloc[0]), float(g["tape_s"].iloc[-1])
+    for ax in (top, mid, low):
+        if g["motion"].iloc[0] in ("hold", "zoom in", "orbit"):
+            ax.axvspan(a, b, color="#888888", alpha=0.10, linewidth=0)
+    top.text((a + b) / 2, 31, str(g["motion"].iloc[0]), ha="center", va="top", fontsize=8.5, color="#333333")
 top.legend(title="engine version", frameon=False, ncol=3, loc="upper left")
 top.grid(alpha=0.3)
 
@@ -98,6 +106,35 @@ fig.suptitle("Share of the screen wrong, by the camera's motion", x=0.01, ha="le
 show(fig, "02b_deficit_by_motion")
 
 # %% [markdown]
+# ## The same frames, by the motion the camera was under
+#
+# The share of the screen wrong, time-weighted, for each kind of motion of the scenario's segments: a hold, a path, a
+# zoom out, a zoom in, an orbit (the turning). Bars of one version are side by side; the number under each motion is
+# the seconds flown in it, per run.
+
+# %%
+by_motion = {v: deficit_by_motion(tables[v]) for v in o.versions}
+fig, ax = plt.subplots(figsize=(9, 4.4), layout="constrained")
+nv = len(o.versions)
+width = 0.8 / nv
+for i, v in enumerate(o.versions):
+    st = style(i)
+    d = by_motion[v].set_index("motion")
+    y = [float(d["share"].get(m, np.nan)) * 100 for m in MOTIONS]
+    ax.bar(np.arange(len(MOTIONS)) + (i - (nv - 1) / 2) * width, y, width * 0.92, color=st["color"], hatch=st["hatch"],
+           edgecolor="white", linewidth=0.5, label=short(v))
+secs = by_motion[o.versions[0]].set_index("motion")["seconds"] / len(tables[o.versions[0]])
+ax.set_xticks(range(len(MOTIONS)), [f"{m}\n{float(secs.get(m, 0)):.0f} s" for m in MOTIONS])
+ax.set_yscale("symlog", linthresh=0.5)
+ax.set_yticks([0, 0.25, 0.5, 1, 2, 5, 10], ["0", "0.25", "0.5", "1", "2", "5", "10"])
+ax.set_ylabel("mean share of the screen wrong (%)")
+ax.set_xlabel("motion of the scenario segment (seconds flown per run)")
+ax.set_title("Holes by motion", loc="left", fontweight="bold")
+ax.legend(title="engine version", frameon=False, ncol=3, loc="upper left")
+ax.grid(axis="y", alpha=0.3)
+show(fig, "02c_deficit_by_segment")
+
+# %% [markdown]
 # ## How to read the pictures
 #
 # - **First figure.** Look for a version whose line leaves the others while the speed panel peaks and the height panel
@@ -106,6 +143,9 @@ show(fig, "02b_deficit_by_motion")
 # - **Second figure.** One bright cell in the corner of "fast" and "low" in one panel only is the same finding by
 #   motion: it says which kind of flight to reproduce, not where on the tape. A whole row or column that is darker in
 #   every panel is the flight itself being hard, not a version.
+# - **Third figure.** The same deficit by what the camera was doing, not by when. Bars of every version taller in one
+#   motion (here a zoom in, and an orbit) say that motion is hard for the engine as a whole; one version's bar taller
+#   in a path only is that version's own fast, low flight.
 # - **Limits.** The sum of the three hole shares can count a pixel twice; the timeline's `holes_fraction` does not,
 #   and is the one used here. Cells flown for a fraction of a second are noisy; the number of seconds per cell
 #   (`deficit_grid` returns it) is not drawn.
