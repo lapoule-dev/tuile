@@ -670,7 +670,7 @@ pub(super) fn rows(
             f.upload_bytes_total.iter().map(|(_, v)| v).sum()
         });
         out.push(line(format!(
-            "uploaded {} MiB · completions {} · wasted starts {} · cancels grace {}, timeout {}, preempted {}",
+            "uploaded {} MiB · completions {} · wasted starts {} · cancels exchanged {}, timeout {}, preempted {}",
             mib(up.saturating_sub(up0)),
             since(s.completions_total, |f| f.completions_total),
             since(

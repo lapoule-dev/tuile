@@ -254,6 +254,14 @@ pub fn describe() {
     describe_counter!("tuile_mesh_fetches", "Terrain fetches begun.");
     describe_counter!("tuile_texture_fetches", "Imagery fetches begun.");
     describe_counter!(
+        "tuile_imagery_shared_aborted",
+        "Shared imagery fetches aborted with their leading drape while another drape waited."
+    );
+    describe_counter!(
+        "tuile_imagery_shared_restarted",
+        "Shared imagery fetches begun again by a drape that waited on an aborted one."
+    );
+    describe_counter!(
         "tuile_tiles_upsampled",
         "Tiles built from an ancestor's surface."
     );
@@ -595,6 +603,8 @@ pub fn publish(m: &Metrics) {
     counter!("tuile_loads_cancelled").absolute(m.loads_cancelled.get());
     counter!("tuile_mesh_fetches").absolute(m.mesh_fetches.get());
     counter!("tuile_texture_fetches").absolute(m.texture_fetches.get());
+    counter!("tuile_imagery_shared_aborted").absolute(m.imagery_shared_aborted.get());
+    counter!("tuile_imagery_shared_restarted").absolute(m.imagery_shared_restarted.get());
     counter!("tuile_tiles_upsampled").absolute(m.tiles_upsampled.get());
     counter!("tuile_tiles_evicted").absolute(m.tiles_evicted.get());
     counter!("tuile_ahead_used").absolute(m.ahead_used.get());

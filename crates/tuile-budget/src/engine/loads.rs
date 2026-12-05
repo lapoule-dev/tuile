@@ -162,6 +162,10 @@ impl Budget {
         Micros(timeout.0.saturating_mul(1u64 << failures.min(3)))
     }
 
+    /// Cancels the loads unanswered past their timeout. Nothing else is
+    /// cancelled by time: a load or a delivery out of every need goes on
+    /// until a load or a delivery of the present need waits for its place
+    /// (`exchange_load`, `exchange_transit`).
     pub(super) fn cancel(
         &mut self,
         now: Micros,
@@ -169,14 +173,13 @@ impl Budget {
         d: &mut Decisions,
         st: &mut BudgetStats,
     ) {
-        let grace = self.cfg.cancel_grace;
         let timeout = self.cfg.load_timeout;
         let batch = eff.batch;
         let failure = self.cfg.failure;
         let mut fatal = None;
-        // Only a load or transit whose grace or timeout ran out since the
-        // last step can be cancelled: those whose deadline passed. A time
-        // gone back looks at every one, as before O1.4.
+        // Only a load whose timeout ran out since the last step can be
+        // cancelled: those whose deadline passed. A time gone back looks at
+        // every one, as before O1.4.
         let mut due = std::mem::take(&mut self.scratch.due);
         due.clear();
         let back = self.last_now.is_some_and(|l| now < l);
@@ -198,9 +201,6 @@ impl Budget {
                         let t = Self::load_timeout_after(timeout, self.arena.cold(s).failures);
                         self.down.deadline(started.plus(t), r);
                     }
-                    if let Some(u) = self.arena.cold(s).unneeded_since() {
-                        self.down.deadline(u.plus(grace), r);
-                    }
                 }
                 self.down.trim_deadlines();
             }
@@ -220,9 +220,6 @@ impl Budget {
                         let t = Self::load_timeout_after(timeout, self.arena.cold(s).failures);
                         self.down.deadline(started.plus(t), *r);
                     }
-                    if let Some(u) = self.arena.cold(s).unneeded_since() {
-                        self.down.deadline(u.plus(grace), *r);
-                    }
                 }
             }
         }
@@ -232,70 +229,114 @@ impl Budget {
                 continue;
             };
             let class = self.arena.class(s);
-            if let Load::Loading {
+            let Load::Loading {
                 gen,
                 source,
                 started,
                 ..
             } = self.arena.load(s)
-            {
-                let unneeded = self
-                    .arena
-                    .cold(s)
-                    .unneeded_since()
-                    .is_some_and(|u| now.since(u) >= grace);
-                let timed_out = now.since(started)
-                    >= Self::load_timeout_after(timeout, self.arena.cold(s).failures);
-                if (unneeded && !batch) || timed_out {
-                    self.arena.set_load(s, Load::Idle);
-                    match source {
-                        Source::Network | Source::Derived => {
-                            release(&mut self.in_flight[class], &mut self.underflows)
-                        }
-                        Source::Local => release(&mut self.local_reads, &mut self.underflows),
-                    }
-                    d.cancel.push((*r, gen));
-                    st.cancelled += 1;
-                    if unneeded && !batch {
-                        st.cancels[CancelReason::Grace.index()] += 1;
-                        st.wasted_starts[class] += 1;
-                        st.levels.wasted[class][level_index(self.arena.level(s))] += 1;
-                    } else {
-                        st.cancels[CancelReason::Timeout.index()] += 1;
-                    }
-                    if timed_out && !unneeded {
-                        if batch {
-                            fatal.get_or_insert(SessionError::LoadFailed(*r));
-                        } else {
-                            let cold = self.arena.cold_mut(s);
-                            cold.failures += 1;
-                            cold.retry_at =
-                                now.plus(backoff(failure, cold.failures, Failure::Transient));
-                        }
-                    }
-                }
+            else {
+                continue;
+            };
+            if now.since(started) < Self::load_timeout_after(timeout, self.arena.cold(s).failures) {
+                continue;
             }
-            if !batch {
-                if let Some(t) = self.arena.transit(s) {
-                    if self
-                        .arena
-                        .cold(s)
-                        .unneeded_since()
-                        .is_some_and(|u| now.since(u) >= grace)
-                        && !self.arena.marked(s, Mark::Drawn)
-                    {
-                        self.arena.take_transit(s, &mut self.ledger);
-                        d.cancel.push((*r, t.gen));
-                        st.cancelled += 1;
-                        st.cancels[CancelReason::Grace.index()] += 1;
-                    }
+            self.arena.set_load(s, Load::Idle);
+            match source {
+                Source::Network | Source::Derived => {
+                    release(&mut self.in_flight[class], &mut self.underflows)
                 }
+                Source::Local => release(&mut self.local_reads, &mut self.underflows),
+            }
+            d.cancel.push((*r, gen));
+            st.cancelled += 1;
+            st.cancels[CancelReason::Timeout.index()] += 1;
+            // A load the need had left fails nothing: it is let go.
+            if self.arena.cold(s).unneeded_since().is_some() && !batch {
+                continue;
+            }
+            if batch {
+                fatal.get_or_insert(SessionError::LoadFailed(*r));
+            } else {
+                let cold = self.arena.cold_mut(s);
+                cold.failures += 1;
+                cold.retry_at = now.plus(backoff(failure, cold.failures, Failure::Transient));
             }
         }
         if let Some(f) = fatal {
             self.fatal.get_or_insert(f);
         }
         self.scratch.due = due;
+    }
+
+    /// Whether `s`, out of every need, may give its place to the present
+    /// need's: nothing protects it — not drawn, not the drawable half of a
+    /// swap nor of a fade, not an ancestor of the drawn cut, not a load of
+    /// the floor's — and no want lists it, a prediction's included.
+    pub(super) fn exchangeable(&self, s: Slot, wants: Wants<'_>) -> bool {
+        let a = &self.arena;
+        a.cold(s).unneeded_since().is_some()
+            && wants.get(&a.id(s)).is_none()
+            && !self.kept(s)
+            && !a.marked(s, Mark::Chain)
+            && !a.marked(s, Mark::FloorSet)
+    }
+
+    /// Its class's network slots all taken, a wanted load — of the present
+    /// need or a preload: a load out of every need is worth less than any
+    /// want — takes the slot of a load out of every need
+    /// ([`Self::exchangeable`]):
+    /// the one out of the need the longest, then the lowest resource. That
+    /// load is cancelled — the exchange, recorded as
+    /// [`CancelReason::Exchanged`] — and its slot is free in the same step.
+    /// A load out of the need goes on for as long as nothing waits for its
+    /// slot: one that comes back into the need before then was never
+    /// cancelled, and nothing is lost to a turn of the camera. A class
+    /// with nothing to exchange is not looked at again in the step.
+    fn exchange_load(
+        &mut self,
+        class: Class,
+        wants: Wants<'_>,
+        run: &mut StartRun,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) {
+        if run.no_exchange[class] {
+            return;
+        }
+        st.work = st.work.saturating_add(sat_u32(self.arena.active().len()));
+        let a = &self.arena;
+        let victim = a
+            .active()
+            .iter()
+            .copied()
+            .filter(|&s| {
+                a.class(s) == class
+                    && matches!(
+                        a.load(s),
+                        Load::Loading {
+                            source: Source::Network,
+                            ..
+                        }
+                    )
+                    && self.exchangeable(s, wants)
+            })
+            .filter_map(|s| a.cold(s).unneeded_since().map(|u| (u, a.id(s), s)))
+            .min();
+        let Some((_, r, s)) = victim else {
+            run.no_exchange[class] = true;
+            return;
+        };
+        let Load::Loading { gen, .. } = self.arena.load(s) else {
+            return;
+        };
+        self.arena.set_load(s, Load::Idle);
+        release(&mut self.in_flight[class], &mut self.underflows);
+        d.cancel.push((r, gen));
+        st.cancelled += 1;
+        st.cancels[CancelReason::Exchanged.index()] += 1;
+        st.wasted_starts[class] += 1;
+        st.levels.wasted[class][level_index(self.arena.level(s))] += 1;
     }
 
     /// The envelope's reserve this step (E2), into `eff`: per class, what
@@ -536,6 +577,12 @@ impl Budget {
         let preload = is_preload(w.urgency, *r) && !class.is_optional();
         // What the GPU and the decoded tier will hold of it.
         let size = self.ahead_size(class);
+        // A network load wanted at all — a preload too — first takes the
+        // slot of a load out of every need: worth less than any want.
+        let network = !matches!(key.tier, Tier::Stored | Tier::Derived);
+        if network && !eff.batch && self.in_flight[class] >= eff.quota[class] {
+            self.exchange_load(class, wants, run, d, st);
+        }
         if preload && !eff.batch && !self.preload_has_place(eff, key, class, size, run) {
             return Tried::Lane;
         }
@@ -558,6 +605,8 @@ impl Budget {
             return Tried::Lane;
         }
         if source == Source::Network {
+            // Failing a load out of every need (above), the present need
+            // takes a prediction's slot.
             if self.in_flight[class] >= eff.quota[class] {
                 if let Some(refused) = self.preempt_preload(w, class, key_now, wants, d, st) {
                     return refused;

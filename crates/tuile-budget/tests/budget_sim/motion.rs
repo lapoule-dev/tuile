@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tuile_budget::imagery::{needed_level, LevelClamp};
-use tuile_budget::{Class, FadeDriver, Micros, ResourceId, Role, TileId};
+use tuile_budget::{CancelReason, Class, FadeDriver, Micros, ResourceId, Role, TileId};
 
 use super::detmath;
 use super::patterns::{converged_within, listed, quiet, record};
@@ -358,9 +358,10 @@ fn a_slow_zoom_in_converges_at_the_deepest_level_on_a_phone() {
 }
 
 /// P2.2: a fast zoom-in starts nothing the view has left: every start is
-/// in the step's need; a load whose tile left the need is cancelled within
-/// the grace and one step; the wasted starts — out of the need before
-/// delivered — are counted (and goldened with the pattern goldens).
+/// in the step's need; a load or a delivery out of the need is cancelled
+/// only in exchange, in a step that starts or delivers the present need's
+/// in its place, never by a timer; the wasted starts — out of the need
+/// before delivered — are counted (and goldened with the pattern goldens).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -369,15 +370,10 @@ fn a_slow_zoom_in_converges_at_the_deepest_level_on_a_phone() {
 fn a_fast_zoom_in_starts_nothing_the_view_has_left() {
     for (profile, seed) in [(Profile::desktop(), 90), (Profile::handheld(), 91)] {
         let name = profile.name;
-        let grace = profile.budget.cancel_grace;
-        let dt = profile.dt;
         let mut sim = Sim::new(quiet(profile), seed);
-        // In flight: since when its tile has been out of the need.
-        let mut flying: BTreeMap<ResourceId, Option<Micros>> = BTreeMap::new();
         let end = Micros::from_secs(6);
         while sim.now < end {
             let t = sim.now.0 as f64 / 1e6;
-            let now = sim.now;
             let (need, d) = sim.step(fast_dive(t));
             let wanted = listed(&need);
             for s in &d.start {
@@ -386,23 +382,13 @@ fn a_fast_zoom_in_starts_nothing_the_view_has_left() {
                     "P2.2 (a), {name}: {:?} started outside the need",
                     s.resource
                 );
-                flying.insert(s.resource, None);
             }
-            for (r, _) in d.cancel.iter().chain(&d.deliver) {
-                flying.remove(r);
-            }
-            flying.retain(|r, _| sim.net.in_flight(*r));
-            for (r, out) in flying.iter_mut() {
-                if wanted.contains(&r.tile()) {
-                    *out = None;
-                } else {
-                    let since = *out.get_or_insert(now);
-                    assert!(
-                        now.since(since) <= grace.plus(dt).plus(dt),
-                        "P2.2 (b), {name}: {r:?} out of the need since {since:?}, still loading at {now:?}"
-                    );
-                }
-            }
+            let n = d.stats.cancels[CancelReason::Exchanged as usize];
+            assert!(
+                n == 0 || !d.start.is_empty() || !d.deliver.is_empty(),
+                "P2.2 (b), {name}: {n} exchanged at {:?} for nothing started or delivered",
+                sim.now
+            );
         }
     }
 }

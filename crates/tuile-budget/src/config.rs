@@ -431,10 +431,11 @@ pub struct BudgetConfig {
     /// paces the frames. Interactive: three 256² tiles with their chains;
     /// Batch: `u64::MAX`.
     pub encode_blocks_per_step: u64,
-    /// Decoded bytes in transit to the consumer, not yet acknowledged.
+    /// Decoded bytes in transit to the consumer, not yet acknowledged. A
+    /// delivery of the present need that finds it full takes the credit of
+    /// a delivery out of every need, which is cancelled (exchanged): no
+    /// timer cancels a delivery.
     pub delivery_credit: Bytes,
-    /// How long a load may stay unneeded before it is cancelled.
-    pub cancel_grace: Micros,
     /// A load unanswered this long is cancelled and handled as a transient
     /// failure, so a stalled host never holds a slot for ever. Batch: the
     /// failure ends the session.
@@ -581,7 +582,6 @@ impl BudgetConfig {
             upload_bytes_per_frame: Bytes::mib(8),
             encode_blocks_per_step: 3 * 5_463,
             delivery_credit: Bytes::mib(32),
-            cancel_grace: Micros::from_millis(500),
             load_timeout: Micros::from_secs(4),
             relax: Relaxation {
                 up_per_second: 1_000,
@@ -641,7 +641,6 @@ impl BudgetConfig {
             upload_bytes_per_frame: Bytes::MAX,
             encode_blocks_per_step: u64::MAX,
             delivery_credit: Bytes::MAX,
-            cancel_grace: Micros::NEVER,
             load_timeout: Micros::from_secs(120),
             relax: Relaxation {
                 up_per_second: 0,

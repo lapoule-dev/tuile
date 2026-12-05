@@ -15,9 +15,9 @@ mod budget_common;
 use budget_common::*;
 use tuile_budget::cost::Cost;
 use tuile_budget::{
-    Budget, BudgetConfig, Bytes, Class, ConfigError, Decisions, Failure, FailurePolicy, LayerId,
-    Micros, NeedSet, PerClass, Pressure, Protection, ResourceId, ResourceState, Role, SeaYield,
-    SessionError, Source, Thermal, Tier, Urgency,
+    Budget, BudgetConfig, Bytes, CancelReason, Class, ConfigError, Decisions, Failure,
+    FailurePolicy, LayerId, Micros, NeedSet, PerClass, Pressure, Protection, ResourceId,
+    ResourceState, Role, SeaYield, SessionError, Source, Thermal, Tier, Urgency,
 };
 
 const RED: &str = "the budget core regressed";
@@ -89,7 +89,6 @@ mod config {
         }
         assert_eq!(c.upload_bytes_per_frame, Bytes::MAX);
         assert_eq!(c.failure, FailurePolicy::EndSession);
-        assert_eq!(c.cancel_grace, Micros::NEVER);
         assert!(Budget::new(c).is_ok());
     }
 
@@ -1076,64 +1075,82 @@ mod cancellation {
         assert!(ds.iter().all(|d| d.cancel.is_empty()));
     }
 
-    fn cancel_time(dt: Micros) -> Option<Micros> {
-        let mut r = Rig::interactive();
-        r.dt = dt;
-        let a = t(3, 2, 2);
-        r.step(&drawn(&[a]));
-        let left = r.now;
-        while r.now.since(left) < Micros::from_secs(2) {
-            let at = r.now;
-            let d = r.step(&NeedSet::new());
-            if d.cancel.iter().any(|(x, _)| *x == mesh(a)) {
-                return Some(at.since(left));
-            }
-        }
-        None
-    }
-
-    /// I5, C13: a load that left the need set is cancelled after the grace
-    /// time, not before.
+    /// I5: a load out of every need goes on while nothing waits for its
+    /// slot: no timer cancels it.
     #[test]
-    fn a_load_that_left_the_need_set_is_cancelled_after_the_grace_not_before() {
-        let grace = Rig::interactive_config().cancel_grace;
-        let at = cancel_time(Micros(16_667)).expect(RED);
-        assert!(at >= grace && at < grace.plus(Micros(16_667)), "{at:?}");
-    }
-
-    /// C26: the grace is time: 30 and 120 frames per second cancel at the
-    /// same simulated time, to one frame.
-    #[test]
-    fn the_cancel_grace_is_time_not_frames() {
-        let slow = cancel_time(Micros(33_333)).expect(RED);
-        let fast = cancel_time(Micros(8_333)).expect(RED);
-        assert!(slow.0.abs_diff(fast.0) <= 33_333, "{slow:?} vs {fast:?}");
-    }
-
-    /// I5, C13: a load whose tile comes back within the grace keeps going.
-    #[test]
-    fn a_load_whose_tile_returns_within_the_grace_is_kept() {
+    fn a_load_out_of_the_need_goes_on_while_nothing_waits_for_its_slot() {
         let mut r = Rig::interactive();
         let a = t(3, 2, 2);
         let d = r.step(&drawn(&[a]));
+        assert!(started(&[d], mesh(a)), "{RED}");
+        // Under the load timeout (4 s): only an exchange could cancel it.
+        let ds = r.idle_for(&NeedSet::new(), Micros::from_secs(3));
+        assert!(ds.iter().all(|d| d.cancel.is_empty()));
+    }
+
+    /// I5, C13: a load whose tile leaves the need and comes back before
+    /// anything waits for its slot is never cancelled, its class's only
+    /// slot taken: nothing is lost to a turn of the camera.
+    #[test]
+    fn a_load_whose_tile_returns_before_anything_waits_is_never_cancelled() {
+        let mut c = Rig::interactive_config();
+        c.max_in_flight[Class::TerrainMesh] = 1;
+        let mut r = Rig::new(c);
+        let a = t(3, 2, 2);
+        let d = r.step(&drawn(&[a]));
         assert_eq!(d.start.len(), 1, "{RED}");
-        let mut ds = r.idle_for(&NeedSet::new(), Micros::from_millis(300));
-        ds.extend(r.idle_for(&drawn(&[a]), Micros::from_secs(2)));
+        let mut ds = r.idle_for(&NeedSet::new(), Micros::from_millis(1_500));
+        ds.extend(r.idle_for(&drawn(&[a]), Micros::from_millis(1_500)));
         assert!(ds.iter().all(|d| d.cancel.is_empty()));
         assert!(!started(&ds, mesh(a)));
     }
 
-    /// I5: a cancelled load frees its slot in the same step.
+    /// I5: its class's slots all taken, a load of the present need takes
+    /// the slot of a load out of every need at once — the exchange — and
+    /// starts in the same step.
     #[test]
-    fn a_cancelled_load_frees_its_slot_in_the_same_step() {
+    fn a_needed_load_takes_the_slot_of_one_out_of_the_need_at_once() {
         let mut c = Rig::interactive_config();
         c.max_in_flight[Class::TerrainMesh] = 1;
         let mut r = Rig::new(c);
         let (a, b) = (t(3, 0, 0), t(3, 4, 4));
-        r.step(&drawn(&[a]));
-        let ds = r.idle_for(&drawn(&[b]), Micros::from_secs(1));
-        let d = ds.iter().find(|d| !d.cancel.is_empty()).expect(RED);
+        let ga = r
+            .step(&drawn(&[a]))
+            .start
+            .first()
+            .map(|s| s.gen)
+            .expect(RED);
+        let d = r.step(&drawn(&[b]));
+        assert_eq!(d.cancel, vec![(mesh(a), ga)], "{RED}");
         assert!(d.start.iter().any(|s| s.resource == mesh(b)));
+        assert_eq!(d.stats.cancels[CancelReason::Exchanged as usize], 1);
+        assert!(d.stats.in_flight[Class::TerrainMesh] <= 1);
+    }
+
+    /// I5: a delivery out of every need is withdrawn only when a delivery
+    /// of the present need waits for its credit, and then at once; never
+    /// while nothing waits.
+    #[test]
+    fn a_delivery_out_of_the_need_gives_its_credit_only_to_a_needed_one() {
+        let mut c = Rig::interactive_config();
+        // One delivery at a time.
+        c.delivery_credit = Bytes(1);
+        let mut r = Rig::new(c);
+        let (a, b) = (t(3, 0, 0), t(3, 4, 4));
+        let d = r.step(&drawn(&[a]));
+        r.load(&d);
+        let d = r.step(&drawn(&[a]));
+        let (_, ga) = *d.deliver.iter().find(|(x, _)| *x == mesh(a)).expect(RED);
+        // Out of the need, nothing waiting: it stays in transit.
+        let ds = r.idle_for(&NeedSet::new(), Micros::from_secs(2));
+        assert!(ds.iter().all(|d| d.cancel.is_empty()), "withdrawn by time");
+        // A needed delivery waits for the credit: a's is withdrawn for it.
+        let d = r.step(&drawn(&[b]));
+        r.load(&d);
+        let d = r.step(&drawn(&[b]));
+        assert!(d.cancel.contains(&(mesh(a), ga)), "{RED}: not exchanged");
+        assert!(d.deliver.iter().any(|(x, _)| *x == mesh(b)));
+        assert_eq!(d.stats.cancels[CancelReason::Exchanged as usize], 1);
     }
 
     /// I13: Batch never cancels.
@@ -1172,15 +1189,18 @@ mod generations {
     /// I5, C25: a stale generation is never delivered.
     #[test]
     fn a_stale_generation_is_never_delivered() {
-        let mut r = Rig::interactive();
-        let a = t(3, 2, 2);
+        // One slot: a's load gives it to b's, then b's back to a's again.
+        let mut c = Rig::interactive_config();
+        c.max_in_flight[Class::TerrainMesh] = 1;
+        let mut r = Rig::new(c);
+        let (a, b) = (t(3, 2, 2), t(3, 5, 5));
         let g1 = r
             .step(&drawn(&[a]))
             .start
             .first()
             .map(|s| s.gen)
             .expect(RED);
-        r.idle_for(&NeedSet::new(), Micros::from_secs(1));
+        r.step(&drawn(&[b]));
         let g2 = r
             .step(&drawn(&[a]))
             .start
@@ -1782,8 +1802,9 @@ mod protection {
         );
     }
 
-    /// An upload acknowledged `late` after its delivery was withdrawn (the
-    /// grace ran out while it crossed): the consumer holds it. Whether the
+    /// An upload acknowledged `late` after its delivery was withdrawn (a
+    /// needed delivery took its credit while it crossed): the consumer
+    /// holds it. Whether the
     /// budget still tracks it or not, it is charged or evicted, and never
     /// delivered again while the consumer holds it (a consumer a message
     /// late, the web's worker, uploads what it was handed before it reads
@@ -1793,8 +1814,10 @@ mod protection {
         // goes at once, so the GPU's copy is the only one left.
         let mut c = Rig::interactive_config();
         c.decoded_target = Bytes(1);
+        // One delivery at a time: b's takes a's credit.
+        c.delivery_credit = Bytes(1);
         let mut r = Rig::new(c);
-        let a = t(3, 2, 2);
+        let (a, b) = (t(3, 2, 2), t(3, 5, 5));
         let d = r.step(&drawn(&[a]));
         r.load(&d);
         let d = r.step(&drawn(&[a]));
@@ -1803,7 +1826,10 @@ mod protection {
             .iter()
             .find(|(x, _)| *x == mesh(a))
             .expect("delivered");
-        let ds = r.idle_for(&NeedSet::new(), late);
+        let d = r.step(&drawn(&[b]));
+        r.load(&d);
+        let mut ds = vec![d];
+        ds.extend(r.idle_for(&drawn(&[b]), late));
         assert!(
             ds.iter().any(|d| d.cancel.contains(&(mesh(a), g))),
             "the delivery is withdrawn"
@@ -1841,11 +1867,10 @@ mod protection {
         assert!(holds && r.b.residency().drawable(a), "{RED}: drawn again");
     }
 
-    /// I11: just past the grace, the slot still tracked: charged.
+    /// I11: just after the withdrawal, the slot still tracked: charged.
     #[test]
     fn an_upload_acknowledged_after_its_withdrawal_is_held() {
-        let grace = Rig::interactive_config().cancel_grace;
-        a_late_acknowledgement(grace.plus(Micros::from_millis(100)));
+        a_late_acknowledgement(Micros::from_millis(100));
     }
 
     /// I11: long after, the slot gone: the copy nothing tracks is evicted.
@@ -2523,13 +2548,18 @@ mod upload {
     fn content_no_longer_needed_is_dropped_before_upload() {
         let mut c = Rig::interactive_config();
         c.upload_bytes_per_frame = Bytes(1);
+        // One delivery at a time: h's, needed, takes x's credit.
+        c.delivery_credit = Bytes(1);
         let mut r = Rig::new(c);
         let (x, h) = (t(3, 0, 0), t(3, 5, 5));
         let d = r.step(&drawn(&[x]));
         r.load(&d);
         let d = r.step(&drawn(&[x]));
         assert_eq!(d.deliver.len(), 1, "{RED}");
-        let ds = r.idle_for(&drawn(&[h]), Micros::from_secs(1));
+        let d = r.step(&drawn(&[h]));
+        r.load(&d);
+        let mut ds = vec![d];
+        ds.extend(r.idle_for(&drawn(&[h]), Micros::from_secs(1)));
         let cancelled_at = ds
             .iter()
             .position(|d| d.cancel.iter().any(|(r, _)| *r == mesh(x)))
@@ -4141,13 +4171,16 @@ mod stats {
     /// ratio.
     #[test]
     fn cancels_and_completions_are_counted() {
-        let mut r = Rig::interactive();
-        let (a, b) = (t(3, 0, 0), t(3, 1, 0));
+        let mut c = Rig::interactive_config();
+        c.max_in_flight[Class::TerrainMesh] = 2;
+        let mut r = Rig::new(c);
+        let (a, b, x, y) = (t(3, 0, 0), t(3, 1, 0), t(3, 4, 4), t(3, 5, 5));
         let d = r.step(&drawn(&[a, b]));
         for s in d.start.iter().filter(|s| s.resource == mesh(a)) {
             r.b.on_loaded(s.resource, s.gen, est(s.resource));
         }
-        let ds = r.idle_for(&drawn(&[a]), Micros::from_secs(1));
+        // b left the need; x takes the free slot, y b's: one exchange.
+        let ds = r.idle_for(&drawn(&[a, x, y]), Micros::from_secs(1));
         let completed: u32 = ds.iter().map(|d| d.stats.completed).sum();
         let cancelled: u32 = ds.iter().map(|d| d.stats.cancelled).sum();
         assert_eq!((completed, cancelled), (1, 1), "{RED}");
@@ -4534,7 +4567,10 @@ mod need_lifetime {
         let d = r.step(&drawn_draped(&tiles, 9));
         assert!(!d.start.is_empty(), "{RED}");
         assert!(r.b.tracked() <= 64 + 16, "{}", r.b.tracked());
-        r.idle_for(&NeedSet::new(), Micros::from_secs(2));
+        // Nothing wants their slots: the loads end at their timeout, and
+        // half as long again lets the step after it let them go.
+        let timeout = Rig::interactive_config().load_timeout;
+        r.idle_for(&NeedSet::new(), timeout.plus(Micros(timeout.0 / 2)));
         assert_eq!(r.b.tracked(), 0);
     }
 }
@@ -4898,9 +4934,10 @@ mod dirty_sets {
             r.b.snapshot().tiles.iter().map(|x| x.0).collect()
         };
         assert!(known(&r).contains(&a) && known(&r).contains(&b));
-        // Unreferenced: their loads cancelled past the grace, their slots
-        // freed, then the tiles.
-        r.idle_for(&drawn(&[root]), Micros::from_secs(2));
+        // Unreferenced: their loads cancelled past their timeout (4 s),
+        // nothing needed waiting for their slots, their slots freed, then
+        // the tiles.
+        r.idle_for(&drawn(&[root]), Micros::from_secs(6));
         assert_eq!(r.b.tracked(), 1, "only the root's mesh is tracked");
         let left = known(&r);
         assert!(

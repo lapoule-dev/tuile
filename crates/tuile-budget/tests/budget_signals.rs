@@ -289,15 +289,23 @@ fn the_flaps_signal_counts_a_second_change_within_ten_seconds() {
     );
 }
 
-/// I5: `cancels_total{reason}` names the grace and the timeout.
+/// One network load of terrain in flight at a time: a second needed one
+/// exchanges for it.
+fn one_slot() -> Metered {
+    let mut c = Rig::interactive_config();
+    c.max_in_flight[Class::TerrainMesh] = 1;
+    Metered::new(c)
+}
+
+/// I5: `cancels_total{reason}` names the exchange and the timeout.
 #[test]
-fn the_cancels_signal_names_the_grace_and_the_timeout() {
+fn the_cancels_signal_names_the_exchange_and_the_timeout() {
     let a = t(3, 1, 1);
     let b = t(3, 6, 6);
-    let mut m = Metered::interactive();
+    let mut m = one_slot();
     m.step(&drawn(&[a]));
     m.idle(&drawn(&[b]), Micros::from_secs(1));
-    assert_eq!(m.s().cancels_total[0], 1, "{RED}: grace");
+    assert_eq!(m.s().cancels_total[0], 1, "{RED}: exchanged");
     let mut m = Metered::interactive();
     m.step(&drawn(&[a]));
     m.r.pending.clear();
@@ -314,7 +322,7 @@ fn the_cancels_signal_names_the_grace_and_the_timeout() {
 #[test]
 fn the_wasted_starts_signal_counts_a_start_the_view_left() {
     let (a, b) = (t(3, 1, 1), t(3, 6, 6));
-    let mut m = Metered::interactive();
+    let mut m = one_slot();
     m.step(&drawn(&[a]));
     m.idle(&drawn(&[b]), Micros::from_secs(1));
     assert_eq!(m.s().wasted_starts_total[Class::TerrainMesh], 1, "{RED}");
