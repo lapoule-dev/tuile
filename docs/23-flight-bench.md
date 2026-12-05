@@ -128,6 +128,7 @@ runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/frames.mp4
 runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/lifecycle.parquet
 runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/anomalies.parquet
 runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/summary.json
+runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/timeline.json
 ```
 
 **Identifiers**
@@ -151,6 +152,15 @@ different flight: its runs do not compare with the old ones.
 - Nothing is overwritten.
 - There is no index file. Readers list by prefix with `/` as delimiter. This
   avoids races between parallel runs.
+- A reader that cannot list the bucket itself (the comparison page) reads the
+  store through two requests, answered alike by the page's development
+  server, from a directory, and by the worker in front of the bucket:
+  - `GET <store>/_list?prefix=<key prefix>` returns
+    `{ "prefix", "prefixes": [...], "objects": [{ "key", "size" }] }`: one
+    level under the prefix, `/` as delimiter;
+  - `GET <store>/<key>` returns the object and honours `Range`.
+
+  Both are read-only. There is no other route into the store.
 
 All to be written (L11).
 
@@ -389,6 +399,60 @@ included. To be written (L8a–e).
 
 `summary.json` also carries `schema` (1), `run` (`<run-id>`) and `valid`.
 
+**`timeline.json`**: what the comparison page reads in place of the Parquet
+files, so that a browser needs no Parquet reader. Written by the checker
+beside `anomalies.parquet`, from the same rows, one file per run. To be
+written (L8a–e); until then the page's sample runs carry it.
+
+```json
+{
+  "schema": 1,
+  "run": "<run-id>",
+  "scenario": { "name": "<scenario>", "digest": "<scenario-digest>" },
+  "engine_version": "<engine-version>",
+  "valid": true,
+  "reasons": [],
+  "pace": "wall",
+  "wall_period_s": 0.03333333333333333,
+  "tape_period": "1/30",
+  "frames": 3,
+  "tape_s": [0.0, 0.016, 0.033],
+  "wall_s": [0.0, 0.016, 0.033],
+  "frame_s": [0.016, 0.017, 0.016],
+  "detector_order": ["holes", "download_delay", "flicker", "texture_change", "vertex_change"],
+  "detectors": {
+    "hole_missing": { "pixels": [0, 0, 412], "fraction": [0.0, 0.0, 0.0032], "magnitude": [null, null, 1.0], "events": [0, 0, 2] }
+  },
+  "holes_fraction": [0.0, 0.0, 0.0032],
+  "download_delay_s": [0.0, 0.41, 0.43],
+  "download_waiting": [0, 3, 3]
+}
+```
+
+- Every array has `frames` entries, and index *n* is sample *n* of
+  `frames.mp4`, which is drawn frame *n*.
+- `valid` and `reasons` are the verdict of §4; `pace` and `wall_period_s` are
+  the manifest's `render.pace` and `render.wall_period_s`. `tape_period` is
+  the tape's own period as the exact fraction it states, or null when it
+  states none.
+- `tape_s`, `wall_s` and `frame_s` are the columns of `anomalies.parquet`.
+- `detectors` has one entry per detector of `anomalies.parquet` (the example
+  shows one), each with that table's `pixels`, `fraction`, `magnitude` and
+  `events` columns.
+- `holes_fraction` is the share of the aux plane flagged by any of the three
+  hole detectors, a pixel counted once: the per-frame term of the `holes`
+  figure. It cannot be derived from the three fractions.
+- `download_delay_s` is, at this frame, the longest wait so far of a tile the
+  present view wants (`present_first` true in `lifecycle.parquet`) that has
+  not yet been drawn exact; 0 when none waits. `download_waiting` is how many
+  such tiles wait at this frame. The `download_delay` figure of
+  `summary.json` stays defined per tile; this pair is its reading along time.
+- `detector_order` is the order of the page's strips, the owner's order. The
+  `holes` strip reads `holes_fraction`, the `download_delay` strip reads
+  `download_delay_s`, and the others read the detector of their name.
+- A reader ignores keys it does not know and refuses a `schema` it does not
+  know.
+
 ### 3.8 The scenario file
 
 TOML, `scenario.toml`. Its digest is the SHA-256 of its canonical form (keys
@@ -545,8 +609,10 @@ computed from `lifecycle.parquet`.
   - Two versions differ on a figure only when their ranges do not overlap.
   - An invalid repetition is replaced, not dropped silently: a pair of
     versions is compared only on three valid runs each.
-- **Same GPU class.** Runs compare only when `host.gpu` and `host.driver`
-  match. The page refuses to set two runs against each other otherwise.
+- **Same GPU class.** Figures compare only when `host.gpu` and `host.driver`
+  match. The page still shows two runs of different classes one above the
+  other, under a banner saying that the difference picture mixes hardware
+  with engine changes; it does not compare their figures.
 - **Alignment by tape instant, never by frame number.**
   - On the wall clock, frame *n* of one run and frame *n* of another show
     different poses.
