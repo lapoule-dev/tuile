@@ -581,6 +581,55 @@ pub fn residuals(
     }
 }
 
+/// A tile's footprint on a picture: its outline in pixels, `x` rightward
+/// and `y` downward, as a projection puts the tile's sides there — what a
+/// picture of the ground is read inside, for that tile.
+///
+/// A picture is read for a tile one pixel at a time, at [`Footprint::PLACES`]
+/// across it, and only at a pixel the outline holds whole: never a window
+/// that reaches over the tile's edge, and never a pixel the edge crosses,
+/// whose samples a multisampled picture resolves partly from the neighbour.
+/// A tile two pixels wide near the limb is read where it alone is drawn, or
+/// not at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Footprint(pub Vec<glam::Vec2>);
+
+impl Footprint {
+    /// Where across a tile, from its west or south side, as a part of it, a
+    /// picture of it is read: its middle, and near each side and corner.
+    pub const PLACES: [f64; 3] = [0.08, 0.5, 0.92];
+
+    /// The pixel `at` falls in, if the outline holds the whole of it: its
+    /// four corners (the outline of a tile is convex on the picture).
+    pub fn pixel(&self, at: glam::Vec2) -> Option<(u32, u32)> {
+        if !(at.x >= 0.0 && at.y >= 0.0) {
+            return None;
+        }
+        let (col, row) = (at.x.floor(), at.y.floor());
+        [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+            .iter()
+            .all(|(dx, dy)| self.holds(glam::Vec2::new(col + dx, row + dy)))
+            .then_some((col as u32, row as u32))
+    }
+
+    /// Whether `p` is inside the outline: an odd number of its sides cross
+    /// the ray from `p` rightward.
+    pub fn holds(&self, p: glam::Vec2) -> bool {
+        let n = self.0.len();
+        let mut inside = false;
+        for i in 0..n {
+            let (a, b) = (self.0[i], self.0[(i + 1) % n]);
+            if (a.y > p.y) != (b.y > p.y) {
+                let x = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x);
+                if p.x < x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -838,5 +887,36 @@ mod tests {
         }];
         let alone = residuals(&top, (2, 1), None, Tolerance::Metres(0.001));
         assert_eq!(alone.uncovered, 2, "west and east only: {alone:?}");
+    }
+
+    /// A pixel is read for a tile only where the tile's outline holds the
+    /// whole of it: inside a square, the pixel `at` falls in; a pixel the
+    /// outline's side crosses, even with its centre inside, none; nothing
+    /// off the picture.
+    #[test]
+    fn a_footprint_reads_only_a_pixel_it_holds_whole() {
+        use glam::Vec2;
+        let square = Footprint(vec![
+            Vec2::new(1.5, 1.5),
+            Vec2::new(5.5, 1.5),
+            Vec2::new(5.5, 5.5),
+            Vec2::new(1.5, 5.5),
+        ]);
+        assert_eq!(square.pixel(Vec2::new(2.1, 4.9)), Some((2, 4)));
+        assert_eq!(square.pixel(Vec2::new(4.0, 3.0)), Some((4, 3)));
+        assert_eq!(square.pixel(Vec2::new(-0.5, 3.0)), None);
+        assert_eq!(square.pixel(Vec2::new(6.2, 3.0)), None);
+        // The pixel (1, 3): its centre (1.5…) on the side, its west half out.
+        assert_eq!(square.pixel(Vec2::new(1.7, 3.2)), None);
+        let edge = Footprint(vec![
+            Vec2::new(0.4, 0.0),
+            Vec2::new(9.0, 0.0),
+            Vec2::new(9.0, 9.0),
+            Vec2::new(0.4, 9.0),
+        ]);
+        // Centre 0.1 px inside, a fifth of the pixel outside: not read.
+        assert!(edge.holds(Vec2::new(0.5, 4.5)));
+        assert_eq!(edge.pixel(Vec2::new(0.6, 4.2)), None);
+        assert_eq!(edge.pixel(Vec2::new(1.6, 4.2)), Some((1, 4)));
     }
 }

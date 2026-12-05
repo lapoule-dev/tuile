@@ -28,6 +28,7 @@ use glam::{DVec3, Vec4};
 use tuile_atmosphere::AtmosphereParams;
 use tuile_core::geo::WGS84_A;
 use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic};
+use tuile_core::seam::Footprint;
 use tuile_core::source::TileId;
 use tuile_film::stitching::Stitching;
 use tuile_film::{BakedView, FrameCamera, Look, Mesh, TileKey};
@@ -332,41 +333,60 @@ fn drawn(
 }
 
 /// The largest departure of `seen` from `want`, in 1/255 of luma, over the
-/// fine block's border tiles (x 16) and the row behind them (x 17): each
-/// tile's centre, mid-sides and corners, a little inside.
+/// fine block's border tiles (x 16) and the row behind them (x 17): read one
+/// pixel at a time at each of `Footprint::PLACES` across each tile, where
+/// its outline holds the whole pixel (`tuile_core::seam::Footprint`, the
+/// interactive path's reading too).
 fn largest_deviation(seen: &[u8], want: &[u8], view: &BakedView) -> f32 {
     let camera = FrameCamera::of(view, WIDTH as f32 / HEIGHT as f32);
     let scheme = GeographicTilingScheme::default();
-    let luma = |rgba: &[u8], x: u32, y: u32| {
-        let i = 4 * (y * WIDTH + x) as usize;
-        0.2126 * f32::from(rgba[i])
-            + 0.7152 * f32::from(rgba[i + 1])
-            + 0.0722 * f32::from(rgba[i + 2])
+    let luma = |rgba: &[u8], i: usize| {
+        0.2126 * f32::from(rgba[4 * i])
+            + 0.7152 * f32::from(rgba[4 * i + 1])
+            + 0.0722 * f32::from(rgba[4 * i + 2])
+    };
+    let projected = |lon: f64, lat: f64| {
+        let at = geodetic_to_ecef(Geodetic {
+            lon,
+            lat,
+            height: 0.0,
+        });
+        let p = (at - camera.eye).as_vec3();
+        let clip = camera.view_projection() * Vec4::new(p.x, p.y, p.z, 1.0);
+        (clip.w > 0.0).then(|| {
+            glam::Vec2::new(
+                (clip.x / clip.w * 0.5 + 0.5) * WIDTH as f32,
+                (0.5 - clip.y / clip.w * 0.5) * HEIGHT as f32,
+            )
+        })
     };
     let mut most = 0.0f32;
     for x in [16, 17] {
         for y in 16..20 {
             let r = scheme.tile_rect(TileCoord::new(5, x, y));
-            for fu in [0.08, 0.5, 0.92] {
-                for fv in [0.08, 0.5, 0.92] {
-                    let at = geodetic_to_ecef(Geodetic {
-                        lon: r.west + fu * (r.east - r.west),
-                        lat: r.south + fv * (r.north - r.south),
-                        height: 0.0,
-                    });
-                    let p = (at - camera.eye).as_vec3();
-                    let clip = camera.view_projection() * Vec4::new(p.x, p.y, p.z, 1.0);
-                    if clip.w <= 0.0 {
+            let at = |fu: f64, fv: f64| {
+                projected(
+                    r.west + fu * (r.east - r.west),
+                    r.south + fv * (r.north - r.south),
+                )
+            };
+            let corners: Option<Vec<glam::Vec2>> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                .iter()
+                .map(|(u, v)| at(*u, *v))
+                .collect();
+            let Some(outline) = corners.map(Footprint) else {
+                continue;
+            };
+            for fu in Footprint::PLACES {
+                for fv in Footprint::PLACES {
+                    let Some((px, py)) = at(fu, fv)
+                        .and_then(|p| outline.pixel(p))
+                        .filter(|(px, py)| *px < WIDTH && *py < HEIGHT)
+                    else {
                         continue;
-                    }
-                    let (nx, ny) = (clip.x / clip.w, clip.y / clip.w);
-                    let px = ((nx * 0.5 + 0.5) * WIDTH as f32) as i64;
-                    let py = ((0.5 - ny * 0.5) * HEIGHT as f32) as i64;
-                    if px < 0 || py < 0 || px >= i64::from(WIDTH) || py >= i64::from(HEIGHT) {
-                        continue;
-                    }
-                    let (px, py) = (px as u32, py as u32);
-                    most = most.max((luma(seen, px, py) - luma(want, px, py)).abs());
+                    };
+                    let i = (py * WIDTH + px) as usize;
+                    most = most.max((luma(seen, i) - luma(want, i)).abs());
                 }
             }
         }

@@ -24,6 +24,7 @@ use support::{exacts, gpu, mesh, Scripted};
 use tuile_core::budget::FrameDeadline;
 use tuile_core::content::DecodedTileContent;
 use tuile_core::geo::{ecef_to_geodetic, geodetic_to_ecef, Geodetic, WGS84_A};
+use tuile_core::seam::Footprint;
 use tuile_core::source::TileId;
 use tuile_core::stitch;
 use tuile_terrain::{Ellipsoid, GeoRect, GeographicTilingScheme, Header, TileCoord};
@@ -135,41 +136,22 @@ impl Camera {
         }
     }
 
-    /// The pixel `p` (ECEF) falls on, if in the picture.
-    fn pixel(&self, p: DVec3) -> Option<(u32, u32)> {
+    /// Where `p` (ECEF) falls on the picture, in pixels, if in front.
+    fn projected(&self, p: DVec3) -> Option<glam::Vec2> {
         let clip = self.view_proj * (p - self.eye).as_vec3().extend(1.0);
         if clip.w <= 0.0 {
             return None;
         }
         let ndc = clip.xy() / clip.w;
-        let col = (ndc.x * 0.5 + 0.5) * SIZE as f32;
-        let row = (0.5 - ndc.y * 0.5) * SIZE as f32;
-        let inside = |v: f32| (1.0..(SIZE - 1) as f32).contains(&v);
-        (inside(col) && inside(row)).then_some((col as u32, row as u32))
+        Some(glam::Vec2::new(
+            (ndc.x * 0.5 + 0.5) * SIZE as f32,
+            (0.5 - ndc.y * 0.5) * SIZE as f32,
+        ))
     }
 }
 
 /// A picture's luminance, row by row, 1/255; 0 where nothing is drawn.
 struct Picture(Vec<f32>);
-
-impl Picture {
-    /// The mean over the 3 × 3 pixels round `p`'s, if `p` is in the
-    /// picture and drawn.
-    fn at(&self, camera: &Camera, p: DVec3) -> Option<f32> {
-        let (col, row) = camera.pixel(p)?;
-        let mut sum = 0.0;
-        for r in row - 1..=row + 1 {
-            for c in col - 1..=col + 1 {
-                let v = self.0[(r * SIZE + c) as usize];
-                if v <= 0.0 {
-                    return None;
-                }
-                sum += v;
-            }
-        }
-        Some(sum / 9.0)
-    }
-}
 
 /// [`picture`], under the physical atmosphere of `sky` when there is one:
 /// the lit picture of a viewer with its lighting on.
@@ -602,7 +584,10 @@ fn drawn(
 }
 
 /// The largest deviation from the control over the border tiles (x 16) and
-/// the row behind them (x 17): centre, mid-sides and corners.
+/// the row behind them (x 17), read one pixel at a time at each of
+/// `Footprint::PLACES` across each tile, where its outline holds the whole
+/// pixel (`tuile_core::seam::Footprint`, the film's reading too); a pixel
+/// nothing is drawn at in either picture is not read.
 fn largest_deviation(seen: &Picture, want: &Picture, camera: &Camera) -> f32 {
     let place = |id: TileId, fu: f64, fv: f64| {
         let r = rect_of(id);
@@ -612,20 +597,27 @@ fn largest_deviation(seen: &Picture, want: &Picture, camera: &Camera) -> f32 {
     for x in [16u64, 17] {
         for y in 16..20u64 {
             let id = TileId::from_terrain(5, x, y);
-            for (u, v) in [
-                (0.5, 0.5),
-                (0.04, 0.5),
-                (0.96, 0.5),
-                (0.5, 0.04),
-                (0.5, 0.96),
-                (0.04, 0.04),
-                (0.04, 0.96),
-                (0.96, 0.04),
-                (0.96, 0.96),
-            ] {
-                let p = place(id, u, v);
-                if let (Some(a), Some(b)) = (seen.at(camera, p), want.at(camera, p)) {
-                    most = most.max((a - b).abs());
+            let corners: Option<Vec<glam::Vec2>> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                .iter()
+                .map(|(u, v)| camera.projected(place(id, *u, *v)))
+                .collect();
+            let Some(outline) = corners.map(Footprint) else {
+                continue;
+            };
+            for u in Footprint::PLACES {
+                for v in Footprint::PLACES {
+                    let Some((col, row)) = camera
+                        .projected(place(id, u, v))
+                        .and_then(|at| outline.pixel(at))
+                        .filter(|(c, r)| *c < SIZE && *r < SIZE)
+                    else {
+                        continue;
+                    };
+                    let i = (row * SIZE + col) as usize;
+                    let (a, b) = (seen.0[i], want.0[i]);
+                    if a > 0.0 && b > 0.0 {
+                        most = most.max((a - b).abs());
+                    }
                 }
             }
         }
@@ -655,21 +647,20 @@ fn cameras() -> Vec<(&'static str, Camera, f64, f64)> {
 /// every border tile and the row behind is compared with the same tiles
 /// beside level-5 ones.
 ///
-/// From above the border tiles depart by no more than the view without air
-/// does there, and 1/255 at least, plus a tenth (that view is itself held
-/// within 1/255 by (c); what it shows is the pins' shared normals).
+/// The bound, from above and from afar: the border tiles depart by no more
+/// than the view without air does there, and 1/255 at least, plus half a
+/// level. The pictures are read one pixel at a time (`largest_deviation`),
+/// each quantised to whole sRGB levels on its own, so two departures can
+/// differ by half a level without the air adding anything (lavapipe showed
+/// 1.15 against a floor of 1.0).
 ///
-/// From afar the bound is relative, and here is why. Seen from 25 000 km
+/// From afar that bound is relative, and here is why. Seen from 25 000 km
 /// with the border 50° off the view, the fine tiles pinned to a coarse
 /// side are drawn on its chord, a little aside of the ground, with the
 /// pins' normals: the geometry view, which draws no air at all, already
-/// departs from the control there by up to 5.4/255 (level 3, sun 20°).
-/// This change leaves positions where they are, so that part stays. What
-/// the test asks is that the air adds nothing beyond it: the border tiles
-/// depart by no more than the view without air does, and 1/255 at least,
-/// plus half a level: the two pictures are quantised to whole sRGB levels
-/// separately, so their departures can differ by half a level without the
-/// air adding anything (lavapipe showed 1.15 against a floor of 1.0).
+/// departs from the control there by up to 5/255 (level 3, sun 20°). This
+/// change leaves positions where they are, so that part stays. What the
+/// test asks is that the air adds nothing beyond it.
 ///
 /// Before the lift the seams read up to 30/255 off.
 #[test]
@@ -695,8 +686,7 @@ fn fine_tiles_beside_a_coarser_one_read_as_beside_their_level() {
                         &surface,
                         &camera,
                     );
-                    let margin = if camera_name == "above" { 0.1 } else { 0.5 };
-                    let bound = drawn_apart.max(1.0) + margin;
+                    let bound = drawn_apart.max(1.0) + 0.5;
                     let case = format!(
                         "{name}, {camera_name}, sun {elevation}°, ground {colour:?}: {most:.2} \
                          (geometry {drawn_apart:.2}, bound {bound:.2})"
