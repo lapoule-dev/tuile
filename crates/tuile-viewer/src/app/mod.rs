@@ -7,6 +7,8 @@
 
 mod budget_screen;
 mod budget_window;
+#[cfg(feature = "offscreen")]
+pub(crate) mod capture;
 mod command;
 mod compression;
 mod credits;
@@ -625,6 +627,7 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 pictures: None,
                 began: None,
+                pose: None,
             },
             warmup: warmup::Warmup {
                 // Only a desktop holds its window shut; a phone opens at once

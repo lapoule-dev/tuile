@@ -16,6 +16,14 @@ use tuile_camera::GlobeCamera;
 use super::playback::{Pace, Playback};
 use super::App;
 
+/// What a streaming capture counted over a run.
+pub(crate) struct CaptureEnd {
+    pub(crate) tally: super::capture::Tally,
+    pub(crate) slots: usize,
+    pub(crate) bytes: u64,
+    pub(crate) latencies: Vec<u64>,
+}
+
 impl App {
     /// Draws the frame a turn asked for, if it asked for one. Says whether a
     /// frame reached the eyes and was on screen.
@@ -128,6 +136,58 @@ impl App {
         self.recording.playback = playback;
         self.recording.finished = false;
         Ok(())
+    }
+
+    /// From now on eye 0 is read back into `sink`, without waiting for it,
+    /// in a buffer of the depth the pre-roll derived.
+    pub(crate) fn start_capture(
+        &mut self,
+        basis: &super::capture::DepthBasis,
+        sink: Box<dyn super::capture::FrameSink>,
+    ) -> Result<(), String> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or("the application has no screen")?;
+        let super::screen::Screen::Offscreen(offscreen) = &mut active.screen else {
+            return Err("only an offscreen screen is captured".to_owned());
+        };
+        offscreen.start_streaming(&active.gpu, basis, sink)
+    }
+
+    /// What each frame drawn since the last call cost its capture.
+    pub(crate) fn capture_reports(&mut self) -> Vec<super::capture::FrameReport> {
+        let Some(active) = self.active.as_mut() else {
+            return Vec::new();
+        };
+        let super::screen::Screen::Offscreen(offscreen) = &mut active.screen else {
+            return Vec::new();
+        };
+        offscreen
+            .capture()
+            .map_or_else(Vec::new, super::capture::Capture::take_reports)
+    }
+
+    /// Waits for every frame in flight and closes the capture's worker, then
+    /// says what it counted: the end of a run.
+    pub(crate) fn finish_capture(&mut self) -> Option<CaptureEnd> {
+        let active = self.active.as_mut()?;
+        let super::screen::Screen::Offscreen(offscreen) = &mut active.screen else {
+            return None;
+        };
+        let capture = offscreen.capture()?;
+        capture.finish(&active.gpu);
+        Some(CaptureEnd {
+            tally: capture.tally(),
+            slots: capture.slots(),
+            bytes: capture.bytes(),
+            latencies: capture.latencies().to_vec(),
+        })
+    }
+
+    /// The pose of the flown tape the last frame drew.
+    pub(crate) fn pose(&self) -> Option<super::tape::Pose> {
+        self.recording.pose
     }
 
     /// Whether a tape is being flown and has frames left.
