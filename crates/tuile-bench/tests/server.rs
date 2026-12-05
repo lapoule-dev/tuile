@@ -343,6 +343,14 @@ async fn fly(built: &Built, served: Profile, judged_as: &Profile) -> Vec<Result<
                 x: *x,
                 y: *y,
             };
+            // Printed so that a run shows what was measured against what
+            // was drawn (`--nocapture`).
+            eprintln!(
+                "{} {level}/{x}/{y}: {} bytes, drawn {} us, answered in {us} us",
+                role.route(),
+                record.bytes,
+                record.latency_us
+            );
             shaped_as(judged_as, &key, record, us)
         })
         .collect()
