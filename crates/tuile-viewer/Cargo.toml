@@ -164,6 +164,8 @@ bytes = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+# A session log's messages read back by a reader that is not its writer.
+mcap = { version = "0.25", default-features = false }
 # A snapshot's EXIF read back by a reader that is not its writer: tests only
 # (BSD-2-Clause, read-only use).
 kamadak-exif = "0.6.2"
