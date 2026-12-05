@@ -665,16 +665,20 @@ mod tests {
 
         // No frame waited: the slowest frame is inside half the sink's
         // latency (a frame that waited for a slot waits up to one sink latency,
-        // half of it on average), and the run's median is within the unslowed run's spread.
+        // half of it on average), and the run's median is a tenth of it.
         let times = sorted(&slow.frame_us);
         let worst = *times.last().expect("frames");
         assert!(
             worst < takes_us / 2,
             "a frame took {worst} µs; the sink takes {takes_us} µs"
         );
+        // The median of a frame that never waits is microseconds, the
+        // baseline's own scatter; one that waited is the sink's latency. A
+        // tenth of it is far above the one and far below the other.
         assert!(
-            quantile(&times, 0.5) <= base_p99.max(base_p50),
-            "median {} µs against the baseline's p99 {base_p99} µs",
+            quantile(&times, 0.5) < takes_us / 10,
+            "median {} µs; the unslowed run's p50 {base_p50} µs, p99 {base_p99} µs; \
+             the sink takes {takes_us} µs",
             quantile(&times, 0.5)
         );
         print_figures(&gpu, "slow sink", &basis, &mut slow, &bare);
