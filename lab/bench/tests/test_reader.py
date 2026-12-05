@@ -14,7 +14,7 @@ from bench.devserver import serve
 from bench.schema import ColumnError, FieldError, UnknownSchema
 from bench.store import Store
 from bench.synth import BASELINE, DIGEST, HOLEY, SCENARIO, SLOW_FINE
-from bench.tables import ANOMALIES, DETECTORS, LIFECYCLE, read_anomalies, read_lifecycle
+from bench.tables import ANOMALIES, DETECTORS, FLIGHT, LIFECYCLE, read_anomalies, read_flight, read_lifecycle
 
 
 def first_run_dir(root: Path, version: str = BASELINE.version) -> Path:
@@ -64,12 +64,39 @@ def test_a_column_of_the_wrong_type_is_an_error_that_names_it(store_dir: Path, t
         read_lifecycle(rewrite(src, tmp_path / "l.parquet", cast=("tile_level", "int64")))
 
 
-def test_asked_columns_are_required_only_when_asked_for(store_dir: Path, tmp_path: Path) -> None:
+def test_a_missing_level_fact_is_an_error_that_names_it(store_dir: Path, tmp_path: Path) -> None:
     src = first_run_dir(store_dir) / "anomalies.parquet"
-    stripped = rewrite(src, tmp_path / "a.parquet", drop="cause")
-    assert len(read_anomalies(stripped)) > 0
-    with pytest.raises(ColumnError, match="cause"):
-        read_anomalies(stripped, asked=True)
+    with pytest.raises(ColumnError, match="after_cancel"):
+        read_anomalies(rewrite(src, tmp_path / "a.parquet", drop="after_cancel"))
+
+
+def test_anomaly_rows_with_events_carry_the_facts_of_the_change(store_dir: Path) -> None:
+    df = read_anomalies(first_run_dir(store_dir) / "anomalies.parquet")
+    assert "cause" not in df.columns
+    swaps = df[df["detector"].isin(["flicker", "texture_change", "vertex_change"]) & (df["events"] > 0)]
+    assert len(swaps) > 20
+    for col in ("level_from", "level_to", "role_to", "after_cancel", "magnitude"):
+        assert swaps[col].notna().all(), col
+    quiet = df[df["events"] == 0]
+    assert quiet["level_from"].isna().all() and quiet["after_cancel"].isna().all()
+    assert (df.groupby("frame")["segment"].nunique() == 1).all()  # a frame's motion columns repeat on its rows
+
+
+def test_flight_parquet_is_read_with_its_segments(store_dir: Path) -> None:
+    f = read_flight(store_dir / "scenarios" / SCENARIO / DIGEST / "flight.parquet")
+    assert list(f.columns) == [c.name for c in FLIGHT]
+    assert list(f.groupby("segment", sort=True)["segment_kind"].first()) == ["hold", "path", "zoom", "zoom", "orbit"]
+    assert f["tape_s"].is_monotonic_increasing
+    assert ((f["height_m"] - f["ground_m"] - f["agl_m"]).abs() < 1e-6).all()
+    assert f[f["segment_kind"] == "orbit"]["turn_rate_dps"].abs().min() > 5
+
+
+def test_a_flight_of_an_unknown_segment_kind_is_refused(store_dir: Path, tmp_path: Path) -> None:
+    t = pq.read_table(store_dir / "scenarios" / SCENARIO / DIGEST / "flight.parquet")
+    t = t.set_column(t.schema.get_field_index("segment_kind"), "segment_kind", t.column("segment_kind").cast("string").to_pandas().replace("orbit", "spiral").pipe(lambda s: __import__("pyarrow").array(s)))
+    pq.write_table(t, tmp_path / "f.parquet")
+    with pytest.raises(ColumnError, match="spiral"):
+        read_flight(tmp_path / "f.parquet")
 
 
 def copy_store(store_dir: Path, tmp_path: Path) -> Path:
