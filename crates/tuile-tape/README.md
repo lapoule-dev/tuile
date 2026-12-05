@@ -83,7 +83,7 @@ longitude and latitude, in degrees, to metres over the ellipsoid, or `None`
 where it knows nothing). The camera flies an envelope of the ground ahead,
 not a copy of it: see [`follow`] for what it guarantees (it clears the
 highest ground of the next `lead_s` seconds, and is continuous in position
-and velocity). Every value that shapes it is the caller's.
+and velocity). Every value that shapes it is the caller's. Over a ground, the stated speeds are ground speeds, over the path as flown at sea level.
 
 ```
 use tuile_tape::follow::Follow;

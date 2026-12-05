@@ -65,7 +65,8 @@ pub struct Waypoint {
     /// The height over the ground, metres, in place of the place's height
     /// over the ellipsoid: resolved against a ground by
     /// [`WaypointPath::plan_over`]. A path states one for every waypoint or
-    /// for none.
+    /// for none. Over a ground, the stated speeds are ground speeds, over the
+    /// path as flown at sea level.
     pub agl_m: Option<f64>,
     /// Degrees from north through east.
     pub heading_deg: f64,
