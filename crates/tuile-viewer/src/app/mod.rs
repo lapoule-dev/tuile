@@ -528,7 +528,7 @@ impl App {
         }
         let now = web_time::Instant::now();
         let wall = wall_seconds();
-        let opened = crate::recording::open_tape(config.record.path.as_deref());
+        let opened = crate::recording::open_tapes(&config.record);
         // A sunset or a sunrise is the next one over where the view opens.
         let atmosphere = tuile_wgpu::Atmosphere::new(
             tuile_wgpu::AtmosphereConfig::tuned(&config.air, config.clock),
@@ -613,8 +613,9 @@ impl App {
             shutter: shutter::Shutter::new(snapshot_settings()),
             fallback: None,
             recording: tape::Recording {
-                playback: opened.as_ref().and_then(playback::Playback::of_a_replay),
-                tape: opened,
+                playback: opened.playback,
+                tape: opened.flown,
+                session: opened.written,
                 trace: crate::recording::open_trace(),
                 finished: false,
                 inputs: Vec::new(),

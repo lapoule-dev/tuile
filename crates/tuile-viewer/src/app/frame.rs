@@ -130,6 +130,7 @@ impl App {
     /// moves the camera one recorded frame at a time.
     pub(super) fn records_every_frame(&self) -> bool {
         self.recording.tape.is_some()
+            || self.recording.session.is_some()
             || self.recording.trace.is_some()
             || self.recording.replay.is_some()
             || self.shutter.busy()
