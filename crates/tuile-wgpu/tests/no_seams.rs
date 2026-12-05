@@ -41,7 +41,7 @@ use glam::{DVec3, Vec3};
 use support::{exact, exacts, fallback, gpu, mesh, Scripted};
 use tuile_core::budget::FrameDeadline;
 use tuile_core::content::DecodedTileContent;
-use tuile_core::geo::{geodetic_to_ecef, Geodetic};
+use tuile_core::geo::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
 use tuile_core::source::TileId;
 use tuile_terrain::{
     to_decoded, to_ground, upsample, GeoRect, GeographicTilingScheme, Header, QuantizedMesh,
@@ -708,34 +708,55 @@ fn stitched_tiles_show_no_seam_with_no_skirt_at_all() {
     );
 }
 
-/// The scene of a change of level beside a seam: a level-5 tile, `fine`,
-/// beside a level-4 tile of two chords (`coarse`), which is then replaced by
-/// its children, following the curve of the Earth as `fine` does. Stitched,
-/// `fine`'s east edge is first on the chords, kilometres under the curve; it
-/// has to come back up.
+/// The scene of a change of level beside a seam: a level-4 tile, `stays`,
+/// beside another, `gone`, to its west, which is then replaced by its
+/// children — from finer data, which states the ground there higher, up to
+/// [`CHILDREN_RISE`] ([`made`]). The finest tile with a vertex at a
+/// point decides it: beside `gone`, `stays`'s west edge is its own; beside
+/// the children each of its vertices there is one of theirs too, and it has
+/// to come up to them, its band behind it.
 fn a_change_of_level() -> (TileId, TileId, Vec<TileId>) {
-    let coarse = TileId::from_terrain(4, 17, 10);
-    let fine = TileId::from_terrain(5, 33, 21);
+    let gone = TileId::from_terrain(4, 16, 10);
+    let stays = TileId::from_terrain(4, 17, 10);
     let children = (0..4)
-        .map(|k| TileId::from_terrain(5, 34 + k % 2, 20 + k / 2))
+        .map(|k| TileId::from_terrain(5, 32 + k % 2, 20 + k / 2))
         .collect();
-    (coarse, fine, children)
+    (gone, stays, children)
 }
 
-/// The detail each tile of [`a_change_of_level`] is built with.
-fn steps_of(tile: TileId) -> usize {
-    if tile.terrain_coord().0 == 4 {
-        2
-    } else {
-        8
+/// How much higher than its parent's the children's data of
+/// [`a_change_of_level`] states the ground at their northern edge, rising
+/// from nothing at their southern: kilometres, as far as a coarse chord
+/// lies under the curve in the middle of a side degrees long. A slope, not
+/// a step, so that the band behind the seam bends and where it is drawn
+/// shows in the picture.
+const CHILDREN_RISE: f64 = 4_000.0;
+
+/// A tile of [`a_change_of_level`] as its data has it: eight chords a side
+/// on the curve of the Earth, the children up to [`CHILDREN_RISE`] above
+/// it.
+fn made(tile: TileId) -> DecodedTileContent {
+    let mut c = content_for(tile, 8);
+    if tile.terrain_coord().0 == 5 {
+        let span = rect_of(a_change_of_level().0);
+        let origin = c.local_origin_ecef;
+        for mesh in &mut c.meshes {
+            for p in &mut mesh.positions {
+                let at = origin + Vec3::from(*p).as_dvec3();
+                let lat = ecef_to_geodetic(at).lat;
+                let rise = CHILDREN_RISE * (lat - span.south) / span.height();
+                *p = (at + at.normalize() * rise - origin).as_vec3().to_array();
+            }
+        }
     }
+    c
 }
 
 /// A tile of [`a_change_of_level`] wearing stripes across it, east to
 /// west, a few kilometres apart: where a vertex of the band is drawn shows in the picture, which
 /// plain ground under a fixed normal does not.
 fn striped(tile: TileId) -> DecodedTileContent {
-    let mut c = content_for(tile, steps_of(tile));
+    let mut c = made(tile);
     for mesh in &mut c.meshes {
         mesh.material.base_color_texture = None;
     }
@@ -804,21 +825,21 @@ fn void_in(data: &[u8]) -> u64 {
 #[ignore = "slow: gpu: a seam stopped part-way, ~40 s in debug"]
 fn a_seam_follows_the_camera_and_holds_when_it_stops() {
     let Some(gpu) = gpu() else { return };
-    let (coarse, fine, children) = a_change_of_level();
-    let mut now: Vec<TileId> = vec![fine];
+    let (gone, stays, children) = a_change_of_level();
+    let mut now: Vec<TileId> = vec![stays];
     now.extend(&children);
     let select = |tiles: &[TileId]| support::select(exacts(tiles), 1);
-    let seam = on_the_ground(&rect_of(fine), 1.0, 0.5);
+    let seam = on_the_ground(&rect_of(stays), 0.0, 0.5);
     let up = seam.normalize();
     let east = DVec3::Z.cross(up).normalize();
     // From over the tile that morphs: its edge starts under its new
     // neighbours', and a step is looked into from its lower side. `toward(k)`
     // is `k` times as far from the seam, on the same line of sight.
-    let start = seam + up * 60_000.0 - east * 60_000.0;
+    let start = seam + up * 60_000.0 + east * 60_000.0;
     let toward = |k: f64| seam + (start - seam) * k;
     let all = || {
-        let mut messages = vec![select(&[coarse, fine])];
-        for tile in [coarse, fine].iter().chain(&children) {
+        let mut messages = vec![select(&[gone, stays])];
+        for tile in [gone, stays].iter().chain(&children) {
             messages.push(mesh(*tile, 1, striped(*tile)));
         }
         Scripted::new(messages)
@@ -829,8 +850,8 @@ fn a_seam_follows_the_camera_and_holds_when_it_stops() {
         pump.pump(stream, &gpu, FrameDeadline::UNBOUNDED);
         let picture = render(&gpu, pump, eye, seam, DIAGNOSTIC_UNLIT, None);
         let void = void_in(&picture);
-        assert_eq!(void, 0, "the void shows at {:?}", pump.band_morph(fine));
-        (picture, pump.band_morph(fine))
+        assert_eq!(void, 0, "the void shows at {:?}", pump.band_morph(stays));
+        (picture, pump.band_morph(stays))
     };
 
     let mut stream = all();
@@ -920,12 +941,12 @@ fn a_seam_follows_the_camera_and_holds_when_it_stops() {
 #[ignore = "slow: gpu: a band beside a late tile, ~20 s in debug"]
 fn a_band_beside_a_tile_that_lands_late_goes_by_the_clock() {
     let Some(gpu) = gpu() else { return };
-    let (coarse, fine, children) = a_change_of_level();
-    let seam = on_the_ground(&rect_of(fine), 1.0, 0.5);
+    let (gone, stays, children) = a_change_of_level();
+    let seam = on_the_ground(&rect_of(stays), 0.0, 0.5);
     let up = seam.normalize();
     let east = DVec3::Z.cross(up).normalize();
-    let eye = seam + up * 60_000.0 - east * 60_000.0;
-    let mut now: Vec<TileId> = vec![fine];
+    let eye = seam + up * 60_000.0 + east * 60_000.0;
+    let mut now: Vec<TileId> = vec![stays];
     now.extend(&children);
     let frame = |pump: &mut ContentPump, stream: &mut Scripted| {
         pump.rebase(&gpu.queue, eye);
@@ -935,20 +956,20 @@ fn a_band_beside_a_tile_that_lands_late_goes_by_the_clock() {
             void_in(&picture),
             0,
             "the void shows at {:?}",
-            pump.band_morph(fine)
+            pump.band_morph(stays)
         );
-        pump.band_morph(fine)
+        pump.band_morph(stays)
     };
     let mut stream = Scripted::new([
-        support::select(exacts(&[coarse, fine]), 1),
-        mesh(coarse, 1, striped(coarse)),
-        mesh(fine, 1, striped(fine)),
+        support::select(exacts(&[gone, stays]), 1),
+        mesh(gone, 1, striped(gone)),
+        mesh(stays, 1, striped(stays)),
     ]);
     let mut pump = ContentPump::new(eye);
     frame(&mut pump, &mut stream);
-    // The children are asked for; the coarse tile stands in for them.
+    // The children are asked for; the gone tile stands in for them.
     let mut asked = exacts(&now);
-    asked.push(fallback(coarse, &children));
+    asked.push(fallback(gone, &children));
     stream.inbox.push_back(support::select(asked, 2));
     assert_eq!(
         frame(&mut pump, &mut stream),
@@ -991,16 +1012,16 @@ fn a_band_beside_a_tile_that_lands_late_goes_by_the_clock() {
 #[ignore = "slow: gpu: a band part-way meets a late tile, ~30 s in debug"]
 fn a_band_part_way_meets_a_late_tile_without_a_jump() {
     let Some(gpu) = gpu() else { return };
-    let (coarse, fine, children) = a_change_of_level();
-    // North of `fine`: its parent's northern neighbour, then its children.
-    let above = TileId::from_terrain(4, 16, 11);
+    let (gone, stays, children) = a_change_of_level();
+    // North of `stays`: a tile of its level, then its children.
+    let above = TileId::from_terrain(4, 17, 11);
     let above_children: Vec<TileId> = (0..4)
-        .map(|k| TileId::from_terrain(5, 32 + k % 2, 22 + k / 2))
+        .map(|k| TileId::from_terrain(5, 34 + k % 2, 22 + k / 2))
         .collect();
-    let seam = on_the_ground(&rect_of(fine), 1.0, 0.5);
+    let seam = on_the_ground(&rect_of(stays), 0.0, 0.5);
     let up = seam.normalize();
     let east = DVec3::Z.cross(up).normalize();
-    let start = seam + up * 60_000.0 - east * 60_000.0;
+    let start = seam + up * 60_000.0 + east * 60_000.0;
     let mid = seam + (start - seam) * 0.5f64.sqrt();
     let frame = |pump: &mut ContentPump, stream: &mut Scripted, eye: DVec3| {
         pump.rebase(&gpu.queue, eye);
@@ -1010,23 +1031,23 @@ fn a_band_part_way_meets_a_late_tile_without_a_jump() {
             void_in(&picture),
             0,
             "the void shows at {:?}",
-            pump.band_morph(fine)
+            pump.band_morph(stays)
         );
-        (picture, pump.band_morph(fine))
+        (picture, pump.band_morph(stays))
     };
     let tiles = |tiles: &[&[TileId]]| -> Vec<TileId> { tiles.concat() };
-    let mut messages = vec![support::select(exacts(&[coarse, fine, above]), 1)];
-    for tile in [coarse, fine, above].iter().chain(&children) {
+    let mut messages = vec![support::select(exacts(&[gone, stays, above]), 1)];
+    for tile in [gone, stays, above].iter().chain(&children) {
         messages.push(mesh(*tile, 1, striped(*tile)));
     }
     let mut stream = Scripted::new(messages);
     let mut pump = ContentPump::new(start);
     frame(&mut pump, &mut stream, start);
-    // The camera's change: the children east were on the GPU.
-    let east_now = tiles(&[&[fine, above], &children]);
+    // The camera's change: the children west were on the GPU.
+    let west_now = tiles(&[&[stays, above], &children]);
     stream
         .inbox
-        .push_back(support::select(exacts(&east_now), 2));
+        .push_back(support::select(exacts(&west_now), 2));
     frame(&mut pump, &mut stream, start);
     let (mut last, part_way) = frame(&mut pump, &mut stream, mid);
     let part_way = part_way.expect("the band morphs");
@@ -1045,7 +1066,7 @@ fn a_band_part_way_meets_a_late_tile_without_a_jump() {
     // looked at is the junction, not the clock (its own test).
     pump.set_landing_morph(60.0);
     // North, tiles asked for and not there: their parent stands in.
-    let all_now = tiles(&[&[fine], &children, &above_children]);
+    let all_now = tiles(&[&[stays], &children, &above_children]);
     let mut asked = exacts(&all_now);
     asked.push(fallback(above, &above_children));
     stream.inbox.push_back(support::select(asked, 3));
@@ -1073,7 +1094,7 @@ fn a_band_part_way_meets_a_late_tile_without_a_jump() {
 /// draws the tile that morphs: its mesh split and pinned for the new plan,
 /// each vertex moved by the old strips and the new mixed by the factor. At
 /// seventeen factors from 0 to 1, the pinned edge does not move, no other
-/// vertex is east of the seam's meridian (inside its neighbours), and no
+/// vertex is west of the seam's meridian (inside its neighbours), and no
 /// triangle turns over: the two tiles meet on one line and cover no ground
 /// twice — no surface coplanar with another, at any factor.
 ///
@@ -1082,12 +1103,10 @@ fn a_band_part_way_meets_a_late_tile_without_a_jump() {
 #[test]
 fn a_band_part_way_folds_nothing_over_its_seam() {
     use tuile_core::stitch;
-    let (coarse, fine, children) = a_change_of_level();
+    let (gone, stays, children) = a_change_of_level();
     let plan_for = |tiles: &[TileId]| -> stitch::Stitch {
-        let held: Vec<(TileId, DecodedTileContent)> = tiles
-            .iter()
-            .map(|t| (*t, content_for(*t, steps_of(*t))))
-            .collect();
+        let held: Vec<(TileId, DecodedTileContent)> =
+            tiles.iter().map(|t| (*t, made(*t))).collect();
         let edges: Vec<stitch::Edges> = held.iter().map(|(_, c)| stitch::Edges::of(c)).collect();
         let drawn: Vec<stitch::Tile<'_>> = held
             .iter()
@@ -1105,23 +1124,23 @@ fn a_band_part_way_folds_nothing_over_its_seam() {
             .collect();
         let at = tiles
             .iter()
-            .position(|t| *t == fine)
-            .expect("fine is drawn");
+            .position(|t| *t == stays)
+            .expect("stays is drawn");
         stitch::plan(&drawn, (2, 1), stitch::BAND).swap_remove(at)
     };
-    let before = plan_for(&[coarse, fine]);
-    let mut now = vec![fine];
+    let before = plan_for(&[gone, stays]);
+    let mut now = vec![stays];
     now.extend(&children);
     let after = plan_for(&now);
     assert!(before.sides != after.sides, "the band has somewhere to go");
-    assert!(!after.pins[2].is_empty(), "the east side is pinned");
+    assert!(!after.pins[0].is_empty(), "the west side is pinned");
 
-    let content = content_for(fine, steps_of(fine));
+    let content = made(stays);
     let origin = content.local_origin_ecef;
     let drawn = stitch::drawn_mesh(&content.meshes[0], origin, &after);
     let uvs = drawn.uvs.clone().expect("terrain has uvs");
-    let east = rect_of(fine).east;
-    let outward = DVec3::new(-east.sin(), east.cos(), 0.0);
+    let west = rect_of(stays).west;
+    let outward = DVec3::new(west.sin(), -west.cos(), 0.0);
     let place = |m: f32| -> Vec<DVec3> {
         drawn
             .positions
