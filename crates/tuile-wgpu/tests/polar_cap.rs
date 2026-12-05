@@ -152,15 +152,20 @@ fn polar_row(gpu: &GpuContext, level: u32, imagery: u32) -> Vec<PreparedTile> {
 /// Straight down on the pole, orthographic, `HALF` metres to each side,
 /// east (longitude 0) to the right and longitude 90°E up.
 fn from_above(view: f32) -> ViewUniform {
+    from_above_within(view, HALF)
+}
+
+/// Straight down on the pole, `half` metres to each side.
+fn from_above_within(view: f32, half: f64) -> ViewUniform {
     // Render space is ECEF less the pole: the ground lies at z ≤ 0.
     let (top, depth) = (1.0e5, 3.0e6);
     let proj = Mat4::from_cols_array(&[
-        (1.0 / HALF) as f32,
+        (1.0 / half) as f32,
         0.0,
         0.0,
         0.0,
         0.0,
-        (1.0 / HALF) as f32,
+        (1.0 / half) as f32,
         0.0,
         0.0,
         0.0,
@@ -295,13 +300,18 @@ fn picture(gpu: &GpuContext, tiles: &[PreparedTile], view: &ViewUniform) -> Vec<
 
 /// The pixel the ground at `lon`, `lat` (degrees) falls on.
 fn pixel_at(lon: f64, lat: f64) -> (u32, u32) {
+    pixel_within(lon, lat, HALF)
+}
+
+/// The pixel the ground at `lon`, `lat` falls on, `half` metres to a side.
+fn pixel_within(lon: f64, lat: f64, half: f64) -> (u32, u32) {
     let p = geodetic_to_ecef(Geodetic {
         lon: lon.to_radians(),
         lat: lat.to_radians(),
         height: 0.0,
     }) - pole();
-    let col = (p.x / HALF * 0.5 + 0.5) * f64::from(SIZE);
-    let row = (0.5 - p.y / HALF * 0.5) * f64::from(SIZE);
+    let col = (p.x / half * 0.5 + 0.5) * f64::from(SIZE);
+    let row = (0.5 - p.y / half * 0.5) * f64::from(SIZE);
     (col as u32, row as u32)
 }
 
@@ -409,5 +419,139 @@ fn past_the_limit_the_cap_is_the_row_at_the_limit_prolonged_alike_at_every_level
                 "at {lon}°, {lat}°N the cap is {a:?} at level 3 and {b:?} at level 4"
             );
         }
+    }
+}
+
+/// The geometry view: the ground lit by its normals alone, grey.
+const VIEW_GEOMETRY: f32 = 3.0;
+
+/// The polar row's level: at level 0 two tiles of 180° meet at the pole,
+/// and each lit it by the mean of its own faces there — a normal leaning
+/// far toward its own side, so the two halves of the pole's surroundings
+/// were lit apart by up to 20 levels. At level 1 the lean is 1.3° and the
+/// light near the pole moved by 3 levels at most, under what the tiles'
+/// own borders show there: drawn alone, without the neighbours the stitch
+/// would settle their common sides with, each tile lights its sides by its
+/// own faces. A light check at level 1 could not fail.
+const POLE_LEVEL: u32 = 0;
+/// The sun's height over the horizon, degrees: low, because the lean is
+/// horizontal and the light reads a horizontal normal by the cosine of it.
+const POLE_SUN: f64 = 10.0;
+/// Half the picture's side on the ground, metres: 1.6 km a pixel.
+const POLE_HALF: f64 = 2.0e5;
+/// The radius of the circles the light is read on, pixels: round the pole,
+/// inside the triangles that meet there and that its normal lights.
+const POLE_CIRCLE: f64 = 4.0;
+/// Where the light is read away from the pole, degrees of latitude: 0.6°
+/// from it, in the middle of each tile, away from both its sides.
+const POLE_CONTROL_LAT: f64 = 89.4;
+
+/// The largest less the smallest light on a circle of [`POLE_CIRCLE`]
+/// pixels round `centre`, 1/255 of luma.
+fn spread_round(picture: &[u8], centre: (u32, u32)) -> f64 {
+    let lights: Vec<f64> = (0..32)
+        .map(|k| {
+            let a = f64::from(k) * std::f64::consts::TAU / 32.0;
+            let col = (f64::from(centre.0) + POLE_CIRCLE * a.cos()).round() as u32;
+            let row = (f64::from(centre.1) - POLE_CIRCLE * a.sin()).round() as u32;
+            let i = ((row * SIZE + col) * 4) as usize;
+            let [r, g, b] = [0, 1, 2].map(|k| f64::from(picture[i + k]));
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        })
+        .collect();
+    let most = lights.iter().copied().fold(f64::MIN, f64::max);
+    let least = lights.iter().copied().fold(f64::MAX, f64::min);
+    most - least
+}
+
+/// **The pole is lit by the axis, one light round it.** The polar row of
+/// the terrain grid at [`POLE_LEVEL`] — each tile gathering its polar side
+/// into the pole, no tile across that side to share it with — lit in the
+/// geometry view by a low sun toward longitude 0.
+///
+/// Every vertex on the Earth's axis is lit by the axis (its normal within
+/// 1e-6 of it), whichever tile states it. And the light round the pole is
+/// one light: on a small circle round it, the light spreads no more than on
+/// the same circle in the middle of each tile near it (what the sun's slant
+/// over the curve gives across the circle), plus a level. Each tile lit the
+/// pole by the mean of its own faces instead, and the pole's surroundings
+/// were lit apart, tile by tile.
+///
+/// The figures are printed, and the picture saved when
+/// `TUILE_POLE_PICTURES` names a directory, before either verdict.
+#[test]
+fn the_pole_is_lit_by_the_axis_one_light_round_it() {
+    let Some(gpu) = gpu() else { return };
+    let (_tree, loader, _heights) = tuile_planetary::globe(
+        Ellipsoid,
+        Located,
+        Ellipsoid::layer(),
+        tuile_planetary::GlobeOptions {
+            deterministic_floor: true,
+            ..Default::default()
+        },
+    );
+    let rows = 1u64 << POLE_LEVEL;
+    let mut off_the_axis = Vec::new();
+    let tiles: Vec<PreparedTile> = (0..2 * rows)
+        .map(|x| {
+            let id = TileId::from_terrain(POLE_LEVEL, x, rows - 1);
+            let content =
+                match futures_executor::block_on(loader.load(id)).expect("a polar tile") {
+                    Loaded::Content(content) => Some(content),
+                    Loaded::Expanded => None,
+                }
+                .expect("a polar tile with content");
+            let origin = content.local_origin_ecef;
+            for mesh in &content.meshes {
+                let normals = tuile_core::smoothing::vertex_normals(mesh, origin);
+                for (p, n) in mesh.positions.iter().zip(&normals) {
+                    let at = origin + glam::Vec3::from(*p).as_dvec3();
+                    if at.truncate().length() < 1.0 {
+                        let axis = glam::Vec3::Z * at.z.signum() as f32;
+                        off_the_axis.push((x, (glam::Vec3::from(*n) - axis).length(), *n));
+                    }
+                }
+            }
+            prepare(&gpu, &content, pole())
+        })
+        .collect();
+    let elevation = POLE_SUN.to_radians();
+    let mut view = from_above_within(VIEW_GEOMETRY, POLE_HALF);
+    // The light travels down and away from longitude 0.
+    view.sun_dir = [-elevation.cos() as f32, 0.0, -elevation.sin() as f32, 0.0];
+    let drawn = picture(&gpu, &tiles, &view);
+    if let Some(dir) = std::env::var_os("TUILE_POLE_PICTURES") {
+        image::RgbaImage::from_raw(SIZE, SIZE, drawn.clone())
+            .expect("image")
+            .save(std::path::Path::new(&dir).join("pole-geometry.png"))
+            .expect("save");
+    }
+    let round_the_pole = spread_round(&drawn, pixel_within(0.0, 90.0, POLE_HALF));
+    let width = 360.0 / (2 * rows) as f64;
+    let mut elsewhere = 0.0f64;
+    for k in 0..2 * rows {
+        let middle = -180.0 + (k as f64 + 0.5) * width;
+        let spread = spread_round(&drawn, pixel_within(middle, POLE_CONTROL_LAT, POLE_HALF));
+        println!("tile {k}, {middle}°E at {POLE_CONTROL_LAT}°N: the light spreads {spread:.2}/255");
+        elsewhere = elsewhere.max(spread);
+    }
+    let worst = off_the_axis.iter().map(|o| o.1).fold(0.0f32, f32::max);
+    println!(
+        "{} vertices on the axis, the farthest lit {worst:e} off it; the light spreads \
+         {round_the_pole:.2}/255 round the pole, {elsewhere:.2} at most elsewhere",
+        off_the_axis.len()
+    );
+    assert!(
+        round_the_pole <= elsewhere + 1.0,
+        "the pole's surroundings are lit apart: the light spreads {round_the_pole:.2}/255 \
+         round the pole, {elsewhere:.2} at most on the same circle elsewhere"
+    );
+    assert!(off_the_axis.len() >= tiles.len(), "every tile has the pole");
+    for (x, off, n) in &off_the_axis {
+        assert!(
+            *off <= 1.0e-6,
+            "tile {x}: a vertex on the axis is lit {off:e} off it: {n:?}"
+        );
     }
 }
