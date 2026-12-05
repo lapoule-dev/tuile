@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-// The three stacked pictures on one WebGL2 canvas: top = before, middle = the
-// difference, bottom = new. The difference is computed on the GPU, on the two
-// decoded frames, in a fragment shader:
+// The three stacked pictures on one WebGL2 canvas: top = before (or new, when
+// blinked), middle = the difference, bottom = new. All three show the same
+// region of the picture (one shared view: zoom and pan). The difference is
+// computed on the GPU, on the two decoded frames, in a fragment shader:
 //
 //   d = max over the colour channels of |before - new|     (0..1 of full range)
 //   shown = ramp(clamp(d * gain, 0, 1))
@@ -13,26 +14,35 @@
 // `255 / gain` code values, is the top of the ramp. With "mark every
 // difference" on, any non-zero difference is at least a visible dark red, so
 // the smallest differences never vanish whatever the gain.
+//
+// Magnified (one source pixel or more per screen pixel) the pictures are
+// sampled nearest-neighbour: a pixel is a pixel. The count of differing pixels
+// and the pixel readout are exact, taken from the source pixels (`texelFetch`),
+// never from the filtered display.
 
 const VERT = `#version 300 es
 in vec2 p;
-out vec2 uv;
-void main() {
-  uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); // y down: the picture's top row is row 0
-  gl_Position = vec4(p, 0.0, 1.0);
-}`;
+void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
 
-const FRAG = `#version 300 es
+const COMMON = `#version 300 es
 precision highp float;
 uniform sampler2D texBefore;
 uniform sampler2D texNext;
-uniform int mode;          // 0 before, 1 diff, 2 next
+out vec4 outColor;
+`;
+
+const DISPLAY = `${COMMON}
+uniform int mode;          // 0 top (before, or new when blinked), 1 diff, 2 next
+uniform bool topNext;
 uniform float gain;
 uniform bool markAny;
 uniform bool missingBefore;
 uniform bool missingNext;
-in vec2 uv;
-out vec4 outColor;
+uniform vec2 paneSize;     // device pixels
+uniform vec2 srcSize;
+uniform vec2 centre;       // source pixel at the pane's centre
+uniform float scale;       // device pixels per source pixel
+uniform float originY;     // the pane's bottom edge on the canvas
 
 vec3 ramp(float v) {
   // black, deep violet, magenta, orange, white
@@ -44,18 +54,22 @@ vec3 ramp(float v) {
   return mix(c3, c4, (v - 0.75) / 0.25);
 }
 
-vec3 hatch(vec3 base) {
+vec3 hatch() {
   float s = mod(gl_FragCoord.x + gl_FragCoord.y, 16.0);
   return s < 8.0 ? vec3(0.13) : vec3(0.19);
 }
 
 void main() {
-  bool miss = (mode == 0 && missingBefore) || (mode == 2 && missingNext) || (mode == 1 && (missingBefore || missingNext));
-  if (miss) { outColor = vec4(hatch(vec3(0.0)), 1.0); return; }
+  vec2 local = vec2(gl_FragCoord.x, paneSize.y - (gl_FragCoord.y - originY));
+  vec2 s = centre + (local - paneSize * 0.5) / scale;
+  vec2 uv = s / srcSize;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { outColor = vec4(0.045, 0.045, 0.05, 1.0); return; }
+  bool showNext = (mode == 2) || (mode == 0 && topNext);
+  bool miss = (mode == 1) ? (missingBefore || missingNext) : (showNext ? missingNext : missingBefore);
+  if (miss) { outColor = vec4(hatch(), 1.0); return; }
   vec3 a = texture(texBefore, uv).rgb;
   vec3 b = texture(texNext, uv).rgb;
-  if (mode == 0) { outColor = vec4(a, 1.0); return; }
-  if (mode == 2) { outColor = vec4(b, 1.0); return; }
+  if (mode != 1) { outColor = vec4(showNext ? b : a, 1.0); return; }
   vec3 d = abs(a - b);
   float m = max(d.r, max(d.g, d.b));
   float v = clamp(m * gain, 0.0, 1.0);
@@ -64,6 +78,33 @@ void main() {
   outColor = vec4(ramp(v), 1.0);
 }`;
 
+// The difference in whole code values at every source pixel, for the count.
+const STATS = `${COMMON}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 a = texelFetch(texBefore, p, 0).rgb * 255.0;
+  vec3 b = texelFetch(texNext, p, 0).rgb * 255.0;
+  vec3 d = abs(round(a) - round(b));
+  outColor = vec4(max(d.r, max(d.g, d.b)) / 255.0, d.r / 255.0, d.g / 255.0, d.b / 255.0);
+}`;
+
+function compile(gl, vs, fs) {
+  const sh = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(prog, 0, 'p');
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  return prog;
+}
+
 export class Renderer {
   /** @param {HTMLCanvasElement} canvas */
   constructor(canvas) {
@@ -71,33 +112,21 @@ export class Renderer {
     const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
     if (!gl) throw new Error('this browser has no WebGL2: the difference cannot be computed on the GPU');
     this.gl = gl;
-    const sh = (type, src) => {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      return s;
-    };
-    const prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT));
-    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    gl.useProgram(prog);
-    this.u = Object.fromEntries(
-      ['texBefore', 'texNext', 'mode', 'gain', 'markAny', 'missingBefore', 'missingNext'].map((n) => [n, gl.getUniformLocation(prog, n)]),
-    );
+    this.display = compile(gl, VERT, DISPLAY);
+    this.stats = compile(gl, VERT, STATS);
+    const uni = (prog, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(prog, n)]));
+    this.u = uni(this.display, ['texBefore', 'texNext', 'mode', 'topNext', 'gain', 'markAny', 'missingBefore', 'missingNext', 'paneSize', 'srcSize', 'centre', 'scale', 'originY']);
+    this.us = uni(this.stats, ['texBefore', 'texNext']);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'p');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.tex = [this.makeTexture(0), this.makeTexture(1)];
-    gl.uniform1i(this.u.texBefore, 0);
-    gl.uniform1i(this.u.texNext, 1);
-    this.size = [0, 0];
     this.have = [false, false];
+    this.src = [0, 0];
+    this.statsTarget = null;
+    this.readFbo = gl.createFramebuffer();
   }
 
   makeTexture(unit) {
@@ -105,8 +134,6 @@ export class Renderer {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return t;
@@ -119,29 +146,99 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.tex[side]);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
     this.have[side] = true;
+    this.src = [frame.displayWidth, frame.displayHeight];
   }
 
   /**
-   * Draw the three panes: `view` = { gain, markAny, missing: [bool, bool] }.
+   * Draw the three panes. `view`: { gain, markAny, topNext, missing: [bool, bool],
+   * pane: {w, h} in CSS pixels, dpr, centre: [x, y] source pixels, scale: CSS px per source px }.
    * The canvas is three panes tall.
    */
   draw(view) {
     const gl = this.gl;
+    const dpr = view.dpr;
     const w = this.canvas.width;
     const h = this.canvas.height / 3;
+    const magnified = view.scale * dpr >= 1;
+    for (let unit = 0; unit < 2; unit += 1) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, this.tex[unit]);
+      const f = magnified ? gl.NEAREST : gl.LINEAR;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
+    }
+    gl.useProgram(this.display);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.uniform1i(this.u.texBefore, 0);
+    gl.uniform1i(this.u.texNext, 1);
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0.07, 0.07, 0.08, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1f(this.u.gain, view.gain);
     gl.uniform1i(this.u.markAny, view.markAny ? 1 : 0);
+    gl.uniform1i(this.u.topNext, view.topNext ? 1 : 0);
     gl.uniform1i(this.u.missingBefore, view.missing[0] || !this.have[0] ? 1 : 0);
     gl.uniform1i(this.u.missingNext, view.missing[1] || !this.have[1] ? 1 : 0);
-    // GL's origin is the bottom: pane 0 (before) is the top.
+    gl.uniform2f(this.u.paneSize, w, h);
+    gl.uniform2f(this.u.srcSize, this.src[0] || 1, this.src[1] || 1);
+    gl.uniform2f(this.u.centre, view.centre[0], view.centre[1]);
+    gl.uniform1f(this.u.scale, view.scale * dpr);
+    // GL's origin is the bottom: pane 0 (top) is the highest.
     for (let pane = 0; pane < 3; pane += 1) {
-      gl.viewport(0, Math.round((2 - pane) * h), w, Math.round(h));
+      const y = (2 - pane) * h;
+      gl.viewport(0, y, w, h);
+      gl.uniform1f(this.u.originY, y);
       gl.uniform1i(this.u.mode, pane);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+  }
+
+  /**
+   * How many source pixels differ between the two frames, and the largest
+   * difference in code values (0 to 255, over the colour channels): exact, from
+   * the source pixels. Null until both frames are uploaded.
+   */
+  difference(min = 1) {
+    const gl = this.gl;
+    if (!this.have[0] || !this.have[1]) return null;
+    const [w, h] = this.src;
+    if (!this.statsTarget || this.statsTarget.w !== w || this.statsTarget.h !== h) {
+      if (this.statsTarget) {
+        gl.deleteTexture(this.statsTarget.tex);
+        gl.deleteFramebuffer(this.statsTarget.fbo);
+      }
+      const tex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.statsTarget = { w, h, tex, fbo, buf: new Uint8Array(w * h * 4) };
+    }
+    const t = this.statsTarget;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+    gl.useProgram(this.stats);
+    gl.uniform1i(this.us.texBefore, 0);
+    gl.uniform1i(this.us.texNext, 1);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, t.buf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return countDifferences(t.buf, w * h, min);
+  }
+
+  /** The value of one source pixel of a side, [r, g, b] in code values, or null. */
+  readPixel(side, x, y) {
+    const gl = this.gl;
+    if (!this.have[side]) return null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.readFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex[side], 0);
+    const out = new Uint8Array(4);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return [out[0], out[1], out[2]];
   }
 
   /** Size the canvas to three panes of `paneW` x `paneH` device pixels. */
@@ -151,6 +248,34 @@ export class Renderer {
       this.canvas.height = paneH * 3;
     }
   }
+}
+
+/** From the stats pass's RGBA bytes (the max channel difference is in R): the pixels differing by at least `min` code values, and the largest difference among them. Pure. */
+export function countDifferences(rgba, pixels, min = 1) {
+  let count = 0;
+  let max = 0;
+  for (let i = 0; i < pixels; i += 1) {
+    const d = rgba[i * 4];
+    if (d >= min) {
+      count += 1;
+      if (d > max) max = d;
+    }
+  }
+  return { count, max, pixels, min };
+}
+
+/** Text of the difference count: "nothing differs" is a number, not an impression. */
+export function differenceLabel(stats) {
+  if (!stats) return 'no frames to compare';
+  if (stats.count === 0) return `0 pixels differ by ${stats.min} or more code value${stats.min === 1 ? '' : 's'}`;
+  const pct = (100 * stats.count) / stats.pixels;
+  return `${stats.count.toLocaleString('en')} px differ (${pct < 0.01 ? '<0.01' : pct.toFixed(pct < 1 ? 2 : 1)} %), largest ${stats.max} of 255 (counting differences of ${stats.min}+)`;
+}
+
+/** The difference between two pixel values, per channel and the largest, in code values. */
+export function pixelDifference(a, b) {
+  const d = a.map((v, i) => Math.abs(v - b[i]));
+  return { d, max: Math.max(...d) };
 }
 
 /** The scale line shown beside the gain: what the top of the ramp stands for. */
