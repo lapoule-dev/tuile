@@ -89,6 +89,7 @@ export function drawStrip(canvas, tl, strip, max, tMax, invalid) {
       ctx.fillRect(x0, h - 2 * dpr, Math.max(1, x1 - x0), 2 * dpr);
     }
   }
+  drawBoundaries(ctx, tl, tMax, w, h);
   if (invalid) {
     ctx.strokeStyle = css('--invalid');
     ctx.lineWidth = 1;
@@ -101,4 +102,76 @@ export function drawStrip(canvas, tl, strip, max, tMax, invalid) {
     }
     ctx.globalAlpha = 1;
   }
+}
+
+// ---- segments and tracks ------------------------------------------------------
+
+function sized(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  canvas.width = w;
+  canvas.height = h;
+  return { ctx: canvas.getContext('2d'), w, h, dpr };
+}
+
+/** Segment boundaries as thin vertical lines across a canvas that already holds a strip or a track. */
+export function drawBoundaries(ctx, tl, tMax, w, h) {
+  if (!tl.segments) return;
+  ctx.fillStyle = css('--segment-line');
+  for (const s of tl.segments) {
+    const x = Math.round((s.start_s / tMax) * w);
+    if (x > 0) ctx.fillRect(x, 0, 1, h);
+  }
+}
+
+/** The row naming each segment's kind above the strips; a name that does not fit its segment is left out. */
+export function drawSegmentBar(canvas, tl, tMax) {
+  const { ctx, w, h, dpr } = sized(canvas);
+  ctx.clearRect(0, 0, w, h);
+  if (!tl.segments) return;
+  ctx.font = `${10 * dpr}px system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  tl.segments.forEach((s, i) => {
+    const x0 = Math.round((s.start_s / tMax) * w);
+    const x1 = Math.round((s.end_s / tMax) * w);
+    ctx.fillStyle = css(i % 2 ? '--segment-a' : '--segment-b');
+    ctx.fillRect(x0, 0, Math.max(1, x1 - x0), h);
+    ctx.fillStyle = css('--segment-line');
+    ctx.fillRect(x0, 0, 1, h);
+    if (ctx.measureText(s.kind).width + 6 * dpr <= x1 - x0) {
+      ctx.fillStyle = css('--muted');
+      ctx.fillText(s.kind, x0 + 4 * dpr, h / 2);
+    }
+  });
+}
+
+/** A per-frame track as a filled line between its own minimum and maximum, over the tape axis. */
+export function drawTrack(canvas, tl, values, range, tMax) {
+  const { ctx, w, h, dpr } = sized(canvas);
+  ctx.fillStyle = css('--strip-bg');
+  ctx.fillRect(0, 0, w, h);
+  if (!range) return;
+  const span = range.max - range.min || 1;
+  const pad = 2 * dpr;
+  const y = (v) => h - pad - ((v - range.min) / span) * (h - 2 * pad);
+  ctx.beginPath();
+  ctx.moveTo((tl.tape_s[0] / tMax) * w, h);
+  for (let i = 0; i < tl.frames; i += 1) ctx.lineTo((tl.tape_s[i] / tMax) * w, y(values[i]));
+  ctx.lineTo(((tl.tape_s[tl.frames - 1] + tl.frame_s[tl.frames - 1]) / tMax) * w, h);
+  ctx.closePath();
+  ctx.fillStyle = css('--track');
+  ctx.globalAlpha = 0.35;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = css('--track');
+  ctx.lineWidth = dpr;
+  ctx.beginPath();
+  for (let i = 0; i < tl.frames; i += 1) {
+    const x = (tl.tape_s[i] / tMax) * w;
+    if (i) ctx.lineTo(x, y(values[i]));
+    else ctx.moveTo(x, y(values[i]));
+  }
+  ctx.stroke();
+  drawBoundaries(ctx, tl, tMax, w, h);
 }

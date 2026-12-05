@@ -150,15 +150,16 @@ export class Renderer {
   }
 
   /**
-   * Draw the three panes. `view`: { gain, markAny, topNext, missing: [bool, bool],
+   * Draw the panes, top to bottom: `view.panes` is [{ mode, topNext }] (mode 0 before, 1 difference, 2 new; topNext shows New in a mode-0 pane). `view`: { gain, markAny, panes, missing: [bool, bool],
    * pane: {w, h} in CSS pixels, dpr, centre: [x, y] source pixels, scale: CSS px per source px }.
-   * The canvas is three panes tall.
+   * The canvas is `panes.length` panes tall.
    */
   draw(view) {
     const gl = this.gl;
     const dpr = view.dpr;
     const w = this.canvas.width;
-    const h = this.canvas.height / 3;
+    const n = view.panes.length;
+    const h = this.canvas.height / n;
     const magnified = view.scale * dpr >= 1;
     for (let unit = 0; unit < 2; unit += 1) {
       gl.activeTexture(gl.TEXTURE0 + unit);
@@ -176,7 +177,6 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1f(this.u.gain, view.gain);
     gl.uniform1i(this.u.markAny, view.markAny ? 1 : 0);
-    gl.uniform1i(this.u.topNext, view.topNext ? 1 : 0);
     gl.uniform1i(this.u.missingBefore, view.missing[0] || !this.have[0] ? 1 : 0);
     gl.uniform1i(this.u.missingNext, view.missing[1] || !this.have[1] ? 1 : 0);
     gl.uniform2f(this.u.paneSize, w, h);
@@ -184,13 +184,14 @@ export class Renderer {
     gl.uniform2f(this.u.centre, view.centre[0], view.centre[1]);
     gl.uniform1f(this.u.scale, view.scale * dpr);
     // GL's origin is the bottom: pane 0 (top) is the highest.
-    for (let pane = 0; pane < 3; pane += 1) {
-      const y = (2 - pane) * h;
+    view.panes.forEach((p, i) => {
+      const y = (n - 1 - i) * h;
       gl.viewport(0, y, w, h);
       gl.uniform1f(this.u.originY, y);
-      gl.uniform1i(this.u.mode, pane);
+      gl.uniform1i(this.u.mode, p.mode);
+      gl.uniform1i(this.u.topNext, p.topNext ? 1 : 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
+    });
   }
 
   /**
@@ -241,11 +242,11 @@ export class Renderer {
     return [out[0], out[1], out[2]];
   }
 
-  /** Size the canvas to three panes of `paneW` x `paneH` device pixels. */
-  resize(paneW, paneH) {
-    if (this.canvas.width !== paneW || this.canvas.height !== paneH * 3) {
+  /** Size the canvas to `count` panes of `paneW` x `paneH` device pixels. */
+  resize(paneW, paneH, count = 3) {
+    if (this.canvas.width !== paneW || this.canvas.height !== paneH * count) {
       this.canvas.width = paneW;
-      this.canvas.height = paneH * 3;
+      this.canvas.height = paneH * count;
     }
   }
 }

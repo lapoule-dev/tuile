@@ -161,3 +161,20 @@ export function downloadDelayAt(side, t) {
   if (side === 'next' && t >= 5.5 && t < 6.0) return 0.5;
   return 0;
 }
+
+// The scenario's segments and the motion along them (what the run's
+// timeline.json carries as `segments`, `ground_speed_mps` and `agl_m`).
+export const SEGMENTS = [
+  { kind: 'path', start_s: 0.0, end_s: 2.5 },
+  { kind: 'hold', start_s: 2.5, end_s: 4.5 },
+  { kind: 'zoom', start_s: 4.5, end_s: 7.0 },
+  { kind: 'orbit', start_s: 7.0, end_s: 10.0 },
+];
+
+/** Ground speed (m/s) and height above the ground (m) at tape instant `t`. */
+export function motionAt(t) {
+  if (t < 2.5) return { speed: 8 + 4 * t, agl: 150 - 12 * t };
+  if (t < 4.5) return { speed: 0, agl: 120 };
+  if (t < 7.0) return { speed: 0, agl: 120 + ((t - 4.5) / 2.5) * 480 };
+  return { speed: 15, agl: 600 + ((t - 7.0) / 3.0) * 200 };
+}
