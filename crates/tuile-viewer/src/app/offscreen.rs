@@ -175,12 +175,13 @@ impl Offscreen {
         &mut self,
         gpu: &GpuContext,
         basis: &DepthBasis,
+        bytes_max: u64,
         sink: Box<dyn super::capture::FrameSink>,
     ) -> Result<(), String> {
         if self.count != 1 {
             return Err("a capture takes one eye".to_owned());
         }
-        let mut capture = Capture::streaming(basis.slots, sink);
+        let mut capture = Capture::streaming(self.size, basis.slots, bytes_max, sink);
         capture.reserve(gpu, self.size);
         self.captures = vec![capture];
         Ok(())
@@ -270,7 +271,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use glam::DVec3;
-    use tuile_wgpu::GpuContext;
+    use tuile_wgpu::{GpuContext, ReadbackRing};
 
     use super::*;
     use crate::app::capture::{depth_for, quantile, CaptureSettings, FrameSink, Keep, SinkRole};
@@ -361,16 +362,25 @@ mod tests {
         }
     }
 
-    /// A sink that takes its time.
+    /// The bytes `slots` slots hold at the test's size: the bound a test
+    /// states for the buffer's growth.
+    fn bound(slots: u64) -> u64 {
+        ReadbackRing::slot_bytes(SIZE) * slots
+    }
+
+    /// A sink that takes its time: on every frame, or on the first only.
     struct Slow {
         inner: Box<dyn FrameSink>,
         takes: Duration,
+        first_only: bool,
         taken: Arc<AtomicU64>,
     }
 
     impl FrameSink for Slow {
         fn accept(&mut self, frame: u64, rgba: &[u8], size: (u32, u32)) {
-            std::thread::sleep(self.takes);
+            if !self.first_only || frame == 0 {
+                std::thread::sleep(self.takes);
+            }
             self.taken.fetch_add(1, Ordering::SeqCst);
             self.inner.accept(frame, rgba, size);
         }
@@ -409,12 +419,86 @@ mod tests {
     }
 
     fn streaming(gpu: &GpuContext, settings: &CaptureSettings) -> Offscreen {
+        streaming_at(gpu, settings, None).0
+    }
+
+    /// Streaming from the depth the pre-roll derived, or from `slots` whatever
+    /// it said; with the basis it came from.
+    fn streaming_at(
+        gpu: &GpuContext,
+        settings: &CaptureSettings,
+        slots: Option<usize>,
+    ) -> (Offscreen, DepthBasis) {
         let mut offscreen = Offscreen::new(gpu, SIZE, 1);
-        let (basis, sink) = crate::app::capture::pre_roll(SIZE, settings, PERIOD).expect("rolls");
+        let (mut basis, sink) =
+            crate::app::capture::pre_roll(SIZE, settings, PERIOD).expect("rolls");
+        if let Some(slots) = slots {
+            basis.slots = slots;
+        }
         offscreen
-            .start_streaming(gpu, &basis, sink)
+            .start_streaming(gpu, &basis, settings.readback_bytes_max, sink)
             .expect("streams");
-        offscreen
+        (offscreen, basis)
+    }
+
+    /// The frames drawn and not read: what a frame costs without capture.
+    fn fly_bare(gpu: &GpuContext, frames: u64) -> Vec<u64> {
+        let offscreen = Offscreen::new(gpu, SIZE, 1);
+        let began = Instant::now();
+        let mut frame_us = Vec::new();
+        for n in 0..frames {
+            let due = began + Duration::from_secs_f64(PERIOD) * n as u32;
+            if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            let at = Instant::now();
+            draw(gpu, &offscreen.eyes[0], n);
+            frame_us.push(at.elapsed().as_micros() as u64);
+        }
+        frame_us
+    }
+
+    /// The figures of a run, one line, for whoever reads the log: the
+    /// pre-roll's latency, the run's, what capture cost a frame, the frame
+    /// with and without it, the slots at the start and the end.
+    fn print_figures(
+        gpu: &GpuContext,
+        label: &str,
+        basis: &DepthBasis,
+        run: &mut Run,
+        bare: &[u64],
+    ) {
+        let capture = run.offscreen.capture().expect("streaming");
+        capture.finish(gpu);
+        let latencies = sorted(capture.latencies());
+        let spent = sorted(
+            &capture
+                .take_reports()
+                .iter()
+                .map(|r| r.capture_us)
+                .collect::<Vec<_>>(),
+        );
+        let (with, without) = (sorted(&run.frame_us), sorted(bare));
+        eprintln!(
+            "FIGURES {label}: pre-roll p50 {} p99 {} us; run latency p99 {} max {} us; \
+             capture_us p99 {} max {}; frame p50 with {} without {} us, p99 with {} without {}, \
+             worst with {} without {}; slots {} -> {}, grown at {:?}",
+            basis.p50_us,
+            basis.p99_us,
+            quantile(&latencies, 0.99),
+            latencies.last().copied().unwrap_or(0),
+            quantile(&spent, 0.99),
+            spent.last().copied().unwrap_or(0),
+            quantile(&with, 0.5),
+            quantile(&without, 0.5),
+            quantile(&with, 0.99),
+            quantile(&without, 0.99),
+            with.last().copied().unwrap_or(0),
+            without.last().copied().unwrap_or(0),
+            capture.slots_start(),
+            capture.slots(),
+            capture.grown_at(),
+        );
     }
 
     fn sorted(us: &[u64]) -> Vec<u64> {
@@ -448,7 +532,7 @@ mod tests {
         let keep = Keep::default();
         let settings = {
             let keep = keep.clone();
-            CaptureSettings::new(move |role| match role {
+            CaptureSettings::new(bound(32), move |role| match role {
                 SinkRole::Probe => Box::new(crate::app::capture::Discard) as Box<dyn FrameSink>,
                 SinkRole::Run => Box::new(keep.clone()),
             })
@@ -461,6 +545,7 @@ mod tests {
         let kept = keep.frames.lock().expect("kept");
         assert_eq!(tally.drawn, frames);
         assert_eq!(tally.captured, frames, "{tally:?}");
+        assert_eq!((tally.refused, tally.lost), (0, 0), "{tally:?}");
         assert_eq!(kept.len() as u64, frames);
         for (i, k) in kept.iter().enumerate() {
             assert_eq!(k.frame, i as u64, "out of order at {i}");
@@ -484,9 +569,10 @@ mod tests {
         // The baseline: the same loop, a sink that is not slow.
         let fast = fly(
             &gpu,
-            streaming(&gpu, &CaptureSettings::discarding()),
+            streaming(&gpu, &CaptureSettings::discarding(bound(32))),
             frames,
         );
+        let bare = fly_bare(&gpu, frames);
         let base = sorted(&fast.frame_us);
         let (base_p50, base_p99) = (quantile(&base, 0.5), quantile(&base, 0.99));
 
@@ -496,7 +582,9 @@ mod tests {
         let settings = {
             let taken = Arc::clone(&taken);
             let keep = keep.clone();
-            CaptureSettings::new(move |role| {
+            // Room for four slots: a sink four times slower than the render
+            // reaches it, and the buffer cannot follow it further.
+            CaptureSettings::new(bound(4), move |role| {
                 let inner: Box<dyn FrameSink> = match role {
                     SinkRole::Probe => Box::new(crate::app::capture::Discard),
                     SinkRole::Run => Box::new(keep.clone()),
@@ -504,11 +592,13 @@ mod tests {
                 Box::new(Slow {
                     inner,
                     takes,
+                    first_only: false,
                     taken: Arc::clone(&taken),
                 })
             })
         };
-        let mut slow = fly(&gpu, streaming(&gpu, &settings), frames);
+        let (offscreen, basis) = streaming_at(&gpu, &settings, None);
+        let mut slow = fly(&gpu, offscreen, frames);
         let capture = slow.offscreen.capture().expect("streaming");
         let slots = capture.slots();
         capture.finish(&gpu);
@@ -548,8 +638,12 @@ mod tests {
             refused: tally.refused,
             lost: tally.lost,
             slots,
+            slots_start: capture.slots_start(),
+            grown_at: capture.grown_at(),
             high_water: tally.high_water,
             bytes: capture.bytes(),
+            bytes_max: capture.bytes_max(),
+            capture_us: &[],
             capture_us_max: tally.capture_us_max,
             frames: &[],
             given_bound_us: Some(u64::MAX),
@@ -583,5 +677,74 @@ mod tests {
             "median {} µs against the baseline's p99 {base_p99} µs",
             quantile(&times, 0.5)
         );
+        print_figures(&gpu, "slow sink", &basis, &mut slow, &bare);
+    }
+
+    /// **A buffer that starts too small grows, and the run is valid.** The
+    /// pre-roll cannot know what the run's latency will be, so the depth it
+    /// derives is only where the buffer starts: here it starts at one slot,
+    /// whatever the pre-roll said, and the sink stalls on the first frame
+    /// for five periods. Every frame that finds the buffer full gains a slot
+    /// and is captured; none is refused, none is lost, none is waited for.
+    #[test]
+    fn a_buffer_that_starts_too_small_grows_and_the_run_is_valid() {
+        let _alone = crate::app::capture::TIMED.lock();
+        let Some(gpu) = gpu() else { return };
+        let frames = 90;
+        let keep = Keep::default();
+        let settings = {
+            let keep = keep.clone();
+            CaptureSettings::new(bound(32), move |role| {
+                let inner: Box<dyn FrameSink> = match role {
+                    SinkRole::Probe => Box::new(crate::app::capture::Discard),
+                    SinkRole::Run => Box::new(keep.clone()),
+                };
+                Box::new(Slow {
+                    inner,
+                    takes: Duration::from_secs_f64(PERIOD * 5.0),
+                    first_only: true,
+                    taken: Arc::default(),
+                })
+            })
+        };
+        let (offscreen, basis) = streaming_at(&gpu, &settings, Some(1));
+        let mut run = fly(&gpu, offscreen, frames);
+        let capture = run.offscreen.capture().expect("streaming");
+        capture.finish(&gpu);
+        let tally = capture.tally();
+        let latencies = sorted(capture.latencies());
+        let verdict = judge(&Evidence {
+            drawn: tally.drawn,
+            captured: tally.captured,
+            refused: tally.refused,
+            lost: tally.lost,
+            slots: capture.slots(),
+            slots_start: capture.slots_start(),
+            grown_at: capture.grown_at(),
+            high_water: tally.high_water,
+            bytes: capture.bytes(),
+            bytes_max: capture.bytes_max(),
+            capture_us: &[],
+            capture_us_max: tally.capture_us_max,
+            frames: &[],
+            given_bound_us: Some(u64::MAX),
+            tape: crate::control::TapeEnd::NotFlown,
+            depth: basis,
+            latencies: &latencies,
+        });
+        assert_eq!(capture.slots_start(), 1);
+        assert!(
+            capture.slots() >= 3 && !capture.grown_at().is_empty(),
+            "the buffer never grew: {} slots",
+            capture.slots()
+        );
+        assert_eq!((tally.refused, tally.lost), (0, 0), "{tally:?}");
+        assert_eq!(tally.captured, frames, "{tally:?}");
+        assert!(verdict.valid, "{verdict:?}");
+        assert!(keep.gaps.lock().expect("gaps").is_empty());
+        let told = keep.order.lock().expect("order").clone();
+        assert_eq!(told, (0..frames).collect::<Vec<_>>());
+        let bare = fly_bare(&gpu, frames);
+        print_figures(&gpu, "grown", &basis, &mut run, &bare);
     }
 }

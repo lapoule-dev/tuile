@@ -178,15 +178,20 @@ fn streaming_run() {
         let keep = keep.clone();
         let seen = Arc::clone(&seen);
         let asked = Arc::clone(&asked);
-        CaptureSettings::new(move |role| {
-            seen.lock()
-                .expect("seen")
-                .push((role, asked.tiles.load(Ordering::SeqCst)));
-            match role {
-                SinkRole::Probe => Box::new(Discard) as Box<dyn FrameSink>,
-                SinkRole::Run => Box::new(keep.clone()),
-            }
-        })
+        // Room for sixty-four slots of this run's frames: the caller's
+        // bound, here a test's.
+        CaptureSettings::new(
+            tuile_wgpu::ReadbackRing::slot_bytes((160, 100)) * 64,
+            move |role| {
+                seen.lock()
+                    .expect("seen")
+                    .push((role, asked.tiles.load(Ordering::SeqCst)));
+                match role {
+                    SinkRole::Probe => Box::new(Discard) as Box<dyn FrameSink>,
+                    SinkRole::Run => Box::new(keep.clone()),
+                }
+            },
+        )
     };
     let log = dir.path().join("session.mcap");
     let mut start = Start::new(Arc::new(Flat(Arc::clone(&asked))), dir.path().join("store"));
@@ -233,14 +238,16 @@ fn streaming_run() {
     assert_eq!(verdict.frames_captured, verdict.frames_drawn, "{verdict:?}");
     assert!(!verdict.reasons.contains(&"frame_missed"), "{verdict:?}");
     assert!(!verdict.reasons.contains(&"tape_unfinished"), "{verdict:?}");
-    // Whether the buffer filled is a figure of the run, not a promise of
-    // the test: under the load of a session coming up, in a debug build, it
-    // may. What it must be is consistent with its own account, and no frame
-    // may have been lost for it.
+    // Whether the buffer filled and grew is a figure of the run: under the
+    // load of a session coming up it may, and the run is valid all the
+    // same. The ordinary run of this fixture, with a prompt sink, is valid
+    // whatever the pre-roll said.
+    assert!(!verdict.reasons.contains(&"readback_full"), "{verdict:?}");
+    assert!(verdict.valid, "{verdict:?}");
+    assert_eq!(verdict.readback_slots_start, verdict.depth.slots);
     assert_eq!(
-        verdict.reasons.contains(&"readback_full"),
-        verdict.readback_high_water == verdict.readback_slots,
-        "{verdict:?}"
+        verdict.readback_slots,
+        verdict.readback_slots_start + verdict.readback_grown_at.len()
     );
     assert_eq!(
         verdict.frames_refused + verdict.frames_lost,
@@ -256,7 +263,6 @@ fn streaming_run() {
         verdict.depth.slots >= 2 && verdict.depth.p99_us > 0,
         "{verdict:?}"
     );
-    assert_eq!(verdict.readback_slots, verdict.depth.slots);
     assert!(verdict.readback_bytes > 0);
     assert!(verdict.latency.max_us >= verdict.latency.p99_us);
     eprintln!("verdict: {verdict:#?}\nsteps {steps}, drawn steps {drawn_steps}");

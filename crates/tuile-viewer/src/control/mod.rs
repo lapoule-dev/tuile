@@ -138,6 +138,8 @@ struct Capturing {
     /// whether the camera had not moved since the frame before.
     frames: Vec<(u64, bool)>,
     last_camera: Option<tuile_tape::Frame>,
+    /// Each drawn frame's capture time on the render thread, microseconds.
+    capture_us: Vec<u64>,
     /// A tape was flown.
     flew: bool,
 }
@@ -518,12 +520,20 @@ impl Headless {
             Some((depth, sink)) => {
                 brought
                     .app
-                    .start_capture(&depth, sink)
+                    .start_capture(
+                        &depth,
+                        start
+                            .capture
+                            .as_ref()
+                            .map_or(0, |settings| settings.readback_bytes_max),
+                        sink,
+                    )
                     .map_err(Refused::Session)?;
                 Some(Capturing {
                     depth,
                     frames: Vec::new(),
                     last_camera: None,
+                    capture_us: Vec::new(),
                     flew: false,
                 })
             }
@@ -918,8 +928,12 @@ impl Headless {
             refused: end.tally.refused,
             lost: end.tally.lost,
             slots: end.slots,
+            slots_start: end.slots_start,
+            grown_at: &end.grown_at,
             high_water: end.tally.high_water,
             bytes: end.bytes,
+            bytes_max: end.bytes_max,
+            capture_us: &capturing.capture_us,
             capture_us_max: end.tally.capture_us_max,
             frames: &capturing.frames,
             given_bound_us: self
@@ -946,6 +960,9 @@ impl Headless {
             let hold = capturing.last_camera == Some(camera);
             capturing.last_camera = Some(camera);
             capturing.frames.push(((took * 1e6) as u64, hold));
+            capturing
+                .capture_us
+                .extend(reports.iter().map(|r| r.capture_us));
         }
         reports
     }

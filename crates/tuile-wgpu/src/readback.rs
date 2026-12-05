@@ -269,6 +269,30 @@ impl ReadbackRing {
         }
     }
 
+    /// The bytes one slot holds for a frame of `size`: rows padded up to the
+    /// copy alignment.
+    pub fn slot_bytes(size: (u32, u32)) -> u64 {
+        u64::from(padded_row_bytes(size.0)) * u64::from(size.1)
+    }
+
+    /// Adds one slot, its staging buffer allocated now, for frames of
+    /// `size`. Frames in flight are untouched: each holds its own slot, so a
+    /// slot added in the middle of a run moves nothing.
+    pub fn grow(&mut self, gpu: &GpuContext, size: (u32, u32)) {
+        self.slots.push(Slot {
+            buffer: Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("tuile readback ring"),
+                size: Self::slot_bytes(size),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })),
+            state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(FREE)),
+            tag: 0,
+            size: (0, 0),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+        });
+    }
+
     /// The GPU memory the staging buffers hold, bytes.
     pub fn bytes(&self) -> u64 {
         self.slots
