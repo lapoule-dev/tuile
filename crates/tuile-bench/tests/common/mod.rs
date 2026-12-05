@@ -318,5 +318,7 @@ pub async fn records(
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    panic!("{n} records never arrived: {:?}", collector.records().len());
+    let r = collector.records();
+    assert!(r.len() >= n, "{n} records never arrived, {} did", r.len());
+    r
 }
