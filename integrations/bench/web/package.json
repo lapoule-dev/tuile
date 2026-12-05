@@ -1,0 +1,21 @@
+{
+  "name": "tuile-bench-web",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "serve": "node serve.mjs",
+    "samples": "node samples/make-samples.mjs"
+  },
+  "dependencies": {
+    "mp4box": "2.6.0"
+  },
+  "devDependencies": {
+    "mp4-muxer": "5.2.2"
+  }
+}
