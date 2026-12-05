@@ -13,7 +13,7 @@ use crate::origin::Origin;
 use crate::priority::{PriorityKey, Urgency};
 use crate::score::{Reason, Side};
 use crate::sorted::SortedMap;
-use crate::state::{Load, Mark, Rank, Slot};
+use crate::state::{Load, Mark, Rank, Slot, Spare};
 use crate::stats::{layer_index, level_index, BudgetStats, CancelReason, LoadKind, Recycled};
 use crate::tier::{PresenceOracle, Source, Tier};
 use crate::types::{
@@ -411,15 +411,93 @@ impl Budget {
         st: &mut BudgetStats,
     ) {
         let mut run = StartRun::default();
-        for (key, _, w) in loads.iter().filter_map(|i| jobs.get(*i as usize)) {
+        let mut claims = std::mem::take(&mut self.scratch.claims);
+        self.claims_in(eff, jobs, &mut claims, st);
+        let mut next = claims.iter().copied().peekable();
+        for &i in loads {
+            while let Some(c) = next.next_if(|c| *c < i) {
+                self.claim(eff, jobs, c, &mut run, d, st);
+            }
+            let Some((key, _, w)) = jobs.get(i as usize) else {
+                continue;
+            };
             self.start_one(
                 now, eff, key, w, &mut run, key_now, wants, presence, tiles, d, st,
             );
         }
+        for c in next {
+            self.claim(eff, jobs, c, &mut run, d, st);
+        }
+        self.scratch.claims = claims;
         let places = (self.cfg.request_heap as usize).saturating_sub(loads.len());
         self.start_ahead(
             now, eff, places, &mut run, key_now, wants, presence, tiles, d, st,
         );
+    }
+
+    /// Into `claims`, the places in `jobs` of the deliveries of copies the
+    /// present decoded gate has not admitted (`Spare::Claim`), in the
+    /// step's order. None in a batch, which skips the gate.
+    fn claims_in(
+        &self,
+        eff: &Eff,
+        jobs: &[(PriorityKey, Job, Want)],
+        claims: &mut Vec<u32>,
+        st: &mut BudgetStats,
+    ) {
+        claims.clear();
+        if eff.batch || !self.arena.any_claim() {
+            return;
+        }
+        st.work = st.work.saturating_add(sat_u32(jobs.len()));
+        let a = &self.arena;
+        claims.extend(
+            jobs.iter()
+                .enumerate()
+                .filter(|(_, (key, job, w))| {
+                    let r = key.resource;
+                    // A preload as `start_one` reads one: a sea is not.
+                    let preload =
+                        is_preload(w.urgency, r) && !self.class_of(r, w.class).is_optional();
+                    *job == Job::Deliver && !preload && a.find(r).is_some_and(|s| a.is_claim(s))
+                })
+                .map(|(i, _)| u32::try_from(i).unwrap_or(u32::MAX)),
+        );
+    }
+
+    /// A copy the present need wants, decoded and not admitted by the gate
+    /// (a cached copy the need came to want, the twin of a GPU copy
+    /// evicted, a preload's copy the view now wants), asks the gate for
+    /// its room at its own size, in the step's order with the starts: the
+    /// first clause applied to the doors that bring a copy to wait without
+    /// a start (#484). Admitted, it is held; refused, it stays what it was
+    /// — a copy the tier may release, last — and asks again at the next
+    /// step.
+    fn claim(
+        &mut self,
+        eff: &Eff,
+        jobs: &[(PriorityKey, Job, Want)],
+        place: u32,
+        run: &mut StartRun,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) {
+        let Some((key, _, w)) = jobs.get(place as usize) else {
+            return;
+        };
+        let Some(s) = self.arena.find(key.resource) else {
+            return;
+        };
+        if !self.arena.is_claim(s) {
+            return;
+        }
+        let copy = self.arena.cpu_bytes(s);
+        if self.present_has_decoded_room(eff, w, copy, run, d, st) {
+            self.arena.admit(s, true);
+            if let Some(u) = run.present_decoded.as_mut() {
+                *u = u.plus(copy);
+            }
+        }
     }
 
     /// Starts the loads ahead of the view: the first of each lane, in the
@@ -539,6 +617,17 @@ impl Budget {
         if preload && !eff.batch && !self.preload_has_place(eff, key, class, size, run) {
             return Tried::Lane;
         }
+        // What the decoded tier will hold of a present start: its own size
+        // where its need tells it, its class's estimate where it does not.
+        let copy = if preload || eff.batch {
+            size.1
+        } else {
+            let known = self.arena.find(*r).and_then(|s| self.arena.landed(s));
+            self.start_decoded(*r, class, w.level, known)
+        };
+        if !preload && !eff.batch && !self.present_has_decoded_room(eff, w, copy, run, d, st) {
+            return Tried::Own;
+        }
         let source = match key.tier {
             Tier::Stored => Source::Local,
             Tier::Derived => Source::Derived,
@@ -582,6 +671,14 @@ impl Budget {
             epoch,
         };
         self.set_loading(now, s, key, w, load, presence);
+        // What the gate let through is held once it lands, at the size it
+        // was counted at; a preload's copy is not (the tier lets it go
+        // first).
+        if preload {
+            self.arena.admit(s, false);
+        } else {
+            self.arena.admit_load(s, copy);
+        }
         if w.urgency >= Urgency::Candidate {
             d.scores.push(self.load_event(*r, class, w, key.tier));
         }
@@ -591,6 +688,8 @@ impl Budget {
             if let Some(u) = run.env.as_mut() {
                 u.take(class, size);
             }
+        } else if let Some(u) = run.present_decoded.as_mut() {
+            *u = u.plus(copy);
         }
         d.start.push(Start {
             resource: *r,
@@ -638,6 +737,72 @@ impl Budget {
             run.skipped_stored += 1;
         }
         placed
+    }
+
+    /// Whether a start of the present need has room for its copy in the
+    /// decoded tier (#484): beside what the tier will not release
+    /// (`Arena::held_decoded`: the present copies the gate admitted, the
+    /// copies in transit) and the copies the loads it admitted in flight
+    /// will bring, each at its own size (`start_decoded`), within the
+    /// tier's target. A preload's copy, landed or in flight, is not
+    /// counted: the tier releases it before the view's. A copy started under this gate is
+    /// never released for the target (`release_decoded`): it waits,
+    /// decoded, for its upload, and is not read again. With nothing firm
+    /// and nothing in flight one copy starts whatever the target, so a
+    /// tier smaller than a copy never leaves the view without ground. A
+    /// hole or the floor takes the room of the copies of strictly lower
+    /// urgency waiting decoded, lowest value first, until its own fits.
+    fn present_has_decoded_room(
+        &mut self,
+        eff: &Eff,
+        w: &Want,
+        copy: Bytes,
+        run: &mut StartRun,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) -> bool {
+        let used = *run.present_decoded.get_or_insert_with(|| {
+            let a = &self.arena;
+            let held = a.held_decoded();
+            let held = Class::ALL.iter().fold(Bytes::ZERO, |x, c| x.plus(held[*c]));
+            let mut looked = 0u32;
+            let flying = a
+                .loading_slots()
+                .inspect(|_| looked += 1)
+                .filter_map(|s| a.counted(s))
+                .fold(Bytes::ZERO, Bytes::plus);
+            st.work = st.work.saturating_add(looked);
+            held.plus(flying)
+        });
+        let fits = |used: Bytes| {
+            used == Bytes::ZERO || crate::regulator::fits(used, copy, eff.decoded, Bytes::ZERO)
+        };
+        if fits(used) {
+            return true;
+        }
+        if w.urgency > Urgency::Hole {
+            return false;
+        }
+        let mut used = used;
+        let mut after = None;
+        while !fits(used) {
+            let Some(k) = self.arena.next_spare(Spare::Present, after.as_ref()) else {
+                break;
+            };
+            after = Some(k);
+            st.work = st.work.saturating_add(1);
+            let Some(s) = self.arena.find(k.3) else {
+                continue;
+            };
+            if self.arena.urgency(s).is_none_or(|u| u <= w.urgency) {
+                continue;
+            }
+            let before = self.ledger.decoded;
+            self.release_one(s, d, st);
+            used = used.minus(before.minus(self.ledger.decoded));
+        }
+        run.present_decoded = Some(used);
+        fits(used)
     }
 
     /// Its class's quota full, the present need takes the slot of a preload

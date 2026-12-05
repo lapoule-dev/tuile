@@ -1559,6 +1559,524 @@ mod tiers {
         );
     }
 
+    /// A copy the present need waits to upload, refused room on the GPU,
+    /// is not released and read again at frame rate (#484): the GPU holds
+    /// one mesh, drawn and protected; a second drawn tile, stored, is read
+    /// locally and waits decoded in a tier whose target is a byte. Over a
+    /// second at 60 steps, its reads are counted.
+    #[test]
+    fn a_present_copy_refused_the_gpu_is_not_read_again_within_a_second() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(1);
+        let mut r = Rig::new(c);
+        r.dt = Micros::from_millis(16);
+        let (a, b) = (t(3, 0, 0), t(3, 1, 0));
+        r.settle(&drawn(&[a]), 30);
+        assert!(
+            r.b.residency().drawable(a),
+            "the GPU holds the first tile: {:?}",
+            r.b.resource(mesh(a))
+        );
+        r.store.0.insert(mesh(b));
+        let need = drawn(&[a, b]);
+        let mut reads = 0;
+        for _ in 0..60 {
+            let d = r.step(&need);
+            reads += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert!(
+            !r.b.residency().drawable(b),
+            "the second tile found room on the GPU: the test proves nothing"
+        );
+        assert!(
+            reads <= 2,
+            "{RED}: the waiting copy was read {reads} times in a second"
+        );
+    }
+
+    /// A start of the present need waits for room in the decoded tier,
+    /// counted with what is already in flight to it, whatever its source:
+    /// a tier with room for two copies, the GPU full of a drawn tile, four
+    /// more drawn tiles — two stored, read locally, two fetched — start
+    /// two loads, not four.
+    #[test]
+    fn a_present_start_waits_for_decoded_room_counted_with_what_is_in_flight() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(MESH.0 * 2);
+        let mut r = Rig::new(c);
+        let a = t(3, 0, 0);
+        r.settle(&drawn(&[a]), 30);
+        let more = [t(3, 1, 0), t(3, 2, 0), t(3, 3, 0), t(3, 4, 0)];
+        r.store.0.insert(mesh(more[0]));
+        r.store.0.insert(mesh(more[1]));
+        let mut tiles = vec![a];
+        tiles.extend(more);
+        let d = r.step(&drawn(&tiles));
+        let started: Vec<_> = d
+            .start
+            .iter()
+            .filter(|s| more.iter().any(|&m| s.resource == mesh(m)))
+            .map(|s| (s.resource, s.source))
+            .collect();
+        assert!(
+            started.len() <= 2,
+            "{RED}: {} loads started for a decoded tier with room for two: {started:?}",
+            started.len()
+        );
+    }
+
+    /// A hole takes the decoded room of a copy waiting for the GPU at a
+    /// lower urgency, and that copy is not read again while the room is
+    /// taken: a tier with room for one copy holds a blocker's, refused the
+    /// GPU (full of a drawn tile); a hole appears. The hole's load starts
+    /// within the step, and over the next second the blocker is started at
+    /// most once more.
+    #[test]
+    fn a_hole_takes_the_decoded_room_of_a_waiting_copy_of_lower_urgency() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = MESH;
+        let mut r = Rig::new(c);
+        r.dt = Micros::from_millis(16);
+        let (a, b, h) = (t(3, 0, 0), t(3, 1, 0), t(3, 5, 5));
+        r.settle(&drawn(&[a]), 30);
+        let mut waiting = drawn(&[a]);
+        waiting.blockers.push((b, need(b)));
+        for _ in 0..4 {
+            let d = r.step(&waiting);
+            r.complete(&d);
+        }
+        assert!(
+            r.b.resource(mesh(b))
+                .is_some_and(|v| v.decoded > Bytes::ZERO && v.gpu == Bytes::ZERO),
+            "the blocker's copy waits decoded: {:?}",
+            r.b.resource(mesh(b))
+        );
+        let mut with_hole = waiting.clone();
+        with_hole.drawn.push((h, need(h)));
+        let d = r.step(&with_hole);
+        assert!(
+            started(std::slice::from_ref(&d), mesh(h)),
+            "{RED}: the hole waits"
+        );
+        r.complete(&d);
+        let mut again = 0;
+        for _ in 0..60 {
+            let d = r.step(&with_hole);
+            again += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert!(
+            again <= 1,
+            "{RED}: the blocker was read {again} times while the hole held its room"
+        );
+    }
+
+    /// The gate's floor: a decoded tier of zero starts the present need's
+    /// loads one at a time — with nothing decoded and nothing in flight,
+    /// one starts — and the ground keeps coming: four drawn tiles, the GPU
+    /// room for them all, are drawable once four loads have landed one
+    /// after another, never two in flight at once.
+    #[test]
+    fn a_decoded_tier_of_zero_brings_the_ground_one_load_at_a_time() {
+        let mut c = small(8);
+        c.decoded_target = Bytes::ZERO;
+        let mut r = Rig::new(c);
+        let tiles = [t(3, 0, 0), t(3, 1, 0), t(3, 2, 0), t(3, 3, 0)];
+        let need = drawn(&tiles);
+        let mut most = 0;
+        for _ in 0..(tiles.len() * 4) {
+            let d = r.step(&need);
+            most = most.max(d.stats.in_flight[Class::TerrainMesh]);
+            r.complete(&d);
+        }
+        assert!(
+            tiles.iter().all(|&x| r.b.residency().drawable(x)),
+            "{RED}: the ground stopped coming under a decoded tier of zero"
+        );
+        assert_eq!(most, 1, "{RED}: {most} loads in flight at once");
+    }
+
+    /// A copy started under the decoded gate is never released for the
+    /// tier's target: refused the GPU, it waits decoded for its upload,
+    /// however far the target falls — a critical memory signal here — and
+    /// is not read again (#484).
+    #[test]
+    fn a_present_copy_waiting_for_the_gpu_is_held_whatever_the_target() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = MESH;
+        let mut r = Rig::new(c);
+        r.dt = Micros::from_millis(16);
+        let (a, b) = (t(3, 0, 0), t(3, 1, 0));
+        r.settle(&drawn(&[a]), 30);
+        let need = drawn(&[a, b]);
+        for _ in 0..4 {
+            let d = r.step(&need);
+            r.complete(&d);
+        }
+        assert!(
+            r.b.resource(mesh(b))
+                .is_some_and(|v| v.decoded > Bytes::ZERO && v.gpu == Bytes::ZERO),
+            "the copy waits decoded: {:?}",
+            r.b.resource(mesh(b))
+        );
+        r.b.set_pressure(tuile_budget::Pressure::Critical);
+        let (mut released, mut read) = (0, 0);
+        for _ in 0..60 {
+            let d = r.step(&need);
+            released += d.release.iter().filter(|x| **x == mesh(b)).count();
+            read += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert_eq!(released, 0, "{RED}: the waiting copy was released");
+        assert_eq!(read, 0, "{RED}: the waiting copy was read again");
+    }
+
+    /// The loads in flight that `sizes` names complete at the decoded size
+    /// given, in its order; the others stay in flight.
+    fn land_at(r: &mut Rig, sizes: &[(ResourceId, Cost)]) {
+        for (res, cost) in sizes {
+            if let Some(g) = r.pending.remove(res) {
+                r.b.on_loaded(*res, g, *cost);
+            }
+        }
+    }
+
+    /// The RGBA8 a drape `up` imagery levels finer than its tile decodes
+    /// to, with its chain, on 256-texel imagery tiles.
+    fn drape_at(up: u32) -> Cost {
+        use tuile_budget::cost::{drape_cost, TextureFormat};
+        let side = 256u32 << up;
+        drape_cost(side, side, TextureFormat::Rgba8)
+    }
+
+    /// #484: a drape's start is counted at the size its need implies, before
+    /// any drape landed: one imagery level finer than its tile, its texture
+    /// holds four times the base's texels. A tier with room for one such
+    /// drape and one at the base's size, the meshes resident, two such
+    /// drapes wanted: one starts, not two.
+    #[test]
+    fn a_drape_start_is_counted_at_the_size_its_need_implies() {
+        let (base, finer) = (drape_at(0).transfer, drape_at(1).transfer);
+        let mut c = Rig::interactive_config();
+        c.decoded_target = finer.plus(base);
+        let mut r = Rig::new(c);
+        let tiles = [t(3, 0, 0), t(3, 1, 0)];
+        r.settle(&drawn(&tiles), 30);
+        let d = r.step(&drawn_draped(&tiles, 4));
+        let drapes = d
+            .start
+            .iter()
+            .filter(|s| matches!(s.resource, ResourceId::Drape { .. }))
+            .count();
+        assert_eq!(
+            drapes, 1,
+            "{RED}: {drapes} drapes four times the base's size started for a tier with room for one"
+        );
+    }
+
+    /// #484: a mesh's size is only known once it lands, so a start and a
+    /// load in flight are counted at the largest mesh landed lately, not
+    /// at the class's mean: three meshes land at the estimate, a fourth at
+    /// three times it (the mean moves an eighth of the way, the largest
+    /// at once), in a tier of that one large size; two more meshes wanted
+    /// with nothing held — the first starts on the floor clause, the
+    /// second waits.
+    #[test]
+    fn a_mesh_in_flight_is_counted_at_the_largest_recent_landing() {
+        let large = Bytes(MESH.0 * 3);
+        let mut c = small(8);
+        c.decoded_target = large;
+        let mut r = Rig::new(c);
+        let first = [t(3, 0, 0), t(3, 1, 0), t(3, 2, 0)];
+        r.settle(&drawn(&first), 30);
+        let a = t(3, 3, 0);
+        let mut landed = first.to_vec();
+        landed.push(a);
+        let _ = r.step(&drawn(&landed));
+        land_at(&mut r, &[(mesh(a), Cost::flat(large))]);
+        r.settle(&drawn(&landed), 30);
+        let more = [t(3, 4, 0), t(3, 5, 0)];
+        let mut all = landed.clone();
+        all.extend(more);
+        let d = r.step(&drawn(&all));
+        let started = d
+            .start
+            .iter()
+            .filter(|s| more.iter().any(|&m| s.resource == mesh(m)))
+            .count();
+        assert_eq!(
+            started, 1,
+            "{RED}: {started} meshes started where the largest landed lately leaves room for one"
+        );
+    }
+
+    /// #484: a resource that landed once is counted at that size. The GPU
+    /// full of a drawn tile's drape, a second drape waits decoded at the
+    /// base's size; a third, counted at the base's size, lands four times
+    /// larger. Let go the step nothing wants it, it is wanted again at once
+    /// (its slot kept): at its landed size it does not fit beside the
+    /// waiting drape, and is not read again.
+    #[test]
+    fn a_resource_that_landed_once_is_counted_at_that_size() {
+        let (base, finer) = (drape_at(0).transfer, drape_at(1));
+        let mut c = Rig::interactive_config();
+        c.target[Class::Drape] = drape();
+        c.overflow[Class::Drape] = Bytes::ZERO;
+        c.hard_limit[Class::Drape] = Bytes(drape().0 * 3 / 2);
+        c.decoded_target = Bytes(base.0 * 3);
+        let mut r = Rig::new(c);
+        r.dt = Micros::from_millis(16);
+        let (a, b, w) = (t(3, 0, 0), t(3, 1, 0), t(3, 2, 0));
+        r.settle(&drawn(&[a, b, w]), 30);
+        let mut first = drawn(&[b, w]);
+        first.drawn.extend(drawn_draped(&[a], 3).drawn);
+        r.settle(&first, 30);
+        let mut with_w = drawn(&[b]);
+        with_w.drawn.extend(drawn_draped(&[a, w], 3).drawn);
+        for _ in 0..5 {
+            let d = r.step(&with_w);
+            r.complete(&d);
+        }
+        let v = r.b.resource(dr(w, 3)).expect("tracked");
+        assert!(
+            v.decoded > Bytes::ZERO && v.gpu == Bytes::ZERO,
+            "the drape waits decoded for the GPU: {v:?}"
+        );
+        let all = drawn_draped(&[a, b, w], 3);
+        let d = r.step(&all);
+        assert!(
+            d.start.iter().any(|s| s.resource == dr(b, 3)),
+            "the third drape starts: {:?}",
+            d.start
+        );
+        land_at(&mut r, &[(dr(b, 3), finer)]);
+        let _ = r.step(&with_w);
+        let v = r.b.resource(dr(b, 3)).expect("its slot is kept");
+        assert_eq!(v.decoded, Bytes::ZERO, "the larger copy is let go: {v:?}");
+        let mut started = 0;
+        for _ in 0..10 {
+            let d = r.step(&all);
+            started += d.start.iter().filter(|s| s.resource == dr(b, 3)).count();
+            r.complete(&d);
+        }
+        assert_eq!(
+            started, 0,
+            "{RED}: the drape was read again where its landed size does not fit"
+        );
+    }
+
+    /// #484: a cached copy the need comes back to asks the gate for its
+    /// room like a start, and is not held without it. A tier of two
+    /// meshes, the GPU full of a drawn tile's: one tile's copy waits
+    /// decoded, then nothing wants it (a cached copy); two more tiles
+    /// start, taking the tier's room in flight; the cached tile is wanted
+    /// again before they land — the gate has no room for it. Once they
+    /// land the tier lets the cached copy go, never the two the gate
+    /// admitted, and stays within its target.
+    #[test]
+    fn a_cached_copy_the_need_wants_again_is_held_only_with_the_gates_room() {
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(MESH.0 * 2);
+        let target = c.decoded_target;
+        let mut r = Rig::new(c);
+        let (a, cached, b, f) = (t(3, 0, 0), t(3, 1, 0), t(3, 2, 0), t(3, 3, 0));
+        r.settle(&drawn(&[a]), 30);
+        let d = r.step(&drawn(&[a, cached]));
+        r.load(&d);
+        let _ = r.step(&drawn(&[a, cached]));
+        let _ = r.step(&drawn(&[a]));
+        let v = r.b.resource(mesh(cached)).expect("the copy is tracked");
+        assert!(
+            v.decoded > Bytes::ZERO && v.gpu == Bytes::ZERO,
+            "the copy waits decoded, wanted by nothing: {v:?}"
+        );
+        let d = r.step(&drawn(&[a, b, f]));
+        let flying: Vec<_> = d.start.iter().map(|s| s.resource).collect();
+        assert!(
+            flying.contains(&mesh(b)) && flying.contains(&mesh(f)),
+            "both tiles start: {flying:?}"
+        );
+        let back = drawn(&[a, b, f, cached]);
+        let _ = r.step(&back);
+        land_at(&mut r, &[(mesh(b), est(mesh(b))), (mesh(f), est(mesh(f)))]);
+        for _ in 0..3 {
+            let d = r.step(&back);
+            assert!(
+                !d.release.contains(&mesh(b)) && !d.release.contains(&mesh(f)),
+                "a copy the gate admitted was released: {:?}",
+                d.release
+            );
+            assert!(
+                d.stats.decoded <= target.plus(d.stats.in_transit),
+                "{RED}: {:?} decoded over the target {target:?} ({:?} in transit): \
+                 the cached copy was held without the gate's room",
+                d.stats.decoded,
+                d.stats.in_transit
+            );
+        }
+    }
+
+    /// #484, clause 2: the gate's admission is spent when the GPU
+    /// acknowledges the copy, not when its upload begins. A copy admitted,
+    /// delivered and discarded by the consumer waits decoded, still
+    /// admitted: a tier retargeted below it does not release it.
+    #[test]
+    fn an_admitted_copy_whose_upload_is_discarded_stays_held() {
+        let mut c = Rig::interactive_config();
+        c.decoded_target = Bytes(MESH.0 * 2);
+        let mut r = Rig::new(c);
+        let root = t(0, 0, 0);
+        r.settle(&drawn(&[root]), 10);
+        let kid = children(root)[1];
+        let d = r.step(&drawn(&[kid]));
+        assert!(d.start.iter().any(|s| s.resource == mesh(kid)), "{RED}");
+        r.load(&d);
+        let d = r.step(&drawn(&[kid]));
+        let (_, g) = *d
+            .deliver
+            .iter()
+            .find(|(x, _)| *x == mesh(kid))
+            .expect("the copy is delivered");
+        r.b.on_discarded(mesh(kid), g);
+        r.b.retarget(Bytes::mib(64));
+        let d = r.step(&drawn(&[kid]));
+        assert!(
+            !d.release.contains(&mesh(kid)),
+            "{RED}: the admitted copy whose upload was discarded was released: {:?}",
+            d.release
+        );
+        let v = r.b.resource(mesh(kid)).expect("the copy is tracked");
+        assert!(v.decoded > Bytes::ZERO, "{RED}: {v:?}");
+    }
+
+    /// #484: a preload's load in flight does not hold the view's room —
+    /// the copy it brings is one the tier lets go of first. A tier of one
+    /// mesh, a candidate's load in flight: a drawn tile's load starts.
+    #[test]
+    fn a_preloads_load_in_flight_does_not_hold_back_the_view() {
+        let mut c = small(4);
+        c.decoded_target = MESH;
+        let mut r = Rig::new(c);
+        let (a, ahead) = (t(6, 0, 0), t(3, 5, 5));
+        r.settle(&drawn(&[a]), 30);
+        let with_candidate = |mut ns: NeedSet| {
+            ns.candidates.push((ahead, posed(need(ahead))));
+            ns
+        };
+        let mut flying = false;
+        for _ in 0..30 {
+            let d = r.step(&with_candidate(drawn(&[a])));
+            if d.start.iter().any(|s| s.resource == mesh(ahead)) {
+                flying = true;
+                break;
+            }
+        }
+        assert!(flying, "the candidate's load starts");
+        let b = t(6, 1, 0);
+        let d = r.step(&with_candidate(drawn(&[a, b])));
+        assert!(
+            d.start.iter().any(|s| s.resource == mesh(b)),
+            "{RED}: the view's start waited behind a preload's load: {:?}",
+            d.start
+        );
+    }
+
+    /// #484: an admission is for the size the gate counted. A mesh that
+    /// lands larger than it was counted lands as a claim and asks the gate
+    /// at its own size: a tier of two and a half meshes, the GPU full of a
+    /// drawn tile's, two tiles start at a mesh each; one lands at two. Its
+    /// size does not fit beside the other, so it is the copy the tier lets
+    /// go of, never the one the gate admitted. Wanted again, it is counted
+    /// at the size it landed at, which does not fit: no resource lands over
+    /// its count twice.
+    #[test]
+    fn a_copy_that_lands_larger_than_counted_waits_as_a_claim() {
+        let large = Bytes(MESH.0 * 2);
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(MESH.0 * 5 / 2);
+        let target = c.decoded_target;
+        let mut r = Rig::new(c);
+        no_reserve(&mut r);
+        let (a, b, f) = (t(3, 0, 0), t(3, 1, 0), t(3, 2, 0));
+        r.settle(&drawn(&[a]), 30);
+        let all = drawn(&[a, b, f]);
+        let d = r.step(&all);
+        let started: Vec<_> = d.start.iter().map(|s| s.resource).collect();
+        assert!(
+            started.contains(&mesh(b)) && started.contains(&mesh(f)),
+            "both tiles start: {started:?}"
+        );
+        land_at(
+            &mut r,
+            &[(mesh(b), Cost::flat(large)), (mesh(f), est(mesh(f)))],
+        );
+        let d = r.step(&all);
+        assert!(
+            d.stats.decoded <= target.plus(d.stats.in_transit),
+            "{RED}: {:?} decoded over the target {target:?}: the copy that landed larger \
+             than counted was held",
+            d.stats.decoded
+        );
+        assert!(
+            d.release.contains(&mesh(b)) && !d.release.contains(&mesh(f)),
+            "{RED}: the tier let go of {:?}",
+            d.release
+        );
+        // Wanted again beside the copy the gate holds, it is counted at the
+        // size it landed at: it does not fit, and is not started to land
+        // over its count a second time.
+        let mut again = 0;
+        for _ in 0..10 {
+            let d = r.step(&all);
+            again += d.start.iter().filter(|s| s.resource == mesh(b)).count();
+            r.complete(&d);
+        }
+        assert_eq!(
+            again, 0,
+            "{RED}: started again at a count it was seen to land over"
+        );
+    }
+
+    /// #484: a copy that lands larger than counted, with room for it, is
+    /// admitted at its own size: the gate counts it whole for the next
+    /// start. A tier of two and a half meshes, the GPU full of a drawn
+    /// tile's: a tile counted at one mesh lands at two and is held; the
+    /// next tile finds no room beside it.
+    #[test]
+    fn a_copy_that_lands_larger_than_counted_is_admitted_at_its_size_when_it_fits() {
+        let large = Bytes(MESH.0 * 2);
+        let mut c = small(1);
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3 / 2);
+        c.decoded_target = Bytes(MESH.0 * 5 / 2);
+        let mut r = Rig::new(c);
+        no_reserve(&mut r);
+        let (a, b, f) = (t(3, 0, 0), t(3, 1, 0), t(3, 2, 0));
+        r.settle(&drawn(&[a]), 30);
+        let d = r.step(&drawn(&[a, b]));
+        assert!(
+            d.start.iter().any(|s| s.resource == mesh(b)),
+            "the tile starts"
+        );
+        land_at(&mut r, &[(mesh(b), Cost::flat(large))]);
+        for _ in 0..3 {
+            let d = r.step(&drawn(&[a, b]));
+            assert!(!d.release.contains(&mesh(b)), "{RED}: {:?}", d.release);
+        }
+        let d = r.step(&drawn(&[a, b, f]));
+        assert!(
+            d.start.iter().all(|s| s.resource != mesh(f)),
+            "{RED}: a tile started beside a copy held at twice its count: {:?}",
+            d.start
+        );
+    }
+
     /// I15: a stored tile is read locally, without a network slot.
     #[test]
     fn a_stored_tile_is_read_locally_without_a_network_slot() {
@@ -2069,6 +2587,10 @@ mod protection {
         use tuile_budget::spec::{Predicate, Rule, Term};
         let mut c = small(4);
         c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 6);
+        // The four tiles a step draws, decoded at once on their way to the
+        // GPU: a tier of zero starts them one at a time (#484), and no
+        // delivery would ever find the GPU over its target.
+        c.decoded_target = Bytes(MESH.0 * 4);
         let mut r = Rig::new(c);
         let mut spec = tuile_budget::Specification::interactive();
         spec.rules.push(Rule {

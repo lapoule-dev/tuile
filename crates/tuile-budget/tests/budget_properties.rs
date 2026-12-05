@@ -133,6 +133,9 @@ fn need_of(tile: TileId, m: &mut Mix) -> tuile_budget::Need {
 struct Record {
     need: NeedSet,
     d: Decisions,
+    /// The bytes of the loads landed since the step before, at their
+    /// estimates.
+    landed: Bytes,
     /// Resources on the harness's GPU before the step.
     gpu_before: BTreeSet<ResourceId>,
     /// Resources delivered and not yet uploaded before the step.
@@ -161,6 +164,8 @@ struct Harness {
     delivered: BTreeMap<ResourceId, Generation>,
     gpu: BTreeSet<ResourceId>,
     fresh: BTreeSet<(ResourceId, Generation)>,
+    /// The bytes landed since the last step.
+    landed: Bytes,
     /// The need of the last step (empty before the first).
     need_last: NeedSet,
 }
@@ -191,6 +196,7 @@ impl Harness {
             delivered: BTreeMap::new(),
             gpu: BTreeSet::new(),
             fresh: BTreeSet::new(),
+            landed: Bytes::ZERO,
             need_last: NeedSet::new(),
         }
     }
@@ -248,6 +254,7 @@ impl Harness {
                         }
                     }
                     out.push(Record {
+                        landed: std::mem::replace(&mut self.landed, Bytes::ZERO),
                         need,
                         gpu_before,
                         transit_before,
@@ -267,6 +274,7 @@ impl Harness {
                     for (r, g) in Self::pick(done, seed) {
                         self.in_flight.remove(&r);
                         self.fresh.insert((r, g));
+                        self.landed = self.landed.plus(est(r).gpu);
                         self.b.on_loaded(r, g, est(r));
                     }
                 }
@@ -443,6 +451,31 @@ fn config() -> ProptestConfig {
 
 proptest! {
     #![proptest_config(config())]
+
+    /// #484: the decoded tier holds at most its target, the copies landed
+    /// since the step before and one copy more — every start of the
+    /// present need waits for room counted with what is in flight, and
+    /// with nothing counted one starts, so a tier smaller than a copy
+    /// still brings the ground. Under a steady memory signal: a pressure
+    /// that lowers the target leaves the copies admitted before it held.
+    #[test]
+    fn the_decoded_tier_holds_its_target_and_one_steps_landings(ops in script()) {
+        prop_assume!(!ops.iter().any(|o| matches!(o, Op::Pressure(_))));
+        // A tier of two meshes: the view's loads outnumber it.
+        let mut cfg = interactive();
+        cfg.decoded_target = Bytes(MESH.0 * 2);
+        let one = est(dr(t(0, 0, 0), 0)).gpu.max(MESH);
+        let tr = trace(cfg.clone(), &ops);
+        for rec in &tr {
+            let bound = cfg.decoded_target.plus(rec.landed).plus(one);
+            prop_assert!(
+                rec.d.stats.decoded <= bound,
+                "decoded {:?} over the target {:?} + landed {:?} + one copy {:?}",
+                rec.d.stats.decoded, cfg.decoded_target, rec.landed, one
+            );
+        }
+        prop_assume!(decided_something(&tr));
+    }
 
     /// I11, C5, C6: nothing protected is ever evicted: not drawn (mesh or
     /// drape worn), not in transit, not the floor.
@@ -987,5 +1020,81 @@ proptest! {
         let with = d.take_with(&queue, &groups, Bytes(done), &mut bucket, |r| (cost(r), 0));
         prop_assert_eq!(plain, with);
         prop_assert_eq!(bucket.carry, carry, "nothing taken from the lane");
+    }
+}
+
+/// One event of [`the_decoded_tier_holds_what_its_gate_counts`]'s scripts.
+#[derive(Clone, Debug)]
+enum Landing {
+    /// A decision step; the consumer uploads what it plans.
+    Step,
+    /// Some loads in flight (seeded choice) land.
+    Land(u64),
+    /// Time passes.
+    Wait(u16),
+}
+
+fn landing() -> impl Strategy<Value = Landing> {
+    prop_oneof![
+        4 => Just(Landing::Step),
+        3 => any::<u64>().prop_map(Landing::Land),
+        1 => (0u16..500).prop_map(Landing::Wait),
+    ]
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// #484 under the hold: meshes land at any size, from a quarter of a
+    /// mesh to one and a half times the tier's target, whatever they were
+    /// counted at — and the decoded copies never exceed the larger of the
+    /// target and the largest copy landed, with what is in transit, at any
+    /// step. What the gate admits fits the target, a copy that lands larger
+    /// than counted waits as a claim until the gate has room for it, and a
+    /// copy larger than the target starts or is admitted alone on the floor
+    /// clause. The view is fixed and the GPU full: copies past the GPU's
+    /// room wait decoded, wanted, and those the GPU evicts come back to the
+    /// gate. A drop of the target is outside this bound.
+    #[test]
+    fn the_decoded_tier_holds_what_its_gate_counts(
+        script in prop::collection::vec(landing(), 1..160)
+    ) {
+        let quarter = MESH.0 / 4;
+        let mut c = Rig::interactive_config();
+        c.target[Class::TerrainMesh] = Bytes(MESH.0 * 2);
+        c.overflow[Class::TerrainMesh] = Bytes::ZERO;
+        c.hard_limit[Class::TerrainMesh] = Bytes(MESH.0 * 3);
+        c.decoded_target = Bytes(MESH.0 * 4);
+        let target = c.decoded_target;
+        let mut largest = Bytes::ZERO;
+        let mut r = Rig::new(c);
+        let tiles: Vec<_> = (0..8).map(|x| t(3, x, 0)).collect();
+        let need = drawn(&tiles);
+        for op in &script {
+            match *op {
+                Landing::Step => {
+                    let d = r.step(&need);
+                    prop_assert!(
+                        d.stats.decoded <= target.max(largest).plus(d.stats.in_transit),
+                        "decoded {:?} over the target {:?}, the largest copy {:?}, + in transit {:?}",
+                        d.stats.decoded, target, largest, d.stats.in_transit
+                    );
+                    r.upload(&d);
+                }
+                Landing::Land(seed) => {
+                    let mut m = Mix(seed);
+                    let done: Vec<_> = r.pending.iter().map(|(x, g)| (*x, *g)).collect();
+                    for (x, g) in done {
+                        if m.chance(60) {
+                            r.pending.remove(&x);
+                            let size = Bytes(quarter * (m.next() % 24 + 1));
+                            largest = largest.max(size);
+                            r.b.on_loaded(x, g, tuile_budget::cost::Cost::flat(size));
+                        }
+                    }
+                }
+                Landing::Wait(ms) => r.now = r.now.plus(Micros::from_millis(u64::from(ms))),
+            }
+        }
     }
 }

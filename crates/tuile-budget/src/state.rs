@@ -521,6 +521,9 @@ struct LoadPayload {
     /// A derivation (`Source::Derived`): neither a store's read, which the
     /// slot's flags tell, nor the network.
     derived: bool,
+    /// The decoded bytes the present decoded gate counted the copy at when
+    /// it admitted the load (#484); zero for a load it did not admit.
+    counted: Bytes,
 }
 
 /// What a slot keeps that no full scan reads.
@@ -538,7 +541,9 @@ pub(super) struct Cold {
     pub yields: u16,
     pub presence: Option<Presence>,
     pub store_missed: bool,
-    /// Which of `first_wanted`, `unneeded_since` hold a time.
+    /// Which of `first_wanted`, `unneeded_since` hold a time, and whether
+    /// the decoded copy it brings or holds was admitted by the present
+    /// decoded gate (`ADMITTED`).
     has: u8,
     /// Its place in [`Arena::active`] while it is marked `Active`. In the
     /// room the other fields leave (`Cold` stays 48 bytes).
@@ -582,8 +587,14 @@ pub(super) enum Spare {
     /// the GPU.
     Preload = 2,
     /// The present need's only copy, waiting for its upload — the chain's
-    /// meshes with it.
+    /// meshes with it — that the present decoded gate admitted: held.
     Present = 3,
+    /// The present need's only copy, waiting for its upload, that the gate
+    /// has not admitted: a cached copy the need came to want, or the
+    /// decoded twin of a GPU copy evicted. Not held: the tier releases it
+    /// last, as it released the present need's copies before #484, until
+    /// the gate finds it room.
+    Claim = 4,
 }
 
 /// The place of a GPU copy wanted ahead of the view within the camera's
@@ -607,6 +618,7 @@ struct Places {
 #[derive(Clone, Copy)]
 struct Tally {
     firm: Bytes,
+    gate: Bytes,
     ahead: Option<Bytes>,
     kept: Bytes,
     places: Places,
@@ -614,6 +626,12 @@ struct Tally {
 
 const FIRST_WANTED: u8 = 1;
 const UNNEEDED: u8 = 1 << 1;
+/// The present decoded gate admitted the copy this slot brings or holds
+/// (#484): a present start it let through, or a wanted copy it found room
+/// for. Cleared when the copy goes, when the GPU acknowledges holding it,
+/// when nothing wants it any more, and when its want becomes a preload's;
+/// set again only by the gate.
+const ADMITTED: u8 = 1 << 2;
 
 impl Cold {
     fn time(&self, bit: u8, t: Micros) -> Option<Micros> {
@@ -701,6 +719,9 @@ pub(super) struct Arena {
     /// few, so kept apart rather than in two columns.
     ranks: SortedMap<u32, (Urgency, Rank)>,
     cold: Vec<Cold>,
+    /// The decoded bytes its last copy landed at, by slot (zero: none
+    /// landed yet): what a start of it brings once it is known.
+    landed: Vec<Bytes>,
     /// The bytes of the GPU copies, per class, by level
     /// (`stats::level_index` of each slot's level): kept as `put_gpu` and
     /// `take_gpu` charge and credit the ledger, so a step reads it without
@@ -734,6 +755,9 @@ pub(super) struct Arena {
     /// By class, the decoded bytes that give way to nothing a preload
     /// brings ([`Arena::firm_decoded`]).
     firm: PerClass<Bytes>,
+    /// By class, the decoded bytes the tier will not release
+    /// ([`Arena::held_decoded`]).
+    gate: PerClass<Bytes>,
     /// By class, the bytes and the count of the GPU copies held ahead of
     /// the view ([`Arena::ahead`]).
     ahead: PerClass<Bytes>,
@@ -760,7 +784,7 @@ pub(super) struct Arena {
     /// copies within it that nothing wants and nothing protects
     /// ([`Arena::kept_in_reach`]).
     kept: PerClass<Bytes>,
-    spares: [BTreeSet<EvictKey>; 4],
+    spares: [BTreeSet<EvictKey>; 5],
     held_upkeep: u64,
     /// The GPU copies by class, layer and content epoch: whether any is of
     /// an older epoch than its own, without a scan.
@@ -828,6 +852,7 @@ impl Default for Arena {
             load: SortedMap::default(),
             ranks: SortedMap::default(),
             cold: Vec::new(),
+            landed: Vec::new(),
             gpu_by_level: PerClass::splat([Bytes::ZERO; LEVELS]),
             gpu_tiles_by_level: PerClass::splat([0; LEVELS]),
             cpu_by_level: PerClass::splat([Bytes::ZERO; LEVELS]),
@@ -841,6 +866,7 @@ impl Default for Arena {
             changed: Vec::new(),
             protected: PerClass::splat(Bytes::ZERO),
             firm: PerClass::splat(Bytes::ZERO),
+            gate: PerClass::splat(Bytes::ZERO),
             ahead: PerClass::splat(Bytes::ZERO),
             ahead_tiles: PerClass::splat(0),
             held_ahead: PerClass::default(),
@@ -923,6 +949,7 @@ impl Arena {
                     "a freed slot kept a decoded copy's cost"
                 );
                 self.cold[i] = Cold::default();
+                self.landed[i] = Bytes::ZERO;
                 s
             }
             None => {
@@ -937,6 +964,7 @@ impl Arena {
                 self.gpu.push(Gpu::default());
                 self.cpu.push(CpuPayload::default());
                 self.cold.push(Cold::default());
+                self.landed.push(Bytes::ZERO);
                 s
             }
         };
@@ -974,6 +1002,7 @@ impl Arena {
         grow(&mut self.gpu);
         grow(&mut self.cpu);
         grow(&mut self.cold);
+        grow(&mut self.landed);
     }
 
     /// Whether the columns' room is far more than the tracked resources
@@ -1023,6 +1052,7 @@ impl Arena {
                 self.gpu.swap(w, i);
                 self.cpu.swap(w, i);
                 self.cold.swap(w, i);
+                self.landed.swap(w, i);
             }
             w += 1;
         }
@@ -1039,6 +1069,7 @@ impl Arena {
         cut(&mut self.gpu, w, room);
         cut(&mut self.cpu, w, room);
         cut(&mut self.cold, w, room);
+        cut(&mut self.landed, w, room);
         // No slot is free: the list is emptied and its room given back
         // with the columns' (keeping room for every live slot to be freed
         // costs 4 B a slot, which the shrunk budget's ratchet counts; the
@@ -1260,6 +1291,7 @@ impl Arena {
         // grouped resource is in no index: nothing to re-key.
         let rekey = o.prob != prob;
         let places = self.places(s);
+        let gate = self.gate_bytes(s);
         if rekey {
             if !self.grouped(s) && self.held(s).is_some() {
                 self.rekeys = self.rekeys.saturating_add(1);
@@ -1270,9 +1302,15 @@ impl Arena {
         o.prob = prob;
         o.level_band = level_band;
         o.why = why;
+        if self.wanted_ahead_as(s) == Some(Ahead::Preload) {
+            // A preload's: outside the gate, whose admission it no longer
+            // holds should the present need come back to it.
+            self.cold[s.i()].has &= !ADMITTED;
+        }
         if rekey {
             self.file(s);
         }
+        self.regate(s, gate);
         self.replace(s, places);
     }
 
@@ -1955,12 +1993,13 @@ impl Arena {
     pub fn sums_consistent(&self) -> bool {
         let mut protected = PerClass::splat(Bytes::ZERO);
         let mut firm = PerClass::splat(Bytes::ZERO);
+        let mut gate = PerClass::splat(Bytes::ZERO);
         let mut ahead = PerClass::splat(Bytes::ZERO);
         let mut ahead_tiles = PerClass::splat(0u32);
         let mut held_ahead: PerClass<[Vec<AheadKey>; 2]> = PerClass::default();
         let mut held_reach: PerClass<Vec<ReachKey>> = PerClass::default();
         let mut kept = PerClass::splat(Bytes::ZERO);
-        let mut spares: [Vec<EvictKey>; 4] = Default::default();
+        let mut spares: [Vec<EvictKey>; 5] = Default::default();
         let mut epochs: BTreeMap<(Class, Option<LayerId>, u64), u32> = BTreeMap::new();
         let mut gpu_tiles = PerClass::splat([0u32; LEVELS]);
         let mut layer_tiles = [0u32; LAYERS];
@@ -1972,6 +2011,7 @@ impl Arena {
             let at = level_index(self.level(s));
             protected[c] = protected[c].plus(self.protection_bytes(s));
             firm[c] = firm[c].plus(self.firm_bytes(s));
+            gate[c] = gate[c].plus(self.gate_bytes(s));
             if let Some(b) = self.ahead_of(s) {
                 ahead[c] = ahead[c].plus(b);
                 ahead_tiles[c] += 1;
@@ -2024,6 +2064,7 @@ impl Arena {
             }
         }
         if firm != self.firm
+            || gate != self.gate
             || ahead != self.ahead
             || ahead_tiles != self.ahead_tiles
             || kept != self.kept
@@ -2180,6 +2221,11 @@ impl Arena {
             self.unroom(s);
         }
         self.set(s, m.bit(), on);
+        if m == Mark::Wanted && !on {
+            // Nothing wants it: a cached copy, which the gate is asked
+            // again for if the need comes back to it.
+            self.cold[s.i()].has &= !ADMITTED;
+        }
         if m == Mark::Reach {
             self.file(s);
         } else if room {
@@ -2208,6 +2254,86 @@ impl Arena {
     fn refirm(&mut self, s: Slot, before: Bytes) {
         let (c, after) = (self.class(s), self.firm_bytes(s));
         self.firm[c] = self.firm[c].minus(before).plus(after);
+    }
+
+    /// The decoded bytes `s` holds that the decoded tier will not release
+    /// (#484): a copy in transit, and a present copy the gate admitted
+    /// waiting for its upload ([`Spare::Present`]). A preload's waiting
+    /// copy and a claim the gate has not admitted give way to the target.
+    fn gate_bytes(&self, s: Slot) -> Bytes {
+        let f = self.flags[s.i()];
+        let held = f & TRANSIT != 0
+            || (f & GPU == 0
+                && f & WANTED != 0
+                && self.admitted(s)
+                && self.wanted_ahead_as(s) != Some(Ahead::Preload));
+        if f & CPU != 0 && held {
+            self.cpu_bytes(s)
+        } else {
+            Bytes::ZERO
+        }
+    }
+
+    /// Recounts `s` in the held decoded bytes after a change; `before` is
+    /// its count before.
+    fn regate(&mut self, s: Slot, before: Bytes) {
+        let (c, after) = (self.class(s), self.gate_bytes(s));
+        self.gate[c] = self.gate[c].minus(before).plus(after);
+    }
+
+    /// By class, the decoded bytes the tier will not release
+    /// (`gate_bytes`), summed: what the present decoded gate counts beside
+    /// the loads it admitted in flight.
+    pub fn held_decoded(&self) -> PerClass<Bytes> {
+        self.gate
+    }
+
+    /// Whether the present decoded gate admitted the copy `s` brings or
+    /// holds ([`ADMITTED`]).
+    pub fn admitted(&self, s: Slot) -> bool {
+        self.cold[s.i()].has & ADMITTED != 0
+    }
+
+    /// Admits the copy `s` brings or holds through the present decoded
+    /// gate, or withdraws its admission; the tallies and orders follow.
+    pub fn admit(&mut self, s: Slot, on: bool) {
+        if self.admitted(s) == on {
+            return;
+        }
+        let tally = self.tally(s);
+        let h = &mut self.cold[s.i()].has;
+        *h = if on { *h | ADMITTED } else { *h & !ADMITTED };
+        self.retally(s, tally);
+    }
+
+    /// Records the decoded bytes the gate counted the load in flight for
+    /// `s` at, admitting it ([`Arena::admit`]): what its copy is held at
+    /// once it lands, and what it counts for while it flies.
+    pub fn admit_load(&mut self, s: Slot, counted: Bytes) {
+        if let Some(l) = self.load.get_mut(&s.0) {
+            l.counted = counted;
+        }
+        self.admit(s, true);
+    }
+
+    /// The decoded bytes the gate counted the load in flight for `s` at,
+    /// if it admitted one.
+    pub fn counted(&self, s: Slot) -> Option<Bytes> {
+        self.load
+            .get(&s.0)
+            .map(|l| l.counted)
+            .filter(|_| self.admitted(s) && self.loading(s))
+    }
+
+    /// The decoded copies the gate has not admitted that the present need
+    /// waits to upload ([`Spare::Claim`]): whether there is any.
+    pub fn any_claim(&self) -> bool {
+        !self.spares[Spare::Claim as usize].is_empty()
+    }
+
+    /// Whether `s` holds such a copy.
+    pub fn is_claim(&self, s: Slot) -> bool {
+        matches!(self.places(s).spare, Some((Spare::Claim, _)))
     }
 
     /// By class, the decoded bytes that give way to nothing a preload
@@ -2278,8 +2404,10 @@ impl Arena {
             Some(Spare::Double)
         } else if ahead == Some(Ahead::Preload) {
             Some(Spare::Preload)
-        } else {
+        } else if self.admitted(s) {
             Some(Spare::Present)
+        } else {
+            Some(Spare::Claim)
         };
         Places {
             held,
@@ -2428,6 +2556,7 @@ impl Arena {
     fn tally(&self, s: Slot) -> Tally {
         Tally {
             firm: self.firm_bytes(s),
+            gate: self.gate_bytes(s),
             ahead: self.ahead_of(s),
             kept: self.kept_bytes(s),
             places: self.places(s),
@@ -2438,6 +2567,7 @@ impl Arena {
     /// added before.
     fn retally(&mut self, s: Slot, before: Tally) {
         self.refirm(s, before.firm);
+        self.regate(s, before.gate);
         let after = self.ahead_of(s);
         if after != before.ahead {
             let c = self.class(s);
@@ -2605,12 +2735,22 @@ impl Arena {
         self.has(s, LOADING)
     }
 
+    /// The slots with a load in flight, whatever its source.
+    pub fn loading_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.load.keys().map(|&i| Slot(i))
+    }
+
     pub fn gpu(&self, s: Slot) -> Option<Gpu> {
         self.has_gpu(s).then(|| self.gpu[s.i()])
     }
 
     pub fn transit(&self, s: Slot) -> Option<Transit> {
         self.transit.get(&s.0).copied()
+    }
+
+    /// The decoded bytes `s`'s last copy landed at, if one landed.
+    pub fn landed(&self, s: Slot) -> Option<Bytes> {
+        Some(self.landed[s.i()]).filter(|b| *b != Bytes::ZERO)
     }
 
     pub fn cpu(&self, s: Slot) -> Option<CpuCopy> {
@@ -2703,6 +2843,7 @@ impl Arena {
                         started,
                         epoch,
                         derived: source == Source::Derived,
+                        counted: Bytes::ZERO,
                     },
                 );
                 self.set(s, LOADING, true);
@@ -2731,6 +2872,7 @@ impl Arena {
         // The decoded tier holds what crossed: the RGBA8 a GPU encode
         // reads, not the blocks it will hold.
         l.decoded = l.decoded.plus(c.cost.transfer);
+        self.landed[s.i()] = c.cost.transfer;
         let (class, at) = (self.class(s), level_index(self.level(s)));
         self.cpu_by_level[class][at] = self.cpu_by_level[class][at].plus(c.cost.transfer);
         self.cpu_tiles_by_level[class][at] += 1;
@@ -2754,8 +2896,9 @@ impl Arena {
         }
         self.set(s, CPU, true);
         self.set(s, DELIVERED, c.delivered_before);
-        // `drop_cpu` took the copy it replaced off the firm bytes.
+        // `drop_cpu` took the copy it replaced off the firm and held bytes.
         self.refirm(s, Bytes::ZERO);
+        self.regate(s, Bytes::ZERO);
         self.file(s);
         self.replace(s, places);
     }
@@ -2767,6 +2910,8 @@ impl Arena {
         let places = self.places(s);
         self.unfile(s);
         let c = self.drop_cpu(s, l);
+        // The copy is gone: a new one passes the gate again.
+        self.cold[s.i()].has &= !ADMITTED;
         self.file(s);
         self.replace(s, places);
         self.note(s, Change::CPU);
@@ -2775,8 +2920,9 @@ impl Arena {
 
     fn drop_cpu(&mut self, s: Slot, l: &mut Ledger) -> Option<CpuCopy> {
         let c = self.cpu(s)?;
-        let (class, firm) = (self.class(s), self.firm_bytes(s));
+        let (class, firm, gate) = (self.class(s), self.firm_bytes(s), self.gate_bytes(s));
         self.firm[class] = self.firm[class].minus(firm);
+        self.gate[class] = self.gate[class].minus(gate);
         if let Some(x) = &mut self.cpu_extra {
             x.remove(&s.0);
         }
@@ -2861,6 +3007,10 @@ impl Arena {
         }
         self.gpu[s.i()] = g;
         self.set(s, GPU, true);
+        // The GPU holds it: the admission is spent. Cleared here, at the
+        // acknowledgement, and not when the upload begins: an upload
+        // discarded leaves the copy admitted.
+        self.cold[s.i()].has &= !ADMITTED;
         self.count_epoch(s, g.epoch, true);
         self.file(s);
         self.reprotect(s, before);

@@ -147,6 +147,11 @@ struct StartRun {
     skipped_stored: u32,
     /// The envelope (E1, E3), read at the first preload.
     env: Option<EnvUse>,
+    /// The decoded bytes a start of the present need must fit beside,
+    /// read at its first (`Budget::present_has_decoded_room`): those the
+    /// tier will not release, with the copies the loads the gate admitted
+    /// in flight will bring, and those the step admitted since.
+    present_decoded: Option<Bytes>,
 }
 
 /// What became of work given to `Budget::start_one` or
@@ -523,6 +528,10 @@ pub(super) struct Scratch {
     /// The lanes' next work ahead, while a step starts or delivers from
     /// them (`start_ahead`, `deliver_ahead`).
     heads: Vec<(Turn, Lane)>,
+    /// The deliveries of copies the present decoded gate has not admitted
+    /// (`Spare::Claim`): their places in `jobs`, taken in that order with
+    /// the starts (`start`).
+    claims: Vec<u32>,
     /// The plan's: the copies in transit with their key (their resource in
     /// it), bytes and group, and whether the plan took them.
     transit: Vec<(PriorityKey, Bytes, (u8, TileId), bool)>,

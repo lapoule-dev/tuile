@@ -94,6 +94,8 @@ impl Budget {
             return;
         };
         let class = self.arena.class(s);
+        // What the gate admitted the load at, read before the load ends.
+        let counted = self.arena.counted(s);
         // The answer of a down origin: its resources that back off are
         // retried (`origin`). Not an expired copy's load, which the store
         // may have served for an origin that cannot answer.
@@ -108,6 +110,17 @@ impl Budget {
         if source == Source::Local {
             st.network_bytes_avoided = st.network_bytes_avoided.plus(cost.gpu);
         }
+        // The largest decoded copy of its class landed lately: what a
+        // start of a class whose size only its landing tells is counted
+        // at.
+        self.envelope
+            .learn_peak(&self.spec.params.envelope, class, cost.transfer);
+        // The decoded bytes per texel a drape landed at: what the next
+        // drapes' starts are counted at, each at its own side.
+        if let Some((units, base)) = self.drape_units(r, self.arena.level(s)) {
+            self.envelope
+                .learn_scaled(class, cost.transfer, units, base);
+        }
         self.arena.put_cpu(
             s,
             &mut self.ledger,
@@ -118,6 +131,13 @@ impl Budget {
                 delivered_before: false,
             },
         );
+        // An admission is for the size the gate counted (#484): a copy that
+        // lands larger has not passed the gate at its size. It lands as a
+        // claim, and asks the gate at its own size in the step's order —
+        // held if there is room, else let go last when the tier must.
+        if counted.is_some_and(|c| cost.transfer > c) && self.cfg.policy != Policy::Batch {
+            self.arena.admit(s, false);
+        }
         let cold = self.arena.cold_mut(s);
         cold.failures = 0;
         cold.store_missed = false;
