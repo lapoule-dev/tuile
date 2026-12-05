@@ -40,7 +40,8 @@ pub trait PoseSource {
 
     /// The poses of frames `numbers`, as far as they are known before their
     /// turn: the frames a bake announces ahead of the one it converges
-    /// ([`Session::ahead`]). None by default; a pose given here has to be
+    /// ([`Session::ahead`]), and those its scouts converge past them
+    /// ([`Session::scout`]). None by default; a pose given here has to be
     /// the one [`Self::pose`] will give.
     fn ahead(&mut self, numbers: std::ops::Range<u32>) -> Vec<tuile_tape::Frame> {
         let _ = numbers;
@@ -258,6 +259,16 @@ struct Ready {
 /// loader is told the pack holds them ([`PackedMirror`]) as soon as their
 /// frame is selected, as it was told when frames were written one by one.
 /// The pack is the one writing each frame in turn writes, byte for byte.
+///
+/// # Fetching ahead
+///
+/// While a frame converges, the next few are announced to `session`
+/// ([`Session::ahead`]), whose loads take their tiles in beside it. Past
+/// them, up to a lead, a session opened with a tile store has scouts
+/// ([`Session::scout`]): sessions of their own converging those farther
+/// frames — their poses as `source` knows them ahead
+/// ([`PoseSource::ahead`]) — so that the store holds their tiles by the
+/// time the bake announces them. Neither changes what a frame selects.
 pub fn bake_frames(
     session: &mut Session,
     job: &BakeFrames<'_>,
@@ -283,6 +294,7 @@ pub fn bake_frames(
     let mut selections = Vec::with_capacity(frames);
     let metrics = tuile_core::metrics::metrics();
     let content = job.content.content;
+    let scout = session.scout(frames);
 
     let (writer, failed) = std::thread::scope(|scope| {
         let (ready, readied) = std::sync::mpsc::channel::<Ready>();
@@ -303,7 +315,22 @@ pub fn bake_frames(
         let mut will_hold_night: HashSet<(u64, u64)> = HashSet::new();
         for number in job.first..=job.last {
             let progress = crate::progress::progress();
-            progress.begin_frame(number, (number - job.first) as usize, frames);
+            let index = (number - job.first) as usize;
+            progress.begin_frame(number, index, frames);
+            // The frames past those announced, to the scouts, as far as
+            // their poses are known.
+            if let Some(scout) = &scout {
+                let wanted = scout.reached(index);
+                if !wanted.is_empty() {
+                    let at = |i: usize| job.first + i as u32;
+                    let views = source
+                        .ahead(at(wanted.start)..at(wanted.end))
+                        .iter()
+                        .map(|pose| vec![crate::session::pose_view(pose, job.viewport)])
+                        .collect();
+                    scout.give(wanted.start, views);
+                }
+            }
             progress.enter(Lane::Main, Phase::Pose);
             let posing = Instant::now();
             let pose = {
@@ -320,7 +347,6 @@ pub fn bake_frames(
                 }
             };
             // The frames after it, announced while it converges.
-            let index = (number - job.first) as usize;
             progress.set_position(pose.position);
             if let Some(coming) = crate::session::announced(index, frames) {
                 progress.enter(Lane::Main, Phase::Announce);
@@ -426,6 +452,8 @@ pub fn bake_frames(
         }
         drop(ready);
         drop(slot);
+        // Nothing more to fetch ahead for.
+        drop(scout);
         crate::progress::progress().enter(Lane::Main, Phase::WriterJoin);
         let writer = {
             let _waiting = waiting("bake.writer-join", format!("{frames} frames"));
