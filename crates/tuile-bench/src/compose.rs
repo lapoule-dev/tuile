@@ -15,7 +15,7 @@
 
 use glam::DVec3;
 use tuile_core::geo::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
-use tuile_tape::follow::{Follow, Ground};
+use tuile_tape::follow::Ground;
 use tuile_tape::travel::Place;
 use tuile_tape::waypoints::{Length, Waypoint, WaypointPath};
 use tuile_tape::{Frame, Pace};

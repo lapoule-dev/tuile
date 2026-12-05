@@ -130,6 +130,17 @@ fn the_segments_lie_end_to_end_with_their_durations() {
         c.frames.len(),
         c.spans.iter().map(|s| s.frames).sum::<usize>()
     );
+    // A join's camera is drawn once: no moving segment opens on the pose the
+    // segment before it closed on.
+    for span in c.spans.iter().filter(|s| s.kind != "hold" && s.first > 0) {
+        assert_ne!(
+            c.frames[span.first],
+            c.frames[span.first - 1],
+            "the {} at frame {} repeats the join's camera",
+            span.kind,
+            span.first
+        );
+    }
 }
 
 /// A scenario starts still: the head hold is the camera where the path
@@ -326,8 +337,10 @@ fn the_tape_that_is_written_states_its_period_and_replays_the_frames() {
     let tape = Tape::replaying(&path).expect("reads");
     let pace = tape.pace().expect("states its period");
     assert_eq!(pace, tuile_tape::Pace::per_second(60).expect("pace"));
+    // A tape lasts until its last pose: one period less than its frames.
     let seconds = tape.duration_s(None).expect("lasts");
-    assert!((seconds - c.duration_s()).abs() < 1e-9);
+    let last = c.pace.time_of(c.frames.len() as u64 - 1);
+    assert!((seconds - last).abs() < 1e-9, "{seconds} against {last}");
     let pose = tape.pose_at(10.0, None).expect("pose");
     assert_eq!(pose.frame, c.frames[600]);
 }

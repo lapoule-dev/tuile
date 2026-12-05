@@ -189,21 +189,25 @@ impl QuantizedMesh {
         // A point on an edge or a vertex is held up to the rounding of the
         // barycentric weights, as wide as the arithmetic is.
         let slack = f64::EPSILON * 16.0;
-        self.indices.as_chunks::<3>().0.iter().find_map(|&[a, b, c]| {
-            let [a, b, c] = [a as usize, b as usize, c as usize];
-            let (ax, ay) = (self.u[a], self.v[a]);
-            let (bx, by) = (self.u[b], self.v[b]);
-            let (cx, cy) = (self.u[c], self.v[c]);
-            let det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
-            if det == 0.0 {
-                return None;
-            }
-            let wa = ((by - cy) * (u - cx) + (cx - bx) * (v - cy)) / det;
-            let wb = ((cy - ay) * (u - cx) + (ax - cx) * (v - cy)) / det;
-            let wc = 1.0 - wa - wb;
-            (wa >= -slack && wb >= -slack && wc >= -slack)
-                .then(|| wa * metres(a) + wb * metres(b) + wc * metres(c))
-        })
+        self.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .find_map(|&[a, b, c]| {
+                let [a, b, c] = [a as usize, b as usize, c as usize];
+                let (ax, ay) = (self.u[a], self.v[a]);
+                let (bx, by) = (self.u[b], self.v[b]);
+                let (cx, cy) = (self.u[c], self.v[c]);
+                let det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+                if det == 0.0 {
+                    return None;
+                }
+                let wa = ((by - cy) * (u - cx) + (cx - bx) * (v - cy)) / det;
+                let wb = ((cy - ay) * (u - cx) + (ax - cx) * (v - cy)) / det;
+                let wc = 1.0 - wa - wb;
+                (wa >= -slack && wb >= -slack && wc >= -slack)
+                    .then(|| wa * metres(a) + wb * metres(b) + wc * metres(c))
+            })
     }
 }
 
