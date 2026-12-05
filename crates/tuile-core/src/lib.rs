@@ -41,7 +41,8 @@ pub use protocol::{
 };
 pub use report::GeometryReport;
 pub use runtime::{
-    in_process, in_process_composite, in_process_with, Clock, GeometryServer, SharedMeter,
+    in_process, in_process_composite, in_process_with, Clock, GeometryServer, LoadCancel,
+    LoadDone, LoadWatch, SharedMeter,
 };
 pub use source::{
     Composite, CompositeError, CompositeLoader, CompositeTileTree, DrapeReach, LoadError, Loaded,

@@ -368,6 +368,47 @@ fn default_clock() -> Clock {
 /// reads the same numbers (spec §16).
 pub type SharedMeter = Arc<Mutex<BudgetMeter>>;
 
+/// A load that landed: what the host that records loads is told, on the load's
+/// own task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadDone {
+    /// What was loaded.
+    pub resource: ResourceId,
+    /// The generation the load was started for.
+    pub generation: Generation,
+    /// The bytes the loader delivered: a mesh's content, a drape's imagery
+    /// tiles. Not the bytes that crossed a wire, which the loader does not
+    /// say.
+    pub bytes: u64,
+    /// The session's clock when the load resolved, the clock every step is
+    /// given ([`GeometryServer::with_clock`]).
+    pub at: Micros,
+}
+
+/// A load the session stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadCancel {
+    /// What was being loaded.
+    pub resource: ResourceId,
+    /// The generation that was cancelled.
+    pub generation: Generation,
+    /// The session's clock when it was cancelled.
+    pub at: Micros,
+}
+
+/// Watch-only: told of the loads the session starts, lands and cancels, with
+/// the session's own clock. Nothing it does reaches the session; it is called
+/// on the load's task for a landing and on the session's task otherwise, so
+/// it must be cheap and never block.
+pub trait LoadWatch: Send + Sync {
+    /// Once, as the session starts running: the clock's reading then.
+    fn started(&self, _now: Micros) {}
+    /// A load landed.
+    fn done(&self, _done: &LoadDone) {}
+    /// A load was cancelled by a decision of the budget.
+    fn cancelled(&self, _cancel: &LoadCancel) {}
+}
+
 /// How often the session copies its signals to the process's metrics.
 const PUBLISH_EVERY: Micros = Micros::from_millis(500);
 
@@ -560,6 +601,16 @@ impl GeometryServer {
         self
     }
 
+    /// Tells `watch` of every load landed or cancelled, and when the session
+    /// starts, with the session's clock. Watch-only, like
+    /// [`Self::with_observer`]; no watcher, no cost beyond a test of an
+    /// `Option`.
+    #[must_use]
+    pub fn with_load_watch(mut self, watch: Arc<dyn LoadWatch>) -> Self {
+        self.state.watch = Some(watch);
+        self
+    }
+
     /// The budget's signals, shared: what an executor records its frames
     /// into and what an overlay, a metrics sink or a test reads.
     pub fn meter(&self) -> SharedMeter {
@@ -592,6 +643,9 @@ impl GeometryServer {
             clock,
             mut state,
         } = self;
+        if let Some(watch) = &state.watch {
+            watch.started(clock());
+        }
         let mut loads = Loads::new(&spawn);
         if loads.spawns() {
             // A load landing on another thread must not reshape the tree under
@@ -853,6 +907,15 @@ struct Host<'a> {
     clock: &'a Clock,
     /// The scene the tree and the loader are of, if they are a composite's.
     composite: Option<&'a Composite>,
+}
+
+/// The bytes a loader delivered, for [`LoadDone`].
+fn delivered_bytes(fetched: &Fetched) -> u64 {
+    match fetched {
+        Fetched::Mesh(Loaded::Content(c)) => c.byte_size() as u64,
+        Fetched::Mesh(Loaded::Expanded) => 0,
+        Fetched::Drape(d) => d.cost().staging.0,
+    }
 }
 
 /// A load in flight: its generation, and how to stop it.
@@ -1216,6 +1279,8 @@ struct State {
     fallback: crate::budget::FallbackState,
     /// The last step's time: when a substitute's failure is noted.
     last_now: Micros,
+    /// A host's watcher of the loads ([`GeometryServer::with_load_watch`]).
+    watch: Option<Arc<dyn LoadWatch>>,
 }
 
 impl State {
@@ -1224,6 +1289,7 @@ impl State {
             config,
             budget,
             meter,
+            watch: None,
             in_flight: BTreeMap::new(),
             ranks: crate::offload::LoadRanks::default(),
             presence: PresenceCache::default(),
@@ -1920,6 +1986,8 @@ impl State {
     ) {
         let loader = Arc::clone(host.loader);
         let (handle, registration) = AbortHandle::new_pair();
+        let watch = self.watch.clone();
+        let clock = Arc::clone(host.clock);
         // Named while it is polled: the work it hands a pool says which load
         // it is for, and the pool orders it by that load's rank.
         let fut: BoxLoadFut = Box::pin(Woken::new(
@@ -1936,6 +2004,14 @@ impl State {
                         "a sea is derived, never loaded".to_owned(),
                     )),
                 };
+                if let (Some(watch), Ok(fetched)) = (&watch, &result) {
+                    watch.done(&LoadDone {
+                        resource: r,
+                        generation: gen,
+                        bytes: delivered_bytes(fetched),
+                        at: clock(),
+                    });
+                }
                 (r, gen, result)
             }),
             &crate::metrics::metrics().load_wake_wait_seconds,
@@ -2515,6 +2591,13 @@ impl State {
             match self.in_flight.get(r) {
                 Some(f) if f.gen == *g => {
                     f.handle.abort();
+                    if let Some(watch) = &self.watch {
+                        watch.cancelled(&LoadCancel {
+                            resource: *r,
+                            generation: *g,
+                            at: (host.clock)(),
+                        });
+                    }
                     self.in_flight.remove(r);
                     m.loads_cancelled.inc();
                 }

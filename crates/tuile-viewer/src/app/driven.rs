@@ -42,6 +42,15 @@ impl App {
 
     /// Where a message for the person goes: a headless run has nobody to
     /// dismiss an alert, and a modal one would hold its thread for ever.
+    /// Hands every frame's budget record to `watch`, from the pump this
+    /// application makes: call it before `start_offscreen`.
+    pub(crate) fn watch_frames(
+        &mut self,
+        watch: Box<dyn tuile_core::budget::BudgetObserver + Send>,
+    ) {
+        self.frame_watch = Some(watch);
+    }
+
     pub(crate) fn speak_through(&mut self, speaker: fn(&str, &str) -> bool) {
         self.speaker = speaker;
     }

@@ -68,6 +68,7 @@ mod log;
 pub mod patterns;
 mod series;
 pub mod socket;
+mod topics;
 pub mod verdict;
 
 use std::collections::BTreeMap;
@@ -81,6 +82,7 @@ use web_time::Instant;
 
 pub use log::{BudgetTopics, Observer, Pictures};
 pub use series::{Action, Finger, Pressure, Series};
+pub use topics::{Handover, TopicsOptions};
 pub use tuile_core::metrics::Snapshot;
 pub use tuile_wgpu::{compression_named, ImageryCompression};
 pub use verdict::{Obligations, Report, Verdict};
@@ -211,6 +213,12 @@ pub struct Start {
     pub log: Option<PathBuf>,
     /// Which pictures go into the log.
     pub pictures: Pictures,
+    /// Whether the log also holds the budget's topics (`/budget/need`,
+    /// `/budget/events`, `/budget/decisions`, `/budget/draw`,
+    /// `/budget/frame`, `/fetch/done`, `/fetch/cancels`), written off the render thread: see
+    /// [`TopicsOptions`]. Needs [`Self::log`]. `None`: the run has no
+    /// observer of the budget and pays nothing for them.
+    pub budget_topics: Option<TopicsOptions>,
     /// How imagery is held on the GPU: off, as a window's session holds it
     /// unless the person asks.
     pub imagery_compression: tuile_wgpu::ImageryCompression,
@@ -237,6 +245,7 @@ impl Start {
             lit_at: MIDSUMMER_NOON,
             log: None,
             pictures: Pictures::WhenWrong,
+            budget_topics: None,
             imagery_compression: tuile_wgpu::ImageryCompression::Off,
             tilesets: Vec::new(),
         }
@@ -430,6 +439,26 @@ impl Headless {
 
     fn bring_up(start: Start, claim: Claim) -> Result<Self, Refused> {
         let launching = Instant::now();
+        // The log's writer first when the budget's topics are asked for: the
+        // session is given what feeds it as it is brought up.
+        let (mut log, instruments) = match (&start.log, &start.budget_topics) {
+            (Some(path), Some(options)) => {
+                let (log, instruments) = log::SessionLog::open_with_topics(
+                    path,
+                    start.pictures,
+                    start.eyes.count(),
+                    options,
+                )
+                .map_err(Refused::Session)?;
+                (Some(log), Some(instruments))
+            }
+            (None, Some(_)) => {
+                return Err(Refused::Session(
+                    "the budget's topics are written into the session log: name one".to_owned(),
+                ))
+            }
+            _ => (None, None),
+        };
         let brought = crate::offscreen::bring_up(crate::offscreen::Bringing {
             start: crate::offscreen::OffscreenStart {
                 host: Arc::clone(&start.host),
@@ -458,19 +487,22 @@ impl Headless {
             // Able to hold every choice the adapter can: a script may switch
             // it under the run, as the menu does.
             switchable: true,
+            instruments,
         })?;
         let limits = Limits {
             resident_bytes: brought.resident_bytes,
             pinned_level: brought.pinned_level,
         };
         let (app, requests, runtime) = (brought.app, brought.requests, brought.runtime);
-        let log = match &start.log {
-            Some(path) => Some(
-                log::SessionLog::open(path, start.pictures, start.eyes.count())
-                    .map_err(Refused::Session)?,
-            ),
-            None => None,
-        };
+        if log.is_none() {
+            log = match &start.log {
+                Some(path) => Some(
+                    log::SessionLog::open(path, start.pictures, start.eyes.count())
+                        .map_err(Refused::Session)?,
+                ),
+                None => None,
+            };
+        }
         let m = tuile_core::metrics::metrics();
         // An eye this run has no reading for yet reads nothing, not the last
         // run's.
@@ -516,6 +548,12 @@ impl Headless {
     /// The numbers the run's profile holds it to.
     pub fn limits(&self) -> Limits {
         self.limits
+    }
+
+    /// What handing the budget's topics to the log's writer cost the
+    /// render thread, when the run asked for them.
+    pub fn handover(&self) -> Option<Handover> {
+        self.log.as_ref().and_then(log::SessionLog::handover)
     }
 
     /// What the run started from.

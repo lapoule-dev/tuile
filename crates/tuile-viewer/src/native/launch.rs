@@ -32,6 +32,23 @@ pub(crate) type Budget = LayerBudget;
 /// What the session's loads wait on while the application is away.
 pub(crate) type Gate = crate::gate::Gate;
 
+/// What a headless run asks to have watched: the budget's steps and frames,
+/// and the session's loads. Owned, handed to [`bring_up`](crate::offscreen).
+#[cfg_attr(not(feature = "control"), allow(dead_code))]
+pub(crate) struct Instruments {
+    pub step: Box<dyn tuile_core::budget::BudgetObserver + Send>,
+    pub frame: Box<dyn tuile_core::budget::BudgetObserver + Send>,
+    pub watch: Arc<dyn tuile_core::runtime::LoadWatch>,
+}
+
+/// What the plan carries of [`Instruments`] to the session's bring-up: the
+/// step observer is given to the server once, the first time it is built.
+#[cfg_attr(not(feature = "control"), allow(dead_code))]
+pub(crate) struct Attached {
+    pub step: std::sync::Mutex<Option<Box<dyn tuile_core::budget::BudgetObserver + Send>>>,
+    pub watch: Arc<dyn tuile_core::runtime::LoadWatch>,
+}
+
 /// A session that is up: its stream, and everything the window adopts from
 /// the globe.
 pub(crate) struct Started {
@@ -218,6 +235,9 @@ pub(crate) struct Plan {
     /// What the same choice does with imagery stored already compressed:
     /// fixed for the session, as the globe is built with it.
     pub stored_imagery: tuile_core::texels::StoredPlan,
+    /// What a headless run watches the session with; `None` for everyone
+    /// else.
+    pub instruments: Option<Arc<Attached>>,
 }
 
 /// Starts the launch on `runtime` and returns at once.
@@ -304,6 +324,16 @@ async fn bring_up_now(
     )
     .map_err(|e| format!("the graphics budget cannot run: {e}"))?;
     let meter = server.meter();
+    let server = match &plan.instruments {
+        Some(attached) => {
+            let server = server.with_load_watch(Arc::clone(&attached.watch));
+            match attached.step.lock().ok().and_then(|mut o| o.take()) {
+                Some(observer) => server.with_observer(observer),
+                None => server,
+            }
+        }
+        None => server,
+    };
     // Every load a task on the runtime's workers, so tiles keep arriving
     // while the server traverses.
     let server = server.with_spawn(tuile_core::runtime::Spawn::Tokio(runtime.clone()));
@@ -538,6 +568,7 @@ mod tests {
             timeout: crate::launch::START_TIMEOUT,
             imagery_plan: tuile_core::texels::ImageryPlan::RGBA8,
             stored_imagery: tuile_core::texels::StoredPlan::OFF,
+            instruments: None,
         }
     }
 
