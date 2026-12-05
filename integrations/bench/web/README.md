@@ -1,0 +1,143 @@
+# Flight bench: the comparison page
+
+A static page that sets two runs of one scenario side by side, frame-accurately:
+top = before, middle = the difference, bottom = new, with each run's anomaly
+strips along tape time. The contract it reads is `docs/23-flight-bench.md`
+(sections 3.2, 3.3, 3.7 and 6).
+
+No build step: plain ES modules, JSDoc, the browser's own APIs. One runtime
+dependency (`mp4box`, a demuxer), one development dependency (`mp4-muxer`, used
+only by the sample generator), both pinned, lockfile committed.
+
+## Run it
+
+```sh
+npm ci
+npm run samples          # a synthetic store in ./sample-store (needs Chrome; see below)
+npm run serve            # http://127.0.0.1:8099/  (node serve.mjs [store-root] [--port N])
+npm test                 # node --test: no browser, no network
+```
+
+The page reads a store through two requests only:
+
+| Request | Answer |
+|---|---|
+| `GET <store>/_list?prefix=<key prefix>` | `{ "prefix", "prefixes": ["<prefix>a/", ...], "objects": [{ "key", "size" }] }`, one level, `/` as the delimiter |
+| `GET <store>/<key>` | the object, with `Range` support (206) |
+
+`<store>` is `/store` on the page's own origin (`?store=/path` picks another
+path of the same origin). The development server answers both from a
+directory; the edge worker (the next pull request) answers both from the
+bucket. The specification has no index file: the page lists by prefix and
+ignores a run directory without `manifest.json`.
+
+The address bar carries the selection and the instant:
+`?s=<scenario>&d=<digest>&b=<version>/<run>&n=<version>/<run>&t=<tape s>&g=<gain>`.
+
+## What the page reads per run
+
+`manifest.json` (finished-run marker, GPU class, picture size, validity),
+`summary.json` (read, not yet shown), `frames.mp4`, and `timeline.json`.
+
+The specification stores per-frame anomalies as Parquet for notebooks; a
+browser should not need a Parquet reader. `timeline.json` is the same data as
+one small JSON file, with the specification's column names and units, written
+by the checker beside `anomalies.parquet`:
+
+```text
+{
+  "schema": 1,
+  "run": "<run-id>",
+  "scenario": { "name", "digest" },
+  "engine_version": "<engine-version>",
+  "valid": bool,                     // manifest validity.valid
+  "reasons": [string],               // manifest validity.reasons
+  "pace": "wall",
+  "wall_period_s": number,
+  "frames": N,                       // drawn frames; every array below has N entries
+  "tape_s":  [number],               // per frame, from /viewer/pace; ascending
+  "wall_s":  [number],               // seconds since the first drawn frame
+  "frame_s": [number],               // wall duration: until the next drawn frame
+  "detectors": {                     // the six detectors of section 5, all present
+    "hole_missing" | "hole_coarse" | "hole_texture_late" | "flicker" | "texture_change" | "vertex_change": {
+      "pixels":    [integer],        // anomalies.parquet columns, rows with zero pixels included
+      "fraction":  [number],
+      "magnitude": [number | null],
+      "events":    [integer]
+    }
+  },
+  "holes_fraction":   [number],      // the three hole detectors together, a pixel counted once
+  "download_delay_s": [number]       // see below
+}
+```
+
+Frame *n* of the arrays is sample *n* of `frames.mp4`. Two series are not
+columns of `anomalies.parquet`, and are for the checker to define:
+
+- `holes_fraction`: the union of the three hole detectors (the specification
+  counts a pixel once in the holes figure); the page cannot make the union from
+  the three fractions.
+- `download_delay_s`: download delay is a per-tile figure in the specification
+  (section 3.7), not per frame. For a strip along time the page needs one value
+  per frame: the longest wait, at this frame, of a tile wanted by the present
+  view that has not yet been drawn `exact` (`frame wall time - wanted_us`, over
+  the `lifecycle.parquet` rows whose `present_first` is true), `0` when none
+  waits.
+
+## The page
+
+- **Frame accuracy.** `frames.mp4` is demuxed with `mp4box` from its `moov`
+  box (fetched alone, by range) and decoded with the browser's WebCodecs
+  `VideoDecoder`, a group of pictures at a time, from its key frame. No
+  `<video>` element. It needs the bench's mp4: H.264, no B-frames (refused
+  otherwise), key frame first.
+- **Alignment.** By tape instant (`public/src/align.js`, pure, tested): each
+  side shows its last frame drawn at or before the instant. When that frame
+  has been on screen longer than 2.5 times the run's median frame duration (a
+  stall, or the end of the run), the side shows "no frame at this instant".
+- **Difference.** A WebGL2 fragment shader on the two decoded frames:
+  `d = max over channels of |before - new|`, shown through a colour ramp.
+  The gain (1x to 255x, logarithmic) is a control and the scale is written
+  beside it ("full scale = N of 255 code values"). "Mark every non-zero
+  difference" keeps any difference of at least one code value visible whatever
+  the gain.
+- **Strips.** Holes, download delay, flicker, textures change, vertices
+  change, for each run, over one shared tape axis. A strip's colour is a
+  square-root scale of the value over the larger of the two runs' maxima, with
+  a floor so a small value stays visible. A run the bench declared invalid
+  gets a red banner, a red badge and hatched strips. Click or drag a strip to
+  seek; the white line is the instant. Next/previous anomaly jumps to the start
+  of the next flagged episode on either side (a download delay counts above
+  0.25 s, a page choice).
+- **Refusals.** Two runs are not shown against each other when their scenario
+  digest, GPU and driver, or picture size differ (specification, section 6).
+
+Keys: Space play/pause (at tape pace), Left/Right step New by one frame,
+Shift+Left/Right step Before, A / Shift+A next / previous anomaly.
+
+## Browsers
+
+Needs WebCodecs `VideoDecoder`, WebGL2 and an H.264 decoder. Tried: Chrome
+(macOS), headless. Not tried: Safari (WebCodecs since 16.4; whether a
+`VideoFrame` uploads to a WebGL2 texture there is unverified), Firefox,
+Chromium on Linux. A browser without `VideoDecoder` shows the strips and a
+message, no pictures. The layout is made for a laptop screen (three pictures
+fit a 1280x640 window without scrolling); below 860 px wide it stacks and
+scrolls.
+
+## The sample store
+
+`npm run samples` writes a store laid out as section 3.2: one scenario, runs
+of three engine versions (one on another GPU, to see the refusal), an invalid
+run, and an unfinished one (no manifest). The pictures are synthetic shapes
+(see `samples/scene.js`): before has a hole (3.0 to 4.2 s) and a late drape
+(7.0 to 7.6 s); new has a flicker (6.0 to 6.5 s), a coarse patch (1.0 to
+1.4 s), and a 0.5 s stall (8.0 s), and draws the moving probe 6 px lower;
+the two runs draw 300 and 228 frames.
+
+The mp4 files are encoded by the browser's own H.264 encoder in a headless
+Chrome (`samples/encode.html`) and muxed by the pinned `mp4-muxer`; no
+ffmpeg. `CHROME=/path/to/chromium npm run samples` picks the browser. A frame
+counter is drawn into each picture (top left) so a decoded frame can be checked
+against its index. `node samples/make-samples.mjs --fixture` rewrites the
+61-frame clip the demuxer test reads.
