@@ -96,7 +96,10 @@ fn a_step_whose_draw_set_did_not_change_writes_no_draw() {
     sink.step(&record(2, &need, &[], &d));
     let messages = rig.close();
     let draws = topic(&messages, "/budget/draw");
-    let steps: Vec<u64> = draws.iter().map(|m| m["step"].as_u64().expect("step")).collect();
+    let steps: Vec<u64> = draws
+        .iter()
+        .map(|m| m["step"].as_u64().expect("step"))
+        .collect();
     assert_eq!(steps, [0, 2], "the unchanged step wrote a draw set");
     for name in ["/budget/need", "/budget/events", "/budget/decisions"] {
         assert_eq!(topic(&messages, name).len(), 3, "{name} is every step's");
@@ -140,7 +143,11 @@ fn a_failed_or_refused_load_is_recorded_as_such() {
     let need = NeedSet::new();
     let d = Decisions::default();
     let events = [
-        BudgetEvent::Loaded(ResourceId::Mesh(tile(1)), Generation(3), Cost::flat(Bytes(10))),
+        BudgetEvent::Loaded(
+            ResourceId::Mesh(tile(1)),
+            Generation(3),
+            Cost::flat(Bytes(10)),
+        ),
         BudgetEvent::Failed(ResourceId::Mesh(tile(2)), Generation(4), Failure::Permanent),
         BudgetEvent::StoreMiss(ResourceId::Mesh(tile(3)), Generation(5)),
         BudgetEvent::Drawable(ResourceId::Mesh(tile(1)), Generation(3), Bytes(10)),
@@ -243,7 +250,10 @@ fn the_decisions_hold_only_what_the_record_carries() {
     assert!(start[0].get("level").is_none());
     assert!(start[0].get("urgency").is_none());
     assert_eq!(start[1]["level"], 4);
-    assert_eq!(start[1]["resource"], format!("drape/{:016x}/2/4", tile(1).0));
+    assert_eq!(
+        start[1]["resource"],
+        format!("drape/{:016x}/2/4", tile(1).0)
+    );
     let cancel = &body["cancel"][0];
     assert_eq!(cancel["generation"], 5);
     assert!(cancel.get("reason").is_none());
@@ -280,7 +290,11 @@ fn a_slow_writer_drops_and_counts_and_never_holds_the_sender() {
     assert!(dropped > 0, "nothing was dropped by a queue of two");
     let messages = rig.close();
     let written = topic(&messages, "/fetch/done").len() as u64;
-    assert_eq!(written + dropped, offered, "a message is neither lost nor counted twice");
+    assert_eq!(
+        written + dropped,
+        offered,
+        "a message is neither lost nor counted twice"
+    );
     let says = &topic(&messages, "/budget/dropped")[0];
     assert_eq!(says["dropped"]["/fetch/done"], dropped);
     assert_eq!(says["queue"], 2);

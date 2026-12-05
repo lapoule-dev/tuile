@@ -470,17 +470,32 @@ fn write_all(
                     "wall_us": wall_us,
                     "budget_us_at_origin": i64::try_from(at_origin).unwrap_or(i64::MIN),
                 });
-                tape.push_json(CLOCK_TOPIC, CLOCK_SCHEMA, CLOCK_JSON_SCHEMA, &body.to_string());
+                tape.push_json(
+                    CLOCK_TOPIC,
+                    CLOCK_SCHEMA,
+                    CLOCK_JSON_SCHEMA,
+                    &body.to_string(),
+                );
             }
             Cmd::Value(topic, body) => {
                 counted(shared, slow);
-                tape.push_json(topic.name(), topic.schema(), topic.json_schema(), &body.to_string());
+                tape.push_json(
+                    topic.name(),
+                    topic.schema(),
+                    topic.json_schema(),
+                    &body.to_string(),
+                );
             }
             Cmd::Frame(m) => {
                 counted(shared, slow);
                 let body = frame_body(&m);
                 let topic = Topic::Frame;
-                tape.push_json(topic.name(), topic.schema(), topic.json_schema(), &body.to_string());
+                tape.push_json(
+                    topic.name(),
+                    topic.schema(),
+                    topic.json_schema(),
+                    &body.to_string(),
+                );
             }
             Cmd::Done { done, frame } => {
                 counted(shared, slow);
@@ -495,7 +510,12 @@ fn write_all(
                     }],
                 });
                 let topic = Topic::Done;
-                tape.push_json(topic.name(), topic.schema(), topic.json_schema(), &body.to_string());
+                tape.push_json(
+                    topic.name(),
+                    topic.schema(),
+                    topic.json_schema(),
+                    &body.to_string(),
+                );
             }
             Cmd::Cancel { cancel, frame } => {
                 counted(shared, slow);
@@ -509,7 +529,12 @@ fn write_all(
                     }],
                 });
                 let topic = Topic::Cancels;
-                tape.push_json(topic.name(), topic.schema(), topic.json_schema(), &body.to_string());
+                tape.push_json(
+                    topic.name(),
+                    topic.schema(),
+                    topic.json_schema(),
+                    &body.to_string(),
+                );
             }
             Cmd::Finish => break,
         }
@@ -733,9 +758,7 @@ fn event_row(e: &BudgetEvent) -> Option<Value> {
 fn decisions_body(r: &StepRecord<'_>) -> Value {
     let d = r.decisions;
     let st = &d.stats;
-    let pair = |(res, gen): &(ResourceId, tuile_core::budget::Generation)| {
-        json!({"resource": name(*res), "generation": gen.0})
-    };
+    let pair = |(res, gen): &(ResourceId, tuile_core::budget::Generation)| json!({"resource": name(*res), "generation": gen.0});
     let start: Vec<Value> = d
         .start
         .iter()
@@ -832,13 +855,7 @@ impl LoadWatch for Watch {
 
     fn done(&self, done: &LoadDone) {
         let frame = self.0.shared.frame.load(Ordering::Relaxed);
-        self.0.offer(
-            Topic::Done,
-            Cmd::Done {
-                done: *done,
-                frame,
-            },
-        );
+        self.0.offer(Topic::Done, Cmd::Done { done: *done, frame });
     }
 
     fn cancelled(&self, cancel: &LoadCancel) {

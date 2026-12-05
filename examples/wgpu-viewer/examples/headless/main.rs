@@ -253,8 +253,15 @@ fn play(
         let _ = first.wait_until(5.0, State::idle);
         first.relaunch(Some(log)).map_err(|e| e.to_string())?
     } else {
-        Headless::start(start(pattern, proxy, dir.path(), Some(log), compression, topics))
-            .map_err(|e| e.to_string())?
+        Headless::start(start(
+            pattern,
+            proxy,
+            dir.path(),
+            Some(log),
+            compression,
+            topics,
+        ))
+        .map_err(|e| e.to_string())?
     };
     let launch = run.launched();
     let came_up = pattern.warm == 0.0 || run.settle(pattern.warm).settled;

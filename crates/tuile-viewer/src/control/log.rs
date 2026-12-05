@@ -138,7 +138,8 @@ impl SessionLog {
         options: &super::topics::TopicsOptions,
     ) -> Result<(Self, crate::native::launch::Instruments), String> {
         let tape = tuile_tape::Tape::recording(path).map_err(|e| e.to_string())?;
-        let writer = super::topics::Threaded::start(tape, options.queue, std::time::Duration::ZERO)?;
+        let writer =
+            super::topics::Threaded::start(tape, options.queue, std::time::Duration::ZERO)?;
         let instruments = super::topics::instruments(&writer.line());
         Ok((
             Self {
