@@ -42,6 +42,7 @@
 //! | `--pictures DIR` | where each run's last picture goes, once settled: `<pattern>.png`, eye 0 |
 //! | `--idle S` | after settling, wait up to `S` seconds for every load and upload to land (drapes included, which the settling does not see), and say how long it took |
 //! | `--hold S` | then keep the view still for `S` seconds more, logged: what a still view costs |
+//! | `--budget-topics-queue N` | also write the budget's topics into each session log (`/budget/need`, `/budget/events`, `/budget/decisions`, `/budget/draw`, `/budget/frame`, `/fetch/done`, `/fetch/cancels`), through a writer thread that may be `N` messages behind before it drops (and counts) the next; not for a relaunching pattern |
 //!
 //! A run's log flies again in the application: `TUILE_REPLAY=<log>.mcap`.
 //!
@@ -58,12 +59,14 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use tuile_viewer::control::patterns::{self, Pattern};
 use tuile_viewer::control::{
-    compression_named, Device, Headless, ImageryCompression, Obligations, Start, State, Verdict,
+    compression_named, Device, Headless, ImageryCompression, Obligations, Start, State,
+    TopicsOptions, Verdict,
 };
 
 const USAGE: &str = "headless list
 headless run <pattern|all> [--device D] [--hz N] [--memory-gib N] [--watch S] [--logs DIR] [--json PATH]
              [--imagery-compression off|auto|bc7|astc] [--pictures DIR] [--idle S] [--hold S]
+             [--budget-topics-queue N]
 
 The patterns ask the real catalog: TUILE_ION_TOKEN must be set. See the source's documentation.";
 
@@ -76,6 +79,7 @@ struct Asked {
     pictures: Option<PathBuf>,
     idle: Option<f64>,
     hold: Option<f64>,
+    topics: Option<TopicsOptions>,
 }
 
 fn device(name: &str, memory_gib: Option<f64>) -> Result<Device, String> {
@@ -147,6 +151,13 @@ fn read(args: &[String]) -> Result<Option<Asked>, String> {
     if let Some(watch) = number("--watch")? {
         patterns.iter_mut().for_each(|p| p.watch = watch);
     }
+    let queue = flags
+        .get("--budget-topics-queue")
+        .map(|v| {
+            v.parse::<usize>()
+                .map_err(|_| format!("--budget-topics-queue is a count of messages, not {v:?}"))
+        })
+        .transpose()?;
     for key in flags.keys() {
         if ![
             "--device",
@@ -159,6 +170,7 @@ fn read(args: &[String]) -> Result<Option<Asked>, String> {
             "--pictures",
             "--idle",
             "--hold",
+            "--budget-topics-queue",
         ]
         .contains(key)
         {
@@ -177,6 +189,7 @@ fn read(args: &[String]) -> Result<Option<Asked>, String> {
         pictures: flags.get("--pictures").map(PathBuf::from),
         idle: number("--idle")?,
         hold: number("--hold")?,
+        topics: queue.map(|queue| TopicsOptions { queue }),
     }))
 }
 
@@ -205,8 +218,10 @@ fn start(
     place: &Path,
     log: Option<PathBuf>,
     compression: ImageryCompression,
+    topics: Option<TopicsOptions>,
 ) -> Start {
     Start {
+        budget_topics: log.as_ref().and(topics),
         log,
         imagery_compression: compression,
         ..pattern.start(proxy.host(place.join("http")), place.join("tiles"))
@@ -215,27 +230,31 @@ fn start(
 
 /// Plays `pattern`: up, the motion, the watch — or, for a relaunch, a first
 /// run that fills the store and the relaunch over it.
-fn play(
-    pattern: &Pattern,
-    proxy: &catalog::Proxy,
-    logs: &Path,
-    compression: ImageryCompression,
-    pictures: Option<&Path>,
-    idle: Option<f64>,
-    hold: Option<f64>,
-) -> Result<Outcome, String> {
+fn play(pattern: &Pattern, proxy: &catalog::Proxy, asked: &Asked) -> Result<Outcome, String> {
+    let (logs, compression, topics) = (&asked.logs, asked.compression, asked.topics);
+    let (pictures, idle, hold) = (asked.pictures.as_deref(), asked.idle, asked.hold);
+    if pattern.relaunch && topics.is_some() {
+        return Err("--budget-topics-queue does not apply to a relaunching pattern".to_owned());
+    }
     let dir = place()?;
     let log = logs.join(format!("{}.mcap", pattern.key));
     let mut run = if pattern.relaunch {
-        let mut first = Headless::start(start(pattern, proxy, dir.path(), None, compression))
+        let mut first = Headless::start(start(pattern, proxy, dir.path(), None, compression, None))
             .map_err(|e| e.to_string())?;
         first.settle(pattern.watch);
         // What it was still fetching lands before it is put away.
         let _ = first.wait_until(5.0, State::idle);
         first.relaunch(Some(log)).map_err(|e| e.to_string())?
     } else {
-        Headless::start(start(pattern, proxy, dir.path(), Some(log), compression))
-            .map_err(|e| e.to_string())?
+        Headless::start(start(
+            pattern,
+            proxy,
+            dir.path(),
+            Some(log),
+            compression,
+            topics,
+        ))
+        .map_err(|e| e.to_string())?
     };
     let launch = run.launched();
     let came_up = pattern.warm == 0.0 || run.settle(pattern.warm).settled;
@@ -458,15 +477,7 @@ fn main() {
                 ""
             },
         );
-        let outcome = match play(
-            pattern,
-            &proxy,
-            &asked.logs,
-            asked.compression,
-            asked.pictures.as_deref(),
-            asked.idle,
-            asked.hold,
-        ) {
+        let outcome = match play(pattern, &proxy, &asked) {
             Ok(outcome) => outcome,
             Err(why) => {
                 eprintln!("{header}\n  could not run: {why}");

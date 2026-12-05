@@ -487,6 +487,9 @@ impl App {
         if let Some(meter) = self.session.as_ref().and_then(|s| s.meter()) {
             pump.observe(meter);
         }
+        if let Some(watch) = self.frame_watch.take() {
+            pump.watch(watch);
+        }
         let targets = tuile_wgpu::FrameTargets::for_surface(&gpu, format, size);
         // Built and uploaded once for the whole session.
         let shell = tuile_wgpu::prepare(&gpu, &crate::backdrop::shell_content(), DVec3::ZERO);
