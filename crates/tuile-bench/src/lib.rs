@@ -14,9 +14,12 @@
 //! period, which is what wall-clock playback reads.
 
 pub mod compose;
+pub mod corridor;
 pub mod digest;
 pub mod flight;
+pub mod network;
 pub mod scenario;
+pub mod server;
 pub mod terrain;
 
 use std::path::Path;
