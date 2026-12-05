@@ -110,6 +110,20 @@ assert!(cameras.len() > 2);
 The command line's `path` has no ground to give: it refuses a waypoint over
 the ground.
 
+## Playing a tape on the wall clock
+
+A tape's frames are indexed, not timed: the camera messages' log time is the
+frame index over sixty whatever rate the generator used, and `/clock` states
+the sky's instant, not the wall's. A tape may therefore state how long a frame
+lasts ([`Tape::set_pace`]): an exact rational number of seconds in one MCAP
+metadata record ([`pace::PACE_RECORD`]), which every reader that streams
+messages passes over and which a tape that does not state it does not carry.
+[`Tape::pose_at`] then gives the camera at a time, interpolated (position and
+field of view linearly, the look by a rotation that stays normalised and
+continuous), and says when the tape is over. The period is the tape's own
+when it states one, else the caller's; a tape with neither is refused, never
+guessed at.
+
 ## Where it sits
 
 Depends on `tuile-core` and `tuile-camera`. Used by `tuile-viewer` (record and
