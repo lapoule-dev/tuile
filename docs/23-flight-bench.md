@@ -605,7 +605,7 @@ profile = "fibre"
 seed = 1
 latency_ms = { median = 40, p95 = 120 }  # log-normal, per request
 bandwidth_mbps = 50                      # shared by every connection
-concurrency = 16                         # connections the server accepts at once
+concurrency = 16                         # requests the server answers at once
 loss = 0.0                               # share of requests answered 503
 
 [follow]            # tuile_tape::follow::Follow (#494)
@@ -773,8 +773,16 @@ computed from `lifecycle.parquet`.
   served by the run's own process.
 - **Shaped network.** The loopback server applies the scenario's profile with
   its seed: latency per request, one bandwidth shared by all connections, a
-  bound on concurrency, a loss share. Two runs see the same distribution of
-  network, not the internet's mood.
+  bound on the requests answered at once, a loss share. Two runs see the same
+  distribution of network, not the internet's mood.
+  - A request's latency and whether it is lost are drawn from the seed and
+    from what is asked (the route, the tile, how many times that tile has been
+    asked), not from the order requests arrive in: the same request draws the
+    same latency in every run of one build.
+  - The link is one schedule shared by every answer, in pieces small enough
+    that a small answer is not held behind a large one.
+  - What the queue and the link add depends on what else is in flight, so it
+    differs from run to run; the record states the three apart (§3.1).
 - **Repetitions.** Three runs per (scenario, engine version). Each figure is
   shown as its median and its spread (min–max).
   - Two versions differ on a figure only when their ranges do not overlap.
