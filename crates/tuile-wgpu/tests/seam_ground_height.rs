@@ -4,17 +4,19 @@
 //! **Where a fine tile meets a coarser one, the air reads the ground.**
 //!
 //! A fine tile's corner that falls on the middle of a coarser neighbour's
-//! side is pinned onto that side, a chord: 30 km under the ground in the
+//! side was pinned onto that side, a chord: 30 km under the ground in the
 //! middle of an 11.25° side, 122 km in the middle of a 22.5° one. The air
 //! read its height from where the vertex is drawn, and read the ground
 //! there as at the bottom of a hole: over a dark sea the veil of 100 km
 //! more air, a square of light along the seam with an X through it from
-//! the tile's centre. A pin now carries the ground's height above it (its
-//! lift), and every reader of the ground's height adds it.
+//! the tile's centre. The finest tile with a vertex at a point now decides
+//! it (`tuile_core::stitch`): the fine corner stays where its source put
+//! it, the coarse side takes it, and a pin's lift is only its rounding.
 //!
 //! Minimal ocean tiles: level-5 fans (four triangles from a centre vertex)
 //! east of the level-1 border at 90°W, and west of it the same ground as
-//! level-5 fans (the control), four level-4 fans or one level-3 fan.
+//! level-5 fans (the control), four level-4 fans or one level-3 fan, and
+//! the same level-4 and level-3 ground as the ellipsoid's own dense grid.
 
 mod support;
 

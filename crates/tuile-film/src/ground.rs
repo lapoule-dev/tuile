@@ -1449,9 +1449,9 @@ mod tests {
         );
     }
 
-    /// A coarse tile beside two fine ones 5 m higher: stitched, the fine
-    /// tiles' edge comes down to the coarse one, and the ground read on it
-    /// is the stitched one.
+    /// A coarse tile beside two fine ones 5 m higher: stitched, the coarse
+    /// tile's edge comes up to the fine ones, which stay where they are, and
+    /// the ground read on it is the stitched one.
     #[test]
     fn the_height_is_the_stitched_surface_s_along_a_seam() {
         let coarse = tile(14, 9000, 6200, 4, |_, _| 100.0);
@@ -1463,15 +1463,20 @@ mod tests {
         let unsewn = alone.height_at(lon + 1.0e-9, lat).expect("ground");
         assert!((unsewn - 105.0).abs() < 0.05, "{unsewn}");
         let sewn = ground_of(&[coarse, south, north], Prepare::default());
-        let at_seam = sewn.height_at(lon + 1.0e-9, lat).expect("ground");
+        let fine_side = sewn.height_at(lon + 1.0e-9, lat).expect("ground");
         assert!(
-            at_seam < 101.0,
-            "the fine edge brought down to the coarse ground: {at_seam}"
+            (fine_side - 105.0).abs() < 0.05,
+            "the fine edge stays: {fine_side}"
         );
-        // Inside the fine tile, past the stitching band: its own height.
-        let (lon, lat) = place(15, 18002, 12400, 0.6, 0.5);
+        let coarse_side = sewn.height_at(lon - 1.0e-9, lat).expect("ground");
+        assert!(
+            (coarse_side - 105.0).abs() < 0.05,
+            "the coarse edge brought up to the fine ground: {coarse_side}"
+        );
+        // Inside the coarse tile, past the stitching band: its own height.
+        let (lon, lat) = place(14, 9000, 6200, 0.4, 0.5);
         let inside = sewn.height_at(lon, lat).expect("ground");
-        assert!((inside - 105.0).abs() < 0.05, "{inside}");
+        assert!((inside - 100.0).abs() < 0.05, "{inside}");
     }
 
     /// Everything a drawn tile is made of — its vertices, its triangles,

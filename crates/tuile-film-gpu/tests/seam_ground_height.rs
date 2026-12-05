@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! **A film reads the ground at a stitch pin, not the chord it is pinned
-//! to.**
+//! **A film reads the ground where the finest tile has it, across a level
+//! change.**
 //!
-//! Where fine tiles meet a coarser one, the stitch pins each fine corner on
-//! the middle of the coarse side onto that side's chord: 30 km under the
+//! Where fine tiles met a coarser one, the stitch pinned each fine corner
+//! on the middle of the coarse side onto that side's chord: 30 km under the
 //! ground in the middle of an 11.25° side, 122 km in the middle of a 22.5°
 //! one. The film's air reads the ground's height where the triangle meets
 //! the pixel (`meant_ground`, resolve.wgsl), from the vertices as drawn: it
 //! read the bottom of that hole, and the fine tiles along a level change
-//! were veiled as through 30 to 120 km more air — a lighter square over a
-//! dark sea, a darker one over a bright ground.
+//! were veiled as through 30 to 120 km more air. A lift carried with each
+//! pin made up the height, but not the place: the fine corner was still
+//! drawn on the chord, and the sky showed through at the limb.
 //!
-//! A pin now carries its lift (`tuile_core::stitch::drawn_with_lifts`),
-//! uploaded beside the vertex's normal, and the air adds it: the same
-//! mechanism the interactive path reads. Held here as the interactive
+//! The finest tile with a vertex at a point now decides it
+//! (`tuile_core::stitch`): the fine corners stay where their source put
+//! them, and the coarse side takes them. Held here as the interactive
 //! path's `seam_ground_height` holds it: a block of level-5 tiles beside a
-//! level-4 and a level-3 side, against the same block beside level-5 tiles
-//! (the control), over a bright ground and an ocean-dark one, sun 45° and
-//! 20°, from above and from afar.
+//! level-4 and a level-3 side — fans, and the ellipsoid's own dense grid —
+//! against the same block beside level-5 tiles (the control), over a
+//! bright ground and an ocean-dark one, sun 45° and 20°, from above and
+//! from afar: every case within the frame without air, 1/255 at least,
+//! plus half a level.
 //!
 //! Skipped when the machine has no adapter; `TUILE_REQUIRE_GPU=1` turns the
 //! skip into a failure.

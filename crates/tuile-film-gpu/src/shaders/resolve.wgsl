@@ -107,8 +107,9 @@ fn lerp3(b: vec2f, x: vec2f, y: vec2f, z: vec2f) -> vec2f {
 //
 // `above` is how far the ground is above each vertex where it is drawn
 // (`lift_at`): nothing for a vertex the mesh left where its source put
-// it, a pin's lift for one a pin put on a coarser side's chord. It runs
-// across the triangle as the heights do.
+// it, a pin's lift — its rounding onto its grid, millimetres — for one a
+// pin put on the finest tile's vertex there. It runs across the triangle
+// as the heights do.
 fn meant_ground(p: vec3f, a: vec3f, e1: vec3f, e2: vec3f, held: vec2f, centre: vec3f, above: vec3f) -> vec3f {
     let q = a - centre;
     let w = held.x * e1 + held.y * e2;
