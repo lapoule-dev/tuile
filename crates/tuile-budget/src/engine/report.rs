@@ -268,7 +268,10 @@ impl Budget {
     /// The decoded bytes a start of `r`, of `class` on a tile at `level`,
     /// brings: once it landed, the size it landed at (`known`); before, a
     /// drape's from its side ([`Self::drape_units`]) at the decoded bytes
-    /// per texel the class's copies landed at; anything else, its class's
+    /// per texel the class's copies landed at, and before any landed at
+    /// the RGBA8 its side holds; anything else, whose size only its
+    /// landing tells, at the largest of its class landed lately
+    /// (`Envelope::peak_decoded`), and before any landed at its class's
     /// estimate ([`Self::ahead_size`]).
     pub(super) fn start_decoded(
         &self,
@@ -281,11 +284,11 @@ impl Budget {
             return b;
         }
         match self.drape_units(r, level) {
-            Some((units, base)) => {
-                let fallback = self.ahead_size(class).1;
-                self.envelope.estimate_scaled(class, units, base, fallback)
-            }
-            None => self.ahead_size(class).1,
+            Some((units, base)) => self.envelope.estimate_scaled(class, units, base, base),
+            None => self
+                .envelope
+                .peak_decoded(class)
+                .unwrap_or_else(|| self.ahead_size(class).1),
         }
     }
 

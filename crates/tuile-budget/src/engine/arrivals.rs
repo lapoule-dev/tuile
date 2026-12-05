@@ -108,6 +108,11 @@ impl Budget {
         if source == Source::Local {
             st.network_bytes_avoided = st.network_bytes_avoided.plus(cost.gpu);
         }
+        // The largest decoded copy of its class landed lately: what a
+        // start of a class whose size only its landing tells is counted
+        // at.
+        self.envelope
+            .learn_peak(&self.spec.params.envelope, class, cost.transfer);
         // The decoded bytes per texel a drape landed at: what the next
         // drapes' starts are counted at, each at its own side.
         if let Some((units, base)) = self.drape_units(r, self.arena.level(s)) {

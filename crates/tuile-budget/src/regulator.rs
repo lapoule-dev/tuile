@@ -68,6 +68,11 @@ pub struct Envelope {
     /// texture ([`Self::learn_scaled`]), per class (0: none seen yet): the
     /// bytes the client holds per texel, which a copy's own side scales.
     mean_base_decoded: PerClass<u64>,
+    /// The largest decoded copy landed lately, per class (0: none seen
+    /// yet): up to a larger landing at once, down towards a smaller one by
+    /// the reserve's fall ([`EnvelopeParams::fall_permille`]). What a copy
+    /// whose size only its landing tells is counted at before it lands.
+    peak_decoded: PerClass<u64>,
 }
 
 /// A mean an eighth of the way to `bytes` (the first sets it).
@@ -121,6 +126,20 @@ impl Envelope {
             m => Bytes(m),
         };
         at_base.scaled(units.0, base.0.max(1))
+    }
+
+    /// Learns the decoded size of a landed copy of `class` into the class's
+    /// peak ([`Self::peak_decoded`]).
+    pub fn learn_peak(&mut self, p: &EnvelopeParams, class: Class, decoded: Bytes) {
+        self.peak_decoded[class] = filter(self.peak_decoded[class], decoded.0, p);
+    }
+
+    /// The largest decoded copy of `class` landed lately, if one landed.
+    pub fn peak_decoded(&self, class: Class) -> Option<Bytes> {
+        match self.peak_decoded[class] {
+            0 => None,
+            m => Some(Bytes(m)),
+        }
     }
 
     /// Learns the size of a preload's delivered copy of `class`.
