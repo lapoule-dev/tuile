@@ -240,6 +240,11 @@ fn streaming_run() {
     }
     let drawn_steps = run.history().iter().filter(|s| s.drew).count() as u64;
     let verdict = run.capture_verdict().expect("a verdict");
+    // The sink was finished, once, before the verdict was given.
+    assert_eq!(
+        *keep.finished.lock().expect("finished"),
+        [verdict.frames_captured as usize]
+    );
 
     assert!(verdict.frames_drawn > 10, "{verdict:?}");
     assert_eq!(verdict.frames_captured, verdict.frames_drawn, "{verdict:?}");

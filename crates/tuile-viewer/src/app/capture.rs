@@ -47,6 +47,11 @@ pub trait FrameSink: Send {
     /// Frame `frame` was drawn and not captured: a gap, told before the
     /// next frame that follows it.
     fn missed(&mut self, _frame: u64) {}
+
+    /// The run is over: called once on the capture worker, after the last
+    /// frame or gap and before the verdict is written. A sink that writes a
+    /// file finishes it here, where an error can still be reported.
+    fn finish(&mut self) {}
 }
 
 /// What a sink is made for.
@@ -126,6 +131,8 @@ pub struct Keep {
     /// Every index the sink was told of, frame or gap, in the order it was
     /// told.
     pub order: Arc<Mutex<Vec<u64>>>,
+    /// Each time the sink was finished, the frames it held then.
+    pub finished: Arc<Mutex<Vec<usize>>>,
 }
 
 impl FrameSink for Keep {
@@ -148,6 +155,13 @@ impl FrameSink for Keep {
         }
         if let Ok(mut gaps) = self.gaps.lock() {
             gaps.push(frame);
+        }
+    }
+
+    fn finish(&mut self) {
+        let held = self.frames.lock().map_or(0, |frames| frames.len());
+        if let Ok(mut finished) = self.finished.lock() {
+            finished.push(held);
         }
     }
 }
@@ -230,6 +244,9 @@ fn work(
         });
     }
     told(&mut sink, None);
+    if let Some(sink) = sink.as_mut() {
+        sink.finish();
+    }
 }
 
 struct Pending {

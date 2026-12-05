@@ -553,6 +553,12 @@ mod tests {
             assert_eq!(k.size, SIZE);
         }
         assert!(keep.gaps.lock().expect("gaps").is_empty());
+        drop(kept);
+        assert_eq!(
+            *keep.finished.lock().expect("finished"),
+            [frames as usize],
+            "the sink is finished once, after its last frame"
+        );
     }
 
     /// **A sink made slow makes the run invalid with `readback_full`, and no
