@@ -108,6 +108,7 @@ def test_the_store_lists_scenarios_digests_versions_and_runs(store: Store) -> No
 def test_a_run_directory_without_a_manifest_is_ignored(store: Store, store_dir: Path) -> None:
     on_disk = [p for p in (store_dir / "runs" / SCENARIO / DIGEST / SLOW_FINE.version).iterdir()]
     assert len(on_disk) == 4  # three finished runs and the unfinished one
+    assert len(store.run_refs(SCENARIO, DIGEST, SLOW_FINE.version)) == 3
     assert len(store.runs(SCENARIO, DIGEST, SLOW_FINE.version)) == 3
 
 
