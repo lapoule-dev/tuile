@@ -278,6 +278,7 @@ One JSON object. To be written (L9), except where marked.
 | `counts.capture_render_us_max` | integer | most µs any frame spent on the render thread for capture |
 | `validity.valid` | boolean | §4 |
 | `validity.reasons` | array of strings | closed set, §4; empty when valid |
+| `validity.unevaluated` | array of strings | the reasons that could not be judged, §4; a run with any is not valid |
 | `checker.version` | string | `<engine-version>` of the checker |
 | `checker.options` | object | every detector option as resolved, defaults included (§5) |
 | `files` | object | per file name: `{ "bytes": integer, "sha256": string }` |
