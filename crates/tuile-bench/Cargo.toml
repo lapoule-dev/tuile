@@ -1,0 +1,30 @@
+[package]
+name = "tuile-bench"
+description = "The flight bench's tools: a scenario file composed into a tape, over a terrain read from a source"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# A tool, never linked by a renderer: it reads a terrain source over HTTP and
+# writes a tape. `tuile-tape` takes the ground it is handed and knows no
+# network; the ground is read here.
+[dependencies]
+tuile-tape = { version = "0.19.0", path = "../tuile-tape" }
+tuile-core = { version = "0.19.0", path = "../tuile-core", features = ["http"] }
+tuile-terrain = { version = "0.19.0", path = "../tuile-terrain" }
+glam = { workspace = true }
+serde = { workspace = true }
+toml = "1.1"
+tokio = { workspace = true }
+url = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/tuile-atmosphere",
     "crates/tuile-bake",
+    "crates/tuile-bench",
     "crates/tuile-b3dm",
     "crates/tuile-bevy",
     "crates/tuile-bing",
