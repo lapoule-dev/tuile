@@ -231,6 +231,58 @@ fn drawn(
     to_sun: glam::Vec3,
     physical: bool,
 ) -> Vec<u8> {
+    drawn_as(gpu, tiles, view, colour, to_sun, physical, true, false)
+}
+
+/// A coarse tile made dense: the ellipsoid's own grid, 32 chords a side,
+/// lit by the geodetic vertical at each vertex.
+fn dense_mesh(coord: TileCoord) -> Mesh {
+    let quantized = tuile_terrain::decode(&tuile_terrain::Ellipsoid::tile(coord)).expect("decode");
+    let rect = GeographicTilingScheme::default().tile_rect(coord);
+    let content = tuile_terrain::to_ground(&quantized, &rect);
+    let built = content.meshes.first().expect("a mesh");
+    let origin = content.local_origin_ecef;
+    let normals: Vec<[f32; 3]> = built
+        .positions
+        .iter()
+        .map(|p| {
+            let g = tuile_core::geo::ecef_to_geodetic(origin + glam::Vec3::from(*p).as_dvec3());
+            enu_frame(Geodetic { height: 0.0, ..g })
+                .z_axis
+                .as_vec3()
+                .to_array()
+        })
+        .collect();
+    let flat3 = |values: &[[f32; 3]]| le(&values.iter().flatten().copied().collect::<Vec<_>>());
+    Mesh {
+        origin_ecef: origin.to_array(),
+        positions: flat3(&built.positions),
+        normals: flat3(&normals),
+        uvs: built
+            .uvs
+            .as_deref()
+            .map(|uvs| le(&uvs.iter().flatten().copied().collect::<Vec<_>>()))
+            .unwrap_or_default(),
+        indices: le(&built.indices),
+        index_count: built.indices.len() as u32,
+        base_color_factor: [1.0; 4],
+        water: None,
+    }
+}
+
+/// [`drawn`], stitched or each tile where its source puts it, and with
+/// the tiles coarser than the fine block's dense or as fans.
+#[allow(clippy::too_many_arguments)]
+fn drawn_as(
+    gpu: &(wgpu::Device, wgpu::Queue),
+    tiles: &[TileCoord],
+    view: &BakedView,
+    colour: [u8; 3],
+    to_sun: glam::Vec3,
+    physical: bool,
+    stitched: bool,
+    dense: bool,
+) -> Vec<u8> {
     let look = Look {
         to_sun,
         atmosphere: physical.then(AtmosphereParams::default),
@@ -249,7 +301,11 @@ fn drawn(
     let mut stitching = Stitching::default();
     let mut keys = Vec::new();
     for coord in tiles {
-        let mesh = ocean_mesh(*coord);
+        let mesh = if dense && coord.level < 5 {
+            dense_mesh(*coord)
+        } else {
+            ocean_mesh(*coord)
+        };
         let key = key_of(*coord);
         let texture = film.create_albedo(4, 4);
         film.write_rgba(&texture, &[colour[0], colour[1], colour[2], 255].repeat(16));
@@ -271,7 +327,12 @@ fn drawn(
         stitching.enter(key, Some(coord.level), &mesh);
         keys.push(key);
     }
-    for tile in stitching.frame(&keys) {
+    let planned = if stitched {
+        stitching.frame(&keys)
+    } else {
+        Vec::new()
+    };
+    for tile in planned {
         film.stitch(
             &tile.key,
             tile.mesh
@@ -482,4 +543,97 @@ fn fine_tiles_beside_a_coarser_one_read_as_beside_their_level() {
         "the border tiles read past their bound: {}",
         failed.join("; ")
     );
+}
+
+/// **Measurement, not a claim: the chord's residual taken apart.** For each
+/// coarse side, view, sun and ground, the largest departure from the
+/// control, with air and without, as drawn today (stitched, the coarse
+/// tiles as fans); with the border where each tile's source puts it (not
+/// stitched); with the coarse tiles dense; and both.
+#[test]
+fn measure_the_chord_terms() {
+    let Some(gpu) = device() else { return };
+    let fine = fine();
+    let wests = wests();
+    let mut rows = Vec::new();
+    for colour in [[40u8, 70, 120], [6, 14, 30]] {
+        for (camera_name, view) in cameras() {
+            for elevation in [45f64, 20.0] {
+                let to_sun = sun(elevation.to_radians());
+                let with = |west: &[TileCoord], physical: bool, stitched: bool, dense: bool| {
+                    let tiles: Vec<TileCoord> = fine.iter().chain(west).copied().collect();
+                    drawn_as(
+                        &gpu, &tiles, &view, colour, to_sun, physical, stitched, dense,
+                    )
+                };
+                let (want, bare) = (
+                    with(&wests[0].1, true, true, false),
+                    with(&wests[0].1, false, true, false),
+                );
+                for (name, west) in &wests[1..] {
+                    let mut cells = Vec::new();
+                    for (stitched, dense) in
+                        [(true, false), (false, false), (true, true), (false, true)]
+                    {
+                        let air =
+                            largest_deviation(&with(west, true, stitched, dense), &want, &view);
+                        let none =
+                            largest_deviation(&with(west, false, stitched, dense), &bare, &view);
+                        cells.push(format!("{air:.2}/{none:.2}"));
+                    }
+                    rows.push(format!(
+                        "{name} | {camera_name} | sun {elevation} | {} | {}",
+                        if colour[0] < 10 { "ocean" } else { "bright" },
+                        cells.join(" | ")
+                    ));
+                }
+            }
+        }
+    }
+    println!(
+        "side | view | sun | ground | today | unstitched | dense | dense unstitched (air/no air)"
+    );
+    println!("{}", rows.join("\n"));
+}
+
+/// **Measurement: the lifts the fine block's border carries**, beside a
+/// level-3 fan and beside a dense level-3 tile, in metres: smallest and
+/// largest over the fine tiles, and over the coarse one.
+#[test]
+fn measure_the_border_lifts() {
+    for dense in [false, true] {
+        let mut stitching = Stitching::default();
+        let mut keys = Vec::new();
+        let tiles: Vec<TileCoord> = fine()
+            .into_iter()
+            .chain([TileCoord::new(3, 3, 4)])
+            .collect();
+        for coord in &tiles {
+            let mesh = if dense && coord.level < 5 {
+                dense_mesh(*coord)
+            } else {
+                ocean_mesh(*coord)
+            };
+            let key = key_of(*coord);
+            stitching.enter(key, Some(coord.level), &mesh);
+            keys.push(key);
+        }
+        for tile in stitching.frame(&keys) {
+            let lifts: Vec<f32> = bytemuck::cast_slice::<u8, f32>(&tile.lifts).to_vec();
+            let coord = tiles
+                .iter()
+                .find(|c| key_of(**c) == tile.key)
+                .expect("a tile");
+            let (low, high) = lifts
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(l, h), x| (l.min(*x), h.max(*x)));
+            let pinned = lifts.iter().filter(|l| **l != 0.0).count();
+            if pinned > 0 {
+                println!(
+                    "dense {dense}: tile {}/{}/{}: {pinned} vertices lifted, {low:.0} m to {high:.0} m",
+                    coord.level, coord.x, coord.y
+                );
+            }
+        }
+    }
 }

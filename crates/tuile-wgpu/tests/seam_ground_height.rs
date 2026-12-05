@@ -309,10 +309,15 @@ struct Fans {
     /// The heights of the tiles of level 5 in column `.0`: its corners'
     /// and its centre's, metres.
     deep: Option<(u64, f64, f64)>,
+    /// Tiles coarser than level 5 served dense: the ellipsoid's own grid.
+    dense: bool,
 }
 
 impl Fans {
     fn tile(&self, coord: TileCoord) -> Vec<u8> {
+        if self.dense && coord.level < 5 {
+            return Ellipsoid::tile(coord);
+        }
         let rect = GeographicTilingScheme::default().tile_rect(coord);
         let (corner, middle) = match self.deep {
             Some((x, corner, middle)) if coord.level == 5 && coord.x == x => (corner, middle),
@@ -400,8 +405,22 @@ fn fans(
     normals: bool,
     deep: Option<(u64, f64, f64)>,
 ) -> Vec<(TileId, DecodedTileContent)> {
+    fans_as(ids, normals, deep, false)
+}
+
+/// [`fans`], the tiles coarser than level 5 dense when `dense`.
+fn fans_as(
+    ids: &[TileId],
+    normals: bool,
+    deep: Option<(u64, f64, f64)>,
+    dense: bool,
+) -> Vec<(TileId, DecodedTileContent)> {
     let (_tree, loader, _heights) = tuile_planetary::globe(
-        Fans { normals, deep },
+        Fans {
+            normals,
+            deep,
+            dense,
+        },
         Flat,
         Ellipsoid::layer(),
         tuile_planetary::GlobeOptions {
@@ -601,6 +620,28 @@ fn drawn(
     picture_under(gpu, &mut pump, camera.eye, view, sky)
 }
 
+/// [`drawn`], or each tile where its source puts it when not `stitched`.
+fn drawn_as(
+    gpu: &GpuContext,
+    tiles: &[&[(TileId, DecodedTileContent)]],
+    camera: &Camera,
+    view: &ViewUniform,
+    sky: Option<&tuile_wgpu::SkyFrame>,
+    stitched: bool,
+) -> Picture {
+    let ids: Vec<TileId> = tiles.iter().flat_map(|s| s.iter().map(|t| t.0)).collect();
+    let mut messages = vec![support::select(exacts(&ids), 1)];
+    messages.extend(
+        tiles
+            .iter()
+            .flat_map(|s| s.iter().map(|(id, c)| mesh(*id, 1, c.clone()))),
+    );
+    let mut pump = ContentPump::new(camera.eye);
+    pump.set_stitching(stitched.then_some(tuile_wgpu::Morphing::AtOnce));
+    pump.pump(&mut Scripted::new(messages), gpu, FrameDeadline::UNBOUNDED);
+    picture_under(gpu, &mut pump, camera.eye, view, sky)
+}
+
 /// The largest deviation from the control over the border tiles (x 16) and
 /// the row behind them (x 17): centre, mid-sides and corners.
 fn largest_deviation(seen: &Picture, want: &Picture, camera: &Camera) -> f32 {
@@ -622,6 +663,38 @@ fn largest_deviation(seen: &Picture, want: &Picture, camera: &Camera) -> f32 {
                 (0.04, 0.96),
                 (0.96, 0.04),
                 (0.96, 0.96),
+            ] {
+                let p = place(id, u, v);
+                if let (Some(a), Some(b)) = (seen.at(camera, p), want.at(camera, p)) {
+                    most = most.max((a - b).abs());
+                }
+            }
+        }
+    }
+    most
+}
+
+/// [`largest_deviation`], read 8% inside each tile's sides rather than 4%:
+/// clear of what a tile drawn where its source puts it hangs at its edge.
+fn largest_deviation_inside(seen: &Picture, want: &Picture, camera: &Camera) -> f32 {
+    let place = |id: TileId, fu: f64, fv: f64| {
+        let r = rect_of(id);
+        ground(r.west + fu * r.width(), r.south + fv * r.height(), 0.0)
+    };
+    let mut most = 0.0f32;
+    for x in [16u64, 17] {
+        for y in 16..20u64 {
+            let id = TileId::from_terrain(5, x, y);
+            for (u, v) in [
+                (0.5, 0.5),
+                (0.08, 0.5),
+                (0.92, 0.5),
+                (0.5, 0.08),
+                (0.5, 0.92),
+                (0.08, 0.08),
+                (0.08, 0.92),
+                (0.92, 0.08),
+                (0.92, 0.92),
             ] {
                 let p = place(id, u, v);
                 if let (Some(a), Some(b)) = (seen.at(camera, p), want.at(camera, p)) {
@@ -775,4 +848,93 @@ fn the_geometry_view_and_the_closed_form_air_read_as_the_control() {
             }
         }
     }
+}
+
+/// **Measurement, not a claim: the chord's residual taken apart.** Each
+/// coarse side, view, sun and ground: the largest departure from the
+/// control under the physical air and in the geometry view, as drawn today
+/// (stitched, coarse fans); each tile where its source puts it (not
+/// stitched); the coarse tiles dense; and both.
+#[test]
+fn measure_the_chord_terms() {
+    let Some(gpu) = gpu() else { return };
+    let t = TileId::from_terrain;
+    let fine_ids: Vec<TileId> = (16..20u64)
+        .flat_map(|y| (16..20u64).map(move |x| t(5, x, y)))
+        .collect();
+    let control_ids: Vec<TileId> = (16..20u64)
+        .flat_map(|y| (12..16u64).map(move |x| t(5, x, y)))
+        .collect();
+    let sides: [(&str, Vec<TileId>); 2] = [
+        (
+            "level 4",
+            vec![t(4, 6, 8), t(4, 7, 8), t(4, 6, 9), t(4, 7, 9)],
+        ),
+        ("level 3", vec![t(3, 3, 4)]),
+    ];
+    let mut rows = Vec::new();
+    for colour in [[40u8, 70, 120], [6, 14, 30]] {
+        *FLAT_COLOUR.lock().expect("the colour") = colour;
+        let fine = fans(&fine_ids, true, None);
+        let control = fans(&control_ids, true, None);
+        for (camera_name, camera, lon, lat) in cameras() {
+            for elevation in [45f64, 20.0] {
+                let light = sun(lon, lat, elevation.to_radians(), 90f64.to_radians());
+                let physical = camera.sky(light);
+                let view = camera.uniform(VIEWS[1].1, light);
+                let geometry = camera.uniform(VIEWS[0].1, light);
+                let want = drawn(&gpu, &[&fine, &control], &camera, &view, Some(&physical));
+                let surface = drawn(&gpu, &[&fine, &control], &camera, &geometry, None);
+                for (name, ids) in &sides {
+                    let mut cells = Vec::new();
+                    for (stitched, dense) in
+                        [(true, false), (false, false), (true, true), (false, true)]
+                    {
+                        let west = fans_as(ids, true, None, dense);
+                        let air = largest_deviation(
+                            &drawn_as(
+                                &gpu,
+                                &[&fine, &west],
+                                &camera,
+                                &view,
+                                Some(&physical),
+                                stitched,
+                            ),
+                            &want,
+                            &camera,
+                        );
+                        let bare = largest_deviation(
+                            &drawn_as(&gpu, &[&fine, &west], &camera, &geometry, None, stitched),
+                            &surface,
+                            &camera,
+                        );
+                        let seen_air = drawn_as(
+                            &gpu,
+                            &[&fine, &west],
+                            &camera,
+                            &view,
+                            Some(&physical),
+                            stitched,
+                        );
+                        let seen_bare =
+                            drawn_as(&gpu, &[&fine, &west], &camera, &geometry, None, stitched);
+                        let (air8, bare8) = (
+                            largest_deviation_inside(&seen_air, &want, &camera),
+                            largest_deviation_inside(&seen_bare, &surface, &camera),
+                        );
+                        cells.push(format!("{air:.2}/{bare:.2} ({air8:.2}/{bare8:.2})"));
+                    }
+                    rows.push(format!(
+                        "{name} | {camera_name} | sun {elevation} | {} | {}",
+                        if colour[0] < 10 { "ocean" } else { "bright" },
+                        cells.join(" | ")
+                    ));
+                }
+            }
+        }
+    }
+    println!(
+        "side | view | sun | ground | today | unstitched | dense | dense unstitched (air/geometry)"
+    );
+    println!("{}", rows.join("\n"));
 }
