@@ -210,6 +210,40 @@ fn lives(messages: &[tuile_tape::Message]) -> BTreeMap<String, Life> {
     lives
 }
 
+/// Everything the log says of one resource, in the order it was written: the
+/// evidence a broken order is read from.
+fn trace(messages: &[tuile_tape::Message], resource: &str) -> String {
+    fn mentions(v: &Value, resource: &str) -> Vec<String> {
+        match v {
+            Value::Array(items) => items.iter().flat_map(|i| mentions(i, resource)).collect(),
+            Value::Object(map) => {
+                if map.values().any(|x| x == resource) {
+                    vec![v.to_string()]
+                } else {
+                    map.values().flat_map(|x| mentions(x, resource)).collect()
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+    let mut out = String::new();
+    for m in messages
+        .iter()
+        .filter(|m| m.topic.starts_with("/budget/") || m.topic.starts_with("/fetch/"))
+    {
+        let Ok(v) = serde_json::from_slice::<Value>(&m.data) else {
+            continue;
+        };
+        for line in mentions(&v, resource) {
+            out.push_str(&format!(
+                "\n  {} step {} now_us {}: {line}",
+                m.topic, v["step"], v["now_us"]
+            ));
+        }
+    }
+    out
+}
+
 /// The moments of a life in the order a tile goes through them, if it has
 /// them all.
 fn chain(l: &Life) -> Option<[(&'static str, u64); 7]> {
@@ -229,16 +263,16 @@ fn chain(l: &Life) -> Option<[(&'static str, u64); 7]> {
 const STACK: usize = 8 * 1024 * 1024;
 
 #[test]
-fn one_tiles_whole_life_reads_back_from_the_headless_log() {
+fn one_tiles_whole_life_reads_back_from_the_headless_log() -> Result<(), String> {
     std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(whole_life)
         .expect("a thread")
         .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-fn whole_life() {
+fn whole_life() -> Result<(), String> {
     let dir = tempfile::tempdir().expect("a directory");
     let log = dir.path().join("session.mcap");
     let mut start = Start::new(Arc::new(Fixture), dir.path().join("store"));
@@ -255,12 +289,9 @@ fn whole_life() {
                 "TUILE_REQUIRE_GPU is set and there is no usable adapter: {why}"
             );
             eprintln!("skipping GPU test: no usable adapter ({why})");
-            return;
+            return Ok(());
         }
-        Err(other) => {
-            Err::<(), _>(other).expect("the run did not start");
-            return;
-        }
+        Err(other) => return Err(format!("the run did not start: {other}")),
     };
     let settled = run.settle(SETTLE_BOUND);
     assert!(settled.settled, "the made-up ground never settled");
@@ -306,6 +337,14 @@ fn whole_life() {
         "the queue refused messages: {dropped}"
     );
 
+    // The longest a frame lasted, as the log's own frame stamps tell it.
+    let mut stamps: Vec<u64> = topic(&messages, "/budget/frame")
+        .iter()
+        .filter_map(|m| m["now_us"].as_u64())
+        .collect();
+    stamps.sort_unstable();
+    let frame_gap = stamps.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
+
     let lives = lives(&messages);
     let mut seen = 0;
     for (resource, life) in &lives {
@@ -313,19 +352,31 @@ fn whole_life() {
             continue;
         };
         seen += 1;
-        // The order a tile goes through: wanted, started, loaded, then it is
-        // uploaded, the budget is told it is drawable, and it is drawn.
-        let order = &moments[..6];
-        for pair in order.windows(2) {
+        // The order a tile goes through, by the stamps that are the budget's
+        // own: wanted, started, loaded, then the budget is told it is
+        // drawable, and it is drawn.
+        let strict = [moments[0], moments[1], moments[2], moments[4], moments[5]];
+        for pair in strict.windows(2) {
             assert!(
                 pair[0].1 <= pair[1].1,
-                "{resource}: {} at {} us comes after {} at {} us",
+                "{resource}: {} at {} us comes after {} at {} us; the log says:{}",
                 pair[0].0,
                 pair[0].1,
                 pair[1].0,
-                pair[1].1
+                pair[1].1,
+                trace(&messages, resource)
             );
         }
+        // A frame record is stamped when the frame is over, and the step that
+        // takes an upload in can run before that: the upload comes after the
+        // load, and no later than a frame past the moment the budget calls
+        // the tile drawable.
+        let (loaded, uploaded, drawable) = (moments[2].1, moments[3].1, moments[4].1);
+        assert!(
+            loaded <= uploaded && uploaded <= drawable + frame_gap,
+            "{resource}: uploaded at {uploaded} us, outside loaded {loaded} .. drawable {drawable} + a frame of {frame_gap} us; the log says:{}",
+            trace(&messages, resource)
+        );
         // The load's own record lands between its start and the step that
         // took it in.
         let fetched = moments[6].1;
@@ -342,4 +393,5 @@ fn whole_life() {
         lives.len(),
         lives.iter().take(3).collect::<Vec<_>>()
     );
+    Ok(())
 }
