@@ -14,6 +14,14 @@
 //! it settles positions (`crate::stitch`): a point two drawn tiles share is
 //! handed to each with one normal, the mean of what every tile touching it
 //! says there — the same bits in every tile that has it.
+//!
+//! **The pole.** Every tile of the polar row gathers its whole polar side
+//! into the one point the pole is, and no tile is across that side to
+//! share it with: the stitch has nothing to settle there. Each tile would
+//! light the pole by the mean of its own faces, a wedge's, leaning toward
+//! the wedge, and round the pole the light would turn in wedges. A vertex
+//! on the Earth's axis is lit by the vertical there, the axis itself: one
+//! point, one normal, whichever tile states it.
 
 use std::collections::HashMap;
 
@@ -53,8 +61,25 @@ pub fn vertex_normals(mesh: &DecodedMesh, origin: DVec3) -> Vec<[f32; 3]> {
     normals
         .iter()
         .zip(&mesh.positions)
-        .map(|(n, p)| n.unwrap_or_else(|| up(*p)).to_array())
+        .map(
+            |(n, p)| match at_a_pole(origin + Vec3::from(*p).as_dvec3()) {
+                Some(vertical) => vertical.to_array(),
+                None => n.unwrap_or_else(|| up(*p)).to_array(),
+            },
+        )
         .collect()
+}
+
+/// How near the Earth's axis a point is on it, metres: what a vertex the
+/// source put at a pole is off it once its place is held in `f32` about its
+/// tile's origin (centimetres), and far less than any other vertex of the
+/// polar row comes (a tile at level 31 is metres across).
+const ON_THE_AXIS: f64 = 1.0;
+
+/// The vertical at `at` (the Earth's frame) if it is at a pole: the axis,
+/// north or south.
+fn at_a_pole(at: DVec3) -> Option<Vec3> {
+    (at.truncate().length() < ON_THE_AXIS && at.z != 0.0).then(|| Vec3::Z * at.z.signum() as f32)
 }
 
 /// A vertex with no normal of its own takes the one of a vertex at the
@@ -123,6 +148,55 @@ mod tests {
         assert!(normals[3][0] < -0.2, "{:?}", normals[3]);
         for n in &normals {
             assert!((Vec3::from(*n).length() - 1.0).abs() < 1.0e-5, "{n:?}");
+        }
+    }
+
+    /// **The pole is lit by the axis.** A wedge of the polar row: its
+    /// polar side gathered into the pole, a skirt's foot hanging under it.
+    /// Its faces lean the wedge's way; the pole and the foot under it take
+    /// the axis, north and south alike, and the rest of the wedge its faces.
+    #[test]
+    fn a_vertex_at_a_pole_takes_the_axis() {
+        for north in [1.0f32, -1.0] {
+            let pole = DVec3::new(0.0, 0.0, f64::from(north) * 6_356_752.3);
+            // The wedge from the pole down a quarter of the globe's turn at
+            // 80°, about `origin`.
+            let origin = DVec3::new(500_000.0, 500_000.0, f64::from(north) * 6.2e6);
+            let at = |p: DVec3| (p - origin).as_vec3().to_array();
+            let ring = |lon: f64| {
+                let (r, z) = (1_109_000.0, f64::from(north) * 6_259_000.0);
+                DVec3::new(r * lon.cos(), r * lon.sin(), z)
+            };
+            let positions = vec![
+                at(pole),
+                at(pole),
+                at(ring(0.0)),
+                at(ring(std::f64::consts::FRAC_PI_2)),
+                at(pole - DVec3::Z * f64::from(north) * 1_000.0),
+            ];
+            let mesh = DecodedMesh {
+                positions,
+                normals: None,
+                uvs: Some(vec![
+                    [0.0, 1.0],
+                    [1.0, 1.0],
+                    [0.0, 0.0],
+                    [1.0, 0.0],
+                    [0.0, 1.0],
+                ]),
+                indices: if north > 0.0 {
+                    vec![0, 2, 3, 0, 3, 1]
+                } else {
+                    vec![0, 3, 2, 0, 1, 3]
+                },
+                material: MaterialDesc::default(),
+            };
+            let normals = vertex_normals(&mesh, origin);
+            for i in [0, 1, 4] {
+                assert_eq!(normals[i], [0.0, 0.0, north], "vertex {i}");
+            }
+            // Off the pole, the wedge's faces: leaning off the axis.
+            assert!(Vec3::from(normals[2]).dot(Vec3::Z * north) < 0.999);
         }
     }
 
