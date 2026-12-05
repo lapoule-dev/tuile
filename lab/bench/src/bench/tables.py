@@ -6,8 +6,8 @@ Each column is checked against the specification's type; a missing column, a col
 column that has none is a `ColumnError` naming the column. Nullable integers come back as pandas nullable integers
 (`<NA>`), never as floats with a silent NaN.
 
-Columns the specification does not have yet, and that the notebooks need, are `ASKED_ANOMALY_COLUMNS`: read only when
-asked for, and then required like the others."""
+The cause of a visible change is not a column: `level_from`, `level_to`, `role_to` and `after_cancel` are facts, and
+`bench.analysis.change_class` derives the class from them."""
 
 from __future__ import annotations
 
@@ -51,17 +51,10 @@ ANOMALIES: tuple[Col, ...] = (
     Col("frame", U64), Col("tape_s", F64), Col("wall_s", F64), Col("frame_s", F64), Col("detector", S),
     Col("pixels", U32), Col("fraction", F32), Col("magnitude", F32, True), Col("events", U32),
     Col("worst_resource", S, True),
+    Col("segment", U16), Col("ground_speed_mps", F32), Col("agl_m", F32),
+    Col("level_from", U32, True), Col("level_to", U32, True), Col("role_to", S, True),
+    Col("after_cancel", B, True),
 )
-
-ASKED_ANOMALY_COLUMNS: tuple[Col, ...] = (
-    Col("ground_speed_mps", F32),
-    Col("agl_m", F32),
-    Col("cause", S, True),
-)
-"""Asked of the specification. `ground_speed_mps` and `agl_m`: the camera's speed over the ground track (m/s) and its
-height above the terrain below it (m) at that frame, repeated on every detector's row of the frame. `cause`: for a
-row with `events` > 0 of `flicker`, `texture_change` or `vertex_change`, what changed the draw set at the worst
-region: `drape_arrived`, `mesh_arrived`, `fallback_dropped` or `cancel_restart`; null otherwise."""
 
 _INT_DTYPES: dict[pa.DataType, pd.api.extensions.ExtensionDtype] = {
     pa.int64(): pd.Int64Dtype(), pa.uint64(): pd.UInt64Dtype(), pa.uint32(): pd.UInt32Dtype(),
@@ -97,10 +90,9 @@ def read_lifecycle(source: bytes | str | Path, where: str = "lifecycle.parquet")
     return _typed(_table(source), LIFECYCLE, where)
 
 
-def read_anomalies(source: bytes | str | Path, asked: bool = False, where: str = "anomalies.parquet") -> pd.DataFrame:
-    """One row per drawn frame per detector. With `asked`, the three `ASKED_ANOMALY_COLUMNS` are required too."""
-    cols = ANOMALIES + ASKED_ANOMALY_COLUMNS if asked else ANOMALIES
-    df = _typed(_table(source), cols, where)
+def read_anomalies(source: bytes | str | Path, where: str = "anomalies.parquet") -> pd.DataFrame:
+    """One row per drawn frame per detector."""
+    df = _typed(_table(source), ANOMALIES, where)
     unknown = sorted(set(df["detector"]) - set(DETECTORS))
     if unknown:
         raise ColumnError(f"{where}: column 'detector' holds unknown detector(s) {unknown}")
@@ -116,3 +108,22 @@ def table_from_frame(df: pd.DataFrame, columns: tuple[Col, ...]) -> pa.Table:
             s = s.astype("Int64")
         arrays.append(pa.array(s.astype(object).where(s.notna(), None), type=c.type))
     return pa.table(arrays, schema=pa.schema([(c.name, c.type) for c in columns]))
+
+
+FLIGHT: tuple[Col, ...] = (
+    Col("tape_frame", U64), Col("tape_s", F64), Col("segment", U16), Col("segment_kind", S),
+    Col("lon_deg", F64), Col("lat_deg", F64), Col("height_m", F64), Col("ground_m", F64), Col("agl_m", F64),
+    Col("ground_speed_mps", F64), Col("vertical_speed_mps", F64), Col("heading_deg", F64), Col("pitch_deg", F64),
+    Col("turn_rate_dps", F64),
+)
+
+SEGMENT_KINDS = ("path", "hold", "zoom", "orbit")
+
+
+def read_flight(source: bytes | str | Path, where: str = "flight.parquet") -> pd.DataFrame:
+    """`scenarios/<scenario>/<digest>/flight.parquet` (§3.8): the flight as composed, one row per tape frame."""
+    df = _typed(_table(source), FLIGHT, where)
+    unknown = sorted(set(df["segment_kind"]) - set(SEGMENT_KINDS))
+    if unknown:
+        raise ColumnError(f"{where}: column 'segment_kind' holds unknown kind(s) {unknown}")
+    return df
