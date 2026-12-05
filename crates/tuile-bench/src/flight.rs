@@ -136,7 +136,10 @@ pub fn rows(composed: &Composed, ground: &dyn Ground) -> Result<Vec<Row>, String
         .collect()
 }
 
-const F64S: [(&str, fn(&Row) -> f64); 11] = [
+/// A float column: its name, and what reads it from a row.
+type Column = (&'static str, fn(&Row) -> f64);
+
+const F64S: [Column; 11] = [
     ("tape_s", |r| r.tape_s),
     ("lon_deg", |r| r.lon_deg),
     ("lat_deg", |r| r.lat_deg),
