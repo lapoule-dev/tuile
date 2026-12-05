@@ -1178,3 +1178,108 @@ fn deviation_by_distance(seen: &Picture, want: &Picture, camera: &Camera) -> (f3
     }
     (near, far, close)
 }
+
+/// **Diagnosis: which pixels carry the unstitched departure** under the
+/// footprint reading: from afar, the geometry view, the fine block beside
+/// the level-3 fan and beside its control, both unstitched.
+#[test]
+fn diagnose_the_unstitched_departure() {
+    use tuile_core::seam::Footprint;
+    let Some(gpu) = gpu() else { return };
+    let t = TileId::from_terrain;
+    let fine_ids: Vec<TileId> = (16..20u64)
+        .flat_map(|y| (16..20u64).map(move |x| t(5, x, y)))
+        .collect();
+    let control_ids: Vec<TileId> = (16..20u64)
+        .flat_map(|y| (12..16u64).map(move |x| t(5, x, y)))
+        .collect();
+    *FLAT_COLOUR.lock().expect("the colour") = [40, 70, 120];
+    let fine = fans(&fine_ids, true, None);
+    let control = fans(&control_ids, true, None);
+    let coarse = fans(&[t(3, 3, 4)], true, None);
+    let place = |id: TileId, fu: f64, fv: f64| {
+        let r = rect_of(id);
+        ground(r.west + fu * r.width(), r.south + fv * r.height(), 0.0)
+    };
+    for (camera_name, camera, lon, lat) in cameras() {
+        for elevation in [45f64, 20.0] {
+            let light = sun(lon, lat, elevation.to_radians(), 90f64.to_radians());
+            let geometry = camera.uniform(VIEWS[0].1, light);
+            let draw = |west: &[(TileId, DecodedTileContent)], stitched: bool| {
+                drawn_as(&gpu, &[&fine, west], &camera, &geometry, None, stitched)
+            };
+            let (want, seen) = (draw(&control, false), draw(&coarse, false));
+            let outline_of = |id: TileId| -> Option<Footprint> {
+                [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                    .iter()
+                    .map(|(u, v)| camera.projected(place(id, *u, *v)))
+                    .collect::<Option<Vec<_>>>()
+                    .map(Footprint)
+            };
+            let coarse_outline = outline_of(t(3, 3, 4));
+            let border_px: Vec<glam::Vec2> = (0..=64)
+                .filter_map(|k| {
+                    let r = rect_of(t(5, 16, 16));
+                    let lat0 = r.south;
+                    let lat1 = rect_of(t(5, 16, 19)).north;
+                    camera.projected(ground(r.west, lat0 + (lat1 - lat0) * k as f64 / 64.0, 0.0))
+                })
+                .collect();
+            for x in [16u64, 17] {
+                for y in 16..20u64 {
+                    let id = t(5, x, y);
+                    let Some(outline) = outline_of(id) else { continue };
+                    for u in Footprint::PLACES {
+                        for v in Footprint::PLACES {
+                            let Some(at) = camera.projected(place(id, u, v)) else { continue };
+                            let Some((col, row)) =
+                                outline.pixel(at).filter(|(c, r)| *c < SIZE && *r < SIZE)
+                            else {
+                                continue;
+                            };
+                            let i = (row * SIZE + col) as usize;
+                            let (a, b) = (seen.0[i], want.0[i]);
+                            if a <= 0.0 || b <= 0.0 || (a - b).abs() < 1.0 {
+                                continue;
+                            }
+                            let centre = glam::Vec2::new(col as f32 + 0.5, row as f32 + 0.5);
+                            let to_border = border_px
+                                .iter()
+                                .map(|p| p.distance(centre))
+                                .fold(f32::MAX, f32::min);
+                            let edge = (0..4)
+                                .map(|k| {
+                                    let (p, q) = (outline.0[k], outline.0[(k + 1) % 4]);
+                                    let d = q - p;
+                                    let s = ((centre - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                                    (p + d * s).distance(centre)
+                                })
+                                .fold(f32::MAX, f32::min);
+                            let hood = |pic: &Picture| -> String {
+                                (row - 2..=row + 2)
+                                    .map(|r| {
+                                        (col - 2..=col + 2)
+                                            .map(|c| format!("{:5.1}", pic.0[(r * SIZE + c) as usize]))
+                                            .collect::<Vec<_>>()
+                                            .join(" ")
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(" / ")
+                            };
+                            println!(
+                                "{camera_name}, sun {elevation}: tile 5/{x}/{y} at ({u},{v}) pixel ({col},{row}): \
+                                 beside level 3 {a:.2}, beside control {b:.2}; centre {edge:.2} px inside the \
+                                 tile's outline, {to_border:.2} px from the border line; inside the level-3 \
+                                 tile's outline: {}; outline {:?}\n   level 3: {}\n   control: {}",
+                                coarse_outline.as_ref().is_some_and(|o| o.holds(centre)),
+                                outline.0,
+                                hood(&seen),
+                                hood(&want)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -604,7 +604,9 @@ impl Footprint {
             return None;
         }
         let (col, row) = (at.x.floor(), at.y.floor());
-        self.holds(glam::Vec2::new(col + 0.5, row + 0.5))
+        [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+            .iter()
+            .all(|(dx, dy)| self.holds(glam::Vec2::new(col + dx, row + dy)))
             .then_some((col as u32, row as u32))
     }
 
