@@ -89,11 +89,7 @@ fn is_transient(error: &std::io::Error) -> bool {
 #[cfg(test)]
 type Hold = Option<foyer_storage::test_utils::Switch>;
 #[cfg(not(test))]
-type Hold = ();
-
-fn no_hold() -> Hold {
-    Default::default()
-}
+type Hold = Option<std::convert::Infallible>;
 
 /// The disk tier's block layout, pinned to the library's own defaults
 /// (foyer-storage 0.22) so that the arithmetic of [`Keeping`] and the
@@ -543,7 +539,7 @@ impl FoyerStore {
     /// cache of what can be asked for again at no cost; see
     /// [`FoyerStore::keeping`] for what must not be.
     pub async fn with_config(cfg: StoreConfig) -> Result<Self, StoreError> {
-        Self::build(cfg, foyer::HybridCachePolicy::WriteOnEviction, no_hold()).await
+        Self::build(cfg, foyer::HybridCachePolicy::WriteOnEviction, None).await
     }
 
     /// As [`FoyerStore::with_config`], but every entry is written to the disk
@@ -563,7 +559,7 @@ impl FoyerStore {
     /// and [`FoyerStore::refused_writes`] counts it. Fails if the buffer holds
     /// less than a page.
     pub async fn keeping(cfg: StoreConfig) -> Result<Self, StoreError> {
-        Self::build(cfg, foyer::HybridCachePolicy::WriteOnInsertion, no_hold()).await
+        Self::build(cfg, foyer::HybridCachePolicy::WriteOnInsertion, None).await
     }
 
     async fn build(
@@ -587,10 +583,7 @@ impl FoyerStore {
         // never speaks first.
         let keeping = match policy {
             foyer::HybridCachePolicy::WriteOnInsertion => {
-                Some(Arc::new(Keeping::new(
-                    cfg.write_buffer_bytes,
-                    cfg.promise,
-                )?))
+                Some(Arc::new(Keeping::new(cfg.write_buffer_bytes, cfg.promise)?))
             }
             foyer::HybridCachePolicy::WriteOnEviction => None,
         };
@@ -608,7 +601,7 @@ impl FoyerStore {
             None => engine,
         };
         #[cfg(not(test))]
-        let () = hold;
+        let _ = hold;
         // The ledger's ears: built before the cache, filled once it opens.
         let heard = Arc::new(ledger::Ledger::default());
         let engine = engine.with_reinsertion_filter(
@@ -1712,7 +1705,11 @@ mod tests {
     /// with the smallest buffer of the tests (4 MiB) while the disk tier's
     /// flusher is held for [`STALL`]; closes it, reopens it as a cache and
     /// counts the entries found whole. Prints the figures before any verdict.
-    async fn against_a_stalled_disk(promise: Promise, memory_bytes: usize, count: usize) -> Stalled {
+    async fn against_a_stalled_disk(
+        promise: Promise,
+        memory_bytes: usize,
+        count: usize,
+    ) -> Stalled {
         const EACH: usize = 1 << 20;
         let dir = tempfile::tempdir().expect("dir");
         let cfg = || StoreConfig {
@@ -1725,9 +1722,13 @@ mod tests {
         };
         let hold = foyer_storage::test_utils::Switch::default();
         hold.on();
-        let store = FoyerStore::build(cfg(), foyer::HybridCachePolicy::WriteOnInsertion, Some(hold.clone()))
-            .await
-            .expect("store");
+        let store = FoyerStore::build(
+            cfg(),
+            foyer::HybridCachePolicy::WriteOnInsertion,
+            Some(hold.clone()),
+        )
+        .await
+        .expect("store");
         // The disk comes back after STALL, and is nudged awake: a held
         // flusher looks at its switch only when something reaches it.
         let release = {
@@ -1742,7 +1743,11 @@ mod tests {
         for i in 0..count {
             let began = std::time::Instant::now();
             store
-                .put(&format!("block/{i}"), Bytes::from(vec![i as u8; EACH]), None)
+                .put(
+                    &format!("block/{i}"),
+                    Bytes::from(vec![i as u8; EACH]),
+                    None,
+                )
                 .await;
             longest_put = longest_put.max(began.elapsed());
         }
@@ -1800,7 +1805,11 @@ mod tests {
     async fn what_a_never_delaying_store_skipped_and_could_not_hold_is_the_count() {
         const COUNT: usize = 48;
         let got = against_a_stalled_disk(Promise::NeverDelayAPut, 1 << 20, COUNT).await;
-        assert!(got.longest_put < STALL / 2, "a put waited: {:?}", got.longest_put);
+        assert!(
+            got.longest_put < STALL / 2,
+            "a put waited: {:?}",
+            got.longest_put
+        );
         let lost = (COUNT - got.found) as u64;
         assert_eq!(got.dropped, 0, "the library's buffer overflowed");
         assert!(
@@ -1827,7 +1836,11 @@ mod tests {
         let first = FoyerStore::keeping(cfg()).await.expect("store");
         for i in 0..COUNT {
             first
-                .put(&format!("block/{i}"), Bytes::from(vec![i as u8; EACH]), None)
+                .put(
+                    &format!("block/{i}"),
+                    Bytes::from(vec![i as u8; EACH]),
+                    None,
+                )
                 .await;
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
