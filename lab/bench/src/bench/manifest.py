@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+"""`manifest.json` (§3.3), typed. Every field the specification lists is read; a missing or mistyped one is an error."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from .schema import Obj, check_schema
+
+
+@dataclass(frozen=True)
+class Host:
+    gpu: str
+    driver: str
+    backend: str
+    cpus: int
+    memory_bytes: int
+
+    @property
+    def gpu_class(self) -> tuple[str, str]:
+        """Two runs compare only when this matches (§6)."""
+        return (self.gpu, self.driver)
+
+
+@dataclass(frozen=True)
+class Validity:
+    valid: bool
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Counts:
+    frames_drawn: int
+    frames_captured: int
+    aux_frames: int
+    ring_high_water: int
+    capture_render_us_max: int
+
+
+@dataclass(frozen=True)
+class Manifest:
+    schema: int
+    scenario_name: str
+    scenario_digest: str
+    corridor_name: str
+    corridor_digest: str
+    engine_version: str
+    engine_commit: str
+    engine_image: str
+    run_id: str
+    repetition: int
+    started_utc: str
+    ended_utc: str
+    host: Host
+    viewport: tuple[int, int]
+    refresh_hz: float
+    pace: str
+    wall_period_s: float
+    scene_instant_utc: str
+    capture: dict[str, int | str]
+    network_profile: str
+    network_digest: str
+    network_seed: int
+    sources: tuple[dict[str, str], ...]
+    counts: Counts
+    validity: Validity
+    checker_version: str
+    checker_options: dict[str, float | int | str]
+    files: dict[str, tuple[int, str]]
+
+
+def parse_manifest(raw: object, where: str = "manifest.json") -> Manifest:
+    o = check_schema(raw, where)
+    vp = o._typed("render.viewport", list, "[width, height]")
+    if len(vp) != 2 or not all(isinstance(v, int) and not isinstance(v, bool) for v in vp):
+        raise ValueError(f"{where}: field 'render.viewport' must be two integers")
+    cap = o.obj("capture")
+    capture: dict[str, int | str] = {"codec": cap.string("codec")}
+    for k in ("qp", "gop", "b_frames", "ring_slots", "aux_divisor", "depth_steps_per_octave"):
+        capture[k] = cap.integer(k)
+    c = o.obj("counts")
+    opts = o.obj("checker.options").data
+    return Manifest(
+        schema=o.integer("schema"),
+        scenario_name=o.string("scenario.name"),
+        scenario_digest=o.string("scenario.digest"),
+        corridor_name=o.string("corridor.name"),
+        corridor_digest=o.string("corridor.digest"),
+        engine_version=o.string("engine.version"),
+        engine_commit=o.string("engine.commit"),
+        engine_image=o.string("engine.image"),
+        run_id=o.string("run.id"),
+        repetition=o.integer("run.repetition"),
+        started_utc=o.string("run.started_utc"),
+        ended_utc=o.string("run.ended_utc"),
+        host=Host(o.string("host.gpu"), o.string("host.driver"), o.string("host.backend"), o.integer("host.cpus"),
+                  o.integer("host.memory_bytes")),
+        viewport=(int(vp[0]), int(vp[1])),
+        refresh_hz=o.number("render.refresh_hz"),
+        pace=o.string("render.pace"),
+        wall_period_s=o.number("render.wall_period_s"),
+        scene_instant_utc=o.string("render.scene_instant_utc"),
+        capture=capture,
+        network_profile=o.string("network.profile"),
+        network_digest=o.string("network.digest"),
+        network_seed=o.integer("network.seed"),
+        sources=tuple({k: s.string(k) for k in ("role", "source", "licence", "attribution", "archive", "sha256")}
+                      for s in o.objs("sources")),
+        counts=Counts(c.integer("frames_drawn"), c.integer("frames_captured"), c.integer("aux_frames"),
+                      c.integer("ring_high_water"), c.integer("capture_render_us_max")),
+        validity=Validity(o.boolean("validity.valid"), o.strs("validity.reasons")),
+        checker_version=o.string("checker.version"),
+        checker_options={k: v for k, v in opts.items()},
+        files={k: (Obj(v, f"{where}.files.{k}").integer("bytes"), Obj(v, f"{where}.files.{k}").string("sha256"))
+               for k, v in o.obj("files").data.items()},
+    )
+
+
+def read_manifest(data: bytes, where: str = "manifest.json") -> Manifest:
+    return parse_manifest(json.loads(data), where)
