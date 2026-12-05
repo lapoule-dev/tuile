@@ -23,7 +23,7 @@ use tuile_repository::{
     Revalidations, TileRepository, CHUNK,
 };
 
-use tuile_storage_foyer::{FoyerStore, Promise, StoreConfig};
+use tuile_storage_foyer::{FoyerStore, StoreConfig};
 
 use crate::Error;
 
@@ -444,9 +444,7 @@ impl Sources {
             disk_bytes: KEPT_ON_DISK,
             // The validator says when an entry is stale, not a clock.
             default_ttl: None,
-            // A cache: it drops under pressure, whatever it promises.
             write_buffer_bytes: StoreConfig::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         })
         .await?;
         let revalidated = Arc::new(Revalidated::new(live.clone(), Arc::new(keeper.clone())));

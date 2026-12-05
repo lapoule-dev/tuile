@@ -111,23 +111,17 @@ fn footprint(key: &str, value_len: usize) -> usize {
     (ENTRY_HEADER_BYTES + word + value_len + word + key.len()).next_multiple_of(PAGE)
 }
 
-/// What a [keeping](FoyerStore::keeping) store promises when its writer is
-/// ahead of the disk: more than [`StoreConfig::write_buffer_bytes`] put and not
-/// yet written. A store that is only a cache ([`FoyerStore::with_config`])
-/// promises neither, and drops under pressure.
+/// What a keeping store does when its writer is ahead of the disk: more than
+/// `write_buffer_bytes` put and not yet written. Chosen by the constructor
+/// ([`FoyerStore::keeping`], [`FoyerStore::never_delaying`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Promise {
-    /// Every entry put is on the disk after [`FoyerStore::close`]. `put` waits
-    /// for the disk when it is ahead of it by a buffer, and so does every
-    /// `put` queued behind it. For what is costly to fetch again and must all
-    /// be there: an archive's blocks.
+enum Promise {
+    /// Every entry put is on the disk after `close`; `put` waits for the disk
+    /// when it is ahead by a buffer, and so does every `put` queued behind it.
     KeepEverything,
-    /// A `put` never waits for the disk. When taking the entry would put more
-    /// than a buffer ahead of the disk, the entry is held by the memory tier
-    /// alone and counted ([`FoyerStore::skipped_writes`]); [`FoyerStore::close`]
-    /// then writes those still in memory. For what is shown now and fetched
-    /// again at no great cost: a tile on screen is worth more than a tile on
-    /// the disk later.
+    /// A `put` never waits for the disk; an entry the disk is too far behind
+    /// to take is held by the memory tier alone and counted, and `close`
+    /// writes those still in memory.
     NeverDelayAPut,
 }
 
@@ -144,20 +138,13 @@ pub struct StoreConfig {
     /// origin's content can get; `None` keeps such entries until the tiers
     /// evict them on capacity alone.
     pub default_ttl: Option<Duration>,
-    /// The disk tier's write buffer, bytes: what a [keeping](FoyerStore::keeping)
-    /// store lets pile up between a `put` and the disk taking it. A store that
-    /// keeps never has more than this enqueued and not yet written, so it never
-    /// loses an entry to the buffer being full; the cost is that `put` waits for
-    /// the disk when it is ahead of it by this much. A store that is only a
-    /// cache ([`FoyerStore::with_config`]) keeps the library's own buffer and
-    /// drops under pressure, by design.
+    /// The disk tier's write buffer, bytes: how far ahead of the disk a
+    /// store built by [`FoyerStore::keeping`] or [`FoyerStore::never_delaying`]
+    /// lets its writer get, and so the largest entry it can write. Read by
+    /// those two constructors only: [`FoyerStore::with_config`] (and so
+    /// [`FoyerStore::new`] and [`FoyerStore::shared`]) keeps the library's own
+    /// buffer and drops under pressure, by design.
     pub write_buffer_bytes: usize,
-    /// What a [keeping](FoyerStore::keeping) store does when its writer is
-    /// ahead of the disk. [`StoreConfig::at`] says
-    /// [`Promise::KeepEverything`]; a host that shows what it fetches names
-    /// [`Promise::NeverDelayAPut`] (or opens a [`SuspendableStore`], which
-    /// does). Ignored by a store that is only a cache.
-    pub promise: Promise,
 }
 
 impl StoreConfig {
@@ -176,7 +163,6 @@ impl StoreConfig {
             // an origin that never said anything.
             default_ttl: Some(Duration::from_secs(7 * 24 * 60 * 60)),
             write_buffer_bytes: Self::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         }
     }
 }
@@ -206,7 +192,7 @@ pub struct FoyerStore {
 /// library waits instead: the queue's threshold is another limit, upstream of
 /// the buffer. So nothing reaches the library that does not fit its buffer:
 /// what has been enqueued and not yet written never exceeds it. What the
-/// store does for an entry that would exceed it is the [`Promise`].
+/// store does for an entry that would exceed it is its `Promise`.
 ///
 /// The count is of bytes enqueued since the last `wait()` was issued and has
 /// returned: that call returns once every entry enqueued before it has been
@@ -500,24 +486,23 @@ impl FoyerStore {
             .map_or(0, |k| k.refused.load(std::sync::atomic::Ordering::Relaxed))
     }
 
-    /// Entries a store with [`Promise::NeverDelayAPut`] held by the memory
-    /// tier alone because the disk was more than a buffer behind. Each is on
-    /// the disk after [`FoyerStore::close`] if the memory tier still had it
-    /// then, and gone from the next process otherwise. Zero for the other
-    /// promises.
+    /// Entries a store built by [`FoyerStore::never_delaying`] held by the
+    /// memory tier alone because the disk was more than a buffer behind. Each
+    /// is on the disk after [`FoyerStore::close`] if the memory tier still had
+    /// it then, and gone from the next process otherwise. Zero for the other
+    /// constructors.
     pub fn skipped_writes(&self) -> u64 {
         self.keeping
             .as_ref()
             .map_or(0, |k| k.skipped.load(std::sync::atomic::Ordering::Relaxed))
     }
 
-    /// How many times a [keeping](FoyerStore::keeping) store asked the disk
-    /// tier whether it had caught up; for [`Promise::KeepEverything`], how many
-    /// times `put` waited
-    /// for the disk to write what was enqueued, to keep within its buffer.
-    /// One is taken for every [`StoreConfig::write_buffer_bytes`] put, however
-    /// idle the disk: the store knows the disk has caught up only by asking.
-    /// With [`Promise::NeverDelayAPut`] none of them is a put's.
+    /// How many times a keeping store asked the disk tier whether it had
+    /// caught up. For [`FoyerStore::keeping`] each is a time `put` waited for
+    /// the disk to write what was enqueued; for [`FoyerStore::never_delaying`]
+    /// none is a put's. One is taken for every
+    /// [`StoreConfig::write_buffer_bytes`] put, however idle the disk: the
+    /// store knows the disk has caught up only by asking.
     pub fn write_barriers(&self) -> u64 {
         self.keeping
             .as_ref()
@@ -539,7 +524,13 @@ impl FoyerStore {
     /// cache of what can be asked for again at no cost; see
     /// [`FoyerStore::keeping`] for what must not be.
     pub async fn with_config(cfg: StoreConfig) -> Result<Self, StoreError> {
-        Self::build(cfg, foyer::HybridCachePolicy::WriteOnEviction, None).await
+        Self::build(
+            cfg,
+            foyer::HybridCachePolicy::WriteOnEviction,
+            Promise::KeepEverything,
+            None,
+        )
+        .await
     }
 
     /// As [`FoyerStore::with_config`], but every entry is written to the disk
@@ -547,24 +538,50 @@ impl FoyerStore {
     /// [`FoyerStore::close`], all of it is there for the next process. For
     /// what is costly to fetch again and never changes — an archive's blocks.
     ///
-    /// The disk tier drops what does not fit its write buffer, silently,
-    /// counted only as `storage_queue_buffer_overflow`
-    /// ([`FoyerStore::dropped_writes`]). A keeping store never lets that
-    /// happen: when its writer is ahead of the disk by more than
-    /// [`StoreConfig::write_buffer_bytes`] it does what the config's
-    /// [`Promise`] says, and nothing reaches the library's buffer that does not
-    /// fit it. A store that is only a cache keeps dropping under pressure, by
-    /// design.
-    /// An entry larger than the buffer cannot be written: it stays in memory,
+    /// **It waits.** When its writer is ahead of the disk by more than
+    /// [`StoreConfig::write_buffer_bytes`], `put` waits for the disk, and so
+    /// does every `put` queued behind it, instead of letting the disk tier
+    /// drop what does not fit its buffer (which it does silently, counted only
+    /// as `storage_queue_buffer_overflow`, [`FoyerStore::dropped_writes`]).
+    /// An entry larger than the buffer cannot be written: it stays in memory
     /// and [`FoyerStore::refused_writes`] counts it. Fails if the buffer holds
     /// less than a page.
     pub async fn keeping(cfg: StoreConfig) -> Result<Self, StoreError> {
-        Self::build(cfg, foyer::HybridCachePolicy::WriteOnInsertion, None).await
+        Self::build(
+            cfg,
+            foyer::HybridCachePolicy::WriteOnInsertion,
+            Promise::KeepEverything,
+            None,
+        )
+        .await
+    }
+
+    /// As [`FoyerStore::keeping`], for what is shown now and fetched again at
+    /// no great cost: a tile on screen is worth more than a tile on the disk
+    /// later.
+    ///
+    /// **It never waits.** A `put` never blocks on the disk and never queues
+    /// behind another put. When the disk is more than
+    /// [`StoreConfig::write_buffer_bytes`] behind, the entry is held by the
+    /// memory tier alone and counted ([`FoyerStore::skipped_writes`]);
+    /// [`FoyerStore::close`] writes those the memory tier still has, and one
+    /// it let go of before is lost. The disk tier's own buffer never
+    /// overflows ([`FoyerStore::dropped_writes`] stays zero), and an entry
+    /// larger than the buffer is refused as [`FoyerStore::keeping`] does.
+    pub async fn never_delaying(cfg: StoreConfig) -> Result<Self, StoreError> {
+        Self::build(
+            cfg,
+            foyer::HybridCachePolicy::WriteOnInsertion,
+            Promise::NeverDelayAPut,
+            None,
+        )
+        .await
     }
 
     async fn build(
         cfg: StoreConfig,
         policy: foyer::HybridCachePolicy,
+        promise: Promise,
         hold: Hold,
     ) -> Result<Self, StoreError> {
         std::fs::create_dir_all(&cfg.dir).map_err(|e| StoreError::from_error(&e))?;
@@ -583,7 +600,7 @@ impl FoyerStore {
         // never speaks first.
         let keeping = match policy {
             foyer::HybridCachePolicy::WriteOnInsertion => {
-                Some(Arc::new(Keeping::new(cfg.write_buffer_bytes, cfg.promise)?))
+                Some(Arc::new(Keeping::new(cfg.write_buffer_bytes, promise)?))
             }
             foyer::HybridCachePolicy::WriteOnEviction => None,
         };
@@ -712,7 +729,7 @@ impl ContentStore for FoyerStore {
 
 /// A [`FoyerStore`] that can be closed and opened again behind one handle.
 ///
-/// It is a [keeping](FoyerStore::keeping) store: every entry is written to
+/// It is a keeping store: every entry is written to
 /// the disk as it is put. A store that writes on eviction keeps its most
 /// recent entries in memory only, and closing it pours them all into the
 /// disk queue at once, which drops most of them: measured, 240 of a
@@ -728,8 +745,7 @@ impl ContentStore for FoyerStore {
 /// Callers never see the difference: while suspended a read is a miss and a
 /// write is declined, which is what a store is allowed to answer at any time.
 ///
-/// It never delays a put ([`Promise::NeverDelayAPut`], whatever the config
-/// says): a tile fetched is handed to the picture, not held until the disk has
+/// It is built by [`FoyerStore::never_delaying`]: a tile fetched is handed to the picture, not held until the disk has
 /// taken its copy. When the disk is more than a write buffer behind, a tile is
 /// held by the memory tier alone ([`FoyerStore::skipped_writes`]). A suspend
 /// guarantees everything the disk had taken, plus those skipped tiles the
@@ -744,11 +760,7 @@ pub struct SuspendableStore {
 impl SuspendableStore {
     /// Opens the store with `config`.
     pub async fn open(config: StoreConfig) -> Result<Self, StoreError> {
-        let config = StoreConfig {
-            promise: Promise::NeverDelayAPut,
-            ..config
-        };
-        let store = FoyerStore::keeping(config.clone()).await?;
+        let store = FoyerStore::never_delaying(config.clone()).await?;
         Ok(Self {
             config,
             live: std::sync::Mutex::new(Some(store)),
@@ -774,7 +786,7 @@ impl SuspendableStore {
         if self.current().is_some() {
             return Ok(());
         }
-        let store = FoyerStore::keeping(self.config.clone()).await?;
+        let store = FoyerStore::never_delaying(self.config.clone()).await?;
         if let Ok(mut live) = self.live.lock() {
             if live.is_none() {
                 *live = Some(store);
@@ -1033,7 +1045,6 @@ mod tests {
             disk_bytes: 16 << 20,
             default_ttl: None,
             write_buffer_bytes: StoreConfig::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         }
     }
 
@@ -1264,7 +1275,6 @@ mod tests {
             disk_bytes: 64 << 20,
             default_ttl: None,
             write_buffer_bytes: StoreConfig::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         })
         .await
         .expect("store");
@@ -1336,7 +1346,6 @@ mod tests {
             disk_bytes: 1 << 30,
             default_ttl: None,
             write_buffer_bytes: StoreConfig::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         })
         .await
         .expect("store");
@@ -1374,7 +1383,6 @@ mod tests {
             disk_bytes: 256 << 20,
             default_ttl: None,
             write_buffer_bytes: StoreConfig::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         };
         let first = FoyerStore::keeping(cfg()).await.expect("store");
         for i in 0..10 {
@@ -1410,7 +1418,6 @@ mod tests {
             disk_bytes: 4 << 30,
             default_ttl: None,
             write_buffer_bytes: StoreConfig::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         };
         let first = if keeping {
             FoyerStore::keeping(cfg()).await
@@ -1470,7 +1477,6 @@ mod tests {
             disk_bytes: 4 << 30,
             default_ttl: None,
             write_buffer_bytes: StoreConfig::WRITE_BUFFER,
-            promise: Promise::KeepEverything,
         };
         let first = SuspendableStore::open(cfg()).await.expect("store");
         for i in 0..TILES {
@@ -1510,11 +1516,7 @@ mod tests {
     /// reopens it, and counts the blocks read back whole. Returns the blocks
     /// found and the writes the library says it dropped, and prints both
     /// before any verdict.
-    async fn keeping_round_trip(
-        promise: Promise,
-        write_buffer_bytes: usize,
-        sizes: &[usize],
-    ) -> (usize, u64) {
+    async fn keeping_round_trip(write_buffer_bytes: usize, sizes: &[usize]) -> (usize, u64) {
         let dir = tempfile::tempdir().expect("dir");
         let cfg = || StoreConfig {
             dir: dir.path().to_path_buf(),
@@ -1522,7 +1524,6 @@ mod tests {
             disk_bytes: 4 << 30,
             default_ttl: None,
             write_buffer_bytes,
-            promise,
         };
         let first = FoyerStore::keeping(cfg()).await.expect("store");
         for (i, each) in sizes.iter().enumerate() {
@@ -1563,7 +1564,7 @@ mod tests {
     async fn a_keeping_store_has_every_block_when_they_are_put_as_fast_as_they_come() {
         let sizes = vec![700 << 10; 530];
         assert_eq!(
-            keeping_round_trip(Promise::KeepEverything, StoreConfig::WRITE_BUFFER, &sizes).await,
+            keeping_round_trip(StoreConfig::WRITE_BUFFER, &sizes).await,
             (530, 0),
             "(blocks found, writes dropped)"
         );
@@ -1582,7 +1583,7 @@ mod tests {
         sizes[101] = 1 << 10;
         let count = sizes.len();
         assert_eq!(
-            keeping_round_trip(Promise::KeepEverything, BUFFER, &sizes).await,
+            keeping_round_trip(BUFFER, &sizes).await,
             (count, 0),
             "(blocks found, writes dropped)"
         );
@@ -1718,13 +1719,13 @@ mod tests {
             disk_bytes: 4 << 30,
             default_ttl: None,
             write_buffer_bytes: 4 << 20,
-            promise,
         };
         let hold = foyer_storage::test_utils::Switch::default();
         hold.on();
         let store = FoyerStore::build(
             cfg(),
             foyer::HybridCachePolicy::WriteOnInsertion,
+            promise,
             Some(hold.clone()),
         )
         .await
@@ -1831,9 +1832,8 @@ mod tests {
             disk_bytes: 4 << 30,
             default_ttl: None,
             write_buffer_bytes: 8 << 20,
-            promise: Promise::NeverDelayAPut,
         };
-        let first = FoyerStore::keeping(cfg()).await.expect("store");
+        let first = FoyerStore::never_delaying(cfg()).await.expect("store");
         for i in 0..COUNT {
             first
                 .put(
