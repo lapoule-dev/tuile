@@ -797,6 +797,102 @@ mod tests {
         )
     }
 
+    /// **A tile is smoothed once, across a neighbour's arrival and its
+    /// departure.** A level-10 tile is prepared — smoothed — once, as a
+    /// renderer prepares it when it comes, and held; the two level-11 tiles
+    /// along its east side arrive and go again. In every frame the tile is
+    /// held as it was prepared, bit for bit, and drawn as that mesh with
+    /// only what stitching gives it: every vertex it draws beyond the ones
+    /// it holds is on one of its sides (a neighbour's, given to it), none
+    /// inside, where a second smoothing would add its own. When the
+    /// neighbours have gone it is drawn as prepared, bit for bit. Stitching
+    /// composes with smoothing so: a cut border edge's middle, once
+    /// smoothed, is a vertex like any other, and the finest tile with a
+    /// vertex at a point decides it.
+    #[test]
+    fn a_tile_is_smoothed_once_across_a_neighbours_arrival_and_departure() {
+        let how = Prepare {
+            skirts: false,
+            smooth: Smooth::Geometry {
+                bound: crate::smoothing::DEFAULT_BOUND_M,
+            },
+        };
+        let relief = |u: f64, north: f64| 300.0 * (u * 5.0).sin() * (north * 4.0).cos();
+        let (x, y) = (700u64, 400u64);
+        let (key, coarse) = tile(10, x, y, 4, relief);
+        let (prepared_coarse, did) = prepared(coarse, how);
+        assert!(
+            did.triangles_after > did.triangles_before,
+            "the made-up tile is smoothed: {did:?}"
+        );
+        let held = crate::stitching::decoded(&prepared_coarse);
+        let fine: Vec<(TileKey, Mesh)> = [0u64, 1]
+            .iter()
+            .map(|dy| {
+                let (k, m) = tile(11, 2 * x + 2, 2 * y + dy, 4, |u, north| {
+                    relief(1.0 + 0.5 * u, 0.5 * (north + *dy as f64)) + 7.0
+                });
+                (k, prepared(m, how).0)
+            })
+            .collect();
+        let mut stitching = Stitching::default();
+        stitching.enter(key, Some(10), &prepared_coarse);
+        let frames: [(&str, bool); 3] = [("alone", false), ("beside", true), ("gone", false)];
+        for (name, beside) in frames {
+            let mut selection = vec![key];
+            if beside {
+                for (k, m) in &fine {
+                    if !stitching.holds(k) {
+                        stitching.enter(*k, Some(11), m);
+                    }
+                    selection.push(*k);
+                }
+            } else {
+                for (k, _) in &fine {
+                    stitching.leave(k);
+                }
+            }
+            stitching.frame(&selection);
+            let bits = |m: &DecodedMesh| {
+                let flat =
+                    |v: &[[f32; 3]]| v.iter().flatten().map(|c| c.to_bits()).collect::<Vec<_>>();
+                (
+                    flat(&m.positions),
+                    m.normals.as_deref().map(flat),
+                    m.uvs.clone(),
+                    m.indices.clone(),
+                )
+            };
+            let (_, holding) = stitching.held(&key).expect("held");
+            assert!(
+                bits(holding) == bits(&held),
+                "{name}: the tile is held as it was prepared"
+            );
+            let (_, drawn) = stitching.drawn(&key).expect("drawn");
+            let uvs = drawn.uvs.as_ref().expect("uvs");
+            let added: Vec<&[f32; 2]> = uvs
+                .iter()
+                .filter(|uv| !held.uvs.as_ref().expect("uvs").contains(uv))
+                .collect();
+            let inside = added
+                .iter()
+                .filter(|uv| uv.iter().all(|c| *c > 0.0 && *c < 1.0))
+                .count();
+            assert_eq!(inside, 0, "{name}: {inside} vertices added inside the tile");
+            if beside {
+                assert!(
+                    !added.is_empty(),
+                    "{name}: the neighbours gave the tile no vertex"
+                );
+            } else {
+                assert!(
+                    bits(&drawn) == bits(&held),
+                    "{name}: the tile is drawn as it was prepared"
+                );
+            }
+        }
+    }
+
     fn ground_of(tiles: &[(TileKey, Mesh)], how: Prepare) -> Ground {
         let mut stitching = Stitching::default();
         for (key, mesh) in tiles {
