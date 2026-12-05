@@ -20,6 +20,8 @@ bytes = { workspace = true }
 foyer = { workspace = true }
 mixtrics = { workspace = true }
 thiserror = { workspace = true }
+# `sync`: the keeping store's async lock.
+tokio = { workspace = true, features = ["sync"] }
 tracing = { workspace = true }
 tuile-core = { version = "0.19.0", path = "../tuile-core" }
 

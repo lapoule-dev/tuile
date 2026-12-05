@@ -14,8 +14,8 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use foyer::{
     BlockEngineConfig, DeviceBuilder, Event, EventListener, FsDeviceBuilder, HybridCache,
-    HybridCacheBuilder, PsyncIoEngineConfig, Statistics, StorageFilter, StorageFilterCondition,
-    StorageFilterResult,
+    HybridCacheBuilder, HybridCacheProperties, Location, PsyncIoEngineConfig, Statistics,
+    StorageFilter, StorageFilterCondition, StorageFilterResult,
 };
 use tuile_core::storage::ContentStore;
 
@@ -85,6 +85,26 @@ fn is_transient(error: &std::io::Error) -> bool {
         .is_some_and(|code| OUT_OF_DESCRIPTORS.contains(&code))
 }
 
+/// The disk tier's block layout, pinned to the library's own defaults
+/// (foyer-storage 0.22) so that the arithmetic of [`Keeping`] and the
+/// library's cannot drift apart, and a directory written before keeps
+/// opening. An entry larger than a block less its index is never written.
+const BLOCK_BYTES: usize = 16 << 20;
+const BLOB_INDEX_BYTES: usize = 4 << 10;
+/// What the library adds to an entry on the disk: its header
+/// (`EntryHeader::serialized_len`) and the page every entry is rounded up to
+/// (`io::PAGE`). Checked against the library's behaviour by the tests that
+/// fill the buffer to the byte.
+const ENTRY_HEADER_BYTES: usize = 4 + 4 + 8 + 8 + 8 + 4;
+const PAGE: usize = 4096;
+
+/// What a put takes of the write buffer: header, the value and the key each
+/// behind a length word (as the library writes them), rounded up to a page.
+fn footprint(key: &str, value_len: usize) -> usize {
+    let word = std::mem::size_of::<usize>();
+    (ENTRY_HEADER_BYTES + word + value_len + word + key.len()).next_multiple_of(PAGE)
+}
+
 /// Capacities and location of a [`FoyerStore`].
 #[derive(Debug, Clone)]
 pub struct StoreConfig {
@@ -139,6 +159,86 @@ pub struct FoyerStore {
     dir: PathBuf,
     /// What the disk tier's library reports having let go of.
     counters: counters::Counters,
+    /// Present for a store that keeps.
+    keeping: Option<Arc<Keeping>>,
+}
+
+/// What makes a keeping store keep.
+///
+/// The disk tier's flusher copies what it is handed into one buffer of
+/// `write_buffer_bytes`, and an entry that does not fit is dropped, counted
+/// (`storage_queue_buffer_overflow`, read by [`FoyerStore::dropped_writes`])
+/// and told to no one (foyer-storage 0.22.3, `engine/block/flusher.rs`,
+/// `Runner::recv`, with `Buffer::push` in `buffer.rs`). No setting of the
+/// library waits instead: the queue's threshold is another limit, upstream of
+/// the buffer. So `put` waits: what has been enqueued and not yet written
+/// never exceeds the buffer, and everything enqueued fits it.
+///
+/// The count is of bytes enqueued since the last `wait()` returned. That call
+/// returns once every entry enqueued before it has been written, which leaves
+/// the buffer empty; the lock covers the count, the barrier and the enqueue, so
+/// no entry is enqueued between the barrier and the reset.
+struct Keeping {
+    /// The write buffer, a whole number of pages as the library takes it.
+    capacity: usize,
+    /// The largest footprint the disk tier can write at all: the buffer, or a
+    /// block less its index when that is smaller.
+    largest: usize,
+    /// Bytes enqueued since the buffer was last known empty.
+    pending: tokio::sync::Mutex<usize>,
+    barriers: std::sync::atomic::AtomicU64,
+    refused: std::sync::atomic::AtomicU64,
+}
+
+impl Keeping {
+    fn new(write_buffer_bytes: usize) -> Result<Self, StoreError> {
+        let capacity = write_buffer_bytes - write_buffer_bytes % PAGE;
+        if capacity == 0 {
+            return Err(StoreError {
+                message: format!(
+                    "a write buffer of {write_buffer_bytes} bytes holds no entry ({PAGE} bytes is the least)"
+                ),
+                transient: false,
+            });
+        }
+        Ok(Self {
+            capacity,
+            largest: capacity.min(BLOCK_BYTES - BLOB_INDEX_BYTES),
+            pending: tokio::sync::Mutex::new(0),
+            barriers: Default::default(),
+            refused: Default::default(),
+        })
+    }
+
+    async fn insert(&self, cache: &HybridCache<String, Vec<u8>>, key: String, stored: Vec<u8>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let need = footprint(&key, stored.len());
+        if need > self.largest {
+            // The disk tier could not write it, and would drop it unseen:
+            // held by the memory tier alone, counted, and said.
+            self.refused.fetch_add(1, Relaxed);
+            tracing::warn!(
+                key,
+                bytes = stored.len(),
+                largest = self.largest,
+                "entry larger than the disk tier's write buffer: kept in memory only"
+            );
+            cache.insert_with_properties(
+                key,
+                stored,
+                HybridCacheProperties::default().with_location(Location::InMem),
+            );
+            return;
+        }
+        let mut pending = self.pending.lock().await;
+        if *pending + need > self.capacity {
+            cache.storage().wait().await;
+            self.barriers.fetch_add(1, Relaxed);
+            *pending = 0;
+        }
+        cache.insert(key, stored);
+        *pending += need;
+    }
 }
 
 /// The memory tier's word to the ledger: an entry let go of may be on the
@@ -232,6 +332,26 @@ impl FoyerStore {
         self.counters.dropped()
     }
 
+    /// Entries a [keeping](FoyerStore::keeping) store was handed that the disk
+    /// tier can never write, being larger than its write buffer (or a block):
+    /// held in memory only, so a reopened store does not have them. A
+    /// `ContentStore::put` may decline and reports nothing, so this is where a
+    /// host reads it; each is also logged. Zero for a store that is only a
+    /// cache.
+    pub fn refused_writes(&self) -> u64 {
+        self.keeping
+            .as_ref()
+            .map_or(0, |k| k.refused.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// How many times a [keeping](FoyerStore::keeping) store's `put` waited
+    /// for the disk to write what was enqueued, to keep within its buffer.
+    pub fn write_barriers(&self) -> u64 {
+        self.keeping
+            .as_ref()
+            .map_or(0, |k| k.barriers.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     /// Builds a store with an explicit configuration.
     ///
     /// An entry reaches the disk when the memory tier lets go of it: what is
@@ -246,6 +366,15 @@ impl FoyerStore {
     /// as it is put, whether or not the memory tier still holds it: after
     /// [`FoyerStore::close`], all of it is there for the next process. For
     /// what is costly to fetch again and never changes — an archive's blocks.
+    ///
+    /// To keep, `put` waits when it is ahead of the disk by more than
+    /// [`StoreConfig::write_buffer_bytes`], instead of letting the disk tier
+    /// drop what does not fit its buffer — which it does, silently, counted
+    /// only as `storage_queue_buffer_overflow` ([`FoyerStore::dropped_writes`]).
+    /// A store that is only a cache keeps dropping under pressure, by design.
+    /// An entry larger than the buffer cannot be written: it stays in memory,
+    /// and [`FoyerStore::refused_writes`] counts it. Fails if the buffer holds
+    /// less than a page.
     pub async fn keeping(cfg: StoreConfig) -> Result<Self, StoreError> {
         Self::build(cfg, foyer::HybridCachePolicy::WriteOnInsertion).await
     }
@@ -256,15 +385,25 @@ impl FoyerStore {
             .with_capacity(cfg.disk_bytes)
             .build()
             .map_err(|e| StoreError::from_error(&e))?;
-        // Writes to the disk go through a queue, and foyer DROPS what arrives
-        // while that queue is over its threshold (32 MiB by default): right
-        // for a cache that may forget, and the reason a store asked to keep
-        // would otherwise keep a tenth of a film's blocks (measured: 23 of
-        // 530 blocks of 700 kB). A keeping store never drops: its queue has
-        // no threshold worth the name, and holds what the disk has not yet
-        // taken.
+        // Writes to the disk go through a queue into one buffer, and foyer
+        // DROPS what arrives while the queue is over its threshold, and what
+        // does not fit the buffer: right for a cache that may forget, and the
+        // reason a store asked to keep would otherwise keep a fifth of a
+        // film's blocks (measured: 93 of 530 blocks of 700 KiB put as fast as
+        // they come). A keeping store never lets either happen: `Keeping`
+        // holds `put` back so that what is enqueued fits the buffer, and the
+        // queue's threshold, which counts the same bytes, is lifted so that it
+        // never speaks first.
+        let keeping = match policy {
+            foyer::HybridCachePolicy::WriteOnInsertion => {
+                Some(Arc::new(Keeping::new(cfg.write_buffer_bytes)?))
+            }
+            foyer::HybridCachePolicy::WriteOnEviction => None,
+        };
         let engine = match policy {
             foyer::HybridCachePolicy::WriteOnInsertion => BlockEngineConfig::new(device)
+                .with_block_size(BLOCK_BYTES)
+                .with_blob_index_size(BLOB_INDEX_BYTES)
                 .with_buffer_pool_size(cfg.write_buffer_bytes)
                 .with_submit_queue_size_threshold(usize::MAX / 2),
             foyer::HybridCachePolicy::WriteOnEviction => BlockEngineConfig::new(device),
@@ -301,6 +440,7 @@ impl FoyerStore {
             ledger: heard,
             dir: cfg.dir,
             counters,
+            keeping,
         })
     }
 }
@@ -352,7 +492,13 @@ impl ContentStore for FoyerStore {
             value.len() as u64,
             tuile_core::storage::is_absent(&value),
         );
-        self.cache.insert(key, Stamped::join(deadline, &value));
+        let stored = Stamped::join(deadline, &value);
+        match &self.keeping {
+            Some(keeping) => keeping.insert(&self.cache, key, stored).await,
+            None => {
+                self.cache.insert(key, stored);
+            }
+        }
     }
 
     /// The memory tier and the disk tier's index, without a read: an entry
@@ -1222,5 +1368,101 @@ mod tests {
             (count, 0),
             "(blocks found, writes dropped)"
         );
+    }
+
+    /// An entry the disk tier can never write must not vanish unseen: it stays
+    /// in memory, is counted where a host reads it, and costs the others
+    /// nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_entry_larger_than_the_buffer_is_refused_counted_and_kept_in_memory() {
+        const BUFFER: usize = 8 << 20;
+        let dir = tempfile::tempdir().expect("dir");
+        let cfg = || StoreConfig {
+            memory_bytes: 256 << 20,
+            disk_bytes: 4 << 30,
+            write_buffer_bytes: BUFFER,
+            ..config(dir.path())
+        };
+        let first = FoyerStore::keeping(cfg()).await.expect("store");
+        let huge = Bytes::from(vec![5u8; BUFFER]);
+        first.put("huge", huge.clone(), None).await;
+        for i in 0..40u8 {
+            first
+                .put(&format!("small/{i}"), Bytes::from(vec![i; 500 << 10]), None)
+                .await;
+        }
+        let in_memory = first.get("huge").await.is_some_and(|b| b == huge);
+        first.close().await.expect("close");
+        let (refused, dropped) = (first.refused_writes(), first.dropped_writes());
+        drop(first);
+        let second = FoyerStore::with_config(cfg()).await.expect("reopen");
+        let mut found = 0;
+        for i in 0..40u8 {
+            found += usize::from(
+                second
+                    .get(&format!("small/{i}"))
+                    .await
+                    .is_some_and(|b| b.len() == 500 << 10 && b[0] == i),
+            );
+        }
+        println!("refused {refused}, dropped {dropped}, {found} of 40 small blocks found");
+        assert_eq!(
+            (in_memory, refused, dropped, found),
+            (true, 1, 0, 40),
+            "(refused entry served from memory, refused, dropped, small blocks found)"
+        );
+    }
+
+    /// The bound is the library's, to the byte: an entry whose footprint is
+    /// the whole buffer is written, alone and between others, and one byte
+    /// more is refused. A header or a page rounding the arithmetic got wrong
+    /// would drop the first or refuse nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_largest_entry_that_fits_the_buffer_is_written_and_the_next_byte_is_refused() {
+        const BUFFER: usize = 8 << 20;
+        let key = "block/x";
+        let fits = BUFFER - (ENTRY_HEADER_BYTES + 16 + key.len() + Stamped::PREFIX);
+        assert_eq!(footprint(key, Stamped::PREFIX + fits), BUFFER);
+        assert_eq!(footprint(key, Stamped::PREFIX + fits + 1), BUFFER + PAGE);
+        let dir = tempfile::tempdir().expect("dir");
+        let cfg = || StoreConfig {
+            memory_bytes: 256 << 20,
+            disk_bytes: 4 << 30,
+            write_buffer_bytes: BUFFER,
+            ..config(dir.path())
+        };
+        let first = FoyerStore::keeping(cfg()).await.expect("store");
+        for i in 0..3u8 {
+            first
+                .put(&format!("before/{i}"), Bytes::from(vec![i; 1 << 20]), None)
+                .await;
+        }
+        first.put(key, Bytes::from(vec![9u8; fits]), None).await;
+        first
+            .put(&format!("{key}2"), Bytes::from(vec![8u8; fits + 1]), None)
+            .await;
+        first.put("after", Bytes::from(vec![7u8; 1 << 20]), None).await;
+        first.close().await.expect("close");
+        let (refused, dropped) = (first.refused_writes(), first.dropped_writes());
+        drop(first);
+        let second = FoyerStore::with_config(cfg()).await.expect("reopen");
+        let whole = |b: Option<Bytes>, len: usize, byte: u8| {
+            b.is_some_and(|b| b.len() == len && b[0] == byte)
+        };
+        let fit = whole(second.get(key).await, fits, 9);
+        let after = whole(second.get("after").await, 1 << 20, 7);
+        println!("refused {refused}, dropped {dropped}, largest found {fit}, after found {after}");
+        assert_eq!((refused, dropped, fit, after), (1, 0, true, true));
+    }
+
+    #[tokio::test]
+    async fn a_keeping_store_refuses_a_buffer_that_holds_no_entry() {
+        let dir = tempfile::tempdir().expect("dir");
+        let built = FoyerStore::keeping(StoreConfig {
+            write_buffer_bytes: PAGE - 1,
+            ..config(dir.path())
+        })
+        .await;
+        assert!(built.is_err_and(|e| !e.is_transient()));
     }
 }
