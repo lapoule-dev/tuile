@@ -25,13 +25,30 @@ arrow-array = "58.4.0"
 arrow-schema = "58.4.0"
 parquet = { version = "58.4.0", default-features = false, features = ["arrow", "snap"] }
 serde = { workspace = true }
+serde_json = { workspace = true }
 toml = "1.1"
-# The scenario's key.
+# The scenario's key, the corridor's, and every archive's checksum.
 sha2 = "0.11"
-tokio = { workspace = true }
+# The corridor server: a handler and a body, nothing else of axum's.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+# The archive format, read from memory and written: only the reader and the
+# writer (no object store, no HTTP client, no memory map). The workspace's
+# patched fork, as the tile server uses it.
+pmtiles = { version = "0.24", default-features = false, features = ["iter-async", "write"] }
+tokio = { workspace = true, features = ["net", "time", "sync", "signal"] }
 url = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# Only to hold the bench's two small copies of its conventions (the grid's
+# archive coordinate, the writer) to the originals: see
+# `tests/pin_tile_server.rs`. The binary links none of it.
+tuile-tile-server = { version = "0.19.0", path = "../tuile-tile-server" }
+# A synthetic imagery pyramid: JPEG tiles.
+image = { workspace = true }
+# The paused clock the link's scheduler is tested under.
+tokio = { workspace = true, features = ["net", "time", "sync", "signal", "test-util", "io-util"] }

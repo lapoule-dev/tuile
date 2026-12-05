@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+//! The corridor format: what is read, what is refused, what is declared and
+//! what answers a tile. On a synthetic corridor the tests build themselves.
+
+mod common;
+
+use common::{build, standard, Built, Plan, BOUNDS, GLOBE, TERRAIN_MAX};
+use tuile_bench::corridor::{Corridor, Lookup, Role, Spec, StageOptions};
+use tuile_bench::scenario::Scenario;
+use tuile_terrain::{HeightfieldSource, TileCoord};
+
+async fn open(built: &Built) -> Corridor {
+    Corridor::open(&built.dir, StageOptions::default())
+        .await
+        .expect("the corridor opens")
+}
+
+#[tokio::test]
+async fn a_corridor_opens_and_its_digest_and_size_are_reported() {
+    let root = tempfile::tempdir().expect("dir");
+    let built = build(root.path(), "synthetic", &standard());
+    let corridor = open(&built).await;
+    assert_eq!(corridor.digest, built.digest);
+    assert_eq!(corridor.spec.name, "synthetic");
+    assert_eq!(corridor.layers().len(), 4);
+    let on_disk: u64 = corridor
+        .spec
+        .layers
+        .iter()
+        .map(|l| {
+            std::fs::metadata(built.dir.join(&l.archive))
+                .expect("meta")
+                .len()
+        })
+        .sum();
+    assert_eq!(corridor.staged_bytes(), on_disk);
+    assert_eq!(
+        corridor.layers().iter().map(|s| s.bytes).sum::<u64>(),
+        on_disk
+    );
+}
+
+/// A byte changed in an archive: the corridor is refused, by layer.
+#[tokio::test]
+async fn a_wrong_sha256_refuses_the_corridor() {
+    let root = tempfile::tempdir().expect("dir");
+    let built = build(root.path(), "synthetic", &standard());
+    let path = built.dir.join("imagery-fine.pmtiles");
+    let mut bytes = std::fs::read(&path).expect("archive");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&path, bytes).expect("write");
+    let e = Corridor::open(&built.dir, StageOptions::default())
+        .await
+        .err()
+        .expect("refused");
+    assert!(
+        e.contains("imagery-fine") && e.contains("sha256"),
+        "the refusal names the layer and the checksum: {e}"
+    );
+}
+
+/// The corridor.toml edited after the fact: its digest no longer names its
+/// directory.
+#[tokio::test]
+async fn a_corridor_toml_that_is_not_its_directorys_is_refused() {
+    let root = tempfile::tempdir().expect("dir");
+    let built = build(root.path(), "synthetic", &standard());
+    let file = built.dir.join("corridor.toml");
+    let text = std::fs::read_to_string(&file).expect("toml");
+    std::fs::write(&file, format!("{text}\n")).expect("write");
+    let e = Corridor::open(&built.dir, StageOptions::default())
+        .await
+        .err()
+        .expect("refused");
+    assert!(e.contains("digest"), "{e}");
+}
+
+#[tokio::test]
+async fn a_corridor_in_another_corridors_directory_is_refused() {
+    let root = tempfile::tempdir().expect("dir");
+    let built = build(root.path(), "synthetic", &standard());
+    let other = root.path().join("corridors").join("another");
+    std::fs::create_dir_all(&other).expect("dir");
+    let moved = other.join(&built.digest);
+    std::fs::rename(&built.dir, &moved).expect("move");
+    let e = Corridor::open(&moved, StageOptions::default())
+        .await
+        .err()
+        .expect("refused");
+    assert!(e.contains("synthetic"), "{e}");
+}
+
+/// The limit is checked before any archive is read.
+#[tokio::test]
+async fn staging_beyond_the_limit_is_refused_before_reading() {
+    let root = tempfile::tempdir().expect("dir");
+    let built = build(root.path(), "synthetic", &standard());
+    // A byte flipped too: were an archive read first, the refusal would be
+    // the checksum's.
+    let path = built.dir.join("terrain-fine.pmtiles");
+    let mut bytes = std::fs::read(&path).expect("archive");
+    bytes[0] ^= 0xff;
+    std::fs::write(&path, bytes).expect("write");
+    let e = Corridor::open(
+        &built.dir,
+        StageOptions {
+            max_staged_bytes: Some(1),
+        },
+    )
+    .await
+    .err()
+    .expect("refused");
+    assert!(e.contains("allowed to stage"), "{e}");
+}
+
+fn spec_text(edit: impl Fn(String) -> String) -> String {
+    let root = tempfile::tempdir().expect("dir");
+    let built = build(root.path(), "synthetic", &standard());
+    edit(built.text)
+}
+
+#[test]
+fn what_cannot_be_a_corridor_is_refused() {
+    assert!(Spec::parse(&spec_text(|t| t)).is_ok());
+    let refused = [
+        ("name = \"synthetic\"", "name = \"Not Valid\""),
+        (
+            "west = 0.0\nsouth = 43.0\neast = 2.0",
+            "west = 3.0\nsouth = 43.0\neast = 2.0",
+        ),
+        ("min_level = 4", "min_level = 9"),
+        ("max_level = 3", "max_level = 31"),
+        (
+            "archive = \"imagery-fine.pmtiles\"",
+            "archive = \"terrain-fine.pmtiles\"",
+        ),
+        (
+            "archive = \"imagery-fine.pmtiles\"",
+            "archive = \"imagery fine.pmtiles\"",
+        ),
+        ("licence = \"none\"", "licence = \"\""),
+        ("role = \"imagery\"", "role = \"elevation\""),
+        ("[bounds]", "extra = 1\n[bounds]"),
+    ];
+    for (from, to) in refused {
+        let text = spec_text(|t| t.replacen(from, to, 1));
+        assert!(Spec::parse(&text).is_err(), "{from} -> {to} is refused");
+    }
+    // A corridor without a terrain layer, or without an imagery one.
+    for role in ["terrain", "imagery"] {
+        let text = spec_text(|t| t.replace(&format!("role = \"{role}\""), "role = \"imagery\""));
+        let has_both = text.contains("role = \"terrain\"") && text.contains("role = \"imagery\"");
+        assert_eq!(Spec::parse(&text).is_ok(), has_both);
+    }
+}
+
+fn scenario_naming(corridor: &str, digest: &str) -> String {
+    format!(
+        "[scenario]\nname = \"s\"\ncorridor = {corridor:?}\ncorridor_digest = {digest:?}\n\
+         refresh_hz = 60\npace = \"wall\"\n\n[follow]\nlead_s = 2.0\nsmooth_s = 1.5\n\
+         clearance_m = 60\n\n[[segment]]\nkind = \"hold\"\nseconds = 3\n\n[[segment]]\n\
+         kind = \"path\"\nwaypoints = [\"0.10,42.80,agl=150:90,-6:120\", \
+         \"0.30,42.75,agl=120:110,-4:120\"]\n"
+    )
+}
+
+/// The scenario lot left `corridor_digest` unchecked: it is checked here,
+/// against the corridor that was opened.
+#[tokio::test]
+async fn the_scenarios_corridor_digest_is_checked_against_the_corridor() {
+    let root = tempfile::tempdir().expect("dir");
+    let built = build(root.path(), "synthetic", &standard());
+    let corridor = open(&built).await;
+    let parse = |text: &str| Scenario::parse(text).expect("a scenario");
+    corridor
+        .check_scenario(&parse(&scenario_naming("synthetic", &built.digest)))
+        .expect("the corridor it was composed over");
+    let e = corridor
+        .check_scenario(&parse(&scenario_naming("synthetic", "0123456789abcdef")))
+        .expect_err("another digest");
+    assert!(
+        e.contains("0123456789abcdef") && e.contains(&built.digest),
+        "{e}"
+    );
+    let e = corridor
+        .check_scenario(&parse(&scenario_naming("elsewhere", &built.digest)))
+        .expect_err("another corridor");
+    assert!(e.contains("elsewhere"), "{e}");
+    // A scenario that names no digest binds nothing: refused.
+    let without = scenario_naming("synthetic", "x")
+        .lines()
+        .filter(|l| !l.starts_with("corridor_digest"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(corridor.check_scenario(&parse(&without)).is_err());
+}
+
+/// A terrain layer declares the tiles that touch its bounds, exactly the
+/// ones the relief itself covers: tile-aligned, at every level of its band.
+#[test]
+fn a_terrain_layer_declares_what_the_relief_covers() {
+    let spec = Spec::parse(&spec_text(|t| t)).expect("spec");
+    let relief = HeightfieldSource::new(common::Slope, TERRAIN_MAX);
+    let fine = spec
+        .layers
+        .iter()
+        .find(|l| l.name == "terrain-fine")
+        .expect("fine");
+    for level in 0..=TERRAIN_MAX {
+        let (nx, ny) = (1u64 << (level + 1), 1u64 << level);
+        for x in 0..nx {
+            for y in 0..ny {
+                let want = (4..=TERRAIN_MAX).contains(&level)
+                    && relief.covers(TileCoord::new(level, x, y));
+                assert_eq!(fine.declares(level, x, y), want, "terrain {level}/{x}/{y}");
+            }
+        }
+    }
+}
+
+/// The web-mercator tile holding a place.
+fn mercator_tile(lon: f64, lat: f64, z: u32) -> (u64, u64) {
+    let n = f64::from(1u32 << z);
+    let x = ((lon + 180.0) / 360.0 * n).floor();
+    let phi = lat.to_radians();
+    let y = ((1.0 - (phi.tan() + 1.0 / phi.cos()).ln() / std::f64::consts::PI) / 2.0 * n).floor();
+    (x as u64, y as u64)
+}
+
+#[test]
+fn an_imagery_layer_declares_the_tiles_that_touch_its_bounds() {
+    let spec = Spec::parse(&spec_text(|t| t)).expect("spec");
+    let fine = spec
+        .layers
+        .iter()
+        .find(|l| l.name == "imagery-fine")
+        .expect("fine");
+    let globe = spec
+        .layers
+        .iter()
+        .find(|l| l.name == "imagery-globe")
+        .expect("globe");
+    for z in 6..=8 {
+        // The four corners of the bounds, and the middle, are declared.
+        for (lon, lat) in [
+            (BOUNDS.west + 1e-6, BOUNDS.north - 1e-6),
+            (BOUNDS.east - 1e-6, BOUNDS.south + 1e-6),
+            (1.0, 44.0),
+        ] {
+            let (x, y) = mercator_tile(lon, lat, z);
+            assert!(fine.declares(z, x, y), "{lon},{lat} at {z}: {x}/{y}");
+        }
+        // The neighbours beyond the corners are not.
+        let (x0, y0) = mercator_tile(BOUNDS.west + 1e-6, BOUNDS.north - 1e-6, z);
+        let (x1, y1) = mercator_tile(BOUNDS.east - 1e-6, BOUNDS.south + 1e-6, z);
+        assert!(!fine.declares(z, x0 - 1, y0));
+        assert!(!fine.declares(z, x0, y0 - 1));
+        assert!(!fine.declares(z, x1 + 1, y1));
+        assert!(!fine.declares(z, x1, y1 + 1));
+    }
+    // Outside its levels, nothing; the globe layer declares its whole band.
+    assert!(!fine.declares(5, 16, 11));
+    assert!(globe.declares(0, 0, 0));
+    assert!(globe.declares(5, 31, 31));
+    assert!(!globe.declares(6, 0, 0));
+    let _ = GLOBE;
+}
+
+/// Terrain's `layer.json` advertises the union of what the terrain layers
+/// declare, so a viewer asks for no terrain outside it.
+#[test]
+fn the_terrain_layer_json_is_the_union_of_what_the_layers_declare() {
+    let spec = Spec::parse(&spec_text(|t| t)).expect("spec");
+    let layer = spec.terrain_layer_json();
+    assert_eq!((layer.minzoom, layer.maxzoom), (0, TERRAIN_MAX));
+    assert!(layer.has_extension("octvertexnormals"));
+    assert!(layer.is_quantized_mesh());
+    let relief = HeightfieldSource::new(common::Slope, TERRAIN_MAX);
+    for level in 0..=TERRAIN_MAX {
+        let (nx, ny) = (1u64 << (level + 1), 1u64 << level);
+        for x in 0..nx {
+            for y in 0..ny {
+                let c = TileCoord::new(level, x, y);
+                assert_eq!(layer.is_available(c), relief.covers(c), "{level}/{x}/{y}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tile_is_answered_by_the_first_layer_that_declares_and_holds_it() {
+    let root = tempfile::tempdir().expect("dir");
+    // Two imagery layers that both declare level 6 over the corridor: file
+    // order is the precedence.
+    let plans = vec![
+        Plan::terrain("terrain-all", 0, TERRAIN_MAX),
+        Plan::imagery("imagery-first", 6, 7, None),
+        Plan::imagery("imagery-second", 6, 8, None),
+    ];
+    let built = build(root.path(), "precedence", &plans);
+    let corridor = open(&built).await;
+    let (x, y) = mercator_tile(1.0, 44.0, 6);
+    let Lookup::Held { layer, bytes } = corridor.lookup(Role::Imagery, 6, x, y).await else {
+        panic!("held");
+    };
+    assert_eq!(corridor.layers()[layer].layer.name, "imagery-first");
+    assert_eq!(
+        &bytes[..],
+        &built.tiles[&("imagery-first".to_owned(), 6, x, y)][..]
+    );
+    // Level 8 is only the second layer's.
+    let (x, y) = mercator_tile(1.0, 44.0, 8);
+    let Lookup::Held { layer, bytes } = corridor.lookup(Role::Imagery, 8, x, y).await else {
+        panic!("held");
+    };
+    assert_eq!(corridor.layers()[layer].layer.name, "imagery-second");
+    assert_eq!(
+        &bytes[..],
+        &built.tiles[&("imagery-second".to_owned(), 8, x, y)][..]
+    );
+}
+
+#[tokio::test]
+async fn a_declared_tile_no_archive_holds_is_incomplete_and_one_nobody_declares_is_outside() {
+    let root = tempfile::tempdir().expect("dir");
+    let (x, y) = mercator_tile(1.0, 44.0, 7);
+    let mut hole = Plan::imagery("imagery-fine", 6, 8, None);
+    hole.omit.push((7, x, y));
+    let plans = vec![
+        Plan::terrain("terrain-all", 0, TERRAIN_MAX),
+        hole,
+        Plan::imagery("imagery-globe", 0, 5, Some(GLOBE)),
+    ];
+    let built = build(root.path(), "defective", &plans);
+    let corridor = open(&built).await;
+    assert_eq!(
+        corridor.lookup(Role::Imagery, 7, x, y).await,
+        Lookup::Incomplete
+    );
+    // Level 9: no layer's band. Far from the corridor at level 7: none's box.
+    assert_eq!(
+        corridor.lookup(Role::Imagery, 9, 0, 0).await,
+        Lookup::Outside
+    );
+    assert_eq!(
+        corridor.lookup(Role::Imagery, 7, 0, 0).await,
+        Lookup::Outside
+    );
+    assert_eq!(
+        corridor.lookup(Role::Terrain, 2, 0, 0).await,
+        Lookup::Outside
+    );
+}
