@@ -187,6 +187,8 @@ struct Keeping {
     /// Bytes enqueued since the buffer was last known empty.
     pending: tokio::sync::Mutex<usize>,
     barriers: std::sync::atomic::AtomicU64,
+    /// Nanoseconds `put` spent in barriers, the lock's queue not included.
+    held_back: std::sync::atomic::AtomicU64,
     refused: std::sync::atomic::AtomicU64,
 }
 
@@ -206,6 +208,7 @@ impl Keeping {
             largest: capacity.min(BLOCK_BYTES - BLOB_INDEX_BYTES),
             pending: tokio::sync::Mutex::new(0),
             barriers: Default::default(),
+            held_back: Default::default(),
             refused: Default::default(),
         })
     }
@@ -232,8 +235,11 @@ impl Keeping {
         }
         let mut pending = self.pending.lock().await;
         if *pending + need > self.capacity {
+            let began = std::time::Instant::now();
             cache.storage().wait().await;
             self.barriers.fetch_add(1, Relaxed);
+            self.held_back
+                .fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
             *pending = 0;
         }
         cache.insert(key, stored);
@@ -346,10 +352,20 @@ impl FoyerStore {
 
     /// How many times a [keeping](FoyerStore::keeping) store's `put` waited
     /// for the disk to write what was enqueued, to keep within its buffer.
+    /// One is taken for every [`StoreConfig::write_buffer_bytes`] put, however
+    /// idle the disk: the store knows the disk has caught up only by asking.
     pub fn write_barriers(&self) -> u64 {
         self.keeping
             .as_ref()
             .map_or(0, |k| k.barriers.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// The time `put` has spent waiting in those barriers, all callers
+    /// together: what keeping costs the writers.
+    pub fn write_wait(&self) -> Duration {
+        Duration::from_nanos(self.keeping.as_ref().map_or(0, |k| {
+            k.held_back.load(std::sync::atomic::Ordering::Relaxed)
+        }))
     }
 
     /// Builds a store with an explicit configuration.
