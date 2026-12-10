@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) lapoule.dev
-"""`manifest.json` (§3.3), typed. Every field the specification lists is read; a missing or mistyped one is an error."""
+"""The manifest (§3.3), typed: the JSON of the session's `tuile.bench.manifest` metadata record. Every field the
+specification lists is read; a missing or mistyped one is an error, a field it does not list is ignored."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
-from .schema import Obj, check_schema
+from .schema import check_schema
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class Host:
 class Validity:
     valid: bool
     reasons: tuple[str, ...]
+    unevaluated: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,15 @@ class Counts:
     frames_drawn: int
     frames_captured: int
     aux_frames: int
+    frames_refused: int
+    frames_lost: int
+    readback_slots_start: int
+    readback_slots: int
     readback_high_water: int
+    readback_bytes: int
+    readback_bytes_max: int
+    requests: int
+    requests_outside_coverage: int
     capture_render_us_max: int
 
 
@@ -68,10 +77,14 @@ class Manifest:
     validity: Validity
     checker_version: str
     checker_options: dict[str, float | int | str]
-    files: dict[str, tuple[int, str]]
+    session_sha256: str
+    """The session's bytes as the run recorded them, before the checker added its records."""
 
 
-def parse_manifest(raw: object, where: str = "manifest.json") -> Manifest:
+COUNTS: tuple[str, ...] = tuple(Counts.__dataclass_fields__)
+
+
+def parse_manifest(raw: object, where: str = "tuile.bench.manifest") -> Manifest:
     o = check_schema(raw, where)
     vp = o._typed("render.viewport", list, "[width, height]")
     if len(vp) != 2 or not all(isinstance(v, int) and not isinstance(v, bool) for v in vp):
@@ -108,15 +121,9 @@ def parse_manifest(raw: object, where: str = "manifest.json") -> Manifest:
         network_seed=o.integer("network.seed"),
         sources=tuple({k: s.string(k) for k in ("role", "source", "licence", "attribution", "archive", "sha256")}
                       for s in o.objs("sources")),
-        counts=Counts(c.integer("frames_drawn"), c.integer("frames_captured"), c.integer("aux_frames"),
-                      c.integer("readback_high_water"), c.integer("capture_render_us_max")),
-        validity=Validity(o.boolean("validity.valid"), o.strs("validity.reasons")),
+        counts=Counts(*(c.integer(k) for k in COUNTS)),
+        validity=Validity(o.boolean("validity.valid"), o.strs("validity.reasons"), o.strs("validity.unevaluated")),
         checker_version=o.string("checker.version"),
         checker_options={k: v for k, v in opts.items()},
-        files={k: (Obj(v, f"{where}.files.{k}").integer("bytes"), Obj(v, f"{where}.files.{k}").string("sha256"))
-               for k, v in o.obj("files").data.items()},
+        session_sha256=o.string("session.sha256"),
     )
-
-
-def read_manifest(data: bytes, where: str = "manifest.json") -> Manifest:
-    return parse_manifest(json.loads(data), where)
