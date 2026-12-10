@@ -27,7 +27,7 @@ The page reads a store through two requests only:
 
 `<store>` is `/store` on the page's own origin (`?store=/path` picks another
 path of the same origin). The development server answers both from a
-directory; the edge worker (the next pull request) answers both from the
+directory; the edge worker (`worker/`, see its README) answers both from the
 bucket. The specification has no index file: the page lists by prefix and
 ignores a run directory without `manifest.json`.
 
