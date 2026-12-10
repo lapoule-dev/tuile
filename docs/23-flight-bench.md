@@ -54,34 +54,42 @@ It is not:
 ## 2. Architecture
 
 ```text
-scenario.toml ──composer──▶ tape.mcap ─┐
-corridor archives ──────────────────────┤
-                                        ▼
+scenario.toml ──composer──▶ tape.mcap (cameras, /flight/*) ─┐
+corridor archives ───────────────────────────────────────────┤
+                                                             ▼
                      runner (GPU batch job, one task)
    stage the corridor in memory ─▶ shaped loopback server ─▶ headless viewer, Pace::Wall
                                                               │ readback buffer (never waits)
-                         ┌────────────────────┬───────────────┼──────────────┐
-                    frames.mp4           aux.mcap        session.mcap     validity
-                         └──────── checker (bounded streams) ─┘
-                      lifecycle.parquet · anomalies.parquet · summary.json
-                                        ▼
-                      object-store bucket ◀── edge worker behind an access policy ── page
-                                        ▲
-                                 notebooks (lab/bench)
+                                                              ▼
+              session.mcap: cameras, /flight/*, /viewer/*, /budget/*, /fetch/*,
+                            /server/requests, /video, /aux/*
+                                                              │
+                         checker (bounded streams) ───────────┤ adds /anomalies,
+                                                              │ tuile.bench.summary, tuile.bench.manifest
+                                                              ▼
+                      session.mcap, complete ──▶ object-store bucket
+                                    ◀── edge worker behind an access policy ── page
+                                                              ▲
+                                                   notebooks (lab/bench)
 ```
+
+**A run is one file**, its `session.mcap`. The pictures, the aux planes, the
+flight as composed, the anomalies, the summary and the manifest are all in it:
+nothing is written beside it. A resource's lifecycle is not a table: it is read
+from the session's raw topics (§3.6).
 
 | Part | Lives in | What exists today |
 |---|---|---|
 | Scenario composer: a scenario file becomes a tape | `tuile-bench` (new tool crate) | Waypoint paths (`crates/tuile-tape/src/waypoints.rs`). `agl=` waypoints and `WaypointPath::plan_over(&dyn Ground, &Follow)` in #494. Zoom and orbit generators exist only as subcommands of the `tuile-tape` binary (`crates/tuile-tape/src/bin/tuile-tape/zoom.rs`, `orbit.rs`). `tuile-tape` takes the ground it is handed and gains no dependency. |
 | Wall-clock playback | `tuile-tape` (the tape's wall frame period, sampling by instant); `tuile-viewer` (`Pace` on the app and the headless entry) | Playback is frame-locked: one pose per drawn frame (`crates/tuile-viewer/src/app/tape.rs:124`, `Headless::fly` at `crates/tuile-viewer/src/control/mod.rs:758`). |
 | Runner | beside the headless runner, `examples/wgpu-viewer` | `Headless` (`crates/tuile-viewer/src/control/mod.rs`). Its `step` (`:543`) runs on the wall's refresh, but its picture read blocks on the GPU every frame (`crates/tuile-viewer/src/app/offscreen.rs:135`). |
-| Capture | `tuile-viewer` (readback buffer, aux targets); `tuile-film-native` (encoder) | `tuile_wgpu::ReadbackRing` (`crates/tuile-wgpu/src/readback.rs:140`) never waits and counts drops. A window's recording uses it (`crates/tuile-viewer/src/recording.rs:112`, `PictureSettings`: 30 fps, half scale, JPEG, `:134`). The film's hardware encode loop (`crates/tuile-film-native/src/encode.rs`, `nvenc.rs`). |
+| Capture | `tuile-viewer` (readback buffer, aux targets, the run's sink writing `/video`); `tuile-film-native` (encoder) | `tuile_wgpu::ReadbackRing` (`crates/tuile-wgpu/src/readback.rs:140`) never waits and counts drops. A window's recording uses it (`crates/tuile-viewer/src/recording.rs:112`, `PictureSettings`: 30 fps, half scale, JPEG, `:134`) and writes its pictures on `/frame` (`Tape::push_picture`). The headless streaming capture hands every drawn frame to a `FrameSink` (#515). The film's hardware encode loop (`crates/tuile-film-native/src/encode.rs`, `nvenc.rs`). |
 | Lifecycle topics | `tuile-budget` (records), `tuile-viewer` (tape sink), the fetchers (`/fetch/*`) | `BudgetObserver` (`crates/tuile-budget/src/observe.rs:167`), wired only in tests. `StepRecord` (`:93`), `FrameRecord` (`:134`), `BudgetEvent` (`:47`). Only `/budget/step` is on a tape, as aggregates (`crates/tuile-viewer/src/control/log.rs:153`). The planned topics are in `docs/explorations/graphics-budget-to-be-and-spec.md` (the MCAP session tape, §16). |
 | Corridor and shaped server | `tuile-bench` (bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
-| Checker | `tuile-bench` | `tuile-record` writes a Parquet row per frame (`crates/tuile-record/src/lib.rs:27`) and diagnoses luma flicker and black ground (`diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
+| Checker | `tuile-bench` | `tuile-record` diagnoses luma flicker and black ground (`crates/tuile-record/src/diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
 | Bucket, job, image build, CI launch | `integrations/bench/` | The film's GPU batch jobs (`integrations/film/infra`, `docs/22-film-jobs.md`) and their launcher (`tuile-launch-job`, `crates/tuile-farm`). |
 | Comparison page | `integrations/bench/` (edge worker and static page) | Nothing. |
-| Notebooks | `lab/bench` (typed package, strict typing, `# %%` notebooks paired by role, as `lab/overzoom`) | Nothing. |
+| Notebooks | `lab/bench` (typed package, strict typing, `# %%` notebooks paired by role, as `lab/overzoom`); reads `session.mcap` only, with the `mcap` Python package | The package and its notebooks (#501). |
 
 ## 3. The data contract
 
@@ -187,16 +195,12 @@ corridors/<corridor>/<corridor-digest>/corridor.toml
 corridors/<corridor>/<corridor-digest>/<layer>.pmtiles
 scenarios/<scenario>/<scenario-digest>/scenario.toml
 scenarios/<scenario>/<scenario-digest>/tape.mcap
-scenarios/<scenario>/<scenario-digest>/flight.parquet
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/manifest.json
 runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/session.mcap
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/aux.mcap
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/frames.mp4
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/lifecycle.parquet
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/anomalies.parquet
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/summary.json
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/timeline.json
 ```
+
+A scenario is its file and its tape; the flight as composed is in the tape
+(§3.8). A run is its `session.mcap` and nothing else (§3.4): the pictures, the aux
+planes, the anomalies, the summary and the manifest are inside it.
 
 **Identifiers**
 
@@ -213,9 +217,20 @@ different flight: its runs do not compare with the old ones.
 
 **Writing and listing**
 
-- A run's directory is written once, by its job.
-- `manifest.json` is written **last**: a directory without one is an
-  unfinished run, and every reader ignores it.
+- A run's `session.mcap` is written once, by its job, and stored only when
+  it is complete: the checker has added `/anomalies`, the summary and the
+  manifest (§3.3, §3.7) and closed the file with its summary section and
+  footer. It is uploaded as one object.
+- **A run is finished when its `session.mcap` is stored complete and carries
+  the manifest.** A lister tells a finished run from an unfinished one
+  without downloading the file, with two ranged reads:
+  1. the last 37 bytes: the footer record (opcode `0x02`, 29 bytes) and the
+     closing magic. A file without the magic there, or whose footer states a
+     `summary_start` of 0, is unfinished;
+  2. the summary section, from `summary_start` to the footer: its metadata
+     index records must name `tuile.bench.manifest`. A file without it is
+     unfinished.
+  An unfinished run is ignored by every reader.
 - Nothing is overwritten.
 - There is no index file. Readers list by prefix with `/` as delimiter. This
   avoids races between parallel runs.
@@ -231,9 +246,24 @@ different flight: its runs do not compare with the old ones.
 
 All to be written (L11).
 
-### 3.3 `manifest.json`
+### 3.3 The manifest
 
-One JSON object. To be written (L9), except where marked.
+The run's identity and validity, inside `session.mcap`, as **one MCAP metadata
+record** named `tuile.bench.manifest`. A metadata record is indexed in the file's
+summary section, so a reader finds it with the ranged reads of §3.2 and reads
+it with one more, without touching the data section.
+
+- The record's map has two keys: `schema`, the manifest's schema as a decimal
+  string (`"1"`), and `json`, the manifest itself: one JSON object, the
+  fields below, nested at their dots (`scenario.name` is `"scenario":
+  {"name": …}`), floats in shortest round-trip form.
+- It is written once, by the checker, as the last record of the data section
+  (after `/anomalies` and `tuile.bench.summary`), from what the runner and the
+  viewer recorded. A file that carries it is finished (§3.2).
+- A reader refuses a `schema` it does not know and ignores keys it does not
+  know.
+
+To be written (L9), except where marked.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -258,8 +288,8 @@ One JSON object. To be written (L9), except where marked.
 | `render.scene_instant_utc` | string | the scene instant the run is lit at; the scene clock's rate is 0 |
 | `capture.codec` | string | `"h264"` |
 | `capture.qp` | integer | the constant quantiser |
-| `capture.gop` | integer | frames between key frames |
-| `capture.b_frames` | integer | always `0`, so sample *n* of the mp4 is drawn frame *n* |
+| `capture.gop` | integer | drawn frames between key frames (§3.4, `/video`) |
+| `capture.b_frames` | integer | always `0`, so video message *n* is drawn frame *n* |
 | `capture.readback_slots` | integer | the readback buffer's depth, as derived (§4) |
 | `capture.aux_divisor` | integer | the aux planes' pixel = `aux_divisor × aux_divisor` frame pixels |
 | `capture.depth_steps_per_octave` | integer | the depth plane's quantisation (§3.5) |
@@ -268,7 +298,7 @@ One JSON object. To be written (L9), except where marked.
 | `network.seed` | integer | the shaping RNG's seed |
 | `sources` | array | one object per layer: `role`, `source`, `licence`, `attribution`, `archive`, `sha256` |
 | `counts.frames_drawn` | integer | frames the render loop drew |
-| `counts.frames_captured` | integer | frames encoded into `frames.mp4` |
+| `counts.frames_captured` | integer | frames encoded into `/video` |
 | `counts.aux_frames` | integer | frames with all aux planes |
 | `counts.frames_refused`, `counts.frames_lost` | integer | frames refused at the buffer's bound, and frames handed over and not delivered |
 | `counts.readback_slots_start`, `counts.readback_slots` | integer | the readback buffer's slots at the first frame and at the last |
@@ -281,13 +311,43 @@ One JSON object. To be written (L9), except where marked.
 | `validity.unevaluated` | array of strings | the reasons that could not be judged, §4; a run with any is not valid |
 | `checker.version` | string | `<engine-version>` of the checker |
 | `checker.options` | object | every detector option as resolved, defaults included (§5) |
-| `files` | object | per file name: `{ "bytes": integer, "sha256": string }` |
+| `session.sha256` | string | SHA-256 (hex) of the session's bytes before the checker added its records: what the run itself recorded |
+
+There is no list of files: the run is one file, and its object's size is in
+the listing.
 
 ### 3.4 `session.mcap`
+
+The run's one file. The headless viewer's session log
+(`crates/tuile-viewer/src/control/log.rs`, written through `tuile_tape::Tape`)
+is its base; the runner, the capture and the checker add their topics and
+records to it. Its contents:
+
+| Part | Where | Written by |
+|---|---|---|
+| the camera, the viewer's frames, pace and verdict | `/camera`, `/state`, `/viewer/*` (this section) | the headless log |
+| the budget and the loads | `/budget/*`, `/fetch/*` (this section) | the budget sink (#512) |
+| the server's request log | `/server/requests` (§3.1) | the runner |
+| the flight as composed | `/flight/segments`, `/flight/frame` (below) | copied from the tape when it is flown (§3.8) |
+| the pictures | `/video` (below) | the capture's sink (L4) |
+| the aux planes | `/aux/ids`, `/aux/depth`, `/aux/luma`, `/aux/draws` (§3.5) | the capture (L5) |
+| the anomalies | `/anomalies` (below, §3.7) | the checker (L8) |
+| the summary | metadata record `tuile.bench.summary` (§3.7) | the checker (L8) |
+| the manifest | metadata record `tuile.bench.manifest` (§3.3) | the checker, last (L9) |
+
+The checker cannot append to a closed MCAP file: it writes the run's
+`session.mcap` again, every record of the recorded one in its order, then its
+own topics in chunks of their own (so that a ranged reader fetches
+`/anomalies` without the pictures), then `tuile.bench.summary` and `tuile.bench.manifest`,
+then the summary section and the footer. The run's bytes before that are
+named by `session.sha256` in the manifest.
 
 **Conventions, as on every tape of tuile-tape** (exists today):
 
 - Messages are `json` with `jsonschema` schemas, schema names `tuile.*`.
+  The one exception carries bulk bytes: the aux planes are raw binary,
+  schema encoding `""` and message encoding `tuile.binary` (§3.5). The
+  video keeps the established video schema (below).
 - Floats are in Rust's shortest round-trip form.
 - 64-bit digests and ids are 16-digit hex strings.
 - Log time is tuile-tape's frame stamp, `frame × 1/60 s`
@@ -301,6 +361,10 @@ One JSON object. To be written (L9), except where marked.
 - `step`, the log's step index, on every per-frame message and wherever the
   message comes from a budget step;
 - `now_us`, on every budget and fetch message (below).
+
+The flight's topics are the exception: they come from the tape, not from a
+drawn frame or a step, and are keyed by `tape_frame` (below). `/video` keeps
+the established video schema and is keyed by its MCAP `sequence` (below).
 
 **Times**
 
@@ -354,6 +418,140 @@ as `/budget/dropped`. A run whose counts are not all zero is invalid (§4).
 | `/budget/clock` | `tuile.BudgetClock` | budget sink | once, the log's first message | `budget_us_at_origin`: the budget clock's reading at the run's origin | written (#512) |
 | `/budget/dropped` | `tuile.BudgetDropped` | budget sink | once, when the log closes | per topic, the messages the writer's queue refused | written (#512) |
 | `/budget/handover` | `tuile.BudgetHandover` | budget sink | once, when the log closes | `step`: {`calls`, `total_us`, `worst_us`}, what the step observer's whole call cost the thread that decides; `topics`: per topic {`offered` (dropped ones included), `total_us`, `worst_us`}, what copying its record and offering it cost the thread that produced it | written (#512) |
+| `/server/requests` | `tuile.ServerRequest` | the runner, from the corridor server's sink | every request | §3.1 | the record exists (`crates/tuile-bench/src/server.rs`); written into the session in L9 |
+| `/flight/segments` | `tuile.FlightSegments` | copied from the tape | once | below | to be written: in the tape (#510's composer, now), copied into the session when the tape is flown (below) |
+| `/flight/frame` | `tuile.FlightFrame` | copied from the tape | once per **tape** frame | below | as `/flight/segments` |
+| `/video` | `foxglove.CompressedVideo` | the capture's sink | every captured drawn frame | below | to be written (L4) |
+| `/aux/ids`, `/aux/depth`, `/aux/luma`, `/aux/draws` | §3.5 | the capture | every drawn frame | §3.5 | to be written (L5) |
+| `/anomalies` | `tuile.Anomaly` | the checker | per drawn frame, one per detector | below | to be written (L8) |
+
+**Metadata records** (MCAP `Metadata`, indexed in the summary section):
+
+| Name | Keys | Where | Written by |
+|---|---|---|---|
+| `tuile.pace` | `period` | the tape only; the session states the period in `/flight/segments` and the manifest | the composer (exists today) |
+| `tuile.bench.summary` | `schema` (`"1"`), `json` | §3.7 | the checker (L8) |
+| `tuile.bench.manifest` | `schema` (`"1"`), `json` | §3.3 | the checker, last (L9) |
+
+#### `/flight/segments` and `/flight/frame`: the flight as composed
+
+Written by the composer into `tape.mcap` (§3.8), beside `/camera`, and copied
+into `session.mcap` when the tape is flown. They are the motion the scenario
+asked for, keyed by **tape frame**, not by drawn frame: a reader joins them to
+the drawn frames through `/viewer/pace` `tape_s` (interpolating between two
+tape frames, or taking the tape frame at or before it, `tape_frame`).
+
+Encoding: `json`, schemas `jsonschema`, as every topic of the tape. In the
+tape, a message's log time is its tape frame's stamp (`tape_frame ×
+NANOS_PER_FRAME`, as `/camera`'s), `/flight/segments` at 0. In the session,
+both are stamped at the step at which the tape began to be flown, like every
+message pushed at that step: log time measures nothing.
+
+`/flight/segments`, `tuile.FlightSegments`, one message:
+
+| Field | Type | Unit / meaning |
+|---|---|---|
+| `version` | integer | `1` |
+| `period` | string | the tape's frame period as its exact reduced fraction of a second (`"1/60"`), as `tuile.pace` states it |
+| `frames` | integer | the tape's frames |
+| `segments` | array | one object per scenario segment, in the scenario's order |
+| `segments[].index` | integer | from 0 |
+| `segments[].kind` | string | `hold`, `path`, `zoom`, `orbit`; a reader shows a kind it does not know by its name and never refuses a run for it |
+| `segments[].first_frame` | integer | its first tape frame |
+| `segments[].frames` | integer | its tape frames |
+| `segments[].start_s`, `segments[].end_s` | number | s: the tape instants of its first and last frames |
+
+`/flight/frame`, `tuile.FlightFrame`, one message per tape frame, in order:
+
+| Field | Type | Unit / meaning |
+|---|---|---|
+| `version` | integer | `1` |
+| `tape_frame` | integer | the tape frame's index, from 0 |
+| `tape_s` | number | s: its instant, index × the tape's period |
+| `segment` | integer | index of the scenario segment it belongs to |
+| `segment_kind` | string | that segment's kind |
+| `lon_deg`, `lat_deg` | number | degrees: the camera's position (f64) |
+| `height_m` | number | m: its ellipsoid height |
+| `ground_m` | number | m: the ground's ellipsoid height under it, from the corridor's terrain |
+| `agl_m` | number | m: `height_m − ground_m` |
+| `ground_speed_mps` | number | m/s: speed over the ground track at sea level |
+| `vertical_speed_mps` | number | m/s, positive upwards |
+| `heading_deg` | number | degrees from north through east, in [0, 360); 0 looking straight up or down |
+| `pitch_deg` | number | degrees over the horizon |
+| `turn_rate_dps` | number | degrees/s, positive clockwise seen from above |
+
+Floats are written in shortest round-trip form, so an `f64` reads back bit
+for bit. The speeds and the turn rate are backward differences over one tape
+period (the first frame takes the second's), so a held camera reads exactly
+zero.
+
+**How the session comes to carry them.** `tuile_tape::Tape::replaying` keeps,
+beside the cameras, every message of the tape on a topic under `/flight/`,
+with its schema name, its JSON schema and its payload. When the headless
+viewer is given a tape to fly (`Headless::fly`) while it writes a session log,
+the log writes those messages, unchanged, into the session at that step,
+before the first pose is flown. A tape without them adds nothing. Only the
+`/flight/` prefix is carried: the tape's `/camera` is not copied (the session
+writes the cameras actually flown), and nothing else of the tape is.
+
+#### `/video`: the run's pictures
+
+The captured frames, encoded as video, on one topic of the session. For a
+bench run `/video` **is** the picture: there is no other.
+
+- Topic `/video`, schema `foxglove.CompressedVideo`, the established MCAP
+  schema for encoded video (its name is the one MCAP viewers already
+  decode), `json` with a `jsonschema` schema like every other topic of the
+  session, as `/frame`'s `foxglove.CompressedImage` already is.
+- Payload, the schema's four fields:
+  - `timestamp`: {`sec`, `nsec`}, equal to the message's log time;
+  - `frame_id`: `"globe"`, as `/frame`'s;
+  - `format`: `"h264"`;
+  - `data`: one whole H.264 access unit, Annex B (start codes, no length
+    prefixes), base64 as the JSON schema states bytes.
+- The stream: H.264, **no B-frames** (decode order is drawn order), constant
+  quantiser, **one message per captured drawn frame**, in drawn order.
+- **Parameter sets in band**: every key frame's access unit carries the
+  sequence and picture parameter sets (SPS, PPS) before its IDR slice, so
+  every key frame is a decoder entry point and nothing is carried out of
+  band. A decoder that needs a codec string (a browser's video decoder)
+  derives `avc1.PPCCLL` from the first key frame's SPS (profile, constraint
+  flags, level).
+- **Key frame cadence**: drawn frame 0 is a key frame, then every `gop`-th
+  drawn frame (`frame mod gop = 0`), `gop` being the manifest's
+  `capture.gop`; and the first frame captured after a gap is a key frame too.
+- **Keys and joins.** The established schema has no field for the
+  contract's keys, so they are carried by the message's MCAP header:
+  `sequence` is the drawn frame (`/viewer/pace` `frame`), and the log time is
+  that frame × `NANOS_PER_FRAME` (as `Tape::push_picture` stamps the picture
+  it is given, `crates/tuile-tape/src/session.rs`). A reader joins video
+  message *n* to `/viewer/pace` `frame` *n*, which gives its `step` and
+  `tape_s`, and to `/viewer/frame` for its wall time.
+- **Seeking**: to show drawn frame *n*, a reader starts at the key frame at
+  or before it, `gop · ⌊n / gop⌋` (or the first frame after a gap, if one
+  falls between), reads `/video` from that frame's log time through the
+  file's message index, and decodes forward to *n*.
+- A frame the capture refused or lost (`frames_refused`, `frames_lost`) has
+  no message: its `sequence` is skipped, and the run is invalid (§4).
+
+**`/frame` is absent from a bench session.** `/frame`
+(`foxglove.CompressedImage`, one JPEG or PNG per picture) stays what a
+window's recording and the headless log's `Pictures` write; a bench run asks
+for neither (`Pictures::Never`), so its pictures are never stored twice.
+
+What exists today (#515): the headless streaming capture reads every drawn
+frame back through the readback buffer, never waiting, and hands it, in
+order, to a `FrameSink` (`crates/tuile-viewer/src/app/capture.rs`), tagged
+with its index among the frames drawn; no sink encodes or writes it. **To be
+written (L4)**: the run's sink, which encodes the frames it is handed into
+the stream above, off the render thread, and hands each access unit to the
+session's writer for `/video` at its drawn frame; a gap (`missed`) writes
+nothing and makes the next frame a key frame.
+
+#### `/anomalies`: the detectors' rows
+
+Specified with the figures they make, in §3.7.
+
 
 **`/budget/exchanges`: one entry per exchange attempt**
 
@@ -400,8 +598,9 @@ left out, never written as null or zero:
   load is cancelled, and a response's stated size. In a bench run these come
   from the corridor server's own request log (§3.1), which sees every request.
 
-### 3.5 `aux.mcap`
+### 3.5 The aux planes
 
+Topics of `session.mcap`, not a file of their own: the run is one file.
 Per-pixel planes at `1 / aux_divisor` of the frame's size: `aux_divisor` is 4
 by default, a runner option. Each is a **point** sample of the real pass's
 targets, not an average, so an id is never a blend of two. All to be written (L5).
@@ -409,10 +608,11 @@ targets, not an average, so an id is never a blend of two. All to be written (L5
 **Messages**
 
 - Plane messages have schema encoding `""` (raw), schema name
-  `tuile.AuxPlane`.
+  `tuile.AuxPlane`, message encoding `tuile.binary`.
 - Each message is a 16-byte little-endian header, `frame` u64, `width` u32,
   `height` u32, then the rows, top first, tightly packed.
-- Chunk compression is zstd.
+- The chunks that hold the planes are zstd-compressed; the video gains
+  nothing from it (§9).
 
 | Topic | Rate | Pixel (little-endian) | Meaning |
 |---|---|---|---|
@@ -421,94 +621,166 @@ targets, not an average, so an id is never a blend of two. All to be written (L5
 | `/aux/luma` | every drawn frame | u8 | BT.709 luma of the displayed (sRGB-encoded) picture, after the overlays |
 | `/aux/draws` | every drawn frame | JSON, `tuile.AuxDraws` | `items`: [{`index`, `mesh`, `tile_level`, `role`, `drapes`: [{`layer`, `resource`, `level`, `own` (bool: the tile's own drape, not an ancestor's)}]}] for the draw set the frame drew |
 
-### 3.6 `lifecycle.parquet`
+### 3.6 The lifecycle, read from the session's topics
 
-**One row per `(resource, generation)`**: one attempt to have a resource. A
-resource that is wanted but never started has one row, with generation null.
-Written by the checker. To be written (L8a).
+There is no lifecycle table and no lifecycle topic. A resource's lifecycle is
+read, by the checker and by the lab alike, from the raw topics already in
+`session.mcap`, joined by **resource** (the string of §3.4) and
+**generation**. To be written in the checker (L8a) and the lab (L13).
 
-| Column | Type | Unit / values | Source |
-|---|---|---|---|
-| `resource` | utf8 | §3.4 | |
-| `kind` | utf8 | `mesh`, `drape`, `sea` | |
-| `class` | utf8 | `terrain_mesh`, `drape`, `sea`, … | |
-| `tile` | uint64 | `TileId` | |
-| `tile_level` | uint32 | | |
-| `layer` | uint16, nullable | | |
-| `imagery_level` | uint32, nullable | | |
-| `generation` | uint64, nullable | | |
-| `list_first` | utf8 | `drawn`, `blocker`, `ancestor`, `candidate`: the need's list when first wanted | `/budget/need` |
-| `present_first` | bool | first wanted by the present view | `/budget/need` |
-| `wanted_us` | int64 | the step the resource entered the need for the wait this attempt serves; attempts that follow one another without the resource leaving the need share it | `/budget/need` |
-| `requested_us` | int64, nullable | `start` | `/budget/decisions` |
-| `source` | utf8, nullable | `network`, `store`, … | `/budget/decisions` |
-| `first_byte_us` | int64, nullable | the first byte left the server; null for a store read | `/server/requests` |
-| `fetched_us` | int64, nullable | the loader handed the load over | `/fetch/done` |
-| `decoded_us` | int64, nullable | `loaded`: decoded and handed to the budget | `/budget/events` |
-| `drawable_us` | int64, nullable | | `/budget/events` |
-| `uploaded_us` | int64, nullable | first frame that uploaded it | `/budget/frame` |
-| `first_drawn_us`, `first_drawn_frame` | int64, uint64, nullable | first frame whose draw set holds it | `/aux/draws` |
-| `first_drawn_role` | utf8, nullable | | `/aux/draws` |
-| `first_exact_us` | int64, nullable | first frame it was drawn as `exact` | `/aux/draws` |
-| `replaced_us` | int64, nullable | last frame it was drawn while its tile went on being drawn by another resource | `/aux/draws` |
-| `evicted_us` | int64, nullable | | `/budget/decisions` |
-| `cancelled_us`, `cancel_reason` | int64, utf8, nullable | the reason only when every cancel of that step has the same one (`cancels_by_reason`) | `/budget/decisions` |
-| `bytes` | uint64 | full size as costed | `/budget/events` |
-| `bytes_landed` | uint64, nullable | at a cancel: what the server had sent when the client closed | `/server/requests` |
-| `outcome` | utf8 | `drawn`, `cancelled`, `failed`, `evicted_undrawn`, `pending_at_end` | |
+**The unit is the attempt**, `(resource, generation)`: one try to have a
+resource. A resource wanted and never started is one attempt with no
+generation.
 
-### 3.7 `anomalies.parquet` and `summary.json`
+**Times** are put on one clock before any join: a budget or fetch message's
+`now_us` less `/budget/clock` `budget_us_at_origin` is µs since the run's
+origin; `/viewer/*` times are on that clock already.
 
-**`anomalies.parquet`**: **one row per drawn frame per detector**, rows with
-zero pixels included. Written by the checker. To be written (L8a–e).
+**The joins**
 
-| Column | Type | Unit / meaning |
+- A `start` of `/budget/decisions` opens an attempt: `(resource,
+  generation)`, its `class`, `source`, and for a drape or a sea its `level`.
+- `/fetch/done` and `/fetch/cancels` carry `(resource, generation)`.
+- `/budget/events` carries `(resource, generation)` on every event.
+- `/budget/decisions` `evict` carries the resource only: it ends the attempt
+  of that resource that is resident at that step (the latest generation that
+  was `drawable` and not evicted since).
+- `/budget/frame` carries, per uploaded resource, its name only: an upload is
+  the latest generation of that resource that was `drawable` at or before
+  the frame.
+- `/budget/draw` carries, per item, the mesh's resource and each drape's
+  resource, without generation: what a draw set holds is the resident
+  generation of each. `/budget/frame` `generation` is the step whose draw set
+  the frame drew; the draw set in force at a step is the last `/budget/draw`
+  with `step` at or before it. A frame therefore drew, for each item of that
+  draw set, its mesh and drapes, with the item's `role`.
+- A cancel followed by a landing (`/budget/events` `loaded`) of the same
+  resource with a higher generation is a new attempt; with the same
+  generation, a late landing of the cancelled one.
+- **The wait.** A resource enters the need at a step whose `/budget/need`
+  lists it (a mesh: its tile is listed; a drape `drape/<tile>/<layer>/<level>`:
+  its tile is listed and that tile's `drapes` reach `level` on `layer`) after
+  a step that did not. Attempts that follow one another without the resource
+  leaving the need share that entry: one wait, whatever was cancelled in it.
+
+**What each former column is read from**
+
+| Former column | Read from |
+|---|---|
+| `resource`, `generation` | the join keys |
+| `kind`, `tile`, `tile_level`, `layer`, `imagery_level` | the resource string (`TileId` bits: level at 54, x at 27, y at 0; the layer and the level are in a drape's or a sea's name) |
+| `class`, `source` | `/budget/decisions` `start` |
+| `list_first`, `present_first`, `wanted_us` | `/budget/need`: the step the wait began, the resource's tile `list` and `present` there |
+| `requested_us` | `/budget/decisions` `start`: the message's `now_us` |
+| `fetched_us` | `/fetch/done` `now_us` |
+| `decoded_us` | `/budget/events` `loaded` (decoded and handed to the budget: one stage, §9) |
+| `drawable_us` | `/budget/events` `drawable` |
+| `uploaded_us` | the first `/budget/frame` whose `uploaded` names it (its `now_us`, or its `/viewer/frame` wall time) |
+| `first_drawn_us`, `first_drawn_frame`, `first_drawn_role` | the first `/budget/frame` whose draw set (above) holds it, and the item's `role` |
+| `first_exact_us` | the first such frame where the item's `role` is `exact` |
+| `replaced_us` | the last such frame before one whose draw set holds another resource for the same tile (and layer, for a drape) |
+| `evicted_us` | `/budget/decisions` `evict` |
+| `cancelled_us`, `cancel_reason` | `/fetch/cancels` `now_us` (the loader carried it out), or `/budget/decisions` `cancel` (the budget decided it); the reason only when every cancel of that step has the same one (`cancels_by_reason`) |
+| `bytes` | `/budget/events` `loaded` `bytes` (full size as costed); `/fetch/done` `bytes` as delivered |
+| `outcome` | `drawn` (a first drawn frame), `cancelled`, `failed` (`/budget/events` `failed`), `evicted_undrawn`, `pending_at_end` |
+
+**What the session cannot give per attempt**
+
+- **The server's first byte** (`first_byte_us`) and **the bytes landed at a
+  cancel** (`bytes_landed`). `/server/requests` (§3.1) is in the session, but
+  it is keyed by route, level, x and y, with no resource and no generation:
+  an imagery request serves every drape its footprint overlaps, and a tile
+  asked twice is two requests with nothing naming the attempt. They are not
+  read per attempt. What is used instead: `fetched_us` (the loader's hand-over)
+  for the arrival; for the wire, `/server/requests` read on its own, per
+  tile and per route (its latency, waits, `bytes_sent` and the cancels it
+  saw), never joined to a generation.
+- **What `/aux/draws` gave**: what a frame drew is read from the draw set in
+  force (`/budget/draw` + `/budget/frame`), which is what the frame was asked
+  to draw. Whether a resource covered any **pixel** — drawn but entirely
+  hidden, or off screen — is not in those topics; it is in the aux planes
+  (`/aux/ids` and `/aux/draws`, §3.5) once L5 writes them, and only the pixel
+  detectors (§5) read it. `first_drawn_*`, `first_exact_us` and
+  `replaced_us` are draw-set times, not pixel times.
+- **A start that found no slot** is not recorded: a resource is waiting at a
+  step when it is `present` in `/budget/need`, has had no `start` since its
+  wait began, and is not yet drawn `exact`.
+
+### 3.7 `/anomalies` and the summary
+
+#### `/anomalies`
+
+A computed topic of `session.mcap`: **one message per drawn frame per
+detector**, messages with zero pixels included. Written by the checker (L8),
+into the run's `session.mcap`, before the run is stored (§3.4: in chunks of
+its own, after every recorded message). The detector is a field: one topic
+for every detector, never a topic per detector. To be written (L8a–e).
+
+- Topic `/anomalies`, schema `tuile.Anomaly`, `json` with a `jsonschema`
+  schema, as the session's other topics.
+- For each drawn frame, its messages are written in the order of the
+  `detector` list below; frames in drawn order.
+- The log time is the frame's step stamp (`step × NANOS_PER_FRAME`), so the
+  rows sit beside the step that drew the frame; it measures nothing.
+
+| Field | JSON type | Unit / meaning |
 |---|---|---|
-| `frame` | uint64 | drawn frame index |
-| `tape_s` | float64 | from `/viewer/pace` |
-| `wall_s` | float64 | seconds since the first drawn frame |
-| `frame_s` | float64 | the frame's wall duration: until the next drawn frame |
-| `detector` | utf8 | `hole_missing`, `hole_coarse`, `hole_texture_late`, `flicker`, `texture_change`, `vertex_change` |
-| `pixels` | uint32 | aux pixels flagged |
-| `fraction` | float32 | `pixels` over the aux plane's pixels |
-| `magnitude` | float32, nullable | the detector's unit (§5) at the worst flagged pixel |
-| `events` | uint32 | separate connected regions flagged |
-| `worst_resource` | utf8, nullable | the resource under the worst flagged region |
-| `segment` | uint16 | the scenario segment the frame's `tape_s` falls in (`flight.parquet`, §3.8) |
-| `ground_speed_mps` | float32 | the camera's speed over the ground at `tape_s`, interpolated from `flight.parquet` |
-| `agl_m` | float32 | the camera's height above the ground at `tape_s`, interpolated from `flight.parquet` |
-| `level_from`, `level_to` | uint32, nullable | on `flicker`, `texture_change` and `vertex_change` rows with `events` > 0: under the worst flagged region, the level drawn in the previous frame and the level drawn in this one. The drape's imagery level for `texture_change`, the mesh's tile level for `vertex_change`, and for `flicker` the two identities' levels |
-| `role_to` | utf8, nullable | same rows: the role of the draw item now under the worst region (`exact`, `held`, `fallback`) |
-| `after_cancel` | bool, nullable | same rows: the resource now drawn under the worst region had an earlier generation cancelled |
+| `version` | integer | `1` |
+| `frame` | integer | the drawn frame, from 0: `/viewer/pace` `frame`, `/video` `sequence` |
+| `step` | integer | the step that drew it (`/viewer/pace` `step`) |
+| `tape_s` | number | s: the tape instant drawn, from `/viewer/pace`; left out when the frame drew none |
+| `wall_s` | number | s since the first drawn frame, on the run's wall clock |
+| `frame_s` | number | s: the frame's wall duration, until the next drawn frame (the last frame: the median of the others) |
+| `detector` | string | `hole_missing`, `hole_coarse`, `hole_texture_late`, `holes`, `flicker`, `texture_change`, `vertex_change`, `download_delay` |
+| `pixels` | integer | aux pixels flagged; for `holes`, flagged by any of the three hole detectors, a pixel counted once; 0 on `download_delay` |
+| `fraction` | number | `pixels` over the aux plane's pixels; 0 on `download_delay` |
+| `magnitude` | number or null | the detector's unit (§5) at the worst flagged pixel; null when nothing is flagged. On `download_delay`: s, the longest wait so far of a tile the present view wants that is not yet drawn exact (§3.6); 0 when none waits |
+| `events` | integer | separate connected regions flagged (§5). On `download_delay`: how many such tiles wait at this frame |
+| `worst_resource` | string or null | the resource under the worst flagged region |
+| `segment` | integer | the scenario segment `tape_s` falls in (`/flight/frame`, §3.4) |
+| `ground_speed_mps` | number | m/s: the camera's speed over the ground at `tape_s`, interpolated from `/flight/frame` |
+| `agl_m` | number | m: its height above the ground at `tape_s`, interpolated from `/flight/frame` |
+| `level_from`, `level_to` | integer or null | on `flicker`, `texture_change` and `vertex_change` messages with `events` > 0: under the worst flagged region, the level drawn in the previous frame and the level drawn in this one. The drape's imagery level for `texture_change`, the mesh's tile level for `vertex_change`, and for `flicker` the two identities' levels; null elsewhere |
+| `role_to` | string or null | same messages: the role of the draw item now under the worst region (`exact`, `held`, `fallback`) |
+| `after_cancel` | boolean or null | same messages: the resource now drawn under the worst region had an earlier generation cancelled |
 
-The per-frame columns (`tape_s`, `wall_s`, `frame_s`, `segment`,
-`ground_speed_mps`, `agl_m`) repeat on each detector's row of the frame.
+- `holes` and `download_delay` are not pixel detectors of their own: they
+  are the per-frame terms of the `holes` and `download_delay` figures, which
+  cannot be derived from the other rows (a pixel flagged by two hole
+  detectors counts once; the wait is read from the lifecycle).
+- The per-frame fields (`step`, `tape_s`, `wall_s`, `frame_s`, `segment`,
+  `ground_speed_mps`, `agl_m`) repeat on each detector's message of the frame.
+- The cause of a visible change is read from the last four fields, not
+  stored as a name: a finer level arrived (`level_to` > `level_from`), a
+  coarser one came back (`level_to` < `level_from`), or another resource of
+  the same level took the place; and whether it follows a cancel.
+- A reader ignores a `detector` it does not know and fields it does not know.
 
-The cause of a visible change is read from the last four columns, not stored
-as a name: a finer level arrived (`level_to` > `level_from`), a coarser one
-came back (`level_to` < `level_from`), or another resource of the same level
-took the place; and whether it follows a cancel.
+#### The summary
 
-**`summary.json`**: the five figures in the owner's order. Each figure is one
-number plus its parts; all are computed over the frames of the flight, holds
-included. To be written (L8a–e).
+The five figures in the owner's order, inside `session.mcap`, as **one MCAP
+metadata record** named `tuile.bench.summary`, carried as the manifest is
+(§3.3): keys `schema` (`"1"`) and `json`, the summary as one JSON object.
+Written by the checker with `/anomalies`, before the manifest. Each figure is
+one number plus its parts; all are computed over the frames of the flight,
+holds included. To be written (L8a–e).
 
 1. **`holes`**
-   - Value: `screen_seconds`, Σ over frames of `fraction × frame_s` for the
-     three hole detectors together, a pixel counted once. Unit: screen-seconds
-     (one screen-second is the whole screen wrong for one second).
+   - Value: `screen_seconds`, Σ over frames of the `holes` row's
+     `fraction × frame_s`. Unit: screen-seconds (one screen-second is the
+     whole screen wrong for one second).
    - Parts: `missing`, `coarse`, `texture_late` (same unit), and `share`,
      `screen_seconds` over the flight's duration.
 2. **`download_delay`**
-   - Over the `lifecycle.parquet` rows whose `present_first` is true, one
-     value per `(resource, wanted_us)`: the earliest `first_exact_us` among
-     the rows that share them, minus `wanted_us`, in seconds. A cancelled
-     attempt followed by another is one wait, not two.
+   - Over the waits (§3.6) of resources first wanted by the present view
+     (`present` in `/budget/need` when the wait began), one value per wait:
+     the earliest frame any attempt of that wait was drawn `exact`, minus the
+     wait's start, in seconds. A cancelled attempt followed by another is one
+     wait, not two.
    - Value: `p95_s`.
-   - Parts: `p50_s`, `max_s`, `never_drawn` (the count of such
-     `(resource, wanted_us)` with no `first_exact_us` at all: the view moved
-     on, or the run ended, first), and per `tile_level`
-     `{p50_s, p95_s, count}`.
+   - Parts: `p50_s`, `max_s`, `never_drawn` (the count of waits with no
+     exact draw at all: the view moved on, or the run ended, first), and per
+     tile level `{p50_s, p95_s, count}`.
 3. **`flicker`**
    - Value: `per_minute`, the count of flicker events (§5) per minute of flight.
    - Parts: `id_events`, `luma_events`.
@@ -519,68 +791,19 @@ included. To be written (L8a–e).
    - Value: `per_minute`, visible geometry changes per minute.
    - Parts: `p95_px` (screen pixels of displacement).
 
-`summary.json` also carries `schema` (1), `run` (`<run-id>`) and `valid`.
+The summary also carries `schema` (1), `run` (`<run-id>`), `valid`,
+`detector_order` (`["holes", "download_delay", "flicker", "texture_change",
+"vertex_change"]`, the order of the page's strips) and, per detector of
+`/anomalies`, its totals: `detectors`: {name: {`frames_flagged`, `pixels`,
+`events`, `magnitude_max`}}.
 
-**`timeline.json`**: what the comparison page reads in place of the Parquet
-files, so that a browser needs no Parquet reader. Written by the checker
-beside `anomalies.parquet`, from the same rows, one file per run. To be
-written (L8a–e); until then the page's sample runs carry it.
-
-```json
-{
-  "schema": 1,
-  "run": "<run-id>",
-  "scenario": { "name": "<scenario>", "digest": "<scenario-digest>" },
-  "engine_version": "<engine-version>",
-  "valid": true,
-  "reasons": [],
-  "pace": "wall",
-  "wall_period_s": 0.03333333333333333,
-  "tape_period": "1/30",
-  "frames": 3,
-  "tape_s": [0.0, 0.016, 0.033],
-  "wall_s": [0.0, 0.016, 0.033],
-  "frame_s": [0.016, 0.017, 0.016],
-  "segments": [{ "kind": "hold", "start_s": 0.0, "end_s": 3.0 }],
-  "ground_speed_mps": [0.0, 0.0, 0.0],
-  "agl_m": [150.0, 150.0, 150.0],
-  "detector_order": ["holes", "download_delay", "flicker", "texture_change", "vertex_change"],
-  "detectors": {
-    "hole_missing": { "pixels": [0, 0, 412], "fraction": [0.0, 0.0, 0.0032], "magnitude": [null, null, 1.0], "events": [0, 0, 2] }
-  },
-  "holes_fraction": [0.0, 0.0, 0.0032],
-  "download_delay_s": [0.0, 0.41, 0.43],
-  "download_waiting": [0, 3, 3]
-}
-```
-
-- Every array has `frames` entries, and index *n* is sample *n* of
-  `frames.mp4`, which is drawn frame *n*.
-- `valid` and `reasons` are the verdict of §4; `pace` and `wall_period_s` are
-  the manifest's `render.pace` and `render.wall_period_s`. `tape_period` is
-  the tape's own period as the exact fraction it states, or null when it
-  states none.
-- `tape_s`, `wall_s`, `frame_s`, `ground_speed_mps` and `agl_m` are the
-  columns of `anomalies.parquet`.
-- `segments` are the scenario's segments in order, each with its kind and the
-  tape instants it starts and ends at (`flight.parquet`): where on the flight
-  a frame is, and under which motion.
-- `detectors` has one entry per detector of `anomalies.parquet` (the example
-  shows one), each with that table's `pixels`, `fraction`, `magnitude` and
-  `events` columns.
-- `holes_fraction` is the share of the aux plane flagged by any of the three
-  hole detectors, a pixel counted once: the per-frame term of the `holes`
-  figure. It cannot be derived from the three fractions.
-- `download_delay_s` is, at this frame, the longest wait so far of a tile the
-  present view wants (`present_first` true in `lifecycle.parquet`) that has
-  not yet been drawn exact; 0 when none waits. `download_waiting` is how many
-  such tiles wait at this frame. The `download_delay` figure of
-  `summary.json` stays defined per tile; this pair is its reading along time.
-- `detector_order` is the order of the page's strips, the owner's order. The
-  `holes` strip reads `holes_fraction`, the `download_delay` strip reads
-  `download_delay_s`, and the others read the detector of their name.
-- A reader ignores keys it does not know and refuses a `schema` it does not
-  know.
+**What the page reads.** The page reads the session file only, by ranged
+reads: the footer and the summary section (§3.2), then the manifest and the
+summary records, then the chunks that hold `/anomalies`, `/viewer/pace` and
+`/flight/*`, found through the summary's chunk indexes. The `holes` strip
+reads the `holes` rows, the `download_delay` strip the `download_delay` rows
+(`magnitude`, and `events` for the count waiting), the others the detector of
+their name. Pictures are read from `/video`, from a key frame forward.
 
 ### 3.8 The scenario file
 
@@ -591,9 +814,9 @@ scenario. The waypoint syntax is `tuile-tape`'s (#494).
 
 Read and composed by `tuile-bench scenario <file> <out-dir> --terrain-url <url>`,
 which reads the ground from the terrain it is given and writes, under
-`<out-dir>`, the three objects of §3.2 at their keys:
-`scenarios/<name>/<digest>/{scenario.toml, tape.mcap, flight.parquet}`. The
-runner uploads that directory as it is.
+`<out-dir>`, the two objects of §3.2 at their keys:
+`scenarios/<name>/<digest>/{scenario.toml, tape.mcap}`. The runner uploads
+that directory as it is.
 
 ```toml
 [scenario]
@@ -653,29 +876,18 @@ The values above show the syntax; they are not a flight whose segments join.
 **Waypoints**: `<lon>,<lat>,<height|agl=height>:<heading>,<pitch>[:<speed>]`,
 in degrees, metres and m/s (#494).
 
-**`flight.parquet`**: the flight as composed, one row per tape frame, written
-by the composer beside the tape. The composer is the one place that knows
-both the camera and the ground under it; the checker and the lab read the
-motion from here instead of deriving it again.
+**The flight as composed** is in the tape: `/flight/segments` and
+`/flight/frame` (§3.4), written by the composer beside `/camera`, one
+`/flight/frame` message per tape frame. The composer is the one place that
+knows both the camera and the ground under it; the checker and the lab read
+the motion from these topics, in the session the tape was flown into,
+instead of deriving it again.
 
-| Column | Type | Unit / meaning |
-|---|---|---|
-| `tape_frame` | uint64 | the tape frame's index |
-| `tape_s` | float64 | its instant: index × the tape's period |
-| `segment` | uint16 | index of the scenario segment it belongs to |
-| `segment_kind` | utf8 | `path`, `hold`, `zoom`, `orbit` |
-| `lon_deg`, `lat_deg` | float64 | the camera's position |
-| `height_m` | float64 | its ellipsoid height |
-| `ground_m` | float64 | the ground's ellipsoid height under it, from the corridor's terrain |
-| `agl_m` | float64 | `height_m − ground_m` |
-| `ground_speed_mps` | float64 | speed over the ground track |
-| `vertical_speed_mps` | float64 | positive upwards |
-| `heading_deg`, `pitch_deg` | float64 | where the camera looks |
-| `turn_rate_dps` | float64 | rate of change of the heading |
-
-The speeds and the turn rate are backward differences, so a held camera reads
-exactly zero. `segment_kind` is one of the four kinds above today; a reader
-shows a kind it does not know by its name and never refuses a run for it.
+Composing the same file over the same ground twice gives the same tape, byte
+for byte: nothing in it carries a wall time or a random id, and the tape
+writer lists the summary section's schemas and channels in id order (the
+`mcap` crate does from 0.26; before, it listed them in hash order, and a tape
+with more than one channel differed from one writing to the next).
 
 **Rules**
 
@@ -715,7 +927,8 @@ has its picture and its aux planes, and the render never waits on capture.*
 
 - Capture goes through `ReadbackRing` only: a frame's copy is asked for and
   the render goes on. A worker hands each frame, in order, to the run's sink
-  (the encoder), and the black-ground scan runs there, off the render thread.
+  (the encoder of `/video`, §3.4), and the black-ground scan runs there,
+  off the render thread.
   The scripted, synchronous eye of the existing tests is the same mechanism
   with one slot and a waiting read.
 - The readback buffer's starting depth is derived, not stated:
@@ -748,7 +961,7 @@ has its picture and its aux planes, and the render never waits on capture.*
 
 | Reason | Condition |
 |---|---|
-| `frame_missed` | `frames_captured < frames_drawn` (a frame refused at the bound, or handed over and not delivered), or `aux_frames < frames_drawn` |
+| `frame_missed` | `frames_captured < frames_drawn` (a frame refused at the bound, or handed over and not delivered), `/video` holds fewer messages than `frames_captured`, or `aux_frames < frames_drawn` |
 | `readback_full` | any frame refused for want of a slot with the buffer at `readback_bytes_max` (`frames_refused > 0`) |
 | `capture_slowed_render` | any frame's `capture_us` above `capture_bound_us`. The bound is a runner option, defaulting to the spread of `frame_us` over the run's hold frames (its 99th percentile minus its median): capture work smaller than the frame's own jitter cannot be what slowed it |
 | `corridor_incomplete` | any request for a tile inside a layer's declared coverage that no archive holds (§3.1) |
@@ -760,10 +973,14 @@ has its picture and its aux planes, and the render never waits on capture.*
 An invalid run is kept and shown, marked invalid. It is never counted in a
 comparison.
 
+The verdict is the manifest's `validity` (§3.3), inside the run's
+`session.mcap`. A session that does not carry the manifest is not a run yet
+(§3.2): it is neither valid nor invalid, and no reader shows it.
+
 ## 5. Detectors
 
 Every threshold is a checker option (`tuile-bench check --<option>`). Its
-resolved value is written to `manifest.json` (`checker.options`).
+resolved value is written to the manifest (`checker.options`, §3.3).
 
 **Still frames** are the consecutive frame pairs inside a `hold` segment whose
 camera is unchanged and whose `/aux/draws` table is identical. Their
@@ -791,7 +1008,7 @@ the quantum is the default.
 - The hole figures integrate fractions (§3.7).
 
 **Download delay** is not a pixel detector. It is the figure of §3.7, item 2,
-computed from `lifecycle.parquet`.
+computed from the lifecycle read from the session's topics (§3.6).
 
 ## 6. Comparability
 
@@ -826,12 +1043,12 @@ computed from `lifecycle.parquet`.
     `tape_s`. A gap larger than half of the *new* run's frame duration at
     that point is shown as "no frame at this instant", which is itself
     information.
-- **Frame-exact video.** `frames.mp4` has no B-frames and a key frame every
-  `gop` frames, so sample *n* in decode order is drawn frame *n*. The page
-  decodes by sample with the browser's video decoder API, not by seeking a
-  `<video>` element, and computes the diff in a shader on the two decoded
-  frames. The stack is: top = before, middle = diff, bottom = new. Each run
-  gets its anomaly strip.
+- **Frame-exact video.** `/video` has no B-frames and a key frame every
+  `gop` drawn frames, and message *n* is drawn frame *n* (§3.4). The page
+  reads it from the session by ranged reads, decodes by message with the
+  browser's video decoder API from the key frame at or before the frame it
+  shows, and computes the diff in a shader on the two decoded frames. The stack is: top = before, middle = diff,
+  bottom = new. Each run gets its anomaly strip.
 
 ## 7. Lots
 
@@ -846,16 +1063,16 @@ document holds it back.
 | L1b | `tuile-viewer`: `Pace::Wall` / `Pace::Frame` on the app and the headless entry; `/viewer/pace` | with a refresh slower than the tape, a wall-paced run ends at the tape's duration and draws the poses of the wall instants | 5 | L1a | after L1a |
 | L2 | Headless capture through the readback buffer; `/viewer/frame`, `/viewer/uploads` in the headless log; the invariant of §4 as part of the verdict | a sink made slow makes the run invalid with `readback_full`, and no frame waits | 8 | — | free |
 | L3 | Waypoints at a height above the ground | `crates/tuile-tape/tests/agl.rs` | — | — | #494, in review |
-| L4 | Capture → the film's hardware encoder, H.264 with no B-frames; a software encoder where no card is present | mp4 sample count equals drawn frames | 6 | L2 | after L2 |
-| L5 | Aux targets in the real pass: ids, depth, luma; `/aux/draws` | on a fixture, the centre pixel's id is the draw item drawn there | 14 | L2 | after L2 |
+| L4 | The capture encoded into the session's video topic: the film's hardware encoder (a software encoder where no card is present), H.264 with no B-frames, one `/video` message per captured drawn frame; messages, never an mp4 | `/video` messages equal captured frames, each at its drawn frame, key frames at the cadence of §3.4, and a decoded message is the frame drawn | 6 | L2 | after L2 |
+| L5 | Aux targets in the real pass: ids, depth, luma; `/aux/draws`; written as topics of `session.mcap` | on a fixture, the centre pixel's id is the draw item drawn there | 14 | L2 | after L2 |
 | L6 | Corridor bake (GLO-30 → quantized-mesh, orthos → PMTiles) and the shaped loopback server | on loopback, the measured latency and bandwidth fall within the profile's spread | 12 | — | free |
-| L7 | `tuile-bench` crate; scenario composer | a synthetic ground: the path at `agl=300` stays at 300 m ± the follow tolerance; segments that do not join are refused | 6 | L3 | after #494 |
-| L8a–e | Checker: lifecycle and `hole_missing`; `hole_coarse` and `hole_texture_late`; `flicker`; `texture_change`; `vertex_change` | each one: a synthetic session with one known hole, flicker or pop is found where it is, and a still one finds nothing | 5 × 5 | L0, L5 | after L0, L5 |
-| L9 | Runner beside the headless runner; manifest; validity | a local directory store receives the full layout of §3.2, `manifest.json` last | 8 | L1b, L2, L4, L6 | after those |
+| L7 | `tuile-bench` crate; scenario composer, the flight as composed written into the tape (`/flight/*`) and copied into the session when it is flown | a synthetic ground: the path at `agl=300` stays at 300 m ± the follow tolerance; segments that do not join are refused | 6 | L3 | after #494 |
+| L8a–e | Checker, writing `/anomalies` and `tuile.bench.summary` into the session: lifecycle and `hole_missing`; `hole_coarse` and `hole_texture_late`; `flicker`; `texture_change`; `vertex_change` | each one: a synthetic session with one known hole, flicker or pop is found where it is, and a still one finds nothing | 5 × 5 | L0, L5 | after L0, L5 |
+| L9 | Runner beside the headless runner; `/server/requests` into the session; manifest; validity | a local directory store receives the layout of §3.2: one `session.mcap`, complete, carrying `tuile.bench.manifest` as its data section's last record; a session without it is listed as unfinished | 8 | L1b, L2, L4, L6 | after those |
 | L10 | Launch from CI: image built per commit, job run by federated identity | the launcher's assembled request for a commit; the batch API's dry run | 8 | L9 | after L9 |
 | L11 | `integrations/bench/`: bucket, job, access policy, image build | an apply previews with no change on a second run | 6 | L9 | after L9 |
 | L12 | Edge worker and page | range and listing answers of the worker; the tape-instant alignment function | 18 | L8, L11 | after L8, L11 |
-| L13 | `lab/bench`: package and three notebooks: the lifecycle waterfall per level across versions; deficit along the trajectory against speed and height above the ground; the anatomy of swaps (pop size against cause) | strict typing; a reader test on a small Parquet file | 8 | L8 | after L8 |
+| L13 | `lab/bench`: package and three notebooks, reading `session.mcap` only: the lifecycle waterfall per level across versions; deficit along the trajectory against speed and height above the ground; the anatomy of swaps (pop size against cause) | strict typing; a reader test on a small generated MCAP session | 8 | L8 | after L8 |
 
 L0, L1a, L2 and L6 can start at once, in parallel.
 
@@ -881,6 +1098,8 @@ this list says only what needs the owner's hand, once.
 - In the repository's CI settings, set the variables (not secrets) naming the
   identity provider, the service identity and the project.
 - Confirm the licences of §3.1 for the corridor's sources.
+- Confirm that the aux planes are topics of `session.mcap` (§3.5), not a
+  file of their own: read from "one file", not stated in those words.
 
 ## 9. Open risks, and what is not verified
 
@@ -916,3 +1135,21 @@ this list says only what needs the owner's hand, once.
   `Observer` (`crates/tuile-viewer/src/control/log.rs:28`) sees steps, not
   frames. Whether every drawn frame is a step in a wall-paced run, so that
   `/viewer/*` and `/aux/*` line up one to one, is to be confirmed in L2.
+- **One compression per file.** The `mcap` crate's writer applies one chunk
+  compression to every chunk of a file. Zstd on the video costs CPU for
+  nothing; none on the aux planes costs size. Whether the session's
+  writer can choose per chunk, or the aux planes are compressed in their
+  messages instead, is for L5.
+- **The checker writes the session again.** An MCAP file cannot be appended
+  to once closed, so adding `/anomalies`, the summary and the manifest copies
+  every record of the recorded session. Its time and its disk for a session
+  of several gigabytes are not measured.
+- **Joins without a generation.** `/budget/draw`, `/budget/frame` and an
+  evict name a resource without its generation; §3.6 takes the resident
+  generation. That a resource never has two generations resident at once is
+  what the budget does today; it is not asserted by a test of the lifecycle
+  reader yet.
+- **Byte-identical tapes depend on the `mcap` crate.** A tape with the
+  flight's topics has three channels; its bytes are reproducible only with a
+  writer that lists the summary's schemas and channels in id order (`mcap`
+  0.26 and later, §3.8).
