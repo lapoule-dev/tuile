@@ -293,7 +293,27 @@ enum Inner {
         at: usize,
         /// The frame period the tape states, if it does.
         pace: Option<Pace>,
+        /// Its messages under [`CARRIED_PREFIX`], in the tape's order.
+        carried: Vec<Carried>,
     },
+}
+
+/// The topics a tape carries into the session it is flown in: the flight
+/// as composed (`/flight/segments`, `/flight/frame`), which a session
+/// recorded from the tape keeps beside the cameras it actually flew.
+pub const CARRIED_PREFIX: &str = "/flight/";
+
+/// A JSON message of a tape that a session flying it writes again, as it
+/// was: see [`Tape::carried`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carried {
+    pub topic: String,
+    /// The schema's name, `tuile.FlightFrame` say.
+    pub schema: String,
+    /// The schema itself, a JSON schema.
+    pub json_schema: String,
+    /// The message.
+    pub json: String,
 }
 
 /// A writer whose bytes depend only on what is written, not on when.
@@ -321,8 +341,10 @@ enum Inner {
 ///
 /// So the records stay, and the ambiguity is removed at the other end: a tape
 /// declares a channel when it first writes to one (see [`Tape::push_image`]),
-/// and a trajectory tape writes only camera poses. One schema and one channel
-/// iterate in one order.
+/// and once the writer has closed the file [`canonical_summary`] puts the
+/// summary's schema and channel records in id order. A tape of several
+/// channels — a scenario's, with its flight beside its cameras — is then the
+/// same bytes every time it is written; a tape of one channel is unchanged.
 fn deterministic_writer<W: std::io::Write + std::io::Seek>(
     w: W,
 ) -> Result<mcap::Writer<W>, TapeError> {
@@ -415,8 +437,13 @@ impl Tape {
     pub fn replaying(path: impl AsRef<Path>) -> Result<Self, TapeError> {
         let bytes = std::fs::read(path.as_ref())?;
         let mut frames = Vec::new();
+        let mut carried = Vec::new();
         for message in mcap::MessageStream::new(&bytes)? {
             let message = message?;
+            if message.channel.topic.starts_with(CARRIED_PREFIX) {
+                carried.push(carried_of(&message)?);
+                continue;
+            }
             if message.channel.topic != CAMERA_TOPIC {
                 continue;
             }
@@ -438,7 +465,26 @@ impl Tape {
             frames,
             at: 0,
             pace: stated_pace(&bytes)?,
+            carried,
         }))
+    }
+
+    /// The messages of a tape being replayed that a session flying it
+    /// writes again: every message on a topic under [`CARRIED_PREFIX`], in
+    /// the tape's order. Empty while recording, and for a tape with none.
+    pub fn carried(&self) -> &[Carried] {
+        match &self.0 {
+            Inner::Replaying { carried, .. } => carried,
+            Inner::Recording { .. } => &[],
+        }
+    }
+
+    /// Writes `messages` — another tape's [`Tape::carried`] — as they were,
+    /// on the frame whose camera was pushed last ([`Tape::push_json`]).
+    pub fn push_carried(&mut self, messages: &[Carried]) {
+        for m in messages {
+            self.push_json(&m.topic, &m.schema, &m.json_schema, &m.json);
+        }
     }
 
     /// Appends one frame. Buffered; see [`Tape::finish`].
@@ -741,12 +787,191 @@ impl Tape {
                 // The summary and footer, which is what makes the file readable
                 // by anything that is not a streaming reader.
                 writer.finish()?;
+                // The file is written and flushed; closed before its summary
+                // is put in order.
+                drop(writer);
+                canonical_summary(&destination)?;
                 // Only once the file is complete on disk: a failure above leaves
                 // the journal in place, which is the whole point of having one.
                 let _ = std::fs::remove_file(journal_path(&destination));
                 Ok(written)
             }
         }
+    }
+}
+
+/// A message of a tape as [`Carried`]: its topic, its schema's name and
+/// JSON schema, and its JSON.
+fn carried_of(message: &mcap::Message<'_>) -> Result<Carried, TapeError> {
+    let topic = &message.channel.topic;
+    let utf8 = |bytes: &[u8], what: &str| {
+        String::from_utf8(bytes.to_vec())
+            .map_err(|e| TapeError::NotAPath(format!("{topic}: its {what} is not utf-8: {e}")))
+    };
+    let (schema, json_schema) = match &message.channel.schema {
+        Some(s) => (s.name.clone(), utf8(&s.data[..], "schema")?),
+        None => {
+            return Err(TapeError::NotAPath(format!("{topic} has no schema")));
+        }
+    };
+    Ok(Carried {
+        topic: topic.clone(),
+        schema,
+        json_schema,
+        json: utf8(&message.data[..], "message")?,
+    })
+}
+
+/// The footer record: opcode, length, `summary_start`, `summary_offset_start`
+/// and `summary_crc` (MCAP's own layout).
+const FOOTER_LEN: usize = 1 + 8 + 8 + 8 + 4;
+/// The magic that closes an MCAP file.
+const MAGIC_LEN: usize = 8;
+const OP_FOOTER: u8 = 0x02;
+const OP_SCHEMA: u8 = 0x03;
+const OP_CHANNEL: u8 = 0x04;
+
+/// Puts the schema and channel records of the closed MCAP file at `path`'s
+/// summary section in id order, and its footer's checksum after them.
+///
+/// `mcap` 0.25 lists them in a `HashMap`'s order, which differs from one
+/// writer to the next: a file of more than one channel was not the same
+/// bytes twice (see [`deterministic_writer`]). The records are only
+/// permuted within their group, so every offset the summary states stays
+/// true; a file whose order is already that one is not written to. Only the
+/// summary section and the footer are read, never the data.
+fn canonical_summary(path: &Path) -> Result<(), TapeError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let len = file.metadata()?.len();
+    let tail = (FOOTER_LEN + MAGIC_LEN) as u64;
+    if len < tail {
+        return Ok(());
+    }
+    let footer_at = len - tail;
+    let mut footer = [0u8; FOOTER_LEN];
+    file.seek(SeekFrom::Start(footer_at))?;
+    file.read_exact(&mut footer)?;
+    if footer[0] != OP_FOOTER {
+        return Err(TapeError::NotAPath(format!(
+            "{}: no footer where one closes the file",
+            path.display()
+        )));
+    }
+    let summary_start = le_u64(&footer[9..17]);
+    let stated_crc = u32::from_le_bytes([footer[25], footer[26], footer[27], footer[28]]);
+    if summary_start == 0 || summary_start > footer_at {
+        return Ok(());
+    }
+    let mut summary = vec![0u8; (footer_at - summary_start) as usize];
+    file.seek(SeekFrom::Start(summary_start))?;
+    file.read_exact(&mut summary)?;
+    if !sort_schemas_and_channels(&mut summary)? {
+        return Ok(());
+    }
+    file.seek(SeekFrom::Start(summary_start))?;
+    file.write_all(&summary)?;
+    // The checksum runs from the summary's start through the footer's
+    // `summary_offset_start`; a writer that computed none wrote 0.
+    if stated_crc != 0 {
+        let mut hasher = Crc32::default();
+        hasher.update(&summary);
+        hasher.update(&footer[..25]);
+        file.seek(SeekFrom::Start(footer_at + 25))?;
+        file.write_all(&hasher.finish().to_le_bytes())?;
+    }
+    file.flush()?;
+    Ok(())
+}
+
+fn le_u64(bytes: &[u8]) -> u64 {
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&bytes[..8]);
+    u64::from_le_bytes(b)
+}
+
+/// Sorts each run of consecutive schema records, and each of channel
+/// records, of the summary section `summary` by their id (the first two
+/// bytes of either body), in place. Says whether anything moved.
+fn sort_schemas_and_channels(summary: &mut [u8]) -> Result<bool, TapeError> {
+    // Every record's (opcode, start, end), in order.
+    let mut records = Vec::new();
+    let mut at = 0usize;
+    while at < summary.len() {
+        if at + 9 > summary.len() {
+            return Err(TapeError::NotAPath("a summary record is cut short".into()));
+        }
+        let body = usize::try_from(le_u64(&summary[at + 1..at + 9]))
+            .map_err(|_| TapeError::NotAPath("a summary record too long".into()))?;
+        let end = at
+            .checked_add(9)
+            .and_then(|a| a.checked_add(body))
+            .filter(|&end| end <= summary.len())
+            .ok_or_else(|| TapeError::NotAPath("a summary record runs past it".into()))?;
+        if body < 2 && matches!(summary[at], OP_SCHEMA | OP_CHANNEL) {
+            return Err(TapeError::NotAPath(
+                "a schema or channel without an id".into(),
+            ));
+        }
+        records.push((summary[at], at, end));
+        at = end;
+    }
+    let mut moved = false;
+    let mut i = 0;
+    while i < records.len() {
+        let op = records[i].0;
+        let mut j = i + 1;
+        while j < records.len() && records[j].0 == op {
+            j += 1;
+        }
+        if matches!(op, OP_SCHEMA | OP_CHANNEL) && j - i > 1 {
+            let (start, end) = (records[i].1, records[j - 1].2);
+            let id =
+                |r: &(u8, usize, usize)| u16::from_le_bytes([summary[r.1 + 9], summary[r.1 + 10]]);
+            let mut group: Vec<(u16, Vec<u8>)> = records[i..j]
+                .iter()
+                .map(|r| (id(r), summary[r.1..r.2].to_vec()))
+                .collect();
+            group.sort_by_key(|(key, _)| *key);
+            let sorted: Vec<u8> = group.into_iter().flat_map(|(_, bytes)| bytes).collect();
+            if sorted[..] != summary[start..end] {
+                summary[start..end].copy_from_slice(&sorted);
+                moved = true;
+            }
+        }
+        i = j;
+    }
+    Ok(moved)
+}
+
+/// CRC-32 (IEEE 802.3, reflected, polynomial `0xEDB88320`), the checksum
+/// MCAP states its sections with. Bitwise: it runs over a summary section
+/// once a file, a few kilobytes.
+#[derive(Debug)]
+struct Crc32(u32);
+
+impl Default for Crc32 {
+    fn default() -> Self {
+        Self(0xFFFF_FFFF)
+    }
+}
+
+impl Crc32 {
+    fn update(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (self.0 & 1).wrapping_neg();
+                self.0 = (self.0 >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+    }
+
+    fn finish(&self) -> u32 {
+        !self.0
     }
 }
 
@@ -1378,6 +1603,113 @@ mod tests {
             differing, 0,
             "{differing} octets diffèrent entre deux tapes identiques — \
              la construction du fichier dépend d'autre chose que son contenu"
+        );
+    }
+
+    /// A tape of several channels — cameras and two JSON topics, as a
+    /// scenario's tape with its flight — is the same bytes every time it is
+    /// written, and still a file every reader opens: its summary, checksum
+    /// included, and its messages, all of them.
+    #[test]
+    fn a_tape_of_several_channels_is_the_same_bytes_every_time() {
+        fn write(path: &std::path::Path) {
+            let mut tape = Tape::recording(path).expect("recording");
+            for i in 0..16 {
+                let t = f64::from(i);
+                tape.push(Frame {
+                    position: [t, t * 2.0, t * 3.0],
+                    direction: [0.0, 0.0, -1.0],
+                    up: [0.0, 1.0, 0.0],
+                    fovy: std::f64::consts::FRAC_PI_4,
+                });
+                if i == 0 {
+                    tape.push_json("/flight/segments", "tuile.A", r#"{"type":"object"}"#, "{}");
+                }
+                tape.push_json(
+                    "/flight/frame",
+                    "tuile.B",
+                    r#"{"type":"object"}"#,
+                    &format!(r#"{{"tape_frame":{i}}}"#),
+                );
+            }
+            tape.finish().expect("close");
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = std::fs::read({
+            let p = dir.path().join("first.mcap");
+            write(&p);
+            p
+        })
+        .expect("read");
+        // Many writers, each its own hash order: one ordering among them is
+        // not luck.
+        for k in 0..8 {
+            let p = dir.path().join(format!("{k}.mcap"));
+            write(&p);
+            let again = std::fs::read(&p).expect("read");
+            assert!(again == first, "writing {k} differs from the first");
+        }
+        let summary = mcap::Summary::read(&first)
+            .expect("a summary that reads, checksum included")
+            .expect("a summary");
+        assert_eq!(summary.channels.len(), 3);
+        let topics: Vec<String> = mcap::MessageStream::new(&first)
+            .expect("stream")
+            .map(|m| m.expect("message").channel.topic.clone())
+            .collect();
+        assert_eq!(topics.iter().filter(|t| *t == "/flight/frame").count(), 16);
+        assert_eq!(
+            topics.iter().filter(|t| *t == "/flight/segments").count(),
+            1
+        );
+        assert_eq!(topics.iter().filter(|t| *t == CAMERA_TOPIC).count(), 16);
+    }
+
+    /// The checksum is MCAP's: CRC-32 of the standard check string.
+    #[test]
+    fn the_checksum_is_crc32() {
+        let mut crc = Crc32::default();
+        crc.update(b"123456789");
+        assert_eq!(crc.finish(), 0xCBF4_3926);
+    }
+
+    /// A replay keeps the tape's messages under `/flight/`, in order and as
+    /// written, and nothing else; a session that writes them again writes
+    /// what the tape had.
+    #[test]
+    fn a_replay_carries_the_flight_topics_and_only_them() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tape.mcap");
+        let mut tape = Tape::recording(&path).expect("recording");
+        for i in 0..3 {
+            tape.push(frame(f64::from(i)));
+            tape.push_json(
+                "/flight/frame",
+                "tuile.FlightFrame",
+                r#"{"type":"object"}"#,
+                &format!(r#"{{"version":1,"tape_frame":{i}}}"#),
+            );
+            tape.push_json("/state", "tuile.Other", r#"{"type":"object"}"#, "{}");
+        }
+        tape.finish().expect("close");
+        let replay = Tape::replaying(&path).expect("replay");
+        let carried = replay.carried();
+        assert_eq!(carried.len(), 3);
+        for (i, c) in carried.iter().enumerate() {
+            assert_eq!(c.topic, "/flight/frame");
+            assert_eq!(c.schema, "tuile.FlightFrame");
+            assert_eq!(c.json_schema, r#"{"type":"object"}"#);
+            assert_eq!(c.json, format!(r#"{{"version":1,"tape_frame":{i}}}"#));
+        }
+
+        let session = dir.path().join("session.mcap");
+        let mut log = Tape::recording(&session).expect("recording");
+        log.push(frame(9.0));
+        log.push_carried(carried);
+        log.finish().expect("close");
+        assert_eq!(
+            Tape::replaying(&session).expect("replay").carried(),
+            carried
         );
     }
 

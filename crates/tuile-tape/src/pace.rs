@@ -60,8 +60,9 @@ impl Pace {
         Self::new(1, frames)
     }
 
-    /// The period as stored: `<numerator>/<denominator>` seconds.
-    pub(crate) fn to_text(self) -> String {
+    /// The period as stored: `<numerator>/<denominator>` seconds, the
+    /// fraction reduced.
+    pub fn to_text(self) -> String {
         format!("{}/{}", self.seconds_num, self.seconds_den)
     }
 
