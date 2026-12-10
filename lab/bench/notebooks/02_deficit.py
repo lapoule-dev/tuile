@@ -7,9 +7,9 @@
 # that is too coarse, or imagery that is too late (the three hole detectors together), and what was the camera doing
 # there: how fast over the ground, and how high above it? Is a version worse everywhere, or only in one kind of motion?
 #
-# Reads `timeline.json` of the valid runs: per frame, the share of the aux plane flagged by any hole detector (a pixel
-# counted once), the camera's ground speed and height above the ground, and the scenario's segments (`flight.parquet`,
-# §3.8). A zoom is "out" when the camera climbs and "in" when it falls. Frames of different runs are matched by tape
+# Reads each valid run's `session.mcap`: per frame, the `holes` row of `/anomalies` (the share of the aux plane flagged
+# by any hole detector, a pixel counted once), with the camera's ground speed and height above the ground, and the
+# flight's segments (`/flight/segments`, carried from the tape, §3.4). A zoom is "out" when the camera climbs and "in" when it falls. Frames of different runs are matched by tape
 # instant (§6), never by frame number.
 
 # %%
@@ -146,6 +146,6 @@ show(fig, "02c_deficit_by_segment")
 # - **Third figure.** The same deficit by what the camera was doing, not by when. Bars of every version taller in one
 #   motion (here a zoom in, and an orbit) say that motion is hard for the engine as a whole; one version's bar taller
 #   in a path only is that version's own fast, low flight.
-# - **Limits.** The sum of the three hole shares can count a pixel twice; the timeline's `holes_fraction` does not,
+# - **Limits.** The sum of the three hole shares can count a pixel twice; the `holes` row does not,
 #   and is the one used here. Cells flown for a fraction of a second are noisy; the number of seconds per cell
 #   (`deficit_grid` returns it) is not drawn.
