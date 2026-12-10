@@ -9,7 +9,9 @@
 //! ```
 //!
 //! `scenario` composes the file into a tape that states its wall frame
-//! period, every height above the ground read from the terrain at the URL.
+//! period, every height above the ground read from the terrain at the URL,
+//! and writes `flight.parquet` beside it: the flight as composed, a row a
+//! frame.
 //! `point` prints where a bearing and a distance from a place lead, as an
 //! orbit's circle is laid, so that a path can end on it.
 
@@ -64,10 +66,13 @@ fn scenario(args: &[String]) -> Result<(), String> {
     let ground = TerrainGround::open(&url, level)?;
     let composed = compose(&scenario, &ground)?;
     let written = tuile_bench::write_tape(&composed, std::path::Path::new(tape))?;
+    let flight = std::path::Path::new(tape).with_file_name("flight.parquet");
+    tuile_bench::flight::write(&tuile_bench::flight::rows(&composed, &ground)?, &flight)?;
     println!(
-        "{tape}: {written} frames, {:.1} s at {} Hz",
+        "{tape}: {written} frames, {:.1} s at {} Hz, flight in {}",
         composed.duration_s(),
-        scenario.refresh_hz
+        scenario.refresh_hz,
+        flight.display()
     );
     for span in &composed.spans {
         println!(
