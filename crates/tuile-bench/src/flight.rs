@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! The flight as composed, one row per tape frame: `flight.parquet`
-//! (`docs/23-flight-bench.md` §3.8).
+//! The flight as composed, in the tape beside its cameras:
+//! `/flight/segments` (once) and `/flight/frame` (one message per tape
+//! frame), `docs/23-flight-bench.md` §3.4 and §3.8. The session a tape is
+//! flown in carries them too (`tuile_tape::Tape::carried`).
 //!
 //! The composer is the one place that knows both the camera and the ground
-//! under it, so the checker and the lab read the motion from this file
+//! under it, so the checker and the lab read the motion from these topics
 //! instead of deriving it again.
 //!
 //! Speeds and the turn rate are **backward differences**: the value at a
@@ -17,18 +19,93 @@
 //! level, as a waypoint path states its speeds.
 
 use std::path::Path;
-use std::sync::Arc;
 
-use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray, UInt16Array, UInt64Array};
-use arrow_schema::{DataType, Field, Schema};
 use glam::DVec3;
+use serde::{Deserialize, Serialize};
 use tuile_core::geo::{ecef_to_geodetic, enu_frame};
 use tuile_tape::follow::Ground;
+use tuile_tape::{Carried, Tape};
 
 use crate::compose::{radii, Composed};
 
+/// The topic of the flight's segments: one message.
+pub const SEGMENTS_TOPIC: &str = "/flight/segments";
+/// The topic of the flight's frames: one message per tape frame.
+pub const FRAME_TOPIC: &str = "/flight/frame";
+const SEGMENTS_SCHEMA: &str = "tuile.FlightSegments";
+const FRAME_SCHEMA: &str = "tuile.FlightFrame";
+/// The version every message of the flight states.
+const VERSION: u64 = 1;
+
+const SEGMENTS_JSON_SCHEMA: &str = r#"{
+  "type": "object",
+  "description": "the scenario's segments, as composed into the tape",
+  "properties": {
+    "version":  {"type": "integer", "const": 1},
+    "period":   {"type": "string", "description": "the tape's frame period, an exact reduced fraction of a second: 1/60"},
+    "frames":   {"type": "integer", "description": "the tape's frames"},
+    "segments": {"type": "array", "items": {"type": "object", "properties": {
+      "index":       {"type": "integer"},
+      "kind":        {"type": "string", "description": "hold, path, zoom or orbit"},
+      "first_frame": {"type": "integer", "description": "its first tape frame"},
+      "frames":      {"type": "integer"},
+      "start_s":     {"type": "number", "description": "the tape instant of its first frame, s"},
+      "end_s":       {"type": "number", "description": "the tape instant of its last frame, s"}
+    }}}
+  },
+  "required": ["version", "period", "frames", "segments"]
+}"#;
+
+const FRAME_JSON_SCHEMA: &str = r#"{
+  "type": "object",
+  "description": "one tape frame of the flight as composed",
+  "properties": {
+    "version":            {"type": "integer", "const": 1},
+    "tape_frame":         {"type": "integer", "description": "the tape frame, from 0"},
+    "tape_s":             {"type": "number", "description": "its instant, index times the period, s"},
+    "segment":            {"type": "integer", "description": "the scenario segment it belongs to"},
+    "segment_kind":       {"type": "string"},
+    "lon_deg":            {"type": "number"},
+    "lat_deg":            {"type": "number"},
+    "height_m":           {"type": "number", "description": "over the ellipsoid"},
+    "ground_m":           {"type": "number", "description": "the ground's height under the camera, over the ellipsoid"},
+    "agl_m":              {"type": "number", "description": "height_m - ground_m"},
+    "ground_speed_mps":   {"type": "number", "description": "over the ground track at sea level"},
+    "vertical_speed_mps": {"type": "number", "description": "positive upwards"},
+    "heading_deg":        {"type": "number", "description": "from north through east, [0, 360)"},
+    "pitch_deg":          {"type": "number", "description": "over the horizon"},
+    "turn_rate_dps":      {"type": "number", "description": "positive clockwise seen from above"}
+  },
+  "required": ["version", "tape_frame", "tape_s", "segment", "segment_kind", "lon_deg", "lat_deg",
+               "height_m", "ground_m", "agl_m", "ground_speed_mps", "vertical_speed_mps",
+               "heading_deg", "pitch_deg", "turn_rate_dps"]
+}"#;
+
+/// One scenario segment as composed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    pub index: u16,
+    /// `path`, `hold`, `zoom` or `orbit`.
+    pub kind: String,
+    /// Its first tape frame.
+    pub first_frame: u64,
+    pub frames: u64,
+    /// The tape instants of its first and last frames, seconds.
+    pub start_s: f64,
+    pub end_s: f64,
+}
+
+/// The flight's segments as the tape states them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segments {
+    /// The tape's frame period, `<num>/<den>` seconds.
+    pub period: String,
+    pub frames: u64,
+    pub segments: Vec<Segment>,
+}
+
 /// One tape frame of the flight.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     pub tape_frame: u64,
     /// Its instant: the index times the tape's period, seconds.
@@ -136,109 +213,108 @@ pub fn rows(composed: &Composed, ground: &dyn Ground) -> Result<Vec<Row>, String
         .collect()
 }
 
-/// A float column: its name, and what reads it from a row.
-type Column = (&'static str, fn(&Row) -> f64);
-
-const F64S: [Column; 11] = [
-    ("tape_s", |r| r.tape_s),
-    ("lon_deg", |r| r.lon_deg),
-    ("lat_deg", |r| r.lat_deg),
-    ("height_m", |r| r.height_m),
-    ("ground_m", |r| r.ground_m),
-    ("agl_m", |r| r.agl_m),
-    ("ground_speed_mps", |r| r.ground_speed_mps),
-    ("vertical_speed_mps", |r| r.vertical_speed_mps),
-    ("heading_deg", |r| r.heading_deg),
-    ("pitch_deg", |r| r.pitch_deg),
-    ("turn_rate_dps", |r| r.turn_rate_dps),
-];
-
-/// Writes `rows` to `path` as Parquet, Snappy, columns as the specification
-/// names them and in its order.
-pub fn write(rows: &[Row], path: &Path) -> Result<(), String> {
-    let mut fields = vec![Field::new("tape_frame", DataType::UInt64, false)];
-    let mut columns: Vec<ArrayRef> = vec![Arc::new(
-        rows.iter().map(|r| r.tape_frame).collect::<UInt64Array>(),
-    )];
-    for (index, (name, get)) in F64S.iter().enumerate() {
-        fields.push(Field::new(*name, DataType::Float64, false));
-        columns.push(Arc::new(rows.iter().map(get).collect::<Float64Array>()));
-        if index == 0 {
-            fields.push(Field::new("segment", DataType::UInt16, false));
-            columns.push(Arc::new(
-                rows.iter().map(|r| r.segment).collect::<UInt16Array>(),
-            ));
-            fields.push(Field::new("segment_kind", DataType::Utf8, false));
-            columns.push(Arc::new(
-                rows.iter()
-                    .map(|r| Some(r.segment_kind.as_str()))
-                    .collect::<StringArray>(),
-            ));
-        }
+/// The flight's segments, from the composition.
+pub fn segments(composed: &Composed) -> Segments {
+    let pace = composed.pace;
+    Segments {
+        period: pace.to_text(),
+        frames: composed.frames.len() as u64,
+        segments: composed
+            .spans
+            .iter()
+            .enumerate()
+            .map(|(index, span)| {
+                let first = span.first as u64;
+                let last = (span.first + span.frames).saturating_sub(1) as u64;
+                Segment {
+                    index: index as u16,
+                    kind: span.kind.to_owned(),
+                    first_frame: first,
+                    frames: span.frames as u64,
+                    start_s: pace.time_of(first),
+                    end_s: pace.time_of(last),
+                }
+            })
+            .collect(),
     }
-    let schema = Arc::new(Schema::new(fields));
-    let batch = RecordBatch::try_new(Arc::clone(&schema), columns).map_err(|e| e.to_string())?;
-    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let props = parquet::file::properties::WriterProperties::builder()
-        .set_compression(parquet::basic::Compression::SNAPPY)
-        .build();
-    let mut writer = parquet::arrow::ArrowWriter::try_new(file, schema, Some(props))
-        .map_err(|e| e.to_string())?;
-    writer.write(&batch).map_err(|e| e.to_string())?;
-    writer.close().map_err(|e| e.to_string())?;
-    Ok(())
 }
 
-/// Reads the rows of the file at `path` back.
-pub fn read(path: &Path) -> Result<Vec<Row>, String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
-        .map_err(|e| e.to_string())?
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    for batch in reader {
-        let batch = batch.map_err(|e| e.to_string())?;
-        let f64s = |name: &str| -> Result<Float64Array, String> {
-            batch
-                .column_by_name(name)
-                .and_then(|c| c.as_any().downcast_ref::<Float64Array>().cloned())
-                .ok_or_else(|| format!("no f64 column {name}"))
-        };
-        let frames = batch
-            .column_by_name("tape_frame")
-            .and_then(|c| c.as_any().downcast_ref::<UInt64Array>().cloned())
-            .ok_or("no tape_frame column")?;
-        let segments = batch
-            .column_by_name("segment")
-            .and_then(|c| c.as_any().downcast_ref::<UInt16Array>().cloned())
-            .ok_or("no segment column")?;
-        let kinds = batch
-            .column_by_name("segment_kind")
-            .and_then(|c| c.as_any().downcast_ref::<StringArray>().cloned())
-            .ok_or("no segment_kind column")?;
-        let c: Vec<Float64Array> = F64S
-            .iter()
-            .map(|(name, _)| f64s(name))
-            .collect::<Result<_, _>>()?;
-        for i in 0..batch.num_rows() {
-            out.push(Row {
-                tape_frame: frames.value(i),
-                tape_s: c[0].value(i),
-                segment: segments.value(i),
-                segment_kind: kinds.value(i).to_owned(),
-                lon_deg: c[1].value(i),
-                lat_deg: c[2].value(i),
-                height_m: c[3].value(i),
-                ground_m: c[4].value(i),
-                agl_m: c[5].value(i),
-                ground_speed_mps: c[6].value(i),
-                vertical_speed_mps: c[7].value(i),
-                heading_deg: c[8].value(i),
-                pitch_deg: c[9].value(i),
-                turn_rate_dps: c[10].value(i),
-            });
+/// A message's JSON: `value`'s fields and its `version`.
+fn message<T: Serialize>(value: &T) -> Result<String, String> {
+    let mut json = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    let object = json
+        .as_object_mut()
+        .ok_or("a flight message is a JSON object")?;
+    object.insert("version".to_owned(), VERSION.into());
+    Ok(json.to_string())
+}
+
+/// `value` from a message's JSON, refused when it states another version.
+fn parse<T: for<'de> Deserialize<'de>>(topic: &str, json: &str) -> Result<T, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("{topic}: {e}"))?;
+    match value.get("version").and_then(serde_json::Value::as_u64) {
+        Some(VERSION) => {}
+        other => return Err(format!("{topic}: version {other:?}, not {VERSION}")),
+    }
+    serde_json::from_value(value).map_err(|e| format!("{topic}: {e}"))
+}
+
+/// Writes the composition to `path` as a tape that states its wall frame
+/// period, the flight beside its cameras: `/flight/segments` on the first
+/// frame, and each frame's `/flight/frame` on that frame. `rows` are
+/// [`rows`] of the same composition. Returns the number of frames written.
+pub fn write_tape(composed: &Composed, rows: &[Row], path: &Path) -> Result<u64, String> {
+    if rows.len() != composed.frames.len() {
+        return Err(format!(
+            "{} rows for {} frames: the flight is not of this composition",
+            rows.len(),
+            composed.frames.len()
+        ));
+    }
+    let segments = message(&segments(composed))?;
+    let mut tape = Tape::recording(path).map_err(|e| e.to_string())?;
+    tape.set_pace(composed.pace).map_err(|e| e.to_string())?;
+    for (k, (frame, row)) in composed.frames.iter().zip(rows).enumerate() {
+        tape.push(*frame);
+        if k == 0 {
+            tape.push_json(
+                SEGMENTS_TOPIC,
+                SEGMENTS_SCHEMA,
+                SEGMENTS_JSON_SCHEMA,
+                &segments,
+            );
+        }
+        tape.push_json(FRAME_TOPIC, FRAME_SCHEMA, FRAME_JSON_SCHEMA, &message(row)?);
+    }
+    tape.finish().map_err(|e| e.to_string())
+}
+
+/// The flight that `carried` messages hold — a tape's or a session's
+/// (`tuile_tape::Tape::carried`): its segments and its frames, in order.
+pub fn from_carried(carried: &[Carried]) -> Result<(Segments, Vec<Row>), String> {
+    let mut segments = None;
+    let mut rows = Vec::new();
+    for m in carried {
+        match m.topic.as_str() {
+            SEGMENTS_TOPIC => {
+                if segments
+                    .replace(parse::<Segments>(&m.topic, &m.json)?)
+                    .is_some()
+                {
+                    return Err(format!("{SEGMENTS_TOPIC} twice"));
+                }
+            }
+            FRAME_TOPIC => rows.push(parse::<Row>(&m.topic, &m.json)?),
+            _ => {}
         }
     }
-    Ok(out)
+    let segments = segments.ok_or_else(|| format!("no {SEGMENTS_TOPIC}"))?;
+    Ok((segments, rows))
+}
+
+/// Reads the flight back from the tape at `path`.
+pub fn read(path: &Path) -> Result<(Segments, Vec<Row>), String> {
+    let tape = Tape::replaying(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    from_carried(tape.carried())
 }

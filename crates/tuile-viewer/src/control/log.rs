@@ -216,6 +216,12 @@ impl SessionLog {
         }
     }
 
+    /// A flown tape's carried messages (the flight as composed), written
+    /// as they were, on the step the tape began to be flown.
+    pub(super) fn carry(&mut self, carried: &[tuile_tape::Carried]) {
+        self.tape.push_carried(carried);
+    }
+
     /// A streaming run's verdict, the last message of the log.
     pub(super) fn write_verdict(&mut self, verdict: &super::CaptureVerdict) {
         self.tape.push_json(
