@@ -341,10 +341,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # The comparison page: types (astro check), the tests (vitest, no
+      # browser, no network) and the static build the worker serves.
       - working-directory: integrations/bench/web
         run: |
           npm ci --no-audit --no-fund
+          npx astro check
           npm test
+          npx astro build
 
   # The Android shell, as the device builds it (no host build compiles that
   # code): the APK through the same script a developer runs. The hosted image
