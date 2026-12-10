@@ -176,6 +176,39 @@ impl QuantizedMesh {
     pub fn vertex_count(&self) -> usize {
         self.u.len()
     }
+
+    /// The height, metres over the ellipsoid, of the surface at `(u, v)`
+    /// (each in \[0, 1\] across the tile, west to east and south to north):
+    /// the height linearly interpolated inside the triangle that holds the
+    /// point, as the drawn surface is. `None` where no triangle holds it (a
+    /// point outside the tile, or a hole in the mesh). On an edge shared by
+    /// two triangles the two agree.
+    pub fn height_at_uv(&self, u: f64, v: f64) -> Option<f64> {
+        let range = f64::from(self.header.max_height) - f64::from(self.header.min_height);
+        let metres = |i: usize| f64::from(self.header.min_height) + self.height[i] * range;
+        // A point on an edge or a vertex is held up to the rounding of the
+        // barycentric weights, as wide as the arithmetic is.
+        let slack = f64::EPSILON * 16.0;
+        self.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .find_map(|&[a, b, c]| {
+                let [a, b, c] = [a as usize, b as usize, c as usize];
+                let (ax, ay) = (self.u[a], self.v[a]);
+                let (bx, by) = (self.u[b], self.v[b]);
+                let (cx, cy) = (self.u[c], self.v[c]);
+                let det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+                if det == 0.0 {
+                    return None;
+                }
+                let wa = ((by - cy) * (u - cx) + (cx - bx) * (v - cy)) / det;
+                let wb = ((cy - ay) * (u - cx) + (ax - cx) * (v - cy)) / det;
+                let wc = 1.0 - wa - wb;
+                (wa >= -slack && wb >= -slack && wc >= -slack)
+                    .then(|| wa * metres(a) + wb * metres(b) + wc * metres(c))
+            })
+    }
 }
 
 struct Reader<'a> {
@@ -579,6 +612,43 @@ mod tests {
             bounding_sphere_radius: 1234.5,
             horizon_occlusion: [0.1, 0.2, 0.3],
         }
+    }
+
+    /// A plane of relief, `100 + 3000 (lon° − 1) + 1000 (lat° − 44)` metres.
+    struct Plane;
+
+    impl crate::heightfield::Heights for Plane {
+        fn height(&self, lon_deg: f64, lat_deg: f64) -> f64 {
+            100.0 + 3000.0 * (lon_deg - 1.0) + 1000.0 * (lat_deg - 44.0)
+        }
+        fn footprint(&self) -> crate::GeoRect {
+            crate::GeoRect::from_degrees(0.0, 43.0, 2.0, 45.0)
+        }
+    }
+
+    /// The surface of a decoded tile is read at a point as the relief is
+    /// there, to the height's quantisation; outside the tile, nothing.
+    #[test]
+    fn a_decoded_mesh_is_read_at_a_point() {
+        let source = crate::HeightfieldSource::new(Plane, 8);
+        let coord = crate::TileCoord::new(8, 257, 190);
+        let mesh = decode(&source.tile(coord).expect("tile")).expect("decodes");
+        let rect = crate::GeographicTilingScheme::default().tile_rect(coord);
+        let mut read = 0;
+        for (fu, fv) in [(0.1, 0.1), (0.5, 0.5), (0.93, 0.31), (0.0, 0.0), (1.0, 1.0)] {
+            let lon = (rect.west + fu * rect.width()).to_degrees();
+            let lat = (rect.south + fv * rect.height()).to_degrees();
+            let want = crate::heightfield::Heights::height(&Plane, lon, lat);
+            let got = mesh.height_at_uv(fu, fv).expect("held by a triangle");
+            assert!(
+                (got - want).abs() < 0.5,
+                "{got} against {want} at {fu},{fv}"
+            );
+            read += 1;
+        }
+        assert_eq!(read, 5);
+        assert_eq!(mesh.height_at_uv(1.5, 0.5), None);
+        assert_eq!(mesh.height_at_uv(0.5, -0.1), None);
     }
 
     #[test]
