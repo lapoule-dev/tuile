@@ -13,6 +13,7 @@
 
 use tuile_camera::GlobeCamera;
 
+use super::playback::{Pace, Playback};
 use super::App;
 
 impl App {
@@ -114,10 +115,19 @@ impl App {
         self.ended_by
     }
 
-    /// Flies `tape`, one camera a frame, through the path a replay takes.
-    pub(crate) fn fly(&mut self, tape: tuile_tape::Tape) {
+    /// Flies `tape` at `pace`: one camera a drawn frame ([`Pace::Frame`]),
+    /// or the camera at the wall time elapsed ([`Pace::Wall`]), through the
+    /// path a replay takes. Refused, and the tape not flown, when the pace
+    /// is the wall's and the tape states no period and none is given.
+    pub(crate) fn fly(&mut self, tape: tuile_tape::Tape, pace: Pace) -> Result<(), String> {
+        let playback = match pace {
+            Pace::Frame => None,
+            Pace::Wall(given) => Some(Playback::new(&tape, given)?),
+        };
         self.recording.tape = Some(tape);
+        self.recording.playback = playback;
         self.recording.finished = false;
+        Ok(())
     }
 
     /// Whether a tape is being flown and has frames left.
@@ -125,7 +135,15 @@ impl App {
         self.recording
             .tape
             .as_ref()
-            .is_some_and(|tape| !tape.is_recording() && tape.progress().0 < tape.progress().1)
+            .is_some_and(|tape| !tape.is_recording() && !self.flown(tape))
+    }
+
+    /// Whether the tape's last camera has been shown.
+    fn flown(&self, tape: &tuile_tape::Tape) -> bool {
+        match &self.recording.playback {
+            Some(playback) => playback.over(),
+            None => tape.progress().0 >= tape.progress().1,
+        }
     }
 
     /// Ends a flown tape where it left the camera, rather than ending the
@@ -136,9 +154,10 @@ impl App {
             .recording
             .tape
             .as_ref()
-            .is_some_and(|tape| !tape.is_recording() && tape.progress().0 >= tape.progress().1);
+            .is_some_and(|tape| !tape.is_recording() && self.flown(tape));
         if flown {
             self.recording.tape = None;
+            self.recording.playback = None;
             // The gesture target joins the camera, or the easing would pull
             // the eye back to where the path began.
             let camera = self.controller.camera;
