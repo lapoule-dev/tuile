@@ -279,6 +279,7 @@ impl Session {
         // What each tile is made from, for a pack that refers to the tile
         // store instead of — or beside — carrying the tiles.
         session.set_provenance(provenance);
+        session.set_globe(config);
         Ok(session)
     }
 }
