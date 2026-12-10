@@ -58,7 +58,7 @@ fn written(text: &str, out: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// The directory is `scenarios/<name>/<digest>/`, the scenario file copied
-/// as given beside its tape and its flight.
+/// as given beside its tape, and the tape holds the flight.
 #[test]
 fn a_scenario_is_kept_under_its_name_and_digest() {
     let out = tempfile::tempdir().expect("dir");
@@ -67,9 +67,16 @@ fn a_scenario_is_kept_under_its_name_and_digest() {
     assert_eq!(key.len(), 16);
     assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
     assert_eq!(dir, out.path().join("scenarios/synthetic").join(&key));
-    for file in ["scenario.toml", "tape.mcap", "flight.parquet"] {
-        assert!(dir.join(file).is_file(), "{file}");
-    }
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .expect("listed")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["scenario.toml", "tape.mcap"]);
+    let scenario = Scenario::parse(&text()).expect("parses");
+    let composed = compose(&scenario, &plain).expect("composes");
+    let (_, rows) = flight::read(&dir.join("tape.mcap")).expect("the flight");
+    assert_eq!(rows, flight::rows(&composed, &plain).expect("rows"));
     assert_eq!(
         std::fs::read_to_string(dir.join("scenario.toml")).expect("read"),
         text()
@@ -86,7 +93,7 @@ fn composing_twice_gives_the_same_digest_and_the_same_bytes() {
     );
     let (da, db) = (written(&text(), a.path()), written(&text(), b.path()));
     assert_eq!(da.file_name(), db.file_name());
-    for file in ["scenario.toml", "tape.mcap", "flight.parquet"] {
+    for file in ["scenario.toml", "tape.mcap"] {
         let (x, y) = (
             std::fs::read(da.join(file)).expect("read"),
             std::fs::read(db.join(file)).expect("read"),

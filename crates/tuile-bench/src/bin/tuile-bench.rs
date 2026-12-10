@@ -12,9 +12,9 @@
 //!
 //! `scenario` composes the file into a tape that states its wall frame
 //! period, every height above the ground read from the terrain at the URL,
-//! with `flight.parquet` beside it (the flight as composed, a row a frame),
-//! and writes both under `<out-dir>/scenarios/<name>/<digest>/` with the
-//! scenario file as given.
+//! with the flight as composed in it (`/flight/segments`, and a
+//! `/flight/frame` a frame), and writes it under
+//! `<out-dir>/scenarios/<name>/<digest>/` with the scenario file as given.
 //! `serve` stages the corridor in `<corridor-dir>` (`corridors/<name>/<digest>`)
 //! in memory, verifying every archive's checksum, and serves it on 127.0.0.1
 //! until stopped, printing the viewer's arguments. The network is the

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! `flight.parquet`: the flight as composed, over a synthetic ground (a plain
-//! at 800 m, and a slope).
+//! The flight as composed (`/flight/segments`, `/flight/frame` in the tape),
+//! over a synthetic ground (a plain at 800 m, and a slope).
 
 use tuile_bench::compose::{compose, offset, Composed};
 use tuile_bench::flight::{self, Row};
@@ -151,12 +151,55 @@ fn a_zoom_out_climbs_and_stays_over_the_same_place() {
     }
 }
 
-/// What is written is what is read back, bit for bit.
+/// What is written into the tape is what is read back, bit for bit, beside
+/// cameras that still fly: one per frame.
 #[test]
-fn the_file_read_back_equals_what_was_written() {
-    let (_, rows) = rows_of(&slope);
+fn the_tape_read_back_holds_what_was_written() {
+    let (c, rows) = rows_of(&slope);
     let dir = tempfile::tempdir().expect("dir");
-    let path = dir.path().join("flight.parquet");
-    flight::write(&rows, &path).expect("written");
-    assert_eq!(flight::read(&path).expect("read"), rows);
+    let path = dir.path().join("tape.mcap");
+    let written = flight::write_tape(&c, &rows, &path).expect("written");
+    assert_eq!(written, c.frames.len() as u64);
+    let (segments, read) = flight::read(&path).expect("read");
+    assert_eq!(read, rows);
+    assert_eq!(segments, flight::segments(&c));
+    let mut replay = tuile_tape::Tape::replaying(&path).expect("replay");
+    let mut flown = Vec::new();
+    while let Some(frame) = replay.next_frame() {
+        flown.push(frame);
+    }
+    assert_eq!(flown, c.frames);
+    assert_eq!(replay.pace(), Some(c.pace));
+}
+
+/// The segments state the tape's period and each segment's frames and
+/// instants, end to end.
+#[test]
+fn the_segments_state_where_each_segment_sits() {
+    let (c, rows) = rows_of(&plain);
+    let s = flight::segments(&c);
+    assert_eq!(s.period, "1/60");
+    assert_eq!(s.frames, c.frames.len() as u64);
+    assert_eq!(s.segments.len(), c.spans.len());
+    let mut next = 0;
+    for (index, (seg, span)) in s.segments.iter().zip(&c.spans).enumerate() {
+        assert_eq!(seg.index as usize, index);
+        assert_eq!(seg.kind, span.kind);
+        assert_eq!(seg.first_frame, next);
+        assert_eq!(seg.frames, span.frames as u64);
+        let last = (seg.first_frame + seg.frames - 1) as usize;
+        assert_eq!(seg.start_s, rows[seg.first_frame as usize].tape_s);
+        assert_eq!(seg.end_s, rows[last].tape_s);
+        next += seg.frames;
+    }
+    assert_eq!(next, s.frames);
+}
+
+/// A flight whose rows are not of the composition is refused.
+#[test]
+fn rows_of_another_composition_are_refused() {
+    let (c, mut rows) = rows_of(&plain);
+    rows.pop();
+    let dir = tempfile::tempdir().expect("dir");
+    assert!(flight::write_tape(&c, &rows, &dir.path().join("tape.mcap")).is_err());
 }

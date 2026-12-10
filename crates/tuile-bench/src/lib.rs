@@ -7,11 +7,13 @@
 //! - [`compose`]: a scenario made into a tape's frames, every height above
 //!   the ground resolved against a [`tuile_tape::follow::Ground`];
 //! - [`digest`]: the key of a scenario, from the values its file states;
-//! - [`flight`]: the flight as composed, one row per frame, as Parquet;
+//! - [`flight`]: the flight as composed, one message per frame, written
+//!   into the tape beside its cameras;
 //! - [`terrain`]: that ground, read from a quantized-mesh terrain source.
 //!
-//! [`write_tape`] writes the frames as a tape that states its own wall frame
-//! period, which is what wall-clock playback reads.
+//! [`flight::write_tape`] writes the frames as a tape that states its own
+//! wall frame period, which is what wall-clock playback reads, with the
+//! flight beside them.
 
 pub mod compose;
 pub mod corridor;
@@ -24,22 +26,9 @@ pub mod terrain;
 
 use std::path::Path;
 
-use tuile_tape::Tape;
-
-/// Writes `composed` to `path` as a tape that states its wall frame period.
-/// Returns the number of frames written.
-pub fn write_tape(composed: &compose::Composed, path: &Path) -> Result<u64, String> {
-    let mut tape = Tape::recording(path).map_err(|e| e.to_string())?;
-    tape.set_pace(composed.pace).map_err(|e| e.to_string())?;
-    for frame in &composed.frames {
-        tape.push(*frame);
-    }
-    tape.finish().map_err(|e| e.to_string())
-}
-
 /// Writes a composed scenario under `out` as the bench keeps it:
-/// `scenarios/<name>/<digest>/{scenario.toml, tape.mcap, flight.parquet}`,
-/// the scenario file copied as given. Returns the directory.
+/// `scenarios/<name>/<digest>/{scenario.toml, tape.mcap}`, the scenario
+/// file copied as given and the flight in the tape. Returns the directory.
 ///
 /// Nothing written carries a wall time or a random id: composing the same
 /// file over the same ground twice gives the same bytes.
@@ -55,7 +44,6 @@ pub fn write_scenario(
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     std::fs::write(dir.join("scenario.toml"), text)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    write_tape(composed, &dir.join("tape.mcap"))?;
-    flight::write(rows, &dir.join("flight.parquet"))?;
+    flight::write_tape(composed, rows, &dir.join("tape.mcap"))?;
     Ok(dir)
 }
