@@ -8,9 +8,22 @@
 mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use common::{build, standard};
+
+/// The `tuile-bench` binary these tests drive.
+///
+/// The path cargo fixes at compile time is where the binary was built. Tests
+/// run from a test archive are on another machine, where that path does not
+/// exist; nextest then gives the binary's real place at run time. Without it
+/// (plain `cargo test`), the compile-time path is the right one.
+fn bench_binary() -> PathBuf {
+    std::env::var_os("NEXTEST_BIN_EXE_tuile-bench")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_tuile-bench")))
+}
 
 fn get(addr: &str, path: &str) -> (u16, Vec<u8>) {
     let mut stream = std::net::TcpStream::connect(addr).expect("connect");
@@ -35,7 +48,7 @@ fn the_command_serves_a_corridor_and_logs_its_requests() {
     let root = tempfile::tempdir().expect("dir");
     let built = build(root.path(), "synthetic", &standard());
     let log = root.path().join("requests.jsonl");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tuile-bench"))
+    let mut child = Command::new(bench_binary())
         .arg("serve")
         .arg(&built.dir)
         .arg("--log")
@@ -91,7 +104,7 @@ fn a_corridor_that_does_not_verify_is_not_served() {
     let mut bytes = std::fs::read(&path).expect("archive");
     bytes[10] ^= 1;
     std::fs::write(&path, bytes).expect("write");
-    let out = Command::new(env!("CARGO_BIN_EXE_tuile-bench"))
+    let out = Command::new(bench_binary())
         .arg("serve")
         .arg(&built.dir)
         .output()
