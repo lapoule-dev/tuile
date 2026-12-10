@@ -4,32 +4,30 @@
 <meta charset="utf-8">
 <title>Bench sample encoder</title>
 <script type="importmap">
-{ "imports": { "mp4-muxer": "/vendor/mp4-muxer/mp4-muxer.mjs", "scene": "/scene.js" } }
+{ "imports": { "scene": "/scene.js" } }
 </script>
 <pre id="log">encoding sample frames...</pre>
 <script type="module">
 // Developer page of the sample generator (`npm run samples`): draws the
 // synthetic scenario's frames and encodes them with the browser's own
-// H.264 encoder (no B-frames, a key frame every GOP frames, so sample n is
-// drawn frame n), muxes them with a pinned muxer, and hands the mp4 files back
-// to the generator's temporary server.
-import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
+// H.264 encoder (Annex B with the parameter sets in band, no B-frames, a key
+// frame every GOP frames, so access unit n is drawn frame n), and hands the
+// access units back to the generator's temporary server, each as
+// [u32 frame][u8 key][u32 length][bytes], little-endian.
 import * as scene from 'scene';
 
 const log = (m) => { document.getElementById('log').textContent += `\n${m}`; };
 
 async function encode(side, version, limit = Infinity, bitrate = 6_000_000) {
   const instants = scene.tapeInstants(version).slice(0, limit);
-  const target = new ArrayBufferTarget();
-  const muxer = new Muxer({
-    target,
-    video: { codec: 'avc', width: scene.WIDTH, height: scene.HEIGHT, frameRate: 60 },
-    fastStart: 'in-memory',
-    firstTimestampBehavior: 'offset',
-  });
+  const units = [];
   let failure = null;
   const encoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    output: (chunk) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      units.push({ frame: Math.round(chunk.timestamp / 1000), key: chunk.type === 'key', data });
+    },
     error: (e) => { failure = e; },
   });
   const config = {
@@ -39,7 +37,7 @@ async function encode(side, version, limit = Infinity, bitrate = 6_000_000) {
     bitrate,
     framerate: 60,
     latencyMode: 'quality',
-    avc: { format: 'avc' },
+    avc: { format: 'annexb' },
   };
   const support = await VideoEncoder.isConfigSupported(config);
   if (!support.supported) throw new Error(`H.264 encoding is not supported here: ${JSON.stringify(config)}`);
@@ -48,15 +46,26 @@ async function encode(side, version, limit = Infinity, bitrate = 6_000_000) {
   const ctx = canvas.getContext('2d');
   for (let n = 0; n < instants.length; n += 1) {
     scene.drawFrame(ctx, side, instants[n], n);
-    const frame = new VideoFrame(canvas, { timestamp: Math.round((n * 1e6) / 60), duration: Math.round(1e6 / 60) });
+    const frame = new VideoFrame(canvas, { timestamp: n * 1000, duration: 1000 });
     encoder.encode(frame, { keyFrame: n % scene.GOP === 0 });
     frame.close();
     if (encoder.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 0));
     if (failure) throw failure;
   }
   await encoder.flush();
-  muxer.finalize();
-  return { buffer: target.buffer, frames: instants.length };
+  if (units.length !== instants.length) throw new Error(`${units.length} access units for ${instants.length} frames`);
+  const size = units.reduce((s, u) => s + 9 + u.data.length, 0);
+  const buffer = new ArrayBuffer(size);
+  const view = new DataView(buffer);
+  let at = 0;
+  for (const u of units) {
+    view.setUint32(at, u.frame, true);
+    view.setUint8(at + 4, u.key ? 1 : 0);
+    view.setUint32(at + 5, u.data.length, true);
+    new Uint8Array(buffer, at + 9, u.data.length).set(u.data);
+    at += 9 + u.data.length;
+  }
+  return { buffer, frames: instants.length };
 }
 
 try {
@@ -66,9 +75,6 @@ try {
     const res = await fetch(`/__put/${side}`, { method: 'POST', body: buffer });
     if (!res.ok) throw new Error(`upload failed: ${res.status}`);
   }
-  // A small clip for the repository's demuxer test: 61 frames, key frames at 0, 30 and 60.
-  const clip = await encode('before', scene.VERSIONS.before, 61, 400_000);
-  await fetch('/__put/fixture', { method: 'POST', body: clip.buffer });
   await fetch('/__done', { method: 'POST', body: 'ok' });
 } catch (e) {
   log(`FAILED: ${e && e.message ? e.message : e}`);

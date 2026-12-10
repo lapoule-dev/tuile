@@ -163,7 +163,7 @@ export function downloadDelayAt(side, t) {
 }
 
 // The scenario's segments and the motion along them (what the run's
-// timeline.json carries as `segments`, `ground_speed_mps` and `agl_m`).
+// session carries as `/flight/segments` and `/flight/frame`).
 export const SEGMENTS = [
   { kind: 'path', start_s: 0.0, end_s: 2.5 },
   { kind: 'hold', start_s: 2.5, end_s: 4.5 },
