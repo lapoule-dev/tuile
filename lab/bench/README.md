@@ -4,6 +4,16 @@ Reads the bench's store (`docs/23-flight-bench.md`), compares engine versions ru
 notebooks of lot L13. Without `BENCH_STORE` the notebooks run on a synthetic store (`bench.synth`): invented numbers
 with planted effects, for the tests and the notebooks only.
 
+A run is one file, `session.mcap`, read with the `mcap` package (pinned in `pyproject.toml`):
+
+- `bench.session`: the file, its topics, and its metadata records `tuile.bench.manifest` and `tuile.bench.summary`;
+  `read_record` reads one record by ranged reads of the footer and the summary section only, which is how the store
+  tells a finished run (§3.2).
+- `bench.lifecycle`: each attempt's lifecycle, derived from the raw `/budget/*` and `/fetch/*` topics (§3.6).
+- `bench.tables`: `/anomalies` (§3.7) and the flight, `/flight/segments` and `/flight/frame` (§3.4).
+
+There is no Parquet and no JSON file beside the session.
+
 No CI job runs this lab's Python: the project's runner cannot reach the Python package index. Run the checks locally,
 from this directory:
 

@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) lapoule.dev
-"""The bench's store, read through the two requests of §3.2: `_list?prefix=` and an object GET.
+"""The bench's store, read through the two requests of §3.2: `_list?prefix=` and an object GET (ranged or whole).
+
+A run is one object, `session.mcap` (§3.2). It is finished when it is stored complete and carries the manifest record:
+a lister tells so by ranged reads of its footer and summary section, without the data section.
 
 Two backends answer them alike: a local directory (a copy of the bucket, or a synthetic store) and an HTTP root
 (the worker in front of the bucket, or a development server). The caller supplies request headers, for an access
@@ -16,8 +19,12 @@ from urllib.parse import quote
 
 import requests
 
-from .manifest import Manifest, read_manifest
+from .manifest import Manifest, parse_manifest
 from .schema import BenchError
+from .session import MANIFEST_RECORD, SUMMARY_RECORD, Session, read_record
+from .summary import Summary, parse_summary
+
+SESSION = "session.mcap"
 
 
 @dataclass(frozen=True)
@@ -103,10 +110,16 @@ class RunRef:
     digest: str
     version: str
     run_id: str
+    size: int
+    """The session object's size, from the listing."""
 
     @property
     def prefix(self) -> str:
         return f"runs/{self.scenario}/{self.digest}/{self.version}/{self.run_id}/"
+
+    @property
+    def key(self) -> str:
+        return f"{self.prefix}{SESSION}"
 
 
 class Store:
@@ -130,14 +143,22 @@ class Store:
     def versions(self, scenario: str, digest: str) -> list[str]:
         return _names(self.backend.list(f"runs/{scenario}/{digest}/"))
 
+    def _record(self, ref: RunRef, name: str) -> object | None:
+        return read_record(lambda a, b: self.backend.get(ref.key, (a, b)), ref.size, name, ref.key)
+
     def run_refs(self, scenario: str, digest: str, version: str) -> list[RunRef]:
-        """Finished runs only: a directory without `manifest.json` is unfinished and ignored (§3.2). Sorted by start."""
+        """Finished runs only, sorted by start: a run whose `session.mcap` is missing, incomplete, or carries no
+        manifest record is unfinished and ignored (§3.2). A manifest record of an unknown schema raises."""
         listing = self.backend.list(f"runs/{scenario}/{digest}/{version}/")
         refs = []
         for run_id in _names(listing):
-            ref = RunRef(scenario, digest, version, run_id)
-            inside = self.backend.list(ref.prefix)
-            if any(key == f"{ref.prefix}manifest.json" for key, _ in inside.objects):
+            prefix = f"runs/{scenario}/{digest}/{version}/{run_id}/"
+            sizes = dict(self.backend.list(prefix).objects)
+            size = sizes.get(f"{prefix}{SESSION}")
+            if size is None:
+                continue
+            ref = RunRef(scenario, digest, version, run_id, size)
+            if self._record(ref, MANIFEST_RECORD) is not None:
                 refs.append(ref)
         return sorted(refs, key=lambda r: r.run_id)
 
@@ -146,8 +167,15 @@ class Store:
         return [self.run(ref) for ref in self.run_refs(scenario, digest, version)]
 
     def run(self, ref: RunRef) -> Run:
-        key = f"{ref.prefix}manifest.json"
-        return Run(self, ref, read_manifest(self.backend.get(key), key))
+        raw = self._record(ref, MANIFEST_RECORD)
+        if raw is None:
+            raise BenchError(f"{ref.key}: not a finished run (no manifest record)")
+        return Run(self, ref, parse_manifest(raw, f"{ref.key} {MANIFEST_RECORD}"))
+
+    def summary(self, ref: RunRef) -> Summary | None:
+        """The summary record, by ranged reads; None when the session has none."""
+        raw = self._record(ref, SUMMARY_RECORD)
+        return None if raw is None else parse_summary(raw, f"{ref.key} {SUMMARY_RECORD}")
 
     def get(self, key: str) -> bytes:
         return self.backend.get(key)
@@ -163,5 +191,9 @@ class Run:
     def valid(self) -> bool:
         return self.manifest.validity.valid
 
-    def file(self, name: str) -> bytes:
-        return self.store.get(f"{self.ref.prefix}{name}")
+    def summary(self) -> Summary | None:
+        return self.store.summary(self.ref)
+
+    def session(self) -> Session:
+        """The whole session, read once per call: keep it while it is used."""
+        return Session(self.store.get(self.ref.key), self.ref.key)
