@@ -332,6 +332,20 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
 
+  # The bench's comparison page: plain ES modules, no build; the node tests
+  # cover alignment, the store reader, the address bar and the mp4 sample table.
+  bench-web:
+    runs-on: tuile-linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: integrations/bench/web
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
   # The Android shell, as the device builds it (no host build compiles that
   # code): the APK through the same script a developer runs. The hosted image
   # carries the SDK and the NDK; `.github/actions/android-sdk` installs them

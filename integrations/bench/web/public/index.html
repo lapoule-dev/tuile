@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Copyright (c) lapoule.dev -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight bench comparison</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "mp4box": "/vendor/mp4box/mp4box.all.mjs" } }
+</script>
+</head>
+<body>
+<header class="bar">
+  <h1>Flight bench</h1>
+  <label>Scenario <select id="scenario"></select></label>
+  <span class="pick before"><b>Before</b>
+    <select id="b-version" aria-label="Before: engine version"></select>
+    <select id="b-run" aria-label="Before: run"></select></span>
+  <span class="pick next"><b>New</b>
+    <select id="n-version" aria-label="New: engine version"></select>
+    <select id="n-run" aria-label="New: run"></select></span>
+</header>
+<div id="banner" role="alert" hidden></div>
+<main id="stage">
+  <div id="pictures">
+    <canvas id="gl" aria-label="Before, difference and new, stacked"></canvas>
+    <div class="chip" id="chip-b"></div>
+    <div class="chip" id="chip-d"></div>
+    <div class="chip" id="chip-n"></div>
+    <div class="nofr" id="nofr-b" hidden>no frame at this instant</div>
+    <div class="nofr" id="nofr-n" hidden>no frame at this instant</div>
+  </div>
+  <div id="panels">
+    <section class="panel" id="panel-b">
+      <div class="phead"><span class="pinfo" id="info-b"></span>
+        <span class="steps"><button id="b-back" title="Previous frame of Before (Shift+Left)">&#9664;</button><button id="b-fwd" title="Next frame of Before (Shift+Right)">&#9654;</button></span></div>
+      <div class="strips" id="strips-b"></div>
+    </section>
+    <section class="panel diffpanel" id="panel-d">
+      <div class="phead"><span class="pinfo">Difference</span></div>
+      <label class="gain">Gain <input id="gain" type="range" min="0" max="1" step="0.001" aria-label="Difference gain"> <output id="gain-out"></output></label>
+      <label class="mark"><input id="mark" type="checkbox" checked> mark every non-zero difference</label>
+      <div class="legend"><span>0</span><div class="ramp"></div><span id="scale"></span></div>
+      <div class="hint">Space play/pause &middot; Left/Right step New &middot; Shift+Left/Right step Before &middot; A / Shift+A next / previous anomaly</div>
+    </section>
+    <section class="panel" id="panel-n">
+      <div class="phead"><span class="pinfo" id="info-n"></span>
+        <span class="steps"><button id="n-back" title="Previous frame of New (Left)">&#9664;</button><button id="n-fwd" title="Next frame of New (Right)">&#9654;</button></span></div>
+      <div class="strips" id="strips-n"></div>
+    </section>
+    <div id="cursor"></div>
+  </div>
+</main>
+<footer class="controls">
+  <button id="prev-anom" title="Previous anomaly on either side (Shift+A)">&#9198; anomaly</button>
+  <button id="play" title="Play at tape pace (Space)">&#9654; Play</button>
+  <button id="next-anom" title="Next anomaly on either side (A)">anomaly &#9197;</button>
+  <input id="scrub" type="range" min="0" max="1" step="any" aria-label="Tape instant">
+  <output id="time"></output>
+</footer>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
