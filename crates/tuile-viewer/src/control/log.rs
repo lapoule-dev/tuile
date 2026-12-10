@@ -65,6 +65,29 @@ const STATE_JSON_SCHEMA: &str = r#"{
   "required": ["frame", "seconds", "drew", "view", "metrics"]
 }"#;
 
+/// What the loop and the capture cost a frame, and which pose of the tape
+/// it drew.
+const PACE_TOPIC: &str = "/viewer/pace";
+const PACE_SCHEMA: &str = "tuile.ViewerPace";
+const PACE_JSON_SCHEMA: &str = r#"{
+  "type": "object",
+  "description": "one drawn frame's pace: the pose of the flown tape it drew and what it cost the render thread",
+  "properties": {
+    "version":            {"type": "integer", "const": 1},
+    "frame":              {"type": "integer", "description": "the frame's index among the frames drawn, from 0: the sample of the film"},
+    "step":               {"type": "integer", "description": "the step of the loop it was drawn on: the log's frame index; a step draws no frame, one or two"},
+    "drawn":              {"type": "integer", "description": "frames drawn so far, this one counted"},
+    "pace":               {"type": "string", "enum": ["wall", "frame"], "description": "left out while no tape is flown"},
+    "tape_s":             {"type": "number", "description": "seconds since the tape's first pose: the instant whose pose was drawn; left out when the tape states no period and is flown a pose a frame"},
+    "tape_frame":         {"type": "integer", "description": "the tape frame at or before it"},
+    "frame_us":           {"type": "integer", "description": "the render thread's microseconds for the step"},
+    "capture_us":         {"type": "integer", "description": "the render thread's microseconds spent on capture; streaming runs only"},
+    "captured":           {"type": "boolean", "description": "a slot was free for the frame; streaming runs only"},
+    "readback_in_flight": {"type": "integer", "description": "slots in flight after the frame's copy; streaming runs only"}
+  },
+  "required": ["version", "frame", "step", "drawn", "frame_us"]
+}"#;
+
 /// An observer's topic is declared with this: its documents are its own.
 const OBSERVED_SCHEMA: &str = "tuile.Observed";
 const OBSERVED_JSON_SCHEMA: &str = r#"{"type": "object"}"#;
@@ -90,7 +113,12 @@ impl SessionLog {
 
     /// One step: its camera, its state, what each observer read, and the
     /// pictures it keeps.
-    pub(super) fn write(&mut self, state: &State, app: &App) {
+    pub(super) fn write(
+        &mut self,
+        state: &State,
+        app: &mut App,
+        capture: &[crate::app::capture::FrameReport],
+    ) {
         self.tape
             .push(crate::app::offscreen::frame_of(&app.camera()));
         self.tape.push_json(
@@ -107,6 +135,7 @@ impl SessionLog {
                 &reading.to_string(),
             );
         }
+        self.write_the_frame(state, app, capture);
         let keep = match self.pictures {
             Pictures::Never => false,
             Pictures::WhenWrong => state.wrong(),
@@ -128,6 +157,73 @@ impl SessionLog {
                     .push_image_on(&format!("/eye/{eye}/frame"), pixels, width, height);
             }
         }
+    }
+
+    /// What a drawn frame was drawn under (`/viewer/frame`), what its uploads
+    /// did (`/viewer/uploads`), and what the loop and the capture cost it
+    /// (`/viewer/pace`): the messages a window's recording keeps of every
+    /// frame, in the headless log too.
+    fn write_the_frame(
+        &mut self,
+        state: &State,
+        app: &App,
+        capture: &[crate::app::capture::FrameReport],
+    ) {
+        if state.drew {
+            if let Some((context, uploads)) = app.frame_record() {
+                self.tape.push_context(&context);
+                self.tape.push_uploads(&uploads);
+            }
+        }
+        // One message for each frame drawn: a streaming run's reports say
+        // which, a synchronous one's step drew one if it says it did.
+        let drawn = app.frames_presented();
+        let mut messages: Vec<(u64, Option<crate::app::capture::FrameReport>)> =
+            capture.iter().map(|r| (r.frame, Some(*r))).collect();
+        if messages.is_empty() && state.drew {
+            messages.push((drawn.saturating_sub(1), None));
+        }
+        for (frame, report) in messages {
+            let mut pace = serde_json::json!({
+                "version": 1,
+                // The frame's index among the frames drawn, from 0.
+                "frame": frame,
+                // The step of the loop it was drawn on: the log's own index.
+                "step": state.frame.saturating_sub(1),
+                "drawn": frame + 1,
+                "frame_us": (state.took * 1e6) as u64,
+            });
+            let Some(map) = pace.as_object_mut() else {
+                continue;
+            };
+            if let Some(pose) = app.pose() {
+                map.insert(
+                    "pace".to_owned(),
+                    if pose.wall { "wall" } else { "frame" }.into(),
+                );
+                if let Some(tape_s) = pose.tape_s {
+                    map.insert("tape_s".to_owned(), tape_s.into());
+                }
+                map.insert("tape_frame".to_owned(), pose.tape_frame.into());
+            }
+            if let Some(report) = report {
+                map.insert("capture_us".to_owned(), report.capture_us.into());
+                map.insert("captured".to_owned(), report.captured.into());
+                map.insert("readback_in_flight".to_owned(), report.in_flight.into());
+            }
+            self.tape
+                .push_json(PACE_TOPIC, PACE_SCHEMA, PACE_JSON_SCHEMA, &pace.to_string());
+        }
+    }
+
+    /// A streaming run's verdict, the last message of the log.
+    pub(super) fn write_verdict(&mut self, verdict: &super::CaptureVerdict) {
+        self.tape.push_json(
+            "/viewer/capture",
+            "tuile.ViewerCapture",
+            r#"{"type": "object", "description": "the verdict of a streaming run: see tuile_viewer::control::CaptureVerdict"}"#,
+            &verdict.to_json().to_string(),
+        );
     }
 
     /// Closes the file; says where it is.
