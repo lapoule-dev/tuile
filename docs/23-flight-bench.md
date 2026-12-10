@@ -884,10 +884,12 @@ the motion from these topics, in the session the tape was flown into,
 instead of deriving it again.
 
 Composing the same file over the same ground twice gives the same tape, byte
-for byte: nothing in it carries a wall time or a random id, and the tape
-writer lists the summary section's schemas and channels in id order (the
-`mcap` crate does from 0.26; before, it listed them in hash order, and a tape
-with more than one channel differed from one writing to the next).
+for byte: nothing in it carries a wall time or a random id, and once the
+`mcap` writer has closed the file, `tuile-tape` puts the summary section's
+schema and channel records in id order and restates the footer's checksum
+(the `mcap` crate in use, 0.25, lists them in a hash map's order, so a tape of
+more than one channel differed from one writing to the next). A tape of one
+channel is unchanged.
 
 **Rules**
 
@@ -1149,7 +1151,8 @@ this list says only what needs the owner's hand, once.
   generation. That a resource never has two generations resident at once is
   what the budget does today; it is not asserted by a test of the lifecycle
   reader yet.
-- **Byte-identical tapes depend on the `mcap` crate.** A tape with the
-  flight's topics has three channels; its bytes are reproducible only with a
-  writer that lists the summary's schemas and channels in id order (`mcap`
-  0.26 and later, §3.8).
+- **Byte-identical tapes rest on a fix-up of the `mcap` crate's output.** A
+  tape with the flight's topics has three channels; `tuile-tape` reorders the
+  summary's schema and channel records after the writer closes the file
+  (§3.8). The `mcap` crate sorts them itself from 0.26; moving to it would
+  make the fix-up a no-op, and is not done here.
