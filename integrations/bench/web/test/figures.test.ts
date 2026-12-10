@@ -2,10 +2,10 @@
 // Copyright (c) lapoule.dev
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { compareFigure, FIGURES, median, repetitionsReport, spread, splitRuns, summarise } from '../public/src/figures.js';
+import { test } from 'vitest';
+import { compareFigure, FIGURES, median, repetitionsReport, spread, splitRuns, summarise } from '../src/lib/figures.ts';
 
-const run = (id, valid, holes, flicker = 0, reasons = []) => ({
+const run = (id: string, valid: boolean, holes: number, flicker = 0, reasons: string[] = []) => ({
   id, valid, reasons,
   summary: { holes: { screen_seconds: holes }, download_delay: { p95_s: 0.5 }, flicker: { per_minute: flicker }, texture_change: { per_minute: 0 }, vertex_change: { per_minute: 0 } },
 });
@@ -21,7 +21,7 @@ test('median and spread', () => {
 });
 
 test('two sides differ only when their ranges do not overlap', () => {
-  const s = (min, max) => ({ median: (min + max) / 2, min, max, n: 3 });
+  const s = (min: number, max: number) => ({ median: (min + max) / 2, min, max, n: 3 });
   assert.deepEqual(compareFigure(s(1, 2), s(3, 4)), { differs: true, direction: 'higher' });
   assert.deepEqual(compareFigure(s(3, 4), s(1, 2)), { differs: true, direction: 'lower' });
   assert.equal(compareFigure(s(1, 3), s(2, 4)).differs, false, 'overlapping ranges');
@@ -42,10 +42,11 @@ test('the report compares medians and spreads of the valid runs only, and names 
   const r = repetitionsReport(before, next, ['G | D']);
   assert.equal(r.compared, true);
   const holes = r.figures.find((f) => f.id === 'holes');
+  assert.ok(holes?.before);
   assert.deepEqual([holes.before.min, holes.before.max, holes.before.n], [1.0, 1.2, 3], 'the invalid run is not in the spread');
   assert.equal(holes.differs, true);
   assert.equal(holes.direction, 'lower');
-  assert.equal(r.figures.find((f) => f.id === 'download_delay').differs, false);
+  assert.equal(r.figures.find((f) => f.id === 'download_delay')?.differs, false);
   assert.deepEqual(r.invalid.before, [{ id: 'a4', reasons: ['frame_missed'] }]);
   assert.equal(r.figures.length, FIGURES.length);
 });

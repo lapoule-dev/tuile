@@ -2,8 +2,8 @@
 // Copyright (c) lapoule.dev
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { formatSelection, parseSelection } from '../public/src/state.js';
+import { test } from 'vitest';
+import { formatSelection, parseSelection } from '../src/lib/state.ts';
 
 const sel = {
   scenario: 'pyrenees-low',

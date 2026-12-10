@@ -2,9 +2,9 @@
 // Copyright (c) lapoule.dev
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { arrangementForKey, arrangementPanes, blinkArrangement, rangeLabel, segmentAt, trackRange, validateSegments } from '../public/src/tracks.js';
-import { validateTimeline, DETECTORS } from '../public/src/store.js';
+import { test } from 'vitest';
+import { arrangementForKey, arrangementPanes, blinkArrangement, rangeLabel, segmentAt, trackRange, validateSegments } from '../src/lib/tracks.ts';
+import { validateTimeline } from '../src/lib/store.ts';
 
 const segs = [
   { kind: 'path', start_s: 0, end_s: 2 },
@@ -13,10 +13,10 @@ const segs = [
 ];
 
 test('the segment holding an instant: boundaries belong to the next segment, the end to the last', () => {
-  assert.equal(segmentAt(segs, 0).kind, 'path');
-  assert.equal(segmentAt(segs, 1.999).kind, 'path');
-  assert.equal(segmentAt(segs, 2).kind, 'hold');
-  assert.equal(segmentAt(segs, 5).kind, 'orbit');
+  assert.equal(segmentAt(segs, 0)?.kind, 'path');
+  assert.equal(segmentAt(segs, 1.999)?.kind, 'path');
+  assert.equal(segmentAt(segs, 2)?.kind, 'hold');
+  assert.equal(segmentAt(segs, 5)?.kind, 'orbit');
   assert.equal(segmentAt(segs, 5.01), null);
   assert.equal(segmentAt(segs, -1), null);
   assert.equal(segmentAt(undefined, 1), null);
@@ -45,12 +45,10 @@ test('a track has a range and a label with its unit', () => {
 
 test('a timeline without segments or tracks still loads, one with bad ones does not', () => {
   const n = 3;
-  const z = () => Array(n).fill(0);
-  const det = () => ({ pixels: z(), fraction: z(), magnitude: Array(n).fill(null), events: z() });
+  const z = () => Array<number>(n).fill(0);
   const base = {
-    schema: 1, valid: true, reasons: [], frames: n, tape_s: [0, 1, 2], wall_s: [0, 1, 2], frame_s: [1, 1, 1],
-    detectors: Object.fromEntries(DETECTORS.map((d) => [d, det()])), holes_fraction: z(), download_delay_s: z(), download_waiting: z(),
-    detector_order: ['holes'],
+    valid: true, reasons: [], pace: 'wall', wall_period_s: 1, frames: n, step: [0, 60, 120], tape_s: [0, 1, 2], wall_s: [0, 1, 2], frame_s: [1, 1, 1],
+    checked: null, detector_order: ['holes'],
   };
   assert.doesNotThrow(() => validateTimeline(base));
   assert.doesNotThrow(() => validateTimeline({ ...base, segments: segs, ground_speed_mps: z(), agl_m: z() }));

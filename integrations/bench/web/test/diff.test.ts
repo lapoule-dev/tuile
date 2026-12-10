@@ -2,8 +2,8 @@
 // Copyright (c) lapoule.dev
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { countDifferences, differenceLabel, pixelDifference } from '../public/src/diff.js';
+import { test } from 'vitest';
+import { countDifferences, differenceLabel, pixelDifference } from '../src/lib/diff.ts';
 
 test('the count of differing pixels and the largest difference, from the code-value plane', () => {
   // Four pixels; the max-channel difference is in the first byte of each.

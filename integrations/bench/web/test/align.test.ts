@@ -2,8 +2,8 @@
 // Copyright (c) lapoule.dev
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { episodeStarts, flaggedFrames, frameAt, neighbourEpisode, stallThreshold, tapeRange } from '../public/src/align.js';
+import { test } from 'vitest';
+import { episodeStarts, flaggedFrames, frameAt, neighbourEpisode, stallThreshold, tapeRange } from '../src/lib/align.ts';
 
 // Two runs of one flight: 30 frames a second against 24 with a stall.
 const before = Array.from({ length: 30 }, (_, i) => i / 30);

@@ -2,12 +2,12 @@
 // Copyright (c) lapoule.dev
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { fitScale, MAX_SCALE, paneToSource, panBy, resolve, sourcePixel, viewFromQuery, viewToQuery, zoomAt, zoomLabel } from '../public/src/view.js';
+import { test } from 'vitest';
+import { type View, fitScale, MAX_SCALE, paneToSource, panBy, resolve, sourcePixel, viewFromQuery, viewToQuery, zoomAt, zoomLabel } from '../src/lib/view.ts';
 
 const pane = { w: 800, h: 300 };
 const src = { w: 1920, h: 1080 };
-const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
+const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
 
 test('the whole picture is as large as the pane allows, and centred', () => {
   near(fitScale(pane, src), 300 / 1080);
@@ -31,7 +31,7 @@ test('zooming about the pointer keeps the source point under the pointer', () =>
 });
 
 test('zooming reaches one source pixel per screen pixel and beyond, never past the maximum', () => {
-  let v = { fit: true };
+  let v: View = { fit: true };
   for (let i = 0; i < 4; i += 1) v = zoomAt(v, pane, src, 400, 150, 2);
   assert.ok(resolve(v, pane, src).scale > 1, 'beyond 1:1');
   for (let i = 0; i < 20; i += 1) v = zoomAt(v, pane, src, 400, 150, 2);
@@ -50,8 +50,10 @@ test('a drag moves the picture with the pointer, and the picture cannot be lost'
   const [x0] = paneToSource(v, pane, src, 400, 150);
   v = panBy(v, pane, src, 80, 0);
   const [x1] = paneToSource(v, pane, src, 400, 150);
+  assert.ok(!v.fit);
   near(x0 - x1, 80 / v.scale, 1e-6);
   v = panBy(v, pane, src, 1e9, 1e9);
+  assert.ok(!v.fit);
   assert.ok(v.cx >= 0 && v.cy >= 0 && v.cx <= src.w && v.cy <= src.h);
   assert.deepEqual(panBy({ fit: true }, pane, src, 10, 10), { fit: true });
 });

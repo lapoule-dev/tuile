@@ -161,3 +161,4 @@ table.reps th { color: var(--muted); font-weight: 500; }
   body { overflow: auto; }
   #stage { flex-direction: column; }
 }
+.unchecked { color: var(--muted); font-style: italic; padding: 4px 0; }

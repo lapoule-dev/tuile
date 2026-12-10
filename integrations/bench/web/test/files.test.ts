@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { listPrefix, resolveUnder } from '../lib-files.mjs';
 import { parseRange } from '../worker/src/range.js';
 
@@ -32,8 +32,9 @@ test('listing by prefix gives the next level, as an object store does', async ()
   await mkdir(join(root, 'runs/s/d/v2/r2'), { recursive: true });
   await writeFile(join(root, 'runs/s/d/note.txt'), 'x');
   const l = await listPrefix(root, 'runs/s/d/');
+  assert.ok(l);
   assert.deepEqual(l.prefixes, ['runs/s/d/v1/', 'runs/s/d/v2/']);
   assert.deepEqual(l.objects, [{ key: 'runs/s/d/note.txt', size: 1 }]);
-  assert.deepEqual((await listPrefix(root, 'nothing/')).prefixes, []);
+  assert.deepEqual((await listPrefix(root, 'nothing/'))?.prefixes, []);
   assert.equal(await listPrefix(root, '../'), null);
 });

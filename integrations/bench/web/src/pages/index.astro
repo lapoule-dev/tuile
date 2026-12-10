@@ -1,15 +1,17 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+//
+// The comparison page: static markup; everything it shows is read in the
+// browser from the store (src/lib/main.ts).
+import '../styles/style.css';
+---
 <!doctype html>
-<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
-<!-- Copyright (c) lapoule.dev -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flight bench comparison</title>
-<link rel="stylesheet" href="style.css">
-<script type="importmap">
-{ "imports": { "mp4box": "/vendor/mp4box/mp4box.all.mjs" } }
-</script>
 </head>
 <body>
 <header class="bar">
@@ -80,7 +82,7 @@
       <dt><span class="sw dash"></span> Short grey dash at the foot of a strip</dt>
       <dd>No frame at this instant: the run drew nothing for longer than 2.5 times its usual frame time (a stall). While the instant is inside it, that side's picture reads "no frame at this instant".</dd>
       <dt><span class="sw seglines"></span> Segment names and faint vertical lines</dt>
-      <dd>The scenario's segments (path, hold, zoom, orbit), named above the strips; their boundaries cross every strip and track. Absent for runs whose timeline carries no segments.</dd>
+      <dd>The scenario's segments (path, hold, zoom, orbit), named above the strips; their boundaries cross every strip and track. Absent for runs whose session carries no flight.</dd>
       <dt><span class="sw trackline"></span> Ground speed and height above ground</dt>
       <dd>Two thin tracks under the strips on the same time axis; each is drawn between its own minimum and maximum, written at its left with its unit.</dd>
       <dt><span class="sw line"></span> White vertical line</dt>
@@ -99,6 +101,8 @@
     <button class="close">Close</button>
   </div>
 </div>
-<script type="module" src="src/main.js"></script>
+<script>
+  import '../lib/main.ts';
+</script>
 </body>
 </html>

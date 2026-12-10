@@ -88,12 +88,13 @@ void main() {
   outColor = vec4(max(d.r, max(d.g, d.b)) / 255.0, d.r / 255.0, d.g / 255.0, d.b / 255.0);
 }`;
 
-function compile(gl, vs, fs) {
-  const sh = (type, src) => {
+function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
+  const sh = (type: number, src: string) => {
     const s = gl.createShader(type);
+    if (!s) throw new Error('WebGL2 cannot create a shader');
     gl.shaderSource(s, src);
     gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader compilation failed');
     return s;
   };
   const prog = gl.createProgram();
@@ -101,35 +102,73 @@ function compile(gl, vs, fs) {
   gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
   gl.bindAttribLocation(prog, 0, 'p');
   gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? 'shader link failed');
   return prog;
 }
 
+const DISPLAY_UNIFORMS = ['texBefore', 'texNext', 'mode', 'topNext', 'gain', 'markAny', 'missingBefore', 'missingNext', 'paneSize', 'srcSize', 'centre', 'scale', 'originY'] as const;
+const STATS_UNIFORMS = ['texBefore', 'texNext'] as const;
+type Uniforms<N extends string> = Record<N, WebGLUniformLocation | null>;
+
+/** What `Renderer.draw` draws. */
+export interface DrawView {
+  gain: number;
+  markAny: boolean;
+  panes: { mode: number; topNext: boolean }[];
+  missing: boolean[];
+  dpr: number;
+  centre: [number, number];
+  scale: number;
+}
+
+export interface DifferenceStats {
+  count: number;
+  max: number;
+  pixels: number;
+  min: number;
+}
+
+interface StatsTarget {
+  w: number;
+  h: number;
+  tex: WebGLTexture;
+  fbo: WebGLFramebuffer;
+  buf: Uint8Array;
+}
+
 export class Renderer {
-  /** @param {HTMLCanvasElement} canvas */
-  constructor(canvas) {
+  readonly canvas: HTMLCanvasElement;
+  readonly gl: WebGL2RenderingContext;
+  readonly display: WebGLProgram;
+  readonly stats: WebGLProgram;
+  readonly u: Uniforms<(typeof DISPLAY_UNIFORMS)[number]>;
+  readonly us: Uniforms<(typeof STATS_UNIFORMS)[number]>;
+  readonly tex: [WebGLTexture, WebGLTexture];
+  have: [boolean, boolean] = [false, false];
+  src: [number, number] = [0, 0];
+  statsTarget: StatsTarget | null = null;
+  readonly readFbo: WebGLFramebuffer;
+
+  constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
     if (!gl) throw new Error('this browser has no WebGL2: the difference cannot be computed on the GPU');
     this.gl = gl;
     this.display = compile(gl, VERT, DISPLAY);
     this.stats = compile(gl, VERT, STATS);
-    const uni = (prog, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(prog, n)]));
-    this.u = uni(this.display, ['texBefore', 'texNext', 'mode', 'topNext', 'gain', 'markAny', 'missingBefore', 'missingNext', 'paneSize', 'srcSize', 'centre', 'scale', 'originY']);
-    this.us = uni(this.stats, ['texBefore', 'texNext']);
+    const uni = <N extends string>(prog: WebGLProgram, names: readonly N[]) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(prog, n)])) as Uniforms<N>;
+    this.u = uni(this.display, DISPLAY_UNIFORMS);
+    this.us = uni(this.stats, STATS_UNIFORMS);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.tex = [this.makeTexture(0), this.makeTexture(1)];
-    this.have = [false, false];
-    this.src = [0, 0];
-    this.statsTarget = null;
     this.readFbo = gl.createFramebuffer();
   }
 
-  makeTexture(unit) {
+  makeTexture(unit: number): WebGLTexture {
     const gl = this.gl;
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -140,7 +179,7 @@ export class Renderer {
   }
 
   /** Upload a decoded frame into side 0 (before) or 1 (new). The frame stays the caller's to close. */
-  upload(side, frame) {
+  upload(side: 0 | 1, frame: VideoFrame): void {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE0 + side);
     gl.bindTexture(gl.TEXTURE_2D, this.tex[side]);
@@ -150,11 +189,11 @@ export class Renderer {
   }
 
   /**
-   * Draw the panes, top to bottom: `view.panes` is [{ mode, topNext }] (mode 0 before, 1 difference, 2 new; topNext shows New in a mode-0 pane). `view`: { gain, markAny, panes, missing: [bool, bool],
-   * pane: {w, h} in CSS pixels, dpr, centre: [x, y] source pixels, scale: CSS px per source px }.
+   * Draw the panes, top to bottom: `view.panes` is [{ mode, topNext }] (mode 0 before, 1 difference, 2 new; topNext shows New in a mode-0 pane).
+   * `view.missing`: per side, no frame at this instant; `centre`: source pixels; `scale`: CSS px per source px.
    * The canvas is `panes.length` panes tall.
    */
-  draw(view) {
+  draw(view: DrawView): void {
     const gl = this.gl;
     const dpr = view.dpr;
     const w = this.canvas.width;
@@ -199,7 +238,7 @@ export class Renderer {
    * difference in code values (0 to 255, over the colour channels): exact, from
    * the source pixels. Null until both frames are uploaded.
    */
-  difference(min = 1) {
+  difference(min = 1): DifferenceStats | null {
     const gl = this.gl;
     if (!this.have[0] || !this.have[1]) return null;
     const [w, h] = this.src;
@@ -231,7 +270,7 @@ export class Renderer {
   }
 
   /** The value of one source pixel of a side, [r, g, b] in code values, or null. */
-  readPixel(side, x, y) {
+  readPixel(side: 0 | 1, x: number, y: number): [number, number, number] | null {
     const gl = this.gl;
     if (!this.have[side]) return null;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.readFbo);
@@ -243,7 +282,7 @@ export class Renderer {
   }
 
   /** Size the canvas to `count` panes of `paneW` x `paneH` device pixels. */
-  resize(paneW, paneH, count = 3) {
+  resize(paneW: number, paneH: number, count = 3): void {
     if (this.canvas.width !== paneW || this.canvas.height !== paneH * count) {
       this.canvas.width = paneW;
       this.canvas.height = paneH * count;
@@ -252,7 +291,7 @@ export class Renderer {
 }
 
 /** From the stats pass's RGBA bytes (the max channel difference is in R): the pixels differing by at least `min` code values, and the largest difference among them. Pure. */
-export function countDifferences(rgba, pixels, min = 1) {
+export function countDifferences(rgba: ArrayLike<number>, pixels: number, min = 1): DifferenceStats {
   let count = 0;
   let max = 0;
   for (let i = 0; i < pixels; i += 1) {
@@ -266,7 +305,7 @@ export function countDifferences(rgba, pixels, min = 1) {
 }
 
 /** Text of the difference count: "nothing differs" is a number, not an impression. */
-export function differenceLabel(stats) {
+export function differenceLabel(stats: DifferenceStats | null): string {
   if (!stats) return 'no frames to compare';
   if (stats.count === 0) return `0 pixels differ by ${stats.min} or more code value${stats.min === 1 ? '' : 's'}`;
   const pct = (100 * stats.count) / stats.pixels;
@@ -274,22 +313,22 @@ export function differenceLabel(stats) {
 }
 
 /** The difference between two pixel values, per channel and the largest, in code values. */
-export function pixelDifference(a, b) {
+export function pixelDifference(a: number[], b: number[]): { d: number[]; max: number } {
   const d = a.map((v, i) => Math.abs(v - b[i]));
   return { d, max: Math.max(...d) };
 }
 
 /** The scale line shown beside the gain: what the top of the ramp stands for. */
-export function scaleLabel(gain) {
+export function scaleLabel(gain: number): string {
   const codes = 255 / gain;
   const text = codes >= 10 ? codes.toFixed(0) : codes.toFixed(1);
   return `full scale = ${text} of 255 code values`;
 }
 
 /** Gain from the slider's 0..1 position: logarithmic, 1x to 255x. */
-export function gainFromSlider(x) {
+export function gainFromSlider(x: number): number {
   return Math.round(Math.pow(255, x) * 10) / 10;
 }
-export function sliderFromGain(g) {
+export function sliderFromGain(g: number): number {
   return Math.log(Math.max(1, Math.min(255, g))) / Math.log(255);
 }
