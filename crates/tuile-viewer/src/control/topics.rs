@@ -414,6 +414,7 @@ enum Cmd {
     },
     Context(tuile_tape::session::FrameContext),
     Uploads(tuile_tape::session::UploadFrame),
+    Carried(Vec<tuile_tape::Carried>),
     /// The budget clock's reading and the run's, at one instant.
     Clock {
         budget_us: u64,
@@ -532,6 +533,10 @@ impl Threaded {
         self.line.send(Cmd::Uploads(uploads));
     }
 
+    pub(super) fn carried(&self, carried: &[tuile_tape::Carried]) {
+        self.line.send(Cmd::Carried(carried.to_vec()));
+    }
+
     pub(super) fn image(&self, topic: Option<&str>, rgba: &[u8], size: (u32, u32)) {
         self.line.send(Cmd::Image {
             topic: topic.map(str::to_owned),
@@ -580,6 +585,7 @@ fn write_all(
             },
             Cmd::Context(context) => tape.push_context(&context),
             Cmd::Uploads(uploads) => tape.push_uploads(&uploads),
+            Cmd::Carried(carried) => tape.push_carried(&carried),
             Cmd::Clock { budget_us, wall_us } => {
                 let at_origin = i128::from(budget_us) - i128::from(wall_us);
                 let body = json!({

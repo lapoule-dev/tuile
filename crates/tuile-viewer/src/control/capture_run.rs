@@ -125,6 +125,8 @@ impl Sources for Flat {
 
 /// A tape of `frames` poses 300 km over France, looking down, stating a
 /// period of 30 a second: two seconds of flight, the first of them still.
+/// Each pose has its `/flight/frame` beside it, as a composed scenario's
+/// tape has.
 fn tape(dir: &std::path::Path, frames: u32) -> tuile_tape::Tape {
     let file = dir.join("flight.mcap");
     let mut tape = tuile_tape::Tape::recording(&file).expect("tape");
@@ -144,6 +146,12 @@ fn tape(dir: &std::path::Path, frames: u32) -> tuile_tape::Tape {
             up: [0.0, 0.0, 1.0],
             fovy: 0.8,
         });
+        tape.push_json(
+            "/flight/frame",
+            "tuile.FlightFrame",
+            r#"{"type":"object"}"#,
+            &format!(r#"{{"version":1,"tape_frame":{k}}}"#),
+        );
     }
     tape.finish().expect("finish");
     tuile_tape::Tape::replaying(&file).expect("replay")
@@ -320,12 +328,14 @@ fn streaming_run() {
     let bytes = std::fs::read(&path).expect("log");
     let mut pace = Vec::new();
     let mut closing = None;
+    let mut flight = Vec::new();
     for message in mcap::MessageStream::new(&bytes).expect("stream") {
         let message = message.expect("message");
         let json: serde_json::Value = serde_json::from_slice(&message.data).unwrap_or_default();
         match message.channel.topic.as_str() {
             "/viewer/pace" => pace.push(json),
             "/viewer/capture" => closing = Some(json),
+            "/flight/frame" => flight.push(json),
             _ => {}
         }
     }
@@ -340,4 +350,11 @@ fn streaming_run() {
     assert!(pace.iter().all(|p| p["pace"] == "frame"));
     let closing = closing.expect("the verdict closes the log");
     assert_eq!(closing["frames_drawn"], verdict.frames_drawn);
+    // The flown tape's flight is in the session, every tape frame of it,
+    // in order, as the tape had it.
+    let carried: Vec<u64> = flight
+        .iter()
+        .filter_map(|f| f["tape_frame"].as_u64())
+        .collect();
+    assert_eq!(carried, (0..66).collect::<Vec<u64>>());
 }

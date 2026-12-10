@@ -123,6 +123,14 @@ impl Out {
         }
     }
 
+    /// Another tape's carried messages, as they were.
+    fn carried(&mut self, carried: &[tuile_tape::Carried]) {
+        match self {
+            Out::Direct(tape) => tape.push_carried(carried),
+            Out::Threaded(t) => t.carried(carried),
+        }
+    }
+
     /// What that frame's uploads did.
     fn uploads(&mut self, uploads: tuile_tape::session::UploadFrame) {
         match self {
@@ -302,6 +310,12 @@ impl SessionLog {
             self.out
                 .json(PACE_TOPIC, PACE_SCHEMA, PACE_JSON_SCHEMA, pace.to_string());
         }
+    }
+
+    /// A flown tape's carried messages (the flight as composed), written
+    /// as they were, on the step the tape began to be flown.
+    pub(super) fn carry(&mut self, carried: &[tuile_tape::Carried]) {
+        self.out.carried(carried);
     }
 
     /// A streaming run's verdict, the last message of the log.
