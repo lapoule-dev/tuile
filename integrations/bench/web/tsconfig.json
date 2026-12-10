@@ -1,0 +1,9 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "types": ["node"],
+    "noUncheckedIndexedAccess": false
+  },
+  "include": [".astro/types.d.ts", "src/**/*", "test/**/*", "samples/**/*.ts", "*.ts", "*.mjs"],
+  "exclude": ["dist", "node_modules", "sample-store"]
+}

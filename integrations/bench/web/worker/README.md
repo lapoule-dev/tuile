@@ -7,7 +7,7 @@ request, so a misrouted request without a valid token gets nothing.
 | Request | Answer |
 |---|---|
 | `GET\|HEAD /store/_list?prefix=<dir>` | `{ prefix, prefixes, objects: [{ key, size }] }`, one level, `/` as the delimiter. The prefix is a directory under `runs/` or `scenarios/`; anything else is 400 |
-| `GET\|HEAD /store/<key>` | the object, with `Range` (206, `Content-Range`; 416 past the end). Only a run's `manifest.json`, `summary.json`, `timeline.json`, `frames.mp4` and a scenario's `scenario.toml` are served: no tape, no aux planes, no corridor archives |
+| `GET\|HEAD /store/<key>` | the object, with `Range` (206, `Content-Range`; 416 past the end). Only a run's `session.mcap` (its one file, read by ranges) and a scenario's `scenario.toml` are served: no tape, no corridor archives |
 | anything else | the page's static files (also behind the token) |
 | any write method | 405 |
 
@@ -32,7 +32,7 @@ platform.
 ## Deploying (done by the owner, not by this repository)
 
 Nothing of the account, the bucket or the domain is in the repository.
-`wrangler.toml` is a template; `npm run deploy` stages the page into `dist/`,
+`wrangler.toml` is a template; `npm run deploy` builds the page into `dist/` (`astro build`),
 renders `wrangler.generated.toml` (ignored by git) from these values, and runs
 `wrangler deploy` on it:
 

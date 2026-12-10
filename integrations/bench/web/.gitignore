@@ -3,3 +3,4 @@ sample-store/
 dist/
 wrangler.generated.toml
 .wrangler/
+.astro/
