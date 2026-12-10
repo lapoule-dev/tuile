@@ -663,6 +663,18 @@ origin; `/viewer/*` times are on that clock already.
   a step that did not. Attempts that follow one another without the resource
   leaving the need share that entry: one wait, whatever was cancelled in it.
 
+**Where the joins are silent**, the checker and the lab read alike:
+
+- a step without a `/budget/need` message keeps the need of the last one, so
+  a need written on change reads as one written every step;
+- an attempt started while its resource was not in the need (ahead of it)
+  has no wait: its `wanted_us` is its start and `present_first` is false;
+- a resource wanted and never started is named from its tile's need row:
+  the mesh, and per layer the drape at the row's `max_level`;
+- a resource whose name is not one of §3.4's forms is left out, not guessed;
+- `/budget/frame` without `now_us` stamps what it drew and uploaded with no
+  time; its frame number is kept.
+
 **What each former column is read from**
 
 | Former column | Read from |
@@ -779,8 +791,9 @@ holds included. To be written (L8a–e).
      wait, not two.
    - Value: `p95_s`.
    - Parts: `p50_s`, `max_s`, `never_drawn` (the count of waits with no
-     exact draw at all: the view moved on, or the run ended, first), and per
-     tile level `{p50_s, p95_s, count}`.
+     exact draw at all: the view moved on, or the run ended, first), and
+     `per_level`: per tile level (the key, a decimal string),
+     `{p50_s, p95_s, count}`.
 3. **`flicker`**
    - Value: `per_minute`, the count of flicker events (§5) per minute of flight.
    - Parts: `id_events`, `luma_events`.
