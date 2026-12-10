@@ -146,6 +146,10 @@ struct StartRun {
     /// a network load of lower priority starting after them is a local
     /// wait (I15).
     skipped_stored: u32,
+    /// The decoded bytes held firm and on their way (`Budget::landing`),
+    /// read at the first present-need network start that has a load of its
+    /// class in flight, and grown by each network start after it.
+    landing: Option<Bytes>,
     /// The envelope (E1, E3), read at the first preload.
     env: Option<EnvUse>,
     /// The decoded bytes a start of the present need must fit beside,
