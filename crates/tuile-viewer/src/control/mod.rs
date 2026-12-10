@@ -839,8 +839,16 @@ impl Headless {
     /// wall time elapsed ([`Pace::Wall`]); the run goes on from where it
     /// ends. Refused when the pace is the wall's and the tape states no
     /// frame period and none is given.
+    ///
+    /// The tape's carried topics (`tuile_tape::Tape::carried`: the flight as
+    /// composed) go into the session log, as they are, at this step: the
+    /// session of a flown scenario holds its flight.
     pub fn fly(&mut self, tape: tuile_tape::Tape, pace: Pace) -> Result<(), String> {
+        let carried = tape.carried().to_vec();
         self.app.fly(tape, pace)?;
+        if let Some(log) = self.log.as_mut() {
+            log.carry(&carried);
+        }
         if let Some(capture) = self.capture.as_mut() {
             capture.flew = true;
         }
