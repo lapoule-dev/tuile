@@ -5,8 +5,12 @@
 // link. Pure: no DOM here.
 //
 //   ?s=<scenario>&d=<scenario digest>&b=<version>/<run>&n=<version>/<run>&t=<tape s>&g=<gain>
+//    &p=<pictures' share of the width, 0.3 to 0.85>&a=<before|diff|next: one picture alone>&z=<zoom>&x=<centre x>&y=<centre y> (source pixels)
 
 /** @typedef {{scenario?: string, digest?: string, before?: string, next?: string, t?: number, gain?: number}} Selection */
+
+/** The arrangements of the pictures: the stack (the default, not written in the link), or one picture alone. */
+export const ARRANGEMENTS = ['before', 'diff', 'next'];
 
 const NAME = /^[A-Za-z0-9._-]+$/;
 
@@ -35,6 +39,11 @@ export function parseSelection(search) {
     next: runRef(q.get('n')),
     t: num('t'),
     gain: num('g'),
+    split: num('p'),
+    z: num('z'),
+    x: num('x'),
+    y: num('y'),
+    arrangement: ARRANGEMENTS.includes(q.get('a')) ? q.get('a') : undefined,
   };
 }
 
@@ -47,5 +56,8 @@ export function formatSelection(sel) {
   if (sel.next) q.set('n', sel.next);
   if (sel.t !== undefined && Number.isFinite(sel.t)) q.set('t', sel.t.toFixed(4));
   if (sel.gain !== undefined && Number.isFinite(sel.gain)) q.set('g', String(sel.gain));
+  if (sel.split !== undefined && Number.isFinite(sel.split)) q.set('p', sel.split.toFixed(3));
+  if (ARRANGEMENTS.includes(sel.arrangement)) q.set('a', sel.arrangement);
+  for (const k of ['z', 'x', 'y']) if (sel[k] !== undefined && Number.isFinite(sel[k])) q.set(k, String(Math.round(sel[k] * 1000) / 1000));
   return q.toString().replace(/%2F/g, '/');
 }

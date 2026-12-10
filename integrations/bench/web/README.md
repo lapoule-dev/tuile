@@ -54,6 +54,9 @@ by the checker beside `anomalies.parquet`:
   "reasons": [string],               // manifest validity.reasons
   "pace": "wall",
   "wall_period_s": number,
+  "segments": [{ "kind": "path" | "hold" | "zoom" | "orbit", "start_s": number, "end_s": number }],  // optional
+  "ground_speed_mps": [number],      // optional, one per frame
+  "agl_m": [number],                 // optional, one per frame
   "tape_period": "1/30" | null,      // the tape's own pace as an exact rational, when it states one
   "detector_order": ["holes", "download_delay", "flicker", "texture_change", "vertex_change"],
                                      // the strips, in the owner's order; ids the page does not know are ignored
@@ -123,8 +126,49 @@ columns of `anomalies.parquet`, and are for the checker to define:
   Any comparison of figures (medians, spread) stays off in that case; the page
   has no such view yet.
 
-Keys: Space play/pause (at tape pace), Left/Right step New by one frame,
-Shift+Left/Right step Before, A / Shift+A next / previous anomaly.
+- **Zoom and pan.** One view for the three pictures: the wheel zooms about the
+  pointer, a drag pans, double-click or `0` shows the whole picture again, up to
+  64 screen pixels per source pixel (past 1:1 at once). Magnified, the pictures
+  are sampled nearest-neighbour: a pixel is a pixel. The zoom is read in the
+  footer. The pictures' share of the width is a slider in the header (`p=` in the
+  link, with `z`, `x`, `y` for the view). Three 16:9 pictures stacked and all
+  visible cap the whole-picture view at a third of the window's height (about
+  215 px tall at 1280x720, 330 at 1920x1080): the larger share of the width pays
+  off when zoomed.
+- **Under the pointer.** The pixel's position and its value in Before and New and
+  their difference per channel, in code values, read from the source pixels.
+- **Count.** Beside the difference picture: how many source pixels differ at this
+  frame and the largest difference in code values, computed exactly on the GPU
+  from the source pixels (not from the display). "Count from N code values"
+  sets the smallest difference counted; the lossy video's own noise is mostly 1.
+- **Blink.** `B` (or the button) flips the top picture between Before and New in
+  place, its chip says which.
+- **Figures.** Each run's `summary.json` figures (holes, download delay p95,
+  flicker, textures, vertices, with their units) sit under the strips' names.
+- **Repetitions** (`R`). For the scenario and the two versions selected: the
+  valid runs of each, each figure as its median and its spread (min to max),
+  and "differs" only when the two ranges do not overlap (specification, section
+  6). An invalid run is listed with its reasons, never dropped. With fewer than
+  three valid runs on a side, or runs from more than one GPU class, the figures
+  are not compared and the page says why. `public/src/figures.js`, pure, tested.
+- **One picture alone.** Beside the stack (the default), `1`, `2`, `3` show
+  Before, the difference or New alone, filling the picture area (at 1920x1080
+  the whole picture is about 2.6 times larger than in the stack); `4` or `S`
+  go back to the stack. In a single picture `B` flips Before and New in place at
+  full size. The arrangement is in the link (`a=before|diff|next`); zoom, pan,
+  the pixel readout and the count work the same in both.
+- **Segments and tracks.** When a run's `timeline.json` has `segments`,
+  `ground_speed_mps` and `agl_m`, each side shows a row naming the scenario's
+  segments (path, hold, zoom, orbit) above its strips, with the boundaries drawn
+  across every strip and track, and two thin tracks under the strips (ground speed,
+  height above ground) on the same time axis, each with its unit and its range.
+  A timeline without them (older runs) loads; those rows are absent.
+- **Legend** (`L`): what the orange shades, the grey dashes, the white line, the
+  red hatching and the difference colours mean.
+
+Keys: Space play/pause, Left/Right step New one frame, Shift+Left/Right step
+Before, A / Shift+A next / previous anomaly, wheel zoom, drag pan, 0 whole
+picture, B blink, R repetitions, L legend, Esc close.
 
 ## Browsers
 
@@ -139,8 +183,11 @@ scrolls.
 ## The sample store
 
 `npm run samples` writes a store laid out as section 3.2: one scenario, runs
-of three engine versions (one on another GPU, to see the banner), an invalid
-run, and an unfinished one (no manifest). The pictures are synthetic shapes
+of three engine versions (one on another GPU, to see the banner): three valid
+repetitions of one version, an invalid one and three valid ones of the next
+(summary figures vary a little per repetition; the download delay is made equal
+on both sides, so that figure does not differ), and an unfinished run (no
+manifest). The pictures are synthetic shapes
 (see `samples/scene.js`): before has a hole (3.0 to 4.2 s) and a late drape
 (7.0 to 7.6 s); new has a flicker (6.0 to 6.5 s), a coarse patch (1.0 to
 1.4 s), and a 0.5 s stall (8.0 s), and draws the moving probe 6 px lower;

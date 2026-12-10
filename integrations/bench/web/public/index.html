@@ -21,16 +21,18 @@
   <span class="pick next"><b>New</b>
     <select id="n-version" aria-label="New: engine version"></select>
     <select id="n-run" aria-label="New: run"></select></span>
+  <label class="splitl">Pictures <input id="split" type="range" min="0.3" max="0.85" step="0.01" aria-label="Share of the width given to the pictures"></label>
 </header>
 <div id="banner" role="alert" hidden></div>
 <main id="stage">
   <div id="pictures">
     <canvas id="gl" aria-label="Before, difference and new, stacked"></canvas>
-    <div class="chip" id="chip-b"></div>
-    <div class="chip" id="chip-d"></div>
-    <div class="chip" id="chip-n"></div>
-    <div class="nofr" id="nofr-b" hidden>no frame at this instant</div>
-    <div class="nofr" id="nofr-n" hidden>no frame at this instant</div>
+    <div class="chip" id="chip-0"></div>
+    <div class="chip" id="chip-1"></div>
+    <div class="chip" id="chip-2"></div>
+    <div class="nofr" id="nofr-0" hidden></div>
+    <div class="nofr" id="nofr-1" hidden></div>
+    <div class="nofr" id="nofr-2" hidden></div>
   </div>
   <div id="panels">
     <section class="panel" id="panel-b">
@@ -43,7 +45,8 @@
       <label class="gain">Gain <input id="gain" type="range" min="0" max="1" step="0.001" aria-label="Difference gain"> <output id="gain-out"></output></label>
       <label class="mark"><input id="mark" type="checkbox" checked> mark every non-zero difference</label>
       <div class="legend"><span>0</span><div class="ramp"></div><span id="scale"></span></div>
-      <div class="hint">Space play/pause &middot; Left/Right step New &middot; Shift+Left/Right step Before &middot; A / Shift+A next / previous anomaly</div>
+      <div class="count"><span id="diffcount" aria-live="polite"></span> <label class="thresh">count from <input id="thresh" type="number" min="1" max="255" value="1"> code value(s)</label></div>
+      <div class="pixel" id="pixel">Point at a picture to read a pixel.</div>
     </section>
     <section class="panel" id="panel-n">
       <div class="phead"><span class="pinfo" id="info-n"></span>
@@ -57,9 +60,45 @@
   <button id="prev-anom" title="Previous anomaly on either side (Shift+A)">&#9198; anomaly</button>
   <button id="play" title="Play at tape pace (Space)">&#9654; Play</button>
   <button id="next-anom" title="Next anomaly on either side (A)">anomaly &#9197;</button>
+  <span class="seg" role="group" aria-label="Arrangement of the pictures">
+    <button id="arr-stack" title="The three pictures stacked (4 or S)" aria-pressed="true">Stack</button><button id="arr-before" title="Before alone (1)" aria-pressed="false">Before</button><button id="arr-diff" title="Difference alone (2)" aria-pressed="false">Diff</button><button id="arr-next" title="New alone (3)" aria-pressed="false">New</button>
+  </span>
+  <button id="fit" title="Show the whole picture (0)">Fit</button>
+  <button id="blink" title="Flip the top picture between Before and New (B)" aria-pressed="false">Blink</button>
+  <output id="zoom" title="Zoom: screen pixels per source pixel">fit</output>
   <input id="scrub" type="range" min="0" max="1" step="any" aria-label="Tape instant">
   <output id="time"></output>
+  <button id="open-reps" title="Figures of the valid runs of both versions (R)">Repetitions</button>
+  <button id="open-legend" title="What the marks mean (L)">Legend</button>
 </footer>
+<div id="overlay" hidden>
+  <div class="card" id="legend" role="dialog" aria-label="Legend" hidden>
+    <h2>What the marks mean</h2>
+    <dl>
+      <dt><span class="sw orange"></span><span class="sw orange faint"></span> Orange in a strip</dt>
+      <dd>The detector flagged that frame. The shade says how much of the screen is flagged (for download delay, how long the longest wait is): brighter is more, fainter is less; a square-root scale shared by both runs of a strip, and never fainter than 35 %, so a small anomaly stays visible.</dd>
+      <dt><span class="sw dash"></span> Short grey dash at the foot of a strip</dt>
+      <dd>No frame at this instant: the run drew nothing for longer than 2.5 times its usual frame time (a stall). While the instant is inside it, that side's picture reads "no frame at this instant".</dd>
+      <dt><span class="sw seglines"></span> Segment names and faint vertical lines</dt>
+      <dd>The scenario's segments (path, hold, zoom, orbit), named above the strips; their boundaries cross every strip and track. Absent for runs whose timeline carries no segments.</dd>
+      <dt><span class="sw trackline"></span> Ground speed and height above ground</dt>
+      <dd>Two thin tracks under the strips on the same time axis; each is drawn between its own minimum and maximum, written at its left with its unit.</dd>
+      <dt><span class="sw line"></span> White vertical line</dt>
+      <dd>The instant being shown (tape time).</dd>
+      <dt><span class="sw hatch"></span> Red hatching, red badge</dt>
+      <dd>The bench declared this run invalid. It is shown, never counted in a comparison.</dd>
+      <dt><span class="sw rampsw"></span> Difference colours</dt>
+      <dd>Black: no difference. Towards white: larger. The top of the scale is set by the gain, and written beside it in code values.</dd>
+    </dl>
+    <p class="keys">Keys: 1 / 2 / 3 one picture alone (before, difference, new), 4 or S back to the stack; B blinks (in a single picture it flips Before and New in place); Space play/pause, Left/Right step New one frame, Shift+Left/Right step Before, A / Shift+A next / previous anomaly, wheel zoom, drag pan, 0 whole picture, B blink, R repetitions, L legend, Esc close.</p>
+    <button class="close">Close</button>
+  </div>
+  <div class="card wide" id="reps" role="dialog" aria-label="Repetitions" hidden>
+    <h2>Repetitions: the valid runs of both versions</h2>
+    <div id="reps-body">Loading...</div>
+    <button class="close">Close</button>
+  </div>
+</div>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

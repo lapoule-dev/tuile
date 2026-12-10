@@ -10,6 +10,8 @@
 // (there is no index file). The local development server and the edge worker
 // answer both.
 
+import { validateSegments } from './tracks.js';
+
 /** Run directories under a prefix. A directory without a manifest is unfinished and ignored. */
 export async function listChildren(base, prefix, fetchFn = fetch) {
   const res = await fetchFn(`${base}/_list?prefix=${encodeURIComponent(prefix)}`);
@@ -73,6 +75,10 @@ export function validateTimeline(t) {
       if (!Array.isArray(s[c]) || s[c].length !== t.frames) fail(`${d}.${c} must have ${t.frames} entries`);
     }
   }
+  if (t.segments !== undefined) validateSegments(t.segments);
+  for (const k of ['ground_speed_mps', 'agl_m']) {
+    if (t[k] !== undefined && (!Array.isArray(t[k]) || t[k].length !== t.frames)) fail(`${k} must have ${t.frames} entries`);
+  }
   return t;
 }
 
@@ -89,6 +95,25 @@ export async function loadRun(base, key, fetchFn = fetch) {
     summary: summary.value,
     timeline: validateTimeline(timeline.value),
     videoUrl: `${base}/${key}/frames.mp4`,
+  };
+}
+
+/**
+ * What the repetitions view needs of a run, without its video or its
+ * timeline: `{ id, valid, reasons, summary, host }`. A run whose manifest
+ * cannot be read is an error, not a silent omission.
+ */
+export async function loadRunMeta(base, key, fetchFn = fetch) {
+  const manifest = await getJson(base, `${key}/manifest.json`, fetchFn);
+  if (!manifest.value) throw new Error(`${key} has no manifest.json (status ${manifest.status})`);
+  const summary = await getJson(base, `${key}/summary.json`, fetchFn);
+  const m = manifest.value;
+  return {
+    id: m.run?.id ?? key.split('/').at(-1),
+    valid: m.validity?.valid === true,
+    reasons: m.validity?.reasons ?? [],
+    summary: summary.value,
+    host: m.host ?? {},
   };
 }
 

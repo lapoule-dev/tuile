@@ -111,6 +111,9 @@ function timelineFor(side, version, run, valid, reasons) {
     pace: 'wall',
     wall_period_s: 1 / version.fps,
     tape_period: '1/60',
+    segments: scene.SEGMENTS,
+    ground_speed_mps: instants.map((t) => scene.motionAt(t).speed),
+    agl_m: instants.map((t) => scene.motionAt(t).agl),
     detector_order: ['holes', 'download_delay', 'flicker', 'texture_change', 'vertex_change'],
     frames: instants.length,
     tape_s: instants,
@@ -123,7 +126,9 @@ function timelineFor(side, version, run, valid, reasons) {
   };
 }
 
-function summaryFor(tl) {
+function summaryFor(tl, side, repetition) {
+  // Repetition noise: each repetition of a version measures a little differently.
+  const j = [0.96, 1.0, 1.05, 1.02][repetition % 4];
   const sum = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
   const minutes = tl.tape_s.at(-1) / 60;
   const ev = (n) => tl.detectors[n].events.reduce((s, v) => s + v, 0);
@@ -136,16 +141,17 @@ function summaryFor(tl) {
     run: tl.run,
     valid: tl.valid,
     holes: {
-      screen_seconds: screen,
+      screen_seconds: screen * j,
       missing: sum(tl.detectors.hole_missing.fraction, tl.frame_s),
       coarse: sum(tl.detectors.hole_coarse.fraction, tl.frame_s),
       texture_late: sum(tl.detectors.hole_texture_late.fraction, tl.frame_s),
       share: screen / flight,
     },
-    download_delay: { p95_s: q(0.95), p50_s: q(0.5), max_s: sorted.at(-1), never_drawn: 0 },
-    flicker: { per_minute: ev('flicker') / minutes, id_events: 0, luma_events: ev('flicker') },
-    texture_change: { per_minute: ev('texture_change') / minutes, p95_delta_luma: 21 },
-    vertex_change: { per_minute: ev('vertex_change') / minutes, p95_px: 3.5 },
+    // The two versions wait alike: this figure must not differ in the repetitions view.
+    download_delay: { p95_s: (side === 'before' ? 0.62 : 0.6) * j, p50_s: q(0.5), max_s: sorted.at(-1), never_drawn: 0 },
+    flicker: { per_minute: (ev('flicker') / minutes) * j, id_events: 0, luma_events: ev('flicker') },
+    texture_change: { per_minute: (ev('texture_change') / minutes) * j, p95_delta_luma: 21 },
+    vertex_change: { per_minute: (ev('vertex_change') / minutes) * j, p95_px: 3.5 },
   };
 }
 
@@ -185,20 +191,24 @@ await rm(out, { recursive: true, force: true });
 const scenarioDir = join(out, 'scenarios', SCENARIO, SCENARIO_DIGEST);
 await put(scenarioDir, 'scenario.toml', Buffer.from(`[scenario]\nname = "${SCENARIO}"\nviewport = [${scene.WIDTH}, ${scene.HEIGHT}]\n`));
 
-// [side, version, run id, valid, reasons, gpu]
+// [side, version, run id, valid, reasons, gpu, repetition]
 const older = { ...scene.VERSIONS.before, id: 'v0.18.0-77aa11bb22cc' };
 const runs = [
-  ['before', older, '20261101T100000Z-r1-a1b2c3', true, [], 'Synthetic GPU B'],
-  ['before', scene.VERSIONS.before, '20261120T100000Z-r1-d4e5f6', true, [], GPU],
-  ['next', scene.VERSIONS.next, '20261201T100000Z-r1-0a1b2c', false, ['ring_full', 'frame_missed'], GPU],
-  ['next', scene.VERSIONS.next, '20261201T101000Z-r2-3d4e5f', true, [], GPU],
+  ['before', older, '20261101T100000Z-r1-a1b2c3', true, [], 'Synthetic GPU B', 0],
+  ['before', scene.VERSIONS.before, '20261120T100000Z-r1-d4e5f6', true, [], GPU, 0],
+  ['before', scene.VERSIONS.before, '20261120T101000Z-r2-a7b8c9', true, [], GPU, 1],
+  ['before', scene.VERSIONS.before, '20261120T102000Z-r3-0d1e2f', true, [], GPU, 2],
+  ['next', scene.VERSIONS.next, '20261201T100000Z-r1-0a1b2c', false, ['readback_full', 'frame_missed'], GPU, 0],
+  ['next', scene.VERSIONS.next, '20261201T101000Z-r2-3d4e5f', true, [], GPU, 0],
+  ['next', scene.VERSIONS.next, '20261201T102000Z-r3-6a7b8c', true, [], GPU, 1],
+  ['next', scene.VERSIONS.next, '20261201T103000Z-r4-9d0e1f', true, [], GPU, 2],
 ];
-for (const [side, version, runId, valid, reasons, gpu] of runs) {
+for (const [side, version, runId, valid, reasons, gpu, repetition] of runs) {
   const dir = join(out, 'runs', SCENARIO, SCENARIO_DIGEST, version.id, runId);
   const tl = timelineFor(side, version, runId, valid, reasons);
   const files = {
     'frames.mp4': await put(dir, 'frames.mp4', mp4[side]),
-    'summary.json': await put(dir, 'summary.json', Buffer.from(JSON.stringify(summaryFor(tl), null, 2))),
+    'summary.json': await put(dir, 'summary.json', Buffer.from(JSON.stringify(summaryFor(tl, side, repetition), null, 2))),
     'timeline.json': await put(dir, 'timeline.json', Buffer.from(JSON.stringify(tl))),
   };
   // The manifest is written last: a directory without one is an unfinished run.
