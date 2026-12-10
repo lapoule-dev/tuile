@@ -13,8 +13,9 @@
 //! that say the same thing have the same digest; changing any value in any
 //! segment changes it.
 //!
-//! `corridor_digest` is carried into the digest as the file states it:
-//! nothing checks it against a corridor.
+//! `corridor_digest` is carried into the digest as the file states it; the
+//! corridor opened for the run is checked against it by
+//! [`crate::corridor::Corridor::check_scenario`].
 
 use sha2::{Digest, Sha256};
 
@@ -22,11 +23,14 @@ use sha2::{Digest, Sha256};
 pub fn canonical(text: &str) -> Result<String, String> {
     let table: toml::Table = toml::from_str(text).map_err(|e| format!("scenario: {e}"))?;
     let mut out = String::new();
-    value(&toml::Value::Table(table), &mut out);
+    canonical_value(&toml::Value::Table(table), &mut out);
     Ok(out)
 }
 
-fn value(v: &toml::Value, out: &mut String) {
+/// Writes the canonical form of one value (a table of a file, say) into `out`:
+/// what [`canonical`] does for a whole file, so that another part of the
+/// bench (the network profile) is keyed by the same rule.
+pub fn canonical_value(v: &toml::Value, out: &mut String) {
     use std::fmt::Write;
     match v {
         toml::Value::String(s) => {
@@ -50,7 +54,7 @@ fn value(v: &toml::Value, out: &mut String) {
                 if i > 0 {
                     out.push(',');
                 }
-                value(item, out);
+                canonical_value(item, out);
             }
             out.push(']');
         }
@@ -64,7 +68,7 @@ fn value(v: &toml::Value, out: &mut String) {
                     out.push(',');
                 }
                 let _ = write!(out, "{key:?}:");
-                value(&table[key], out);
+                canonical_value(&table[key], out);
             }
             out.push('}');
         }
