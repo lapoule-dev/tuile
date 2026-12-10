@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) lapoule.dev
-"""What a reader refuses: a schema it does not know, a field or a column that is missing or of the wrong type.
+"""What a reader refuses: a schema it does not know, a field that is missing or of the wrong type.
 
 Every error names what is wrong, so a run written by a newer or a broken checker is never read as NaN."""
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 KNOWN_SCHEMA = 1
-"""The `schema` of manifest.json, summary.json and timeline.json this lab reads (§3.3)."""
+"""The `schema` of the manifest and the summary this lab reads (§3.3, §3.7)."""
 
 
 class BenchError(ValueError):
@@ -26,7 +26,7 @@ class FieldError(BenchError):
 
 
 class ColumnError(BenchError):
-    """A Parquet column that is missing or has the wrong type, or a null in a column that has none."""
+    """A field of a topic's messages that is missing or has the wrong type, or a null in a field that has none."""
 
 
 class Obj:

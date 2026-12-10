@@ -8,9 +8,9 @@ description = "The flight bench's lab: read its store, compare engine versions r
 requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
 dependencies = [
+    "mcap==1.7.0",
     "numpy>=1.24",
     "pandas>=2",
-    "pyarrow>=14",
     "requests>=2.31",
 ]
 
@@ -31,7 +31,7 @@ strict = true
 files = ["src/bench"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow.*", "ipywidgets.*"]
+module = ["ipywidgets.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
