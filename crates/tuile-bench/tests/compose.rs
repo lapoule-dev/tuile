@@ -6,8 +6,8 @@
 
 use glam::DVec3;
 use tuile_bench::compose::{compose, offset, JOIN_M};
+use tuile_bench::flight;
 use tuile_bench::scenario::Scenario;
-use tuile_bench::write_tape;
 use tuile_core::geo::ecef_to_geodetic;
 use tuile_tape::Tape;
 
@@ -332,7 +332,8 @@ fn the_tape_that_is_written_states_its_period_and_replays_the_frames() {
     let c = composed(&plain);
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("scenario.mcap");
-    let written = write_tape(&c, &path).expect("written");
+    let rows = flight::rows(&c, &plain).expect("rows");
+    let written = flight::write_tape(&c, &rows, &path).expect("written");
     assert_eq!(written as usize, c.frames.len());
     let tape = Tape::replaying(&path).expect("reads");
     let pace = tape.pace().expect("states its period");
