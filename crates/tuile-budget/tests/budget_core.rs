@@ -835,8 +835,9 @@ mod requests {
     /// the quota: with room for all of them, the whole quota of 128 flies;
     /// with little, fewer start, and never fewer than one — the ground
     /// slows, it never stops; and the thermal state still divides the
-    /// quota over it. Red without the gate (`lands_within_decoded`): the
-    /// tier with no room starts the whole quota.
+    /// quota over it. Red without the gate
+    /// (`present_has_decoded_room`): the tier with no room starts the whole
+    /// quota.
     #[test]
     fn the_decoded_room_bounds_the_loads_in_flight() {
         let tiles: Vec<_> = (0..16)
