@@ -23,6 +23,11 @@
 /// because it carries an empty coverage rectangle and so masks itself out. That
 /// is why the sampler reads a 1×1 white texture in unused slots rather than
 /// nothing: it costs a guaranteed cache hit and keeps this straight-line.
+///
+/// `bias` is added to the mip level the sample is read at: 0 for the
+/// imagery as it is, more where the ground is to be seen coarser — the sea
+/// bed under shallow water, whose acquisitions' grain and seams the water
+/// shows through (`sea_bed_bias` in `tuile_sea`'s module).
 fn blend_layer(
     dst: vec4f,
     tex: texture_2d<f32>,
@@ -31,6 +36,7 @@ fn blend_layer(
     coverage: vec4f,
     placement: vec4f,
     opacity: f32,
+    bias: f32,
 ) -> vec4f {
     // The fragment is the tile's, so its place is in the tile's own uv
     // square, edges included, whatever the rasteriser hands over.
@@ -53,7 +59,7 @@ fn blend_layer(
     // Outside the coverage rectangle this reads past the layer's own edge and
     // the clamping sampler smears it — which never shows, because that is
     // exactly where the mask is zero.
-    let texel = textureSample(tex, samp, inside * placement.zw + placement.xy);
+    let texel = textureSampleBias(tex, samp, inside * placement.zw + placement.xy, bias);
     // `opacity` is the layer's crossfade weight (`tuile_core::fade::weight`):
     // 1 for every layer but a drape fading in over the one it replaces, on
     // the same surface. At 1 the arithmetic is the one this function always
