@@ -251,6 +251,73 @@ impl ReadbackRing {
         self.dropped
     }
 
+    /// Allocates every slot's staging buffer for frames of `size`, now: the
+    /// first capture into a slot then costs a copy and not an allocation,
+    /// which on a backend where each allocation is a kernel round trip is
+    /// a stall a frame would otherwise take on its own thread.
+    pub fn reserve(&mut self, gpu: &GpuContext, size: (u32, u32)) {
+        let needed = u64::from(padded_row_bytes(size.0)) * u64::from(size.1);
+        for slot in &mut self.slots {
+            if slot.buffer.as_ref().is_none_or(|b| b.size() < needed) {
+                slot.buffer = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("tuile readback ring"),
+                    size: needed,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }));
+            }
+        }
+    }
+
+    /// The bytes one slot holds for a frame of `size`: rows padded up to the
+    /// copy alignment.
+    pub fn slot_bytes(size: (u32, u32)) -> u64 {
+        u64::from(padded_row_bytes(size.0)) * u64::from(size.1)
+    }
+
+    /// Adds one slot, its staging buffer allocated now, for frames of
+    /// `size`. Frames in flight are untouched: each holds its own slot, so a
+    /// slot added in the middle of a run moves nothing.
+    pub fn grow(&mut self, gpu: &GpuContext, size: (u32, u32)) {
+        self.slots.push(Slot {
+            buffer: Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("tuile readback ring"),
+                size: Self::slot_bytes(size),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })),
+            state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(FREE)),
+            tag: 0,
+            size: (0, 0),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+        });
+    }
+
+    /// The GPU memory the staging buffers hold, bytes.
+    pub fn bytes(&self) -> u64 {
+        self.slots
+            .iter()
+            .filter_map(|s| s.buffer.as_ref())
+            .map(wgpu::Buffer::size)
+            .sum()
+    }
+
+    /// How many slots the ring has.
+    pub fn slots(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Slots in flight now: copied into, mapping, mapped and waiting, or
+    /// handed to a reader that has not read yet. `slots()` of them is a
+    /// ring with no room for the next frame.
+    pub fn in_flight(&self) -> usize {
+        use std::sync::atomic::Ordering;
+        self.slots
+            .iter()
+            .filter(|s| s.state.load(Ordering::Acquire) != FREE)
+            .count()
+    }
+
     /// Queues the copy of `texture` into a free slot, on the frame's own
     /// encoder, tagged `tag`. Does not block. `false` when no slot is free:
     /// the frame is not captured.

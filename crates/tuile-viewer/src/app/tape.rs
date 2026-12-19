@@ -65,6 +65,21 @@ pub(super) struct Recording {
     pub(super) pictures: Option<super::pictures::Pictures>,
     /// When the recording began: the wall instant and the frames counted.
     pub(super) began: Option<(f64, u64)>,
+    /// The pose of the tape the last frame drew, when a tape is flown.
+    pub(super) pose: Option<Pose>,
+}
+
+/// Which pose of a flown tape a frame drew.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Pose {
+    /// On the wall clock, rather than one pose a drawn frame.
+    pub(crate) wall: bool,
+    /// Seconds since the tape's first pose: on the wall clock, the instant
+    /// whose pose was drawn; one pose a frame, the tape's own instant of
+    /// that frame when it states a period, else none.
+    pub(crate) tape_s: Option<f64>,
+    /// The tape frame at or before it.
+    pub(crate) tape_frame: u64,
 }
 
 impl App {
@@ -142,6 +157,7 @@ impl Recording {
     /// `now`, and says so when the tape is over.
     fn fly(&mut self, camera: &mut GlobeCamera, now: f64) {
         let Some(tape) = self.tape.as_mut() else {
+            self.pose = None;
             return;
         };
         let mut put = |frame: tuile_tape::Frame| {
@@ -152,10 +168,29 @@ impl Recording {
         };
         let frame = match self.playback.as_mut() {
             Some(playback) => match playback.step(tape, now) {
-                Step::Show(frame) => Some(frame),
+                Step::Show(frame) => {
+                    let (tape_s, tape_frame) = playback.pose_at(now);
+                    self.pose = Some(Pose {
+                        wall: true,
+                        tape_s: Some(tape_s),
+                        tape_frame,
+                    });
+                    Some(frame)
+                }
                 Step::Ended => None,
             },
-            None => tape.next_frame(),
+            None => {
+                let frame = tape.next_frame();
+                if frame.is_some() {
+                    let tape_frame = tape.progress().0.saturating_sub(1) as u64;
+                    self.pose = Some(Pose {
+                        wall: false,
+                        tape_s: tape.pace().map(|p| tape_frame as f64 * p.period_s()),
+                        tape_frame,
+                    });
+                }
+                frame
+            }
         };
         match frame {
             Some(frame) => put(frame),
@@ -199,15 +234,41 @@ impl App {
     /// Writes what the frame just drawn was drawn under, beside the camera
     /// [`Self::run_the_tape`] pushed for it.
     pub(super) fn record_the_session_frame(&mut self) {
+        let Some((context, uploads)) = self.frame_record() else {
+            return;
+        };
+        let sky = self
+            .active
+            .as_ref()
+            .and_then(|active| sky_state(&active.renderer));
         let Some(tape) = self.recording.session.as_mut() else {
             return;
         };
-        let Some(active) = self.active.as_ref() else {
-            return;
-        };
-        let wall = self.recording.wall;
+        tape.push_context(&context);
+        if let Some(sky) = sky {
+            tape.push_sky(&sky);
+        }
+        tape.push_input(&self.recording.inputs);
+        self.recording.inputs.clear();
+        tape.push_uploads(&uploads);
+        // What the GPU has finished, to the encoders; what they have
+        // finished, to the tape.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (Some(pictures), Some(active)) =
+            (self.recording.pictures.as_mut(), self.active.as_ref())
+        {
+            pictures.pump(&active.gpu, tape, false);
+        }
+    }
+
+    /// What the frame just drawn was drawn under, and what its uploads did:
+    /// the two messages a session keeps of every frame, for a window's
+    /// recording and for a headless run's log alike.
+    pub(crate) fn frame_record(&self) -> Option<(FrameContext, UploadFrame)> {
+        let active = self.active.as_ref()?;
         let instant = self.instant;
-        tape.push_context(&FrameContext {
+        let wall = self.recording.wall;
+        let context = FrameContext {
             wall,
             instant,
             rate: self.atmosphere.clock.rate(),
@@ -215,15 +276,10 @@ impl App {
             viewport: [active.size.0, active.size.1],
             scale: active.scale,
             render_origin: self.controller.camera.position.to_array(),
-        });
-        if let Some(sky) = sky_state(&active.renderer) {
-            tape.push_sky(&sky);
-        }
-        tape.push_input(&self.recording.inputs);
-        self.recording.inputs.clear();
+        };
         // What the frame's uploads did, by lane: the bytes and the encodes.
         let u = active.pump.last_uploads();
-        tape.push_uploads(&UploadFrame {
+        let uploads = UploadFrame {
             deadline_bytes: u.deadline_bytes,
             uploaded: u.uploaded,
             uploaded_bytes: u.uploaded_bytes,
@@ -233,13 +289,8 @@ impl App {
             encode_blocks: u.encode_blocks,
             encode_gpu_us: u.encode_gpu_micros,
             upload_wall_us: u.upload_wall_micros,
-        });
-        // What the GPU has finished, to the encoders; what they have
-        // finished, to the tape.
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(pictures) = self.recording.pictures.as_mut() {
-            pictures.pump(&active.gpu, tape, false);
-        }
+        };
+        Some((context, uploads))
     }
 }
 

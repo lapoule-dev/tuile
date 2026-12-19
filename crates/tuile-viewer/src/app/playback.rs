@@ -118,6 +118,13 @@ impl Playback {
         tape.pose_at(at, Some(self.period)).ok().map(|p| p.frame)
     }
 
+    /// The tape instant whose pose is shown at wall time `now`, seconds
+    /// since the first pose, and the tape frame at or before it.
+    pub(crate) fn pose_at(&self, now: f64) -> (f64, u64) {
+        let seconds = self.elapsed(now);
+        (seconds, (seconds / self.period.period_s()).floor() as u64)
+    }
+
     /// Whether the last pose has been handed out.
     #[cfg_attr(not(feature = "control"), allow(dead_code))]
     pub(crate) fn over(&self) -> bool {
