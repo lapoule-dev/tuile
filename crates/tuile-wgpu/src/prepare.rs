@@ -1123,7 +1123,11 @@ impl PreparedTile {
             }
         };
         if self.sea_worn.is_none() && worn.is_some() && self.sea.is_some() {
-            if let Some(w) = drapes.iter().filter(|w| w.sea).min_by_key(|w| w.drape.layer) {
+            if let Some(w) = drapes
+                .iter()
+                .filter(|w| w.sea)
+                .min_by_key(|w| w.drape.layer)
+            {
                 tracing::debug!(drape = ?w.resource, "sea worn: the drape's sea, derived");
             }
         }
@@ -1135,9 +1139,11 @@ impl PreparedTile {
                 &self._textures,
                 &passes,
                 levels,
-                sea,
-                place,
-                derived,
+                SeaWorn {
+                    view: sea,
+                    place,
+                    derived,
+                },
             );
             prepared.material_bgs = bgs;
             prepared._material_bufs = bufs;
@@ -1811,7 +1817,12 @@ impl PreparedDrape {
     pub(crate) fn layer_formats(&self) -> Vec<String> {
         self.layers
             .iter()
-            .map(|l| format!("{}/{}/{} {:?}", l.coord.level, l.coord.x, l.coord.y, l.texture.format))
+            .map(|l| {
+                format!(
+                    "{}/{}/{} {:?}",
+                    l.coord.level, l.coord.x, l.coord.y, l.texture.format
+                )
+            })
             .collect()
     }
 
@@ -1838,7 +1849,10 @@ fn sea_neighbours_views<'a>(
             (Some(_), Some((derived, uv))) => (
                 &derived.view,
                 where_
-                    .through([uv.offset[0] as f32, uv.offset[1] as f32], uv.scale[0] as f32)
+                    .through(
+                        [uv.offset[0] as f32, uv.offset[1] as f32],
+                        uv.scale[0] as f32,
+                    )
                     .derived(),
             ),
             (Some(mask), None) => (&mask.mask, where_),
@@ -2185,9 +2199,11 @@ fn prepare_mesh(
         textures,
         passes,
         Levels::default(),
-        sea,
-        UvTransform::IDENTITY,
-        sea_derived,
+        SeaWorn {
+            view: sea,
+            place: UvTransform::IDENTITY,
+            derived: sea_derived,
+        },
     );
     PreparedMesh {
         vertex_buf,
@@ -2197,6 +2213,15 @@ fn prepare_mesh(
         _material_bufs: material_bufs,
         pieces: Vec::new(),
     }
+}
+
+/// The sea a mesh wears: the texture bound as its sea, where it sits in the
+/// mesh's uv square (`sea_place`, the drape's transform for an ancestor's),
+/// and whether it was derived from a picture rather than the mask alone.
+struct SeaWorn<'a> {
+    view: &'a wgpu::TextureView,
+    place: UvTransform,
+    derived: bool,
 }
 
 /// One bind group per imagery pass for `mesh`. They differ in two things
@@ -2209,10 +2234,13 @@ fn materials(
     textures: &[GpuImagery],
     passes: &[ImageryPass],
     levels: Levels,
-    sea: &wgpu::TextureView,
-    sea_place: UvTransform,
-    sea_derived: bool,
+    sea: SeaWorn<'_>,
 ) -> (Vec<wgpu::BindGroup>, Vec<wgpu::Buffer>) {
+    let SeaWorn {
+        view: sea,
+        place: sea_place,
+        derived: sea_derived,
+    } = sea;
     let texture_view = mesh
         .material
         .base_color_texture

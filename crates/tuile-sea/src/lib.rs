@@ -508,7 +508,9 @@ impl SeaDeriveParams {
                     } else {
                         mask_side
                     }) as f32,
-                (Self::STRIDE_METRES / texel).round().clamp(1.0, Self::STRIDE_TEXELS),
+                (Self::STRIDE_METRES / texel)
+                    .round()
+                    .clamp(1.0, Self::STRIDE_TEXELS),
                 (Self::FAR_METRES / texel).clamp(4.0, 160.0),
                 0.0,
             ],
@@ -602,7 +604,10 @@ mod tests {
             let end = wgsl[at..].find("\n}\n").expect("the function ends");
             wgsl[at..at + end].to_owned()
         };
-        assert_eq!(of(include_str!("sea.wgsl")), of(include_str!("derive.wgsl")));
+        assert_eq!(
+            of(include_str!("sea.wgsl")),
+            of(include_str!("derive.wgsl"))
+        );
     }
 
     /// The shore alpha the derivation writes its waterline's ramp about is
@@ -616,7 +621,10 @@ mod tests {
                 .expect("the constant is defined");
             wgsl[at..].split(';').next().unwrap().to_owned()
         };
-        assert_eq!(of(include_str!("sea.wgsl")), of(include_str!("derive.wgsl")));
+        assert_eq!(
+            of(include_str!("sea.wgsl")),
+            of(include_str!("derive.wgsl"))
+        );
     }
 
     /// **What is derived is what the budget estimates**: the three sides
@@ -703,7 +711,11 @@ mod tests {
         // quadrant, then the west half of that.
         let p = p.with_neighbours([
             Some(SeaNeighbour::WHOLE.derived()),
-            Some(SeaNeighbour::quadrant_of_parent(7, 4).through([0.5, 0.5], 0.5).derived()),
+            Some(
+                SeaNeighbour::quadrant_of_parent(7, 4)
+                    .through([0.5, 0.5], 0.5)
+                    .derived(),
+            ),
             None,
             None,
         ]);
@@ -732,7 +744,10 @@ mod tests {
         assert!((p.reach[2] - 600.0 / (10_000.0 / 512.0)).abs() < 1e-3);
         // Fine texels: the stride and the reach are clamped.
         let fine = SeaDeriveParams::of(512, 500.0, 256, false);
-        assert_eq!(fine.reach[1], 32.0, "forty metres would be forty-one texels");
+        assert_eq!(
+            fine.reach[1], 32.0,
+            "forty metres would be forty-one texels"
+        );
         // A tile of the quadtree's fourteenth level, twelve hundred metres
         // over 512 texels: the forty-metre stride itself, seventeen texels.
         let level14 = SeaDeriveParams::of(512, 1_200.0, 256, false);

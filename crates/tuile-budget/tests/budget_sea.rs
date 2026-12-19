@@ -309,7 +309,11 @@ mod sea {
             let c = sea_cost(side);
             let bytes = level + level / 4;
             assert_eq!(c.gpu, Bytes(bytes), "{side}");
-            assert_eq!(c.transient, Bytes(level), "{side}: the baked scratch, one level");
+            assert_eq!(
+                c.transient,
+                Bytes(level),
+                "{side}: the baked scratch, one level"
+            );
             assert_eq!(c.staging, Bytes::ZERO);
             assert_eq!(c.transfer, Bytes::ZERO);
             assert_eq!(c.encode_blocks, blocks);
