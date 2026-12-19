@@ -663,6 +663,7 @@ fn a_lossy_stalling_network_never_blocks_the_view() {
     let mut sim = Sim::new(p, 11);
     let stop = settle(&mut sim, 30.0);
     let took = sim.converged_after(stop).expect(RED);
+    println!("OPTL lossy-stalling took {took:?}");
     assert!(took <= Micros::from_secs(20), "{took:?}");
 }
 

@@ -886,6 +886,18 @@ fn a_change_of_pressure_reads_again_only_the_wants_that_read_it() {
         let end = sim.now.plus(Micros::from_secs(2));
         while sim.now < end {
             let (need, d) = sim.step(home());
+            let k = p64.steps;
+            if k % 20 == 0 || (355..372).contains(&k) || (595..606).contains(&k) {
+                eprintln!(
+                    "DIAG step {k} {p:?} over_tiles {} under_tiles {} in_flight {:?} decoded {:?} work {:?} scale {}",
+                    d.stats.deficit.imagery_over_tiles,
+                    d.stats.deficit.imagery_under_tiles,
+                    d.stats.in_flight,
+                    d.stats.decoded,
+                    d.stats.work_by_pass,
+                    d.stats.sse_scale_milli
+                );
+            }
             p64.step(&sim, "still", &need, &d);
         }
     }
@@ -1268,6 +1280,10 @@ impl P64 {
     }
 
     fn assert_held(&self) {
+        println!(
+            "OPTW worst ratio {:.3} w {} bound {}",
+            self.worst.0, self.worst.1, self.worst.2
+        );
         let still = self.over.iter().filter(|o| o.0 == "still").count();
         let first: Vec<String> = self
             .over

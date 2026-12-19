@@ -2013,6 +2013,20 @@ impl Budget {
             add(&mut dirty, tiles.keys().copied());
             add(&mut dirty, self.down.wants.keys().map(|r| r.0.tile()));
         } else {
+            if (pressure || shed) && std::env::var_os("TUILE_DIAG_P").is_some() {
+                eprintln!(
+                    "DIAGP pressure {} readers {} shed {} water {} tiles {} now {:?}",
+                    pressure,
+                    self.down.pressure_readers.len(),
+                    shed,
+                    tiles
+                        .iter()
+                        .filter(|(_, tn)| tn.need.water.is_some())
+                        .count(),
+                    tiles.len(),
+                    self.now
+                );
+            }
             if pressure {
                 add(&mut dirty, self.down.pressure_readers.iter().copied());
             }
@@ -2047,6 +2061,9 @@ impl Budget {
         }
         dirty.sort_unstable();
         dirty.dedup();
+        if (pressure || shed) && std::env::var_os("TUILE_DIAG_P").is_some() {
+            eprintln!("DIAGP dirty {}", dirty.len());
+        }
         self.walk(dirty.len());
         for &t in &dirty {
             let reads = match tiles.get(&t) {
