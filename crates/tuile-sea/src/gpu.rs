@@ -15,10 +15,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use crate::{
-    SeaDeriveParams, SeaNeighbour, DERIVE_BAKED_BINDING, DERIVE_BLIND_BINDING,
-    DERIVE_GAIN_BINDING, DERIVE_IMAGERY_BINDING_0, DERIVE_MASK_BINDING,
-    DERIVE_NEIGHBOUR_BINDING_0, DERIVE_OUT_BINDING, DERIVE_PARAMS_BINDING,
-    DERIVE_SAMPLER_BINDING, DERIVE_TABLE_BINDING,
+    SeaDeriveParams, SeaNeighbour, DERIVE_BAKED_BINDING, DERIVE_BLIND_BINDING, DERIVE_GAIN_BINDING,
+    DERIVE_IMAGERY_BINDING_0, DERIVE_MASK_BINDING, DERIVE_NEIGHBOUR_BINDING_0, DERIVE_OUT_BINDING,
+    DERIVE_PARAMS_BINDING, DERIVE_SAMPLER_BINDING, DERIVE_TABLE_BINDING,
 };
 
 /// How many water texels a derivation found no colour about, read back
@@ -50,7 +49,11 @@ impl SeaBlind {
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |done| {
                 state.store(
-                    if done.is_ok() { BLIND_READY } else { BLIND_TAKEN },
+                    if done.is_ok() {
+                        BLIND_READY
+                    } else {
+                        BLIND_TAKEN
+                    },
                     Ordering::Release,
                 );
             });

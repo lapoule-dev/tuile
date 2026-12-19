@@ -560,7 +560,11 @@ fn the_tone_is_matched_to_a_neighbour_whose_sea_lends_its_colour() {
     assert_eq!(west_drape.derive_sea(&gpu, &west, lent), 0);
     // The east tile, derived again with the west lent: its own tone past
     // the edge, nothing moved.
-    east_drape.derive_sea(&gpu, &east, [Some((&west, SeaNeighbour::WHOLE)), None, None, None]);
+    east_drape.derive_sea(
+        &gpu,
+        &east,
+        [Some((&west, SeaNeighbour::WHOLE)), None, None, None],
+    );
     assert_eq!(east_drape.sea_lacking(), 0b1110);
     east.dress(
         &gpu,
@@ -901,8 +905,14 @@ fn the_waterline_is_ramped_a_few_texels_either_way() {
     eprintln!("land side (nearest first): {land:?}; water side: {water:?}; shore {SHORE}");
     // The land side ramps down from the shore alpha over the ramp's texels:
     // over nought at a texel from the water.
-    assert!(land[0] > 0 && land[0] < SHORE, "a texel of land from the water is on the ramp: {land:?}");
+    assert!(
+        land[0] > 0 && land[0] < SHORE,
+        "a texel of land from the water is on the ramp: {land:?}"
+    );
     // The water side ramps up from the shore alpha: under a quarter at a
     // texel from the land.
-    assert!(water[0] < 64, "a texel of water from the land is on the ramp: {water:?}");
+    assert!(
+        water[0] < 64,
+        "a texel of water from the land is on the ramp: {water:?}"
+    );
 }

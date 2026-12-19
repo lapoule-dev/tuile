@@ -875,12 +875,19 @@ impl ContentPump {
         // over a picture not there yet, derived again once. Said on the
         // console either way, with what the drape held.
         let mut checked = 0u32;
-        let blind: Vec<(ResourceId, u32, u32, bool, Option<u32>, Vec<String>)> = self
+        let blind: Vec<BlindSea> = self
             .drapes
             .iter()
             .filter_map(|(r, d)| {
                 let (count, texels, again) = d.sea_blind(&mut checked)?;
-                Some((*r, count, texels, again, d.sea_side(), d.layer_formats()))
+                Some(BlindSea {
+                    resource: *r,
+                    count,
+                    texels,
+                    again,
+                    side: d.sea_side(),
+                    layers: d.layer_formats(),
+                })
             })
             .collect();
         if checked > 0 {
@@ -895,7 +902,15 @@ impl ContentPump {
                 mark *= 10;
             }
         }
-        for (r, count, texels, again, side, layers) in blind {
+        for BlindSea {
+            resource: r,
+            count,
+            texels,
+            again,
+            side,
+            layers,
+        } in blind
+        {
             match (again, side) {
                 (true, Some(side)) => {
                     tracing::warn!(
@@ -2414,6 +2429,18 @@ impl Resolution {
         }
         line
     }
+}
+
+/// A sea the GPU found blind over much of its tile (`refresh_seas`): how
+/// many texels of how many were over no picture, whether it is to be derived
+/// again, at what side, and what the drape held meanwhile.
+struct BlindSea {
+    resource: ResourceId,
+    count: u32,
+    texels: u32,
+    again: bool,
+    side: Option<u32>,
+    layers: Vec<String>,
 }
 
 #[cfg(test)]
