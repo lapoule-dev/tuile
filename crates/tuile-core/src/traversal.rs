@@ -346,9 +346,9 @@ impl ViewState {
         }
         let lateral = (to - self.direction * depth).length();
         let off = (lateral - radius).max(0.0) / depth;
-        let fov = self
-            .fov
-            .unwrap_or_else(|| Fov::symmetric(self.fovy_rad, self.viewport_px.x / self.viewport_px.y));
+        let fov = self.fov.unwrap_or_else(|| {
+            Fov::symmetric(self.fovy_rad, self.viewport_px.x / self.viewport_px.y)
+        });
         let h = libm::tan(fov.left.abs().max(fov.right.abs()));
         let v = libm::tan(fov.up.abs().max(fov.down.abs()));
         let half_diagonal = (h * h + v * v).sqrt();
@@ -2935,7 +2935,11 @@ pub(crate) mod tests {
         let half = at(10.0 * std::f64::consts::SQRT_2 / 2.0, 0.0, 0.0);
         assert!((half - 0.5).abs() < 1e-9, "{half}");
         assert_eq!(at(10.0, 10.0, 0.0), 0.0, "a corner");
-        assert_eq!(v.screen_centrality(DVec3::new(0.0, 0.0, 10.0), 1.0), 0.0, "behind");
+        assert_eq!(
+            v.screen_centrality(DVec3::new(0.0, 0.0, 10.0), 1.0),
+            0.0,
+            "behind"
+        );
     }
 
     /// Ground behind the planet is not selected, and the traversal has to be

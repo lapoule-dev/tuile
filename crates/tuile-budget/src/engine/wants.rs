@@ -122,8 +122,7 @@ impl Budget {
                 let worn_far_under = item
                     .and_then(|i| i.drape(layer))
                     .is_some_and(|w| w.level.saturating_add(2) <= n);
-                let central =
-                    tn.q.centrality >= i32::from(self.spec.params.centre_region_permille);
+                let central = tn.q.centrality >= i32::from(self.spec.params.centre_region_permille);
                 let du = match tn.membership {
                     Membership::Blocker => Some(Urgency::Blocker),
                     _ if !mesh_drawable => Some(urgency),
