@@ -8,8 +8,8 @@
 # (wanted → started), the transfer and decode (started → loaded), the wait for a draw slot (loaded → drawable), the
 # upload (drawable → uploaded), or the last wait for an exact draw (uploaded → first exact)?
 #
-# Reads `lifecycle.parquet` of the valid runs of one scenario digest (§3.6), one wait per `(resource, wanted_us)`. Without `BENCH_STORE` it runs on a
-# synthetic store (`bench.synth`): invented numbers, with planted effects, that say nothing about the engine.
+# Reads the lifecycle of the valid runs of one scenario digest, derived from the raw topics of each run's `session.mcap`
+# (§3.6), one wait per `(resource, wanted_us)`. Without `BENCH_STORE` it runs on a synthetic store (`bench.synth`): invented numbers, with planted effects, that say nothing about the engine.
 
 # %%
 from pathlib import Path
@@ -97,6 +97,6 @@ show(fig, "01b_p95_by_level")
 #   its restart show as a longer wanted → started or started → loaded, not as two waits.
 # - **Second figure.** A line above another with no band touching it is a real change at that level; touching bands are
 #   noise at three repetitions.
-# - **Limits.** Only waits that ended in an exact draw are counted here; the others are `never_drawn` in `summary.json`.
+# - **Limits.** Only waits that ended in an exact draw are counted here; the others are `never_drawn` in the summary record.
 #   "Loaded" is `decoded_us`: the specification may keep decoding and
 #   loading as one stage (§9).

@@ -17,7 +17,7 @@ import numpy as np
 
 from .manifest import Manifest
 from .store import Run, Store
-from .summary import FIGURES, Summary, read_summary
+from .summary import FIGURES, Summary
 
 REQUIRED_VALID = 3
 
@@ -84,7 +84,7 @@ def summarise(scenario: str, digest: str, version: str, runs: Sequence[tuple[Man
 def load_repetitions(store: Store, scenario: str, digest: str, version: str) -> Repetitions:
     runs: list[tuple[Manifest, Summary | None]] = []
     for run in store.runs(scenario, digest, version):
-        runs.append((run.manifest, read_summary(run.file("summary.json")) if run.valid else None))
+        runs.append((run.manifest, run.summary() if run.valid else None))
     return summarise(scenario, digest, version, runs)
 
 

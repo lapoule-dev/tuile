@@ -10,7 +10,7 @@
 # earlier generation cancelled (`after_cancel`)? Is a version worse because it changes more often, or because each
 # change is bigger?
 #
-# Reads `anomalies.parquet` of the valid runs: the rows of `flicker`, `texture_change` and `vertex_change` that have
+# Reads `/anomalies` of the valid runs' `session.mcap`: the rows of `flicker`, `texture_change` and `vertex_change` that have
 # events carry `level_from`, `level_to`, `role_to` and `after_cancel` (§3.7). The class of a change is derived from them
 # (`bench.analysis.change_class`), not stored. A row keeps the worst region of its frame: one point below is one
 # frame's worst change.

@@ -2,7 +2,9 @@
 # Copyright (c) lapoule.dev
 """What the three notebooks compute, kept out of them so that it is typed and tested.
 
-Everything takes the tables of VALID runs, grouped by engine version; an invalid run never reaches here (§6)."""
+Everything takes the tables of VALID runs, grouped by engine version; an invalid run never reaches here (§6). The
+tables are read from each run's one file, `session.mcap`: the lifecycle derived from its raw topics (§3.6), the
+anomalies from `/anomalies` and the flight from `/flight/*` (§3.4, §3.7)."""
 
 from __future__ import annotations
 
@@ -15,9 +17,9 @@ import numpy.typing as npt
 import pandas as pd
 
 from .align import align, take
+from .lifecycle import read_lifecycle
 from .store import Run
-from .summary import Timeline, read_timeline
-from .tables import read_anomalies, read_lifecycle
+from .tables import Flight, read_anomalies, read_flight
 
 F = npt.NDArray[np.float64]
 
@@ -25,11 +27,11 @@ MILESTONES: tuple[tuple[str, str], ...] = (
     ("wanted", "wanted_us"), ("started", "requested_us"), ("loaded", "decoded_us"),
     ("drawable", "drawable_us"), ("uploaded", "uploaded_us"), ("first exact", "first_exact_us"),
 )
-"""The lifecycle waterfall: label and the `lifecycle.parquet` column that stamps it."""
+"""The lifecycle waterfall: label and the lifecycle column that stamps it."""
 
 
 def lifecycles(runs: Sequence[Run]) -> list[pd.DataFrame]:
-    return [read_lifecycle(r.file("lifecycle.parquet")) for r in runs]
+    return [read_lifecycle(r.session()) for r in runs]
 
 
 def _f(df: pd.DataFrame, col: str) -> F:
@@ -67,7 +69,7 @@ def waits(lifecycle: pd.DataFrame, present_only: bool = True) -> pd.DataFrame:
 
 
 def download_delay_figure(lifecycle: pd.DataFrame) -> dict[str, object]:
-    """The `download_delay` figure of `summary.json`, from `lifecycle.parquet`, by the rule of §3.7."""
+    """The `download_delay` figure of the summary, from the lifecycle, by the rule of §3.7."""
     w = waits(lifecycle)
     d = w["wait_s"].dropna().to_numpy(np.float64)
     levels: dict[str, dict[str, float | int]] = {}
@@ -75,7 +77,7 @@ def download_delay_figure(lifecycle: pd.DataFrame) -> dict[str, object]:
         x = g["wait_s"].dropna().to_numpy(np.float64)
         levels[str(int(str(lvl)))] = {"p50_s": _pct(x, 50), "p95_s": _pct(x, 95), "count": int(x.size)}
     return {"p95_s": _pct(d, 95), "p50_s": _pct(d, 50), "max_s": float(d.max()) if d.size else 0.0,
-            "never_drawn": int(w["wait_s"].isna().sum()), "per_tile_level": levels}
+            "never_drawn": int(w["wait_s"].isna().sum()), "per_level": levels}
 
 
 def waterfall(by_version: Mapping[str, Sequence[pd.DataFrame]]) -> pd.DataFrame:
@@ -126,24 +128,29 @@ def motion_class(kind: str, vertical_speed_mps: float) -> str:
     return kind
 
 
-def frame_table(timeline: Timeline) -> pd.DataFrame:
-    """One row per drawn frame: `tape_s`, `frame_s`, `holes_fraction`, `ground_speed_mps`, `agl_m`, `kind` (of the
-    segment the frame falls in), `vertical_speed_mps` (the slope of `agl_m` along the tape) and `motion`."""
-    starts = np.array([s.start_s for s in timeline.segments])
-    idx = np.clip(np.searchsorted(starts, timeline.tape_s, side="right") - 1, 0, len(starts) - 1)
-    kinds = np.array([s.kind for s in timeline.segments])[idx]
-    vertical = np.gradient(timeline.agl_m, timeline.tape_s) if timeline.frames > 1 else np.zeros(timeline.frames)
+def frame_table(anomalies: pd.DataFrame, flight: Flight) -> pd.DataFrame:
+    """One row per drawn frame: `tape_s`, `frame_s`, `holes_fraction` (the `holes` row of `/anomalies`, a pixel
+    counted once), `ground_speed_mps`, `agl_m`, `kind` (of the segment the frame falls in), `vertical_speed_mps` (the
+    slope of `agl_m` along the tape) and `motion`. A frame that drew no tape instant is left out."""
+    h = anomalies[(anomalies["detector"] == "holes") & anomalies["tape_s"].notna()].sort_values("frame")
+    kinds = {s.index: s.kind for s in flight.segments}
+    tape_s, agl = _f(h, "tape_s"), _f(h, "agl_m")
+    kind = np.array([kinds.get(int(s), "unknown") for s in h["segment"]], dtype=object)
+    vertical = np.gradient(agl, tape_s) if len(h) > 1 else np.zeros(len(h))
     out: pd.DataFrame = pd.DataFrame({
-        "tape_s": timeline.tape_s, "frame_s": timeline.frame_s, "holes_fraction": timeline.holes_fraction,
-        "ground_speed_mps": timeline.ground_speed_mps, "agl_m": timeline.agl_m, "kind": kinds,
-        "vertical_speed_mps": vertical,
-        "motion": [motion_class(str(k), float(v)) for k, v in zip(kinds, vertical)],
+        "tape_s": tape_s, "frame_s": _f(h, "frame_s"), "holes_fraction": _f(h, "fraction"),
+        "ground_speed_mps": _f(h, "ground_speed_mps"), "agl_m": agl, "kind": kind, "vertical_speed_mps": vertical,
+        "motion": [motion_class(str(k), float(v)) for k, v in zip(kind, vertical)],
     })
     return out
 
 
 def frame_tables(runs: Sequence[Run]) -> list[pd.DataFrame]:
-    return [frame_table(read_timeline(r.file("timeline.json"))) for r in runs]
+    out = []
+    for r in runs:
+        session = r.session()
+        out.append(frame_table(read_anomalies(session), read_flight(session)))
+    return out
 
 
 def aligned_band(reference_tape_s: F, tables: Sequence[pd.DataFrame], column: str) -> tuple[F, F, F]:
@@ -244,4 +251,4 @@ def swap_rates(by_version: Mapping[str, Sequence[pd.DataFrame]]) -> pd.DataFrame
 
 
 def anomaly_tables(runs: Sequence[Run]) -> list[pd.DataFrame]:
-    return [read_anomalies(r.file("anomalies.parquet")) for r in runs]
+    return [read_anomalies(r.session()) for r in runs]

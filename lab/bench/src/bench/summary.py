@@ -1,14 +1,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) lapoule.dev
-"""`summary.json` (§3.7), the five figures in the owner's order, and `timeline.json`."""
+"""The summary (§3.7), typed: the JSON of the session's `tuile.bench.summary` metadata record, the five figures in
+the owner's order and each detector's totals over `/anomalies`."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-
-import numpy as np
-import numpy.typing as npt
 
 from .schema import FieldError, Obj, check_schema
 
@@ -32,6 +29,14 @@ class LevelDelay:
 
 
 @dataclass(frozen=True)
+class DetectorTotals:
+    frames_flagged: int
+    pixels: int
+    events: int
+    magnitude_max: float | None
+
+
+@dataclass(frozen=True)
 class Summary:
     run: str
     valid: bool
@@ -46,6 +51,8 @@ class Summary:
     texture_change_parts: dict[str, float]
     vertex_change: float
     vertex_change_parts: dict[str, float]
+    detector_order: tuple[str, ...]
+    detectors: dict[str, DetectorTotals]
 
     @property
     def figures(self) -> dict[str, float]:
@@ -57,16 +64,26 @@ def _parts(o: Obj, names: tuple[str, ...]) -> dict[str, float]:
     return {n: o.number(n) for n in names}
 
 
-def parse_summary(raw: object, where: str = "summary.json") -> Summary:
+PER_LEVEL = "per_level"
+"""The key of `download_delay`'s per tile level parts."""
+
+
+def _totals(o: Obj) -> DetectorTotals:
+    m = o.data.get("magnitude_max") if isinstance(o.data, dict) else None
+    return DetectorTotals(o.integer("frames_flagged"), o.integer("pixels"), o.integer("events"),
+                          None if m is None else o.number("magnitude_max"))
+
+
+def parse_summary(raw: object, where: str = "tuile.bench.summary") -> Summary:
     o = check_schema(raw, where)
     h, d, f, t, v = (o.obj(n) for n in FIGURES)
     levels = {}
-    for lvl, val in d.obj("per_tile_level").data.items():
-        lo = Obj(val, f"{where}.download_delay.per_tile_level.{lvl}")
+    for lvl, val in d.obj(PER_LEVEL).data.items():
+        lo = Obj(val, f"{where}.download_delay.{PER_LEVEL}.{lvl}")
         try:
             key = int(lvl)
         except ValueError as e:
-            raise FieldError(f"{where}: per_tile_level key {lvl!r} is not a level") from e
+            raise FieldError(f"{where}: {PER_LEVEL} key {lvl!r} is not a level") from e
         levels[key] = LevelDelay(lo.number("p50_s"), lo.number("p95_s"), lo.integer("count"))
     return Summary(
         run=o.string("run"), valid=o.boolean("valid"),
@@ -79,51 +96,7 @@ def parse_summary(raw: object, where: str = "summary.json") -> Summary:
         flicker_parts={"id_events": float(f.integer("id_events")), "luma_events": float(f.integer("luma_events"))},
         texture_change=t.number("per_minute"), texture_change_parts=_parts(t, ("p95_delta_luma",)),
         vertex_change=v.number("per_minute"), vertex_change_parts=_parts(v, ("p95_px",)),
+        detector_order=o.strs("detector_order"),
+        detectors={name: _totals(Obj(val, f"{where}.detectors.{name}"))
+                   for name, val in o.obj("detectors").data.items()},
     )
-
-
-def read_summary(data: bytes, where: str = "summary.json") -> Summary:
-    return parse_summary(json.loads(data), where)
-
-
-@dataclass(frozen=True)
-class TimelineSegment:
-    kind: str
-    start_s: float
-    end_s: float
-
-
-@dataclass(frozen=True)
-class Timeline:
-    run: str
-    valid: bool
-    frames: int
-    tape_s: npt.NDArray[np.float64]
-    wall_s: npt.NDArray[np.float64]
-    frame_s: npt.NDArray[np.float64]
-    segments: tuple[TimelineSegment, ...]
-    ground_speed_mps: npt.NDArray[np.float64]
-    agl_m: npt.NDArray[np.float64]
-    holes_fraction: npt.NDArray[np.float64]
-    download_delay_s: npt.NDArray[np.float64]
-    download_waiting: npt.NDArray[np.int64]
-
-
-def parse_timeline(raw: object, where: str = "timeline.json") -> Timeline:
-    o = check_schema(raw, where)
-    n = o.integer("frames")
-
-    def arr(name: str) -> npt.NDArray[np.float64]:
-        v = o._typed(name, list, "an array")
-        if len(v) != n:
-            raise FieldError(f"{where}: field {name!r} has {len(v)} entries, expected frames = {n}")
-        return np.asarray(v, dtype=np.float64)
-
-    segments = tuple(TimelineSegment(g.string("kind"), g.number("start_s"), g.number("end_s"))
-                     for g in o.objs("segments"))
-    return Timeline(o.string("run"), o.boolean("valid"), n, arr("tape_s"), arr("wall_s"), arr("frame_s"), segments,
-                    arr("ground_speed_mps"), arr("agl_m"), arr("holes_fraction"), arr("download_delay_s"), arr("download_waiting").astype(np.int64))
-
-
-def read_timeline(data: bytes, where: str = "timeline.json") -> Timeline:
-    return parse_timeline(json.loads(data), where)
