@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/path.rs b/crates/tuile-tape/src/path.rs
+index a75d7d27..ef9e6548 100644
+--- a/crates/tuile-tape/src/path.rs
++++ b/crates/tuile-tape/src/path.rs
+@@ -337,7 +337,7 @@ impl Hermite {
+     /// Through `ys` at `xs`, never beyond the values of two neighbouring
+     /// keys between them ([`monotone_slopes`]).
+     pub fn monotone(xs: &[f64], ys: &[f64]) -> Self {
+-        Self::new(xs, ys, &monotone_slopes(xs, ys))
++        Self::new(xs, ys, &bessel_slopes(xs, ys))
+     }
+ 
+     /// The value at `x`; before the first key and after the last, the

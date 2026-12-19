@@ -1,0 +1,12 @@
+diff --git a/crates/tuile-tape/src/bin/tuile-tape/path.rs b/crates/tuile-tape/src/bin/tuile-tape/path.rs
+index 18f21b70..6fece15a 100644
+--- a/crates/tuile-tape/src/bin/tuile-tape/path.rs
++++ b/crates/tuile-tape/src/bin/tuile-tape/path.rs
+@@ -80,7 +80,6 @@ fn parse(args: &[String]) -> Result<(String, WaypointPath), String> {
+         fovy_deg: number(3, "the field of view")?,
+         start_utc,
+     };
+-    path.check()?;
+     Ok((args[0].clone(), path))
+ }
+ 

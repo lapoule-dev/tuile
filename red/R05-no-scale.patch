@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..46465c34 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -457,7 +457,7 @@ impl Timing {
+         let scale = natural / duration;
+         let seconds: Vec<f64> = keys
+             .windows(2)
+-            .map(|w| leg_seconds(w[0], w[1]) / scale)
++            .map(|w| leg_seconds(w[0], w[1]) / scale.signum())
+             .collect();
+         let mut starts = vec![0.0];
+         for leg in &seconds[..seconds.len() - 1] {

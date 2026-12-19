@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..5c832c45 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -395,7 +395,7 @@ impl Plan {
+ fn steps(length: Length, natural: f64, fps: f64) -> Result<u32, String> {
+     let seconds = match length {
+         Length::Seconds(seconds) => seconds,
+-        Length::Natural => natural,
++        Length::Natural => natural.ceil(),
+     };
+     let product = (seconds * fps).round();
+     if !product.is_finite() || product < 1.0 {

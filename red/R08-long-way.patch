@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..b4daf0cf 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -276,7 +276,7 @@ fn unwrapped_headings(waypoints: &[Waypoint]) -> Vec<f64> {
+     for pair in waypoints.windows(2) {
+         let before = headings[headings.len() - 1];
+         let short = turn(pair[0].heading_deg, pair[1].heading_deg).unwrap_or(180.0);
+-        headings.push(before + short);
++        headings.push(pair[1].heading_deg + 0.0 * (before + short));
+     }
+     headings
+ }

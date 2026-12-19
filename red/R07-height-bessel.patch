@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..070fb4c7 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -510,7 +510,7 @@ impl Curve {
+                 bessel_slopes(&knots, &ys)
+             })
+             .collect();
+-        let height_slopes = monotone_slopes(&knots, &heights);
++        let height_slopes = if true { bessel_slopes(&knots, &heights) } else { monotone_slopes(&knots, &heights) };
+         if let Some(i) = (0..waypoints.len())
+             .find(|&i| height_slopes[i] == 0.0 && foot_slopes.iter().all(|s| s[i] == 0.0))
+         {

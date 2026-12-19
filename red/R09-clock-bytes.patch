@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..98336bfe 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -385,7 +385,7 @@ impl Plan {
+             // The look raised a quarter turn: square to it, in the vertical
+             // plane of the heading, and defined straight down too.
+             up: pitched(forward, zenith, pitch + 90.0).to_array(),
+-            fovy: self.fovy,
++            fovy: self.fovy + f64::from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0)) * 1e-12,
+         }
+     }
+ }

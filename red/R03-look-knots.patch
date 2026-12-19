@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..fa74f0c9 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -314,7 +314,7 @@ impl Plan {
+         let pitches: Vec<f64> = path.waypoints.iter().map(|w| w.pitch_deg).collect();
+         Ok(Self {
+             along: Hermite::monotone(&table_arcs, &table_params),
+-            heading: Hermite::monotone(&arcs, &unwrapped_headings(&path.waypoints)),
++            heading: Hermite::monotone(&curve.knots, &unwrapped_headings(&path.waypoints)),
+             pitch: Hermite::monotone(&arcs, &pitches),
+             timing: Timing::new(keys, f64::from(steps) / path.fps),
+             curve,

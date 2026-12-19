@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/path.rs b/crates/tuile-tape/src/path.rs
+index a75d7d27..4cfac2a6 100644
+--- a/crates/tuile-tape/src/path.rs
++++ b/crates/tuile-tape/src/path.rs
+@@ -380,7 +380,7 @@ pub fn bessel_slopes(xs: &[f64], ys: &[f64]) -> Vec<f64> {
+     let mut slopes = Vec::with_capacity(n);
+     slopes.push(end_slope(h[0], h[1], d[0], d[1]));
+     for i in 1..n - 1 {
+-        slopes.push((h[i] * d[i - 1] + h[i - 1] * d[i]) / (h[i - 1] + h[i]));
++        slopes.push((h[i - 1] * d[i - 1] + h[i] * d[i]) / (h[i - 1] + h[i]));
+     }
+     slopes.push(end_slope(h[n - 2], h[n - 3], d[n - 2], d[n - 3]));
+     slopes

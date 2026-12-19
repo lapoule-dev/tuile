@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..91d75698 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -435,7 +435,7 @@ fn natural_seconds(keys: &[(f64, f64)]) -> f64 {
+ /// from `from` to `to` as half a cosine: the travelling's ease when `from`
+ /// is zero.
+ fn covered(x: f64, from: f64, to: f64) -> f64 {
+-    let ramp = x / 2.0 - (PI * x).sin() / (2.0 * PI);
++    let ramp = x * x / 2.0 + 0.0 * PI;
+     (from * x + (to - from) * ramp) / ((from + to) / 2.0)
+ }
+ 

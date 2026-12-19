@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/path.rs b/crates/tuile-tape/src/path.rs
+index a75d7d27..5972e79d 100644
+--- a/crates/tuile-tape/src/path.rs
++++ b/crates/tuile-tape/src/path.rs
+@@ -323,7 +323,7 @@ impl Hermite {
+                 let after = if i + 1 < n { xs[i + 1] - xs[i] } else { 0.0 };
+                 let handles = Interpolation::StrokeBezier(
+                     ys[i] - slopes[i] * before / 3.0,
+-                    ys[i] + slopes[i] * after / 3.0,
++                    ys[i] + slopes[i] * after / 2.0,
+                 );
+                 Key::new(xs[i], ys[i], handles)
+             })

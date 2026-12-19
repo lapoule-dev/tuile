@@ -1,0 +1,13 @@
+diff --git a/crates/tuile-tape/src/waypoints.rs b/crates/tuile-tape/src/waypoints.rs
+index 7cabd70e..a46327d0 100644
+--- a/crates/tuile-tape/src/waypoints.rs
++++ b/crates/tuile-tape/src/waypoints.rs
+@@ -222,7 +222,7 @@ impl WaypointPath {
+                         "waypoint {i}: the first and the last waypoints state a speed"
+                     ))
+                 }
+-                (Some(speed), false) if speed <= 0.0 => {
++                (Some(speed), false) if speed < 0.0 => {
+                     return Err(format!(
+                         "waypoint {i}: a camera does not stop on its way, only the first \
+                          and the last waypoints may state a speed of 0"
