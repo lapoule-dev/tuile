@@ -4,14 +4,15 @@
 //! The flight bench's command line.
 //!
 //! ```text
-//! tuile-bench scenario <scenario.toml> <tape.mcap> --terrain-url <layer.json URL> [--terrain-level N]
+//! tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <layer.json URL> [--terrain-level N]
 //! tuile-bench point <lon> <lat> <bearing-deg> <distance-m>
 //! ```
 //!
 //! `scenario` composes the file into a tape that states its wall frame
 //! period, every height above the ground read from the terrain at the URL,
-//! and writes `flight.parquet` beside it: the flight as composed, a row a
-//! frame.
+//! with `flight.parquet` beside it (the flight as composed, a row a frame),
+//! and writes both under `<out-dir>/scenarios/<name>/<digest>/` with the
+//! scenario file as given.
 //! `point` prints where a bearing and a distance from a place lead, as an
 //! orbit's circle is laid, so that a path can end on it.
 
@@ -30,7 +31,7 @@ fn main() -> ExitCode {
         Some("scenario") => scenario(&args[1..]),
         Some("point") => point(&args[1..]),
         _ => Err(
-            "usage: tuile-bench scenario <scenario.toml> <tape.mcap> --terrain-url <url> \
+            "usage: tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <url> \
              [--terrain-level N]\n       tuile-bench point <lon> <lat> <bearing-deg> <distance-m>"
                 .to_owned(),
         ),
@@ -52,8 +53,8 @@ fn option(args: &[String], name: &str) -> Option<String> {
 }
 
 fn scenario(args: &[String]) -> Result<(), String> {
-    let [file, tape, ..] = args else {
-        return Err("scenario takes a scenario file and a tape to write".to_owned());
+    let [file, out, ..] = args else {
+        return Err("scenario takes a scenario file and a directory to write under".to_owned());
     };
     let url = option(args, "--terrain-url")
         .ok_or("--terrain-url is required: heights are resolved against a terrain")?;
@@ -65,14 +66,20 @@ fn scenario(args: &[String]) -> Result<(), String> {
     let scenario = Scenario::parse(&text)?;
     let ground = TerrainGround::open(&url, level)?;
     let composed = compose(&scenario, &ground)?;
-    let written = tuile_bench::write_tape(&composed, std::path::Path::new(tape))?;
-    let flight = std::path::Path::new(tape).with_file_name("flight.parquet");
-    tuile_bench::flight::write(&tuile_bench::flight::rows(&composed, &ground)?, &flight)?;
+    let rows = tuile_bench::flight::rows(&composed, &ground)?;
+    let dir = tuile_bench::write_scenario(
+        &text,
+        &scenario,
+        &composed,
+        &rows,
+        std::path::Path::new(out),
+    )?;
     println!(
-        "{tape}: {written} frames, {:.1} s at {} Hz, flight in {}",
+        "{}: {} frames, {:.1} s at {} Hz",
+        dir.display(),
+        composed.frames.len(),
         composed.duration_s(),
-        scenario.refresh_hz,
-        flight.display()
+        scenario.refresh_hz
     );
     for span in &composed.spans {
         println!(
