@@ -9708,6 +9708,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-bench"
+version = "0.19.0"
+dependencies = [
+ "glam 0.33.2",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml 1.1.8+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "tuile-core",
+ "tuile-tape",
+ "tuile-terrain",
+ "url",
+]
+
+[[package]]
 name = "tuile-bevy"
 version = "0.19.0"
 dependencies = [
