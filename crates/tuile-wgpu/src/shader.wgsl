@@ -147,7 +147,9 @@ struct MaterialUniform {
     levels: vec4f,
     // Where the sea texture sits in the tile's uv square — `offset.xy`,
     // `scale.xy`: the uv transform the tile wears its sea's drape through,
-    // the identity for a drape of its own (see `sea_uv`).
+    // the identity for a drape of its own (see `sea_uv`). `flags.z` is 1
+    // where that texture was derived and carries its gain level
+    // (`sea_bottom`).
     sea_place: vec4f,
 }
 @group(2) @binding(0) var<uniform> material: MaterialUniform;
@@ -224,7 +226,7 @@ fn vs_main(in: VsIn) -> VsOut {
     return out;
 }
 /// thing left behind.
-fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32) -> vec4f {
+fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32, bias: f32) -> vec4f {
     return blend_layer(
         dst,
         tex,
@@ -235,7 +237,20 @@ fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32) -> vec4f {
         // The slot's crossfade weight: 1 but for a drape fading in over
         // the one it replaces (`tuile_core::raster::opacity_table`).
         imagery.fade[slot / 4u][slot % 4u],
+        bias,
     );
+}
+
+// The mip bias the imagery is read with here: coarser under the water
+// (`sea_bed_bias`), where the tile wears a sea derived and the frame
+// states a sea; the imagery as it is everywhere else. `fp` the metres a
+// pixel covers on the ground.
+fn sea_bed_bias_at(uv: vec2f, fp: f32) -> f32 {
+    if (material.flags.z < 0.5 || sea.anchor.w == 0.0) { return 0.0; }
+    let at = sea_uv(uv);
+    let a = textureSampleLevel(sea_tex, base_samp, at, 0.0).a;
+    let beach = textureSampleLevel(sea_tex, base_samp, at, 1.0).a;
+    return sea_bed_bias(a, beach, fp);
 }
 
 /// Diagnostic views, selected by `view.params.y`. Zero is the real picture.
@@ -368,11 +383,42 @@ fn sea_uv(uv: vec2f) -> vec2f {
     return uv * material.sea_place.zw + material.sea_place.xy;
 }
 
-fn sea_here(uv: vec2f, world: vec3f, albedo: vec3f, eye: vec3f, sun: vec3f, fp: f32) -> vec4f {
+// The imagery under the water as the sea shows it through: read by the
+// gain the derivation kept in the sea texture's second level, so that the
+// tone of a lagoon's bed meets the neighbouring tiles' along the edges
+// where the imagery's acquisitions do not. The imagery as it is where
+// there is no sea over it, or no derived texture to say.
+fn sea_bottom(uv: vec2f, albedo: vec3f, share: f32) -> vec3f {
+    if (material.flags.z < 0.5 || sea.anchor.w == 0.0 || share <= 0.0) { return albedo; }
+    let gain = textureSampleLevel(sea_tex, base_samp, sea_uv(uv), 1.0);
+    return albedo * mix(vec3f(1.0), sea_gain_of(gain), share);
+}
+
+// The pixel's share on the water side of the waterline (`sea_shore_share`):
+// the sea texture's alpha here and a pixel across and down, `uv_d` the
+// pixel's width in the mesh's uv.
+fn sea_shore_at(uv: vec2f, uv_d: vec2f, albedo: vec3f, pictured: bool, fp: f32) -> f32 {
+    if (material.flags.z < 0.5 || sea.anchor.w == 0.0) { return 0.0; }
+    let at = sea_uv(uv);
+    let a = textureSampleLevel(sea_tex, base_samp, at, 0.0).a;
+    let d = material.sea_place.zw * uv_d;
+    let ax = textureSampleLevel(sea_tex, base_samp, at + vec2f(d.x, 0.0), 0.0).a;
+    let ay = textureSampleLevel(sea_tex, base_samp, at + vec2f(0.0, d.y), 0.0).a;
+    let share = sea_shore_share(a, max(abs(ax - a), abs(ay - a)));
+    // About the texture's waterline, the pixel's own (`sea_pixel_share`).
+    let beach = textureSampleLevel(sea_tex, base_samp, at, 1.0).a;
+    return sea_pixel_share(share, a, beach, albedo, select(0.0, 1.0, pictured), fp);
+}
+
+fn sea_here(uv: vec2f, world: vec3f, albedo: vec3f, pictured: bool, share: f32, eye: vec3f, sun: vec3f, fp: f32) -> vec4f {
     //#SEA_HERE
+    if (sea.anchor.w == 0.0 || share <= 0.0) { return vec4f(0.0); }
     let texel = textureSampleLevel(sea_tex, base_samp, sea_uv(uv), 0.0);
-    let depth = sea_depth_of(texel.a);
-    if (sea.anchor.w == 0.0 || depth <= 0.0) { return vec4f(0.0); }
+    let here = sea_local_of(texel, albedo, pictured);
+    // The beach, from the second level's alpha (`sea_bottom` reads its
+    // colour): 1 at the waterline, 0 past the beach.
+    let beach = textureSampleLevel(sea_tex, base_samp, sea_uv(uv), 1.0).a;
+    let depth = sea_pixel_depth(here.depth, beach, fp);
     let p = sea_enu(world - sea.anchor.xyz);
     let surface = sea_surface(p, depth, fp);
     let v = sea_to_enu(normalize(eye - world));
@@ -380,11 +426,12 @@ fn sea_here(uv: vec2f, world: vec3f, albedo: vec3f, eye: vec3f, sun: vec3f, fp: 
     let sun_col = sea_sun_colour(s.z);
     let reflection = sea_reflection(surface, v);
     let sky_r = sea_flat_sky(reflection.xyz, s, sun_col);
-    // The water colour the imagery has here, when the texture carries one:
-    // display bytes, as the derivation keeps them.
-    let has_local = step(1.0 / 255.0, max(texel.r, max(texel.g, texel.b)));
-    let local = sea_srgb_to_linear(texel.rgb);
-    return sea_compose(p, depth, fp, surface, local, has_local, v, s, sun_col, sky_r, reflection.w, reflection.xyz);
+    // The water colour here: the texture's, or the picture's under the
+    // fragment (`sea_local_of`).
+    let local = here.colour;
+    let has_local = here.has;
+    let out = sea_compose(p, depth, fp, surface, local, has_local, albedo, select(0.0, 1.0, pictured), v, s, sun_col, sky_r, reflection.w, reflection.xyz, beach);
+    return vec4f(out.rgb, out.a * share);
 }
 
 @fragment
@@ -396,6 +443,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // know which case it is in.
     // `w` carries the covering-layer count, not opacity — see `blend_layer`.
     var ground = vec4f(albedo.rgb * first, 0.0);
+    // The footprint of the pixel on the ground, metres: taken here, in
+    // uniform control flow, for the sea bed's reading and the sea's own.
+    let fp = max(length(dpdx(in.world)), length(dpdy(in.world)));
+    let under = sea_bed_bias_at(in.uv, fp);
     //#IMAGERY_SAMPLES
     let layers = ground.w;
     // On the first pass the surface is opaque, whatever its layers did — the
@@ -442,6 +493,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // The uv a pixel spans: taken here, in uniform control flow, for the
     // level views' tile edges.
     let uv_d = fwidth(in.uv);
+    // The waterline's feather, for the sea and the bed under it.
+    let share = sea_shore_at(in.uv, uv_d, albedo.rgb, layers > 0.0, fp);
     // The role and the capped levels share the last lane.
     let role = material.levels.w % 4.0;
     let capped = floor(material.levels.w / 4.0);
@@ -458,13 +511,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         let c = cap_colour(material.levels.x, capped);
         return vec4f(tile_marks(c, in.uv, role, lambert, uv_d), first);
     }
-    // The footprint of the pixel on the ground, metres: taken here, in
-    // uniform control flow, for the sea below.
-    let fp = max(length(dpdx(in.world)), length(dpdy(in.world)));
     if (mode == DIAGNOSTIC_SEA) {
         let texel = textureSampleLevel(sea_tex, base_samp, sea_uv(in.uv), 0.0);
         // Land, grey; darker where the tile came with no mask at all.
-        if (texel.a <= 0.0) { return vec4f(select(vec3f(0.3), vec3f(0.1), texel.r > 0.5), first); }
+        if (!sea_is_water(texel.a)) { return vec4f(select(vec3f(0.3), vec3f(0.1), texel.r > 0.5), first); }
         let uncoloured = 1.0 - step(1.0 / 255.0, max(texel.r, max(texel.g, texel.b)));
         return vec4f(uncoloured, 0.3 + 0.7 * (1.0 - texel.a), 1.0, 1.0);
     }
@@ -498,8 +548,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         // the real picture is drawn this way with the lighting off, the
         // viewer's default, and the sea replaces the imagery rather than
         // lighting it. Composed for the display, as the lit paths take it.
-        let water = sea_here(in.uv, in.world, albedo.rgb, view.air.eye.xyz, -view.sun_dir.xyz, fp);
-        var c = mix(albedo.rgb, sea_srgb_to_linear(water.rgb), water.a);
+        let water = sea_here(in.uv, in.world, albedo.rgb, layers > 0.0, share, view.air.eye.xyz, -view.sun_dir.xyz, fp);
+        var c = mix(sea_bottom(in.uv, albedo.rgb, share), sea_srgb_to_linear(water.rgb), water.a);
         if (outlines) { c = outlined(c, in.uv, uv_d); }
         return vec4f(c, opacity);
     }
@@ -525,9 +575,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         let air = air_seen(ground);
         // The sea as a reflectance the air then lights, over the imagery:
         // the physical sky's own reflection is a later refinement.
-        let water = sea_here(in.uv, in.world, albedo.rgb, atmosphere.eye.xyz, atmosphere.sun.xyz, fp);
+        let water = sea_here(in.uv, in.world, albedo.rgb, layers > 0.0, share, atmosphere.eye.xyz, atmosphere.sun.xyz, fp);
         // Composed for the display; the air lights linear reflectance.
-        let base = mix(albedo.rgb, sea_srgb_to_linear(water.rgb), water.a);
+        let base = mix(sea_bottom(in.uv, albedo.rgb, share), sea_srgb_to_linear(water.rgb), water.a);
         // A material whose colour carries its light is its photograph moved
         // by the light there (`baked_seen_through`, the film's filter), never
         // lit as a reflectance: lit so, it is lit twice.
@@ -547,8 +597,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // and seen through the air: the film's own composition (its resolve
     // stage), so that what is seen here is what a film shows. Its colour is
     // composed for the display; the ground is lit in linear light.
-    let water = sea_here(in.uv, in.world, albedo.rgb, view.air.eye.xyz, -view.sun_dir.xyz, fp);
-    let base = mix(albedo.rgb, sea_srgb_to_linear(water.rgb), water.a);
+    let water = sea_here(in.uv, in.world, albedo.rgb, layers > 0.0, share, view.air.eye.xyz, -view.sun_dir.xyz, fp);
+    let base = mix(sea_bottom(in.uv, albedo.rgb, share), sea_srgb_to_linear(water.rgb), water.a);
     let shown = base * (ambient + (1.0 - ambient) * lambert);
     var seen = aerial_perspective(shown, in.world, in.height, view.air);
     if (outlines) { seen = outlined(seen, in.uv, uv_d); }

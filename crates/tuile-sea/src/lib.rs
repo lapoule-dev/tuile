@@ -360,25 +360,45 @@ pub fn derived_bytes(side: u32) -> usize {
 }
 /// In the derivation's bind group: the parameters, the sampler, the
 /// imagery's placement table, the tile's mask, the texture written, the
-/// baked texture read, then the imagery slots from [`DERIVE_IMAGERY_BINDING_0`].
+/// baked texture read, what the four neighbours lend, the texture's gain
+/// level written, then the imagery slots from [`DERIVE_IMAGERY_BINDING_0`].
 pub const DERIVE_PARAMS_BINDING: u32 = 0;
 pub const DERIVE_SAMPLER_BINDING: u32 = 1;
 pub const DERIVE_TABLE_BINDING: u32 = 2;
 pub const DERIVE_MASK_BINDING: u32 = 3;
 pub const DERIVE_OUT_BINDING: u32 = 4;
 pub const DERIVE_BAKED_BINDING: u32 = 5;
-/// The four neighbours' masks, west, east, north, south: the first of four.
+/// What the four neighbours lend, west, east, north, south — a mask, or a
+/// sea derived already, whose colour is lent too: the first of four.
 pub const DERIVE_NEIGHBOUR_BINDING_0: u32 = 6;
-pub const DERIVE_IMAGERY_BINDING_0: u32 = 10;
+/// The second level of the texture written: at half the side, the gain
+/// (`sea_gain_of` in `sea.wgsl`) that matches the tone of the imagery
+/// seen through the water to the neighbours' along the edges, as the
+/// colour kept in the first level is matched.
+pub const DERIVE_GAIN_BINDING: u32 = 10;
+/// One counter the derive pass adds to for every water texel it found no
+/// colour about — a blank in the picture at the time of the derivation —
+/// read back by whoever derived ([`gpu::SeaBlind`]), who derives again a
+/// sea that was blind over much of its tile.
+pub const DERIVE_BLIND_BINDING: u32 = 11;
+pub const DERIVE_IMAGERY_BINDING_0: u32 = 12;
 
-/// Where a neighbour's mask shows the ground past one edge of the tile:
-/// the neighbour's own texture whole (`offset` zero, `scale` one), or the
-/// quadrant of its parent's that stands in for it. In the mask's uv, v
-/// southward.
+/// Where what a neighbour lends shows the ground past one edge of the
+/// tile: the neighbour's own texture whole (`offset` zero, `scale` one),
+/// or the quadrant of its parent's that stands in for it. In the texture's
+/// uv, v southward.
+///
+/// What is lent is the neighbour's mask (the coverage in its first
+/// channel), or — `derived` — a sea derived over it already (the
+/// derivation's own output: colour display bytes, the depth ladder in
+/// alpha, 0 on land), whose colour is lent past the edge too, so that the
+/// blur of the water's colour does not stop on the edge and the tone is
+/// matched across it (`derive.wgsl`, `sea_match_gain`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SeaNeighbour {
     pub offset: [f32; 2],
     pub scale: f32,
+    pub derived: bool,
 }
 
 impl SeaNeighbour {
@@ -386,6 +406,7 @@ impl SeaNeighbour {
     pub const WHOLE: Self = Self {
         offset: [0.0, 0.0],
         scale: 1.0,
+        derived: false,
     };
 
     /// The quadrant of a parent's mask that holds the tile at `(x, y)` of
@@ -397,6 +418,30 @@ impl SeaNeighbour {
                 if y % 2 == 1 { 0.0 } else { 0.5 },
             ],
             scale: 0.5,
+            derived: false,
+        }
+    }
+
+    /// The same place, in a sea derived rather than a mask.
+    pub fn derived(self) -> Self {
+        Self {
+            derived: true,
+            ..self
+        }
+    }
+
+    /// The same place, read through a texture that holds the neighbour's
+    /// ground at `uv * scale + offset` of its own — the sea of an ancestor's
+    /// drape, which a tile standing in for finer ones wears through that
+    /// transform.
+    pub fn through(self, offset: [f32; 2], scale: f32) -> Self {
+        Self {
+            offset: [
+                self.offset[0] * scale + offset[0],
+                self.offset[1] * scale + offset[1],
+            ],
+            scale: self.scale * scale,
+            derived: self.derived,
         }
     }
 }
@@ -417,11 +462,12 @@ pub struct SeaDeriveParams {
     /// blur, texels; z the farthest ring looked at for the shore, texels;
     /// w unused.
     pub reach: [f32; 4],
-    /// The four neighbours' masks, west, east, north, south — past the
+    /// What the four neighbours lend, west, east, north, south — past the
     /// tile's u < 0, u > 1, v < 0, v > 1 edges: `[offset.u, offset.v,
-    /// scale, present]`, where the mask bound for that side is read at
-    /// `uv * scale + offset`; `present` 0 where no neighbour was lent, and
-    /// the tile's own edge stands for what is past it.
+    /// scale, kind]`, where the texture bound for that side is read at
+    /// `uv * scale + offset`; `kind` 0 where no neighbour was lent, and the
+    /// tile's own edge stands for what is past it, 1 for a mask, 2 for a
+    /// sea derived, whose colour is lent too.
     pub neighbours: [[f32; 4]; 4],
 }
 
@@ -434,6 +480,12 @@ impl SeaDeriveParams {
     /// The blur's stride, metres: the proof of concept blurred at its
     /// mosaic's thirty-six metre pixels.
     pub const STRIDE_METRES: f32 = 40.0;
+    /// The most texels a stride spans: the blur's reach past the tile's
+    /// edge — four strides — stays within what a neighbour lends, a tile
+    /// of at least two hundred and fifty-six texels. Clamped lower, the
+    /// blur over a fine tile was a fraction of the proof of concept's, and
+    /// the water kept the acquisitions' grain and seams.
+    pub const STRIDE_TEXELS: f32 = 32.0;
     /// How far the shore is looked for, metres: past it the distance no
     /// longer caps the depth.
     pub const FAR_METRES: f32 = 600.0;
@@ -456,7 +508,9 @@ impl SeaDeriveParams {
                     } else {
                         mask_side
                     }) as f32,
-                (Self::STRIDE_METRES / texel).round().clamp(1.0, 8.0),
+                (Self::STRIDE_METRES / texel)
+                    .round()
+                    .clamp(1.0, Self::STRIDE_TEXELS),
                 (Self::FAR_METRES / texel).clamp(4.0, 160.0),
                 0.0,
             ],
@@ -464,11 +518,16 @@ impl SeaDeriveParams {
         }
     }
 
-    /// With the neighbours' masks lent, west, east, north, south.
+    /// With what the neighbours lend, west, east, north, south.
     pub fn with_neighbours(mut self, neighbours: [Option<SeaNeighbour>; 4]) -> Self {
         for (slot, n) in self.neighbours.iter_mut().zip(neighbours) {
             *slot = match n {
-                Some(n) => [n.offset[0], n.offset[1], n.scale, 1.0],
+                Some(n) => [
+                    n.offset[0],
+                    n.offset[1],
+                    n.scale,
+                    if n.derived { 2.0 } else { 1.0 },
+                ],
                 None => [0.0; 4],
             };
         }
@@ -501,7 +560,10 @@ pub fn derive_wgsl(group: u32, slots: u32) -> String {
          @group({group}) @binding({DERIVE_TABLE_BINDING}) var<uniform> derive_imagery: SeaDeriveImagery;\n\
          @group({group}) @binding({DERIVE_MASK_BINDING}) var derive_mask: texture_2d<f32>;\n\
          @group({group}) @binding({DERIVE_OUT_BINDING}) var derive_out: texture_storage_2d<rgba8unorm, write>;\n\
-         @group({group}) @binding({DERIVE_BAKED_BINDING}) var derive_baked: texture_2d<f32>;\n",
+         @group({group}) @binding({DERIVE_BAKED_BINDING}) var derive_baked: texture_2d<f32>;\n\
+         @group({group}) @binding({DERIVE_GAIN_BINDING}) var derive_gain: texture_storage_2d<rgba8unorm, write>;\n\
+         struct SeaDeriveBlind {{\n    texels: atomic<u32>,\n}}\n\
+         @group({group}) @binding({DERIVE_BLIND_BINDING}) var<storage, read_write> derive_blind: SeaDeriveBlind;\n",
         2 * slots.max(1)
     );
     for side in 0..4 {
@@ -530,9 +592,45 @@ pub fn derive_wgsl(group: u32, slots: u32) -> String {
 mod tests {
     use super::*;
 
+    /// The depth the ground reads off the picture where the sea texel has
+    /// no colour is the one the derivation reads off the imagery: one
+    /// function in two shaders that do not share a text.
+    #[test]
+    fn the_depth_of_a_colour_is_the_same_in_the_derivation_and_the_ground() {
+        let of = |wgsl: &str| {
+            let at = wgsl
+                .find("fn sea_depth_of_colour(")
+                .expect("the function is defined");
+            let end = wgsl[at..].find("\n}\n").expect("the function ends");
+            wgsl[at..at + end].to_owned()
+        };
+        assert_eq!(
+            of(include_str!("sea.wgsl")),
+            of(include_str!("derive.wgsl"))
+        );
+    }
+
+    /// The shore alpha the derivation writes its waterline's ramp about is
+    /// the one the ground shaders read the waterline at: one constant in
+    /// two shaders that do not share a text.
+    #[test]
+    fn the_shore_alpha_is_the_same_in_the_derivation_and_the_ground() {
+        let of = |wgsl: &str| {
+            let at = wgsl
+                .find("const SEA_SHORE_ALPHA: f32 = ")
+                .expect("the constant is defined");
+            wgsl[at..].split(';').next().unwrap().to_owned()
+        };
+        assert_eq!(
+            of(include_str!("sea.wgsl")),
+            of(include_str!("derive.wgsl"))
+        );
+    }
+
     /// **What is derived is what the budget estimates**: the three sides
     /// are the budget's, and a texture of each holds the estimate's bytes,
-    /// one RGBA8 level, as many again for the baked scratch.
+    /// an RGBA8 level and the quarter under it for the gain, one level
+    /// again for the baked scratch.
     #[test]
     fn the_derived_sizes_are_the_budgets_estimate() {
         use tuile_core::budget::cost::{sea_cost, SEA_SIDE, SEA_SIDE_COARSE, SEA_SIDE_OPEN};
@@ -542,10 +640,10 @@ mod tests {
         );
         for side in [DERIVED_SIDE, DERIVED_SIDE_COARSE, DERIVED_SIDE_OPEN] {
             let texels = (side as usize) * (side as usize);
-            assert_eq!(derived_bytes(side), texels * 4);
+            assert_eq!(derived_bytes(side), texels * 4 + texels);
             let cost = sea_cost(side);
             assert_eq!(cost.gpu.0, derived_bytes(side) as u64);
-            assert_eq!(cost.transient, cost.gpu, "the baked scratch");
+            assert_eq!(cost.transient.0, (texels * 4) as u64, "the baked scratch");
         }
         #[cfg(feature = "wgpu")]
         assert_eq!(gpu::SEA_TEXTURE_FORMAT.block_copy_size(None), Some(4));
@@ -608,6 +706,29 @@ mod tests {
         // the south half, which is the lower half of a mask read v southward.
         assert_eq!(p.neighbours[2], [0.5, 0.5, 0.5, 1.0]);
         assert_eq!(p.neighbours[3], [0.0, 0.0, 0.5, 1.0]);
+        // A sea derived lent says so, and the place is read through the
+        // transform its wearer wears it by: an ancestor's south-east
+        // quadrant, then the west half of that.
+        let p = p.with_neighbours([
+            Some(SeaNeighbour::WHOLE.derived()),
+            Some(
+                SeaNeighbour::quadrant_of_parent(7, 4)
+                    .through([0.5, 0.5], 0.5)
+                    .derived(),
+            ),
+            None,
+            None,
+        ]);
+        assert_eq!(p.neighbours[0], [0.0, 0.0, 1.0, 2.0]);
+        assert_eq!(p.neighbours[1], [0.75, 0.75, 0.25, 2.0]);
+        assert_eq!(
+            SeaNeighbour::WHOLE.through([0.25, 0.0], 0.5),
+            SeaNeighbour {
+                offset: [0.25, 0.0],
+                scale: 0.5,
+                derived: false
+            }
+        );
         assert_eq!(
             p.reach[1], 2.0,
             "the blur strides two texels of twenty metres"
@@ -623,7 +744,14 @@ mod tests {
         assert!((p.reach[2] - 600.0 / (10_000.0 / 512.0)).abs() < 1e-3);
         // Fine texels: the stride and the reach are clamped.
         let fine = SeaDeriveParams::of(512, 500.0, 256, false);
-        assert_eq!(fine.reach[1], 8.0);
+        assert_eq!(
+            fine.reach[1], 32.0,
+            "forty metres would be forty-one texels"
+        );
+        // A tile of the quadtree's fourteenth level, twelve hundred metres
+        // over 512 texels: the forty-metre stride itself, seventeen texels.
+        let level14 = SeaDeriveParams::of(512, 1_200.0, 256, false);
+        assert_eq!(level14.reach[1], 17.0);
         assert_eq!(fine.reach[2], 160.0);
         assert_eq!(fine.size[3], 0.0);
         assert_eq!(

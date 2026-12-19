@@ -915,7 +915,7 @@ mod tests {
                     shader.contains(&binding),
                     "budget {slots}: missing {binding}"
                 );
-                let read = format!("layer(ground, img{slot}, in.uv, {slot}u)");
+                let read = format!("layer(ground, img{slot}, in.uv, {slot}u, under)");
                 assert!(
                     shader.contains(&read),
                     "budget {slots}: slot {slot} is declared but never read"

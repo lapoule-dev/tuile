@@ -2653,10 +2653,12 @@ impl FilmGpu {
         self.sea = field.filter(|f| !f.is_empty());
     }
 
-    /// The neighbours of a tile at `coord` that lend their masks to the
-    /// derivation of its sea — west, east, north, south: the resident tile
-    /// at its own level, or its parent's quadrant standing in — and the
-    /// bits of the sides with neither.
+    /// The neighbours of a tile at `coord` that lend to the derivation of
+    /// its sea — west, east, north, south: the resident tile at its own
+    /// level, or its parent's quadrant standing in — its sea once derived,
+    /// its colour with it, its mask until then; and the bits of the sides
+    /// with neither, or with a sea still to be derived, which the tile is
+    /// derived again with when it is.
     fn sea_neighbours(
         &self,
         coord: (u32, u64, u64),
@@ -2673,11 +2675,17 @@ impl FilmGpu {
             (x, (y + 1 < down).then_some(y + 1)),
             (x, y.checked_sub(1)),
         ];
+        // What a tile lends: the view, whether it is a sea derived, and
+        // whether it is settled — a mask lent by a tile whose sea is still
+        // to be derived is not, and the side stays lacking.
         let lent = |at: (u32, u64, u64)| {
             let r = self.resident.get(self.sea_coords.get(&at)?)?;
             match (&r.sea, r.land) {
-                (Some(sea), _) => Some(&sea.mask),
-                (None, true) => Some(&self.land),
+                (Some(sea), _) => Some(match &sea.derived {
+                    Some((_, view)) => (view, true, true),
+                    None => (&sea.mask, false, false),
+                }),
+                (None, true) => Some((&self.land, false, true)),
                 (None, false) => None,
             }
         };
@@ -2685,16 +2693,21 @@ impl FilmGpu {
         let found = std::array::from_fn(|side| {
             let (nx, ny) = sides[side];
             let ny = ny?;
-            if let Some(view) = lent((level, nx, ny)) {
-                return Some((view, tuile_sea::SeaNeighbour::WHOLE));
+            let own = lent((level, nx, ny)).map(|l| (l, tuile_sea::SeaNeighbour::WHOLE));
+            let parent = || {
+                (level > 0)
+                    .then(|| lent((level - 1, nx / 2, ny / 2)))
+                    .flatten()
+                    .map(|l| (l, tuile_sea::SeaNeighbour::quadrant_of_parent(nx, ny)))
+            };
+            let Some(((view, derived, settled), place)) = own.or_else(parent) else {
+                lacking |= 1 << side;
+                return None;
+            };
+            if !settled {
+                lacking |= 1 << side;
             }
-            if level > 0 {
-                if let Some(view) = lent((level - 1, nx / 2, ny / 2)) {
-                    return Some((view, tuile_sea::SeaNeighbour::quadrant_of_parent(nx, ny)));
-                }
-            }
-            lacking |= 1 << side;
-            None
+            Some((view, if derived { place.derived() } else { place }))
         });
         (found, lacking)
     }
@@ -2767,6 +2780,8 @@ impl FilmGpu {
                 r.view.as_ref(),
                 Some(&derived.1),
             );
+            let (derived_texture, derived_view, _blind) = derived;
+            let derived = (derived_texture, derived_view);
             let Some(r) = self.resident.get_mut(&key) else {
                 continue;
             };

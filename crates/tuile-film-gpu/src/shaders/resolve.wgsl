@@ -33,7 +33,9 @@ const RESOLVE_ROW: u32 = 1024u;
 @group(1) @binding(3) var<storage, read> indices: array<u32>;
 @group(1) @binding(4) var albedo: texture_2d<f32>;
 // The tile's sea texture (`tuile_sea::derive_wgsl`): the water colour the
-// imagery has, display bytes, and the depth ladder in alpha, 0 land.
+// imagery has, display bytes, and the depth ladder in alpha, 0 land; in
+// its second level the gain the imagery under the water is read by
+// (`sea_bottom`). Bound only where derived (`HAS_SEA`).
 @group(1) @binding(5) var sea_tex: texture_2d<f32>;
 
 struct Slot { slot: u32 }
@@ -128,10 +130,15 @@ fn meant_ground(p: vec3f, a: vec3f, e1: vec3f, e2: vec3f, held: vec2f, centre: v
 // the imagery there, `sun` towards the sun, `fp` the metres a pixel
 // covers. Returns the sea's colour as a reflectance, and its share of the
 // pixel — 0 wherever there is no sea to draw.
-fn sea_here(uv: vec2f, world: vec3f, albedo: vec3f, sun: vec3f, fp: f32) -> vec4f {
+fn sea_here(uv: vec2f, world: vec3f, albedo: vec3f, share: f32, sun: vec3f, fp: f32) -> vec4f {
+    if (sea.anchor.w == 0.0 || share <= 0.0) { return vec4f(0.0); }
     let texel = textureSampleLevel(sea_tex, samp, uv, 0.0);
-    let depth = sea_depth_of(texel.a);
-    if (sea.anchor.w == 0.0 || depth <= 0.0) { return vec4f(0.0); }
+    // Every tile of a film carries its picture: the ground is never bare.
+    let here = sea_local_of(texel, albedo, true);
+    // The beach, from the second level's alpha: 1 at the waterline, 0
+    // past the beach (the viewer's own).
+    let beach = textureSampleLevel(sea_tex, samp, uv, 1.0).a;
+    let depth = sea_pixel_depth(here.depth, beach, fp);
     let p = sea_enu(world - sea.anchor.xyz);
     let surface = sea_surface(p, depth, fp);
     let v = sea_to_enu(normalize(-world));
@@ -139,9 +146,31 @@ fn sea_here(uv: vec2f, world: vec3f, albedo: vec3f, sun: vec3f, fp: f32) -> vec4
     let sun_col = sea_sun_colour(s.z);
     let reflection = sea_reflection(surface, v);
     let sky_r = sea_flat_sky(reflection.xyz, s, sun_col);
-    let has_local = step(1.0 / 255.0, max(texel.r, max(texel.g, texel.b)));
-    let local = sea_srgb_to_linear(texel.rgb);
-    return sea_compose(p, depth, fp, surface, local, has_local, v, s, sun_col, sky_r, reflection.w, reflection.xyz);
+    let out = sea_compose(p, depth, fp, surface, here.colour, here.has, albedo, 1.0, v, s, sun_col, sky_r, reflection.w, reflection.xyz, beach);
+    return vec4f(out.rgb, out.a * share);
+}
+
+// The pixel's share on the water side of the waterline (`sea_shore_share`,
+// the viewer's own `sea_shore_at`): the sea texture's alpha here and a
+// pixel across and down, `uv_d` the pixel's width in the tile's uv.
+fn sea_shore_at(uv: vec2f, uv_d: vec2f, albedo: vec3f, fp: f32) -> f32 {
+    let a = textureSampleLevel(sea_tex, samp, uv, 0.0).a;
+    let ax = textureSampleLevel(sea_tex, samp, uv + vec2f(uv_d.x, 0.0), 0.0).a;
+    let ay = textureSampleLevel(sea_tex, samp, uv + vec2f(0.0, uv_d.y), 0.0).a;
+    let share = sea_shore_share(a, max(abs(ax - a), abs(ay - a)));
+    // About the texture's waterline, the pixel's own (`sea_pixel_share`);
+    // every tile of a film carries its picture.
+    let beach = textureSampleLevel(sea_tex, samp, uv, 1.0).a;
+    return sea_pixel_share(share, a, beach, albedo, 1.0, fp);
+}
+
+// The imagery under the water as the sea shows it through: read by the
+// gain the derivation kept in the sea texture's second level, so that the
+// tone of a lagoon's bed meets the neighbouring tiles' along the edges
+// where the imagery's acquisitions do not (the viewer's own `sea_bottom`).
+fn sea_bottom(uv: vec2f, albedo: vec3f, share: f32) -> vec3f {
+    if (share <= 0.0) { return albedo; }
+    return albedo * mix(vec3f(1.0), sea_gain_of(textureSampleLevel(sea_tex, samp, uv, 1.0)), share);
 }
 
 @compute @workgroup_size(RESOLVE_GROUP)
@@ -200,7 +229,17 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
         let uv = lerp3(b, t0, t1, t2);
         let ddx = lerp3(bary(ray(px + vec2f(1.0, 0.0)), a, e1, e2), t0, t1, t2) - uv;
         let ddy = lerp3(bary(ray(px + vec2f(0.0, 1.0)), a, e1, e2), t0, t1, t2) - uv;
-        base *= textureSampleGrad(albedo, samp, uv, ddx, ddy).rgb;
+        // Under the water the imagery is read coarser (`sea_bed_bias`):
+        // the gradients widened by as many levels. A film with no sea
+        // stated widens by one, and reads the bits it always read.
+        var wider = 1.0;
+        if ((tile.flags & HAS_SEA) != 0u && sea.anchor.w != 0.0) {
+            let bx = bary(ray(px + vec2f(1.0, 0.0)), a, e1, e2) - b;
+            let by = bary(ray(px + vec2f(0.0, 1.0)), a, e1, e2) - b;
+            let fp = max(length(bx.x * e1 + bx.y * e2), length(by.x * e1 + by.y * e2));
+            wider = exp2(sea_bed_bias(textureSampleLevel(sea_tex, samp, uv, 0.0).a, textureSampleLevel(sea_tex, samp, uv, 1.0).a, fp));
+        }
+        base *= textureSampleGrad(albedo, samp, uv, ddx * wider, ddy * wider).rgb;
     }
 
     // PROTOTYPE (terrain smoothing): the mesh, drawn — a pale ground with
@@ -225,10 +264,16 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
         let bx = bary(ray(px + vec2f(1.0, 0.0)), a, e1, e2) - b;
         let by = bary(ray(px + vec2f(0.0, 1.0)), a, e1, e2) - b;
         let fp = max(length(bx.x * e1 + bx.y * e2), length(by.x * e1 + by.y * e2));
-        let water = sea_here(uv, hit, base, frame.to_sun.xyz, fp);
+        // The pixel's width in the tile's uv, for the waterline's feather.
+        let uv0 = uv_at(i0);
+        let uv1 = uv_at(i1) - uv0;
+        let uv2 = uv_at(i2) - uv0;
+        let uv_d = max(abs(bx.x * uv1 + bx.y * uv2), abs(by.x * uv1 + by.y * uv2));
+        let share = sea_shore_at(uv, uv_d, base, fp);
+        let water = sea_here(uv, hit, base, share, frame.to_sun.xyz, fp);
         // The surface's colour is composed for the display; the ground's
         // light and the picture's exposure are applied to linear light.
-        base = mix(base, sea_srgb_to_linear(water.rgb), water.a);
+        base = mix(sea_bottom(uv, base, share), sea_srgb_to_linear(water.rgb), water.a);
     }
     let cos = max(dot(normal, frame.to_sun.xyz), 0.0);
     // The sky's light on this facing: the look's dome, and under a physical

@@ -202,6 +202,8 @@ pub struct ContentPump {
     /// side it was derived at: derived again over the new drape, at the
     /// same bytes, by the next resolves ([`Self::refresh_seas`]).
     sea_refresh: Vec<(ResourceId, u32)>,
+    /// How many seas' blind counts the GPU answered, in all.
+    seas_checked: u32,
     /// True once the server side hung up.
     pub closed: bool,
     /// The floor, as last reported by the server. `None` until it has said
@@ -385,6 +387,7 @@ impl ContentPump {
             sea_drawn: false,
             draws_unsent: false,
             sea_refresh: Vec::new(),
+            seas_checked: 0,
             closed: false,
             priming: None,
             errors: Vec::new(),
@@ -772,6 +775,64 @@ impl ContentPump {
     /// whose mask now lends past their edge. The same bytes: a refresh of
     /// what the budget holds, no message.
     fn refresh_seas(&mut self, gpu: &GpuContext) {
+        // The seas the GPU says were blind over much of their tile: derived
+        // over a picture not there yet, derived again once. Said on the
+        // console either way, with what the drape held.
+        let mut checked = 0u32;
+        let blind: Vec<BlindSea> = self
+            .drapes
+            .iter()
+            .filter_map(|(r, d)| {
+                let (count, texels, again) = d.sea_blind(&mut checked)?;
+                Some(BlindSea {
+                    resource: *r,
+                    count,
+                    texels,
+                    again,
+                    side: d.sea_side(),
+                    layers: d.layer_formats(),
+                })
+            })
+            .collect();
+        if checked > 0 {
+            let before = self.seas_checked;
+            self.seas_checked += checked;
+            // Said at one, ten, a hundred...: the GPU's answers come.
+            let mut mark = 1;
+            while mark <= self.seas_checked {
+                if before < mark {
+                    tracing::debug!(seas = self.seas_checked, "seas' blind counts read back");
+                }
+                mark *= 10;
+            }
+        }
+        for BlindSea {
+            resource: r,
+            count,
+            texels,
+            again,
+            side,
+            layers,
+        } in blind
+        {
+            match (again, side) {
+                (true, Some(side)) => {
+                    tracing::warn!(
+                        count,
+                        texels,
+                        ?layers,
+                        "SEA DERIVED BLIND over the tile: derived again"
+                    );
+                    self.sea_refresh.push((r, side));
+                }
+                _ => tracing::warn!(
+                    count,
+                    texels,
+                    ?layers,
+                    "SEA DERIVED BLIND over the tile, still, derived again already"
+                ),
+            }
+        }
         let mut left = self.sea_pacing.refreshes_per_frame;
         let mut waiting = Vec::new();
         for (r, side) in std::mem::take(&mut self.sea_refresh) {
@@ -1263,6 +1324,13 @@ impl ContentPump {
                 let over = limit != Bytes::MAX
                     && self.held_bytes[q.class].saturating_sub(replaced) + estimate > limit.0;
                 let (Some(drape), Some(owner), false) = (drape, owner, over) else {
+                    tracing::debug!(
+                        resource = ?r,
+                        over,
+                        drape = drape.is_some(),
+                        owner = owner.is_some(),
+                        "sea order discarded"
+                    );
                     let _ = stream.send(ClientMessage::Discarded {
                         resource: r,
                         gen: q.gen,
@@ -1478,6 +1546,7 @@ impl ContentPump {
                         ResourceId::Sea { .. } => {
                             let drape = r.sea_drape();
                             if let Some(d) = drape.and_then(|d| self.drapes.get(&d)) {
+                                tracing::debug!(resource = ?r, "sea evicted: let go");
                                 d.forget_sea();
                                 gone = true;
                             }
@@ -2258,6 +2327,18 @@ impl Resolution {
         }
         line
     }
+}
+
+/// A sea the GPU found blind over much of its tile (`refresh_seas`): how
+/// many texels of how many were over no picture, whether it is to be derived
+/// again, at what side, and what the drape held meanwhile.
+struct BlindSea {
+    resource: ResourceId,
+    count: u32,
+    texels: u32,
+    again: bool,
+    side: Option<u32>,
+    layers: Vec<String>,
 }
 
 #[cfg(test)]
