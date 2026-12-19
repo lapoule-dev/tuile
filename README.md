@@ -305,8 +305,9 @@ CESIUM_ION_TOKEN=... cargo run -p tuile-wgpu-viewer
 ```
 
 Drag to orbit, right-drag to pan, wheel to zoom. `--record path.mcap` (or
-`O`) records the session, pictures included; `TUILE_REPLAY=path.mcap` flies
-its camera path again exactly, and `tuile-record` reads it.
+`O`) records the session, pictures included; `--replay path.mcap` flies
+its camera path on the wall clock (`--replay-period 1/60` for a tape that states
+no frame period), and `tuile-record` reads a recording.
 
 It opens straight down on France from 2 000 km. To open somewhere else, say
 where the eye is and where it looks — degrees and metres, `--help` for the

@@ -106,8 +106,13 @@ records the session: each frame's camera, wall and scene clocks, viewport,
 render origin, atmosphere and input, and the pictures drawn — read back from
 the GPU through a ring of staging buffers, never waiting for one, and
 encoded on threads of their own (`--record-fps`, `--record-scale`,
-`--record-codec`). `TUILE_REPLAY=path.mcap` flies the camera path again
-exactly; the control API's `Headless::replay` draws any recorded frame
+`--record-codec`). `--replay path.mcap` flies a camera path on the wall clock:
+the pose shown is the tape's at the elapsed time, interpolated, so the flight
+lasts what the tape says whatever the refresh does (the period is the tape's
+own, or `--replay-period 1/24` for a tape that states none), and with
+`--record` the flight is recorded as a session with its pictures.
+`TUILE_REPLAY=path.mcap` flies the camera path again, one pose a drawn frame
+unless the tape states its period; the control API's `Headless::replay` draws any recorded frame
 again, at its own clocks. The format lives in `tuile-tape`
 (`tuile_tape::session`); `tuile-record` makes a film, a Parquet sidecar, plots
 and a diagnosis of a recording. `TUILE_STEER_SCRIPT=<file>` plays steering

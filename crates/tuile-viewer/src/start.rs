@@ -56,6 +56,14 @@ FLAGS (each takes one number; `--flag value` or `--flag=value`):
     --record-scale <s> a picture's size over the frame's: 0.5 (the default),
                        1 for the frame as drawn, 0.25
     --record-codec <c> jpeg (the default) or png (every bit kept)
+    --replay <file>    fly a recorded camera path on the wall clock: the pose
+                       shown is the tape's at the time elapsed, interpolated,
+                       whatever the refresh does. The tape's own frame period
+                       is used if it states one; --record at the same time
+                       records the flight as a session
+    --replay-period <s> the wall time one frame of that tape lasts, as a
+                       fraction of a second (1/24), for a tape that states
+                       none; such a tape without it is refused
     --config <file>    a configuration file (a .tuile file: the access token,
                        the API address, the terrain, the layers, the start
                        view), read for this session and not kept. Without it,
@@ -517,7 +525,7 @@ where
     let mut here = false;
     let mut imagery: Option<String> = None;
     // The flags that take text: each at most once.
-    let mut texts: [(&str, Option<String>); 17] = [
+    let mut texts: [(&str, Option<String>); 19] = [
         ("--terrain-url", None),
         ("--imagery-template", None),
         ("--imagery-scheme", None),
@@ -530,6 +538,8 @@ where
         ("--record-fps", None),
         ("--record-scale", None),
         ("--record-codec", None),
+        ("--replay", None),
+        ("--replay-period", None),
         ("--config", None),
         ("--tileset", None),
         ("--imagery-encode-level", None),
@@ -621,7 +631,7 @@ where
     if here && (seen[0] || seen[1]) {
         return Err("--here and --lon/--lat both say where to start; give one".to_owned());
     }
-    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, config), (_, tileset), (_, encode_level), (_, lighting), (_, tileset_filter)] =
+    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, replay), (_, replay_period), (_, config), (_, tileset), (_, encode_level), (_, lighting), (_, tileset_filter)] =
         texts;
     let tileset_filter = tileset_filter
         .map(|text| tileset_filter_named(&text))
@@ -651,6 +661,10 @@ where
                 .to_owned(),
         );
     }
+    let replay_period = replay_period.map(|text| period_named(&text)).transpose()?;
+    if replay_period.is_some() && replay.is_none() {
+        return Err("--replay-period gives the period of the tape --replay names".to_owned());
+    }
     let tilesets = tileset
         .map(|text| asset_list("--tileset", &text))
         .transpose()?;
@@ -671,6 +685,8 @@ where
         tileset_filter,
         record: crate::recording::RecordSettings {
             path: record.map(std::path::PathBuf::from),
+            replay: replay.map(std::path::PathBuf::from),
+            replay_period,
             pictures: crate::recording::PictureSettings::parse(
                 record_fps.as_deref(),
                 record_scale.as_deref(),
@@ -679,6 +695,15 @@ where
         },
         config: config.map(std::path::PathBuf::from),
     })
+}
+
+/// `--replay-period`'s text: seconds as a fraction, `1/24` or `1001/30000`.
+#[cfg(not(target_arch = "wasm32"))]
+fn period_named(text: &str) -> Result<tuile_tape::Pace, String> {
+    let bad = || format!("--replay-period is seconds as a fraction (1/24), not {text}");
+    let (num, den) = text.split_once('/').ok_or_else(bad)?;
+    let number = |n: &str| n.trim().parse::<u64>().map_err(|_| bad());
+    tuile_tape::Pace::new(number(num)?, number(den)?).map_err(|e| format!("--replay-period: {e}"))
 }
 
 /// `--tileset-filter`'s text, `brightness=0.8,contrast=1.1,pivot=0.18`:
@@ -1189,6 +1214,30 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
         assert!(FLAGS_TEXT.contains("--imagery-encode-level <0-4>"));
+    }
+
+    /// `--replay` names the tape to fly, and `--replay-period` its frame
+    /// period, which means nothing without it.
+    #[test]
+    fn replay_names_the_tape_to_fly_and_its_period() {
+        let settings = |args: &[&str]| match parse(args) {
+            Ok(Invocation::Run { record, .. }) => Ok((record.replay, record.replay_period)),
+            Ok(Invocation::Help) => Err("help".to_owned()),
+            Err(e) => Err(e),
+        };
+        assert_eq!(settings(&[]), Ok((None, None)));
+        assert_eq!(
+            settings(&["--replay", "flight.mcap", "--replay-period", "2/48"]),
+            Ok((
+                Some(std::path::PathBuf::from("flight.mcap")),
+                tuile_tape::Pace::new(1, 24).ok()
+            ))
+        );
+        assert!(settings(&["--replay-period", "1/24"]).is_err());
+        assert!(settings(&["--replay", "a", "--replay-period", "0.04"]).is_err());
+        assert!(settings(&["--replay", "a", "--replay-period", "1/0"]).is_err());
+        assert!(settings(&["--replay", "a", "--replay", "b"]).is_err());
+        assert!(FLAGS_TEXT.contains("--replay <file>"));
     }
 
     /// `--record` names the file a session is recorded into, once.

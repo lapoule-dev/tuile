@@ -15,7 +15,7 @@
 //!
 //! ```text
 //! cargo run -p tuile-tape --bin tuile-tape -- border france.mcap [minutes]
-//! TUILE_REPLAY=france.mcap cargo run --release -p tuile-wgpu-viewer
+//! cargo run --release -p tuile-wgpu-viewer -- --replay france.mcap --replay-period 1/60
 //! ```
 //!
 //! **Do not trace this at full rate.** Ten minutes of frames is thirty-six
