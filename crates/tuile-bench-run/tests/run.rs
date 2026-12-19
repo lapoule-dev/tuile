@@ -136,7 +136,9 @@ fn run(
     settings: &EncodeSettings,
     capture: impl FnOnce(CaptureSettings) -> CaptureSettings + Send + 'static,
 ) -> Option<Ran> {
-    let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _alone = ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = dir.to_path_buf();
     let settings = settings.clone();
     // The application is drawn from a thread with a main thread's stack.
@@ -167,11 +169,13 @@ fn run(
                 steps += 1;
             }
             let verdict = run.capture_verdict().expect("a verdict");
-            let report = reports.run().expect("the sink was finished before the verdict");
+            let report = reports
+                .run()
+                .expect("the sink was finished before the verdict");
             run.finish().expect("closes");
-            let track = std::fs::File::open(&settings.film).ok().and_then(|mut file| {
-                tuile_mp4::film::read_track(&mut file).expect("reads")
-            });
+            let track = std::fs::File::open(&settings.film)
+                .ok()
+                .and_then(|mut file| tuile_mp4::film::read_track(&mut file).expect("reads"));
             Some(Ran {
                 verdict,
                 report,
@@ -232,7 +236,10 @@ fn the_hardware_film_holds_one_sample_per_drawn_frame() {
     };
     let verdict = &ran.verdict;
     assert_eq!(agree(&ran.report, verdict), Vec::<String>::new());
-    assert_eq!((ran.report.codec, ran.report.backend), ("h264", "videotoolbox"));
+    assert_eq!(
+        (ran.report.codec, ran.report.backend),
+        ("h264", "videotoolbox")
+    );
     let track = ran.track.expect("a film");
     assert_eq!(track.samples.len() as u64, verdict.frames_drawn);
     assert!(track.samples.iter().all(|s| s.composition == 0) && track.start == 0);

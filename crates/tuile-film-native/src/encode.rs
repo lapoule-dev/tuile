@@ -411,10 +411,7 @@ fn i420_rows(
     let weigh = |k: &[i32; 3], r: i32, g: i32, b: i32| k[0] * r + k[1] * g + k[2] * b;
     for (i, y) in rows.clone().enumerate() {
         let row = &rgba[y * w * 4..(y + 1) * w * 4];
-        for (out, px) in luma[i * w..(i + 1) * w]
-            .iter_mut()
-            .zip(row.chunks_exact(4))
-        {
+        for (out, px) in luma[i * w..(i + 1) * w].iter_mut().zip(row.chunks_exact(4)) {
             let (r, g, b) = (i32::from(px[0]), i32::from(px[1]), i32::from(px[2]));
             *out = (16 + ((weigh(&LUMA, r, g, b) + (1 << 15)) >> 16)) as u8;
         }
@@ -483,9 +480,7 @@ mod tests {
     #[test]
     fn rgba_becomes_bt709_limited_range() {
         let pixel = |rgb: [u8; 3]| {
-            let rgba: Vec<u8> = (0..4)
-                .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
-                .collect();
+            let rgba: Vec<u8> = (0..4).flat_map(|_| [rgb[0], rgb[1], rgb[2], 255]).collect();
             let p = rgba_to_i420(&rgba, (2, 2), 1);
             (p[0], p[4], p[5])
         };

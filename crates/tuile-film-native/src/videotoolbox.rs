@@ -1813,7 +1813,8 @@ mod tests {
             threads: 2,
         };
         let backend = VtLive::open(&spec, true).expect("opens");
-        let mut live = LiveEncoder::open(spec.clone(), Box::new(backend), Output::File(path.clone()));
+        let mut live =
+            LiveEncoder::open(spec.clone(), Box::new(backend), Output::File(path.clone()));
         let frames = 40u64;
         for n in 0..frames {
             if gaps.contains(&n) {

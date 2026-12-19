@@ -161,7 +161,9 @@ pub fn run(
     settings: &EncodeSettings,
     capture: impl FnOnce(CaptureSettings) -> CaptureSettings + Send + 'static,
 ) -> Option<Ran> {
-    let _alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _alone = ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = dir.to_path_buf();
     let settings = settings.clone();
     // The application is drawn from a thread with a main thread's stack.
@@ -201,9 +203,9 @@ pub fn run(
                 .collect();
             let report = reports.run();
             run.finish().expect("closes");
-            let track = std::fs::File::open(&settings.film).ok().and_then(|mut file| {
-                tuile_mp4::film::read_track(&mut file).expect("reads")
-            });
+            let track = std::fs::File::open(&settings.film)
+                .ok()
+                .and_then(|mut file| tuile_mp4::film::read_track(&mut file).expect("reads"));
             Some(Ran {
                 verdict,
                 report,

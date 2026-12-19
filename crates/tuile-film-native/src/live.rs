@@ -204,7 +204,14 @@ impl LiveEncoder {
             errors.push(format!("a {w}×{h} picture: both sides must be even"));
         }
         let rgba: Vec<u8> = (0..u64::from(w) * u64::from(h))
-            .flat_map(|_| [spec.placeholder[0], spec.placeholder[1], spec.placeholder[2], 255])
+            .flat_map(|_| {
+                [
+                    spec.placeholder[0],
+                    spec.placeholder[1],
+                    spec.placeholder[2],
+                    255,
+                ]
+            })
             .collect();
         let placeholder = rgba_to_i420(&rgba, (w, h), spec.threads);
         let report = LiveReport {
@@ -570,7 +577,10 @@ impl LiveBackend for Av1Live {
         let (w, h) = self.size;
         let (luma, chroma) = (w * h, (w / 2) * (h / 2));
         if i420.len() != luma + 2 * chroma {
-            return Err(format!("a {w}×{h} I420 picture is not {} bytes", i420.len()));
+            return Err(format!(
+                "a {w}×{h} I420 picture is not {} bytes",
+                i420.len()
+            ));
         }
         let mut frame = self.ctx.new_frame();
         frame.planes[0].copy_from_raw_u8(&i420[..luma], w, 1);
