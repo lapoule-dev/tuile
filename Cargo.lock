@@ -9713,9 +9713,15 @@ version = "0.19.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
+ "axum",
+ "bytes",
+ "futures-util",
  "glam 0.33.2",
+ "image",
  "parquet",
+ "pmtiles",
  "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "tokio",
@@ -9725,6 +9731,7 @@ dependencies = [
  "tuile-core",
  "tuile-tape",
  "tuile-terrain",
+ "tuile-tile-server",
  "url",
 ]
 

@@ -6,6 +6,8 @@
 //! ```text
 //! tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <layer.json URL> [--terrain-level N]
 //! tuile-bench point <lon> <lat> <bearing-deg> <distance-m>
+//! tuile-bench serve <corridor-dir> [--network <file>] [--scenario <scenario.toml>] [--seed N]
+//!                   [--port N] [--max-staged-bytes N] [--log <file>]
 //! ```
 //!
 //! `scenario` composes the file into a tape that states its wall frame
@@ -13,6 +15,12 @@
 //! with `flight.parquet` beside it (the flight as composed, a row a frame),
 //! and writes both under `<out-dir>/scenarios/<name>/<digest>/` with the
 //! scenario file as given.
+//! `serve` stages the corridor in `<corridor-dir>` (`corridors/<name>/<digest>`)
+//! in memory, verifying every archive's checksum, and serves it on 127.0.0.1
+//! until stopped, printing the viewer's arguments. The network is the
+//! `[network]` table of `--network`'s file, or of the `--scenario` file;
+//! with neither it adds nothing. A `--scenario` is also checked against the
+//! corridor (its name and digest). `--log` writes one JSON line per request.
 //! `point` prints where a bearing and a distance from a place lead, as an
 //! orbit's circle is laid, so that a path can end on it.
 
@@ -30,6 +38,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("scenario") => scenario(&args[1..]),
         Some("point") => point(&args[1..]),
+        Some("serve") => serve(&args[1..]),
         _ => Err(
             "usage: tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <url> \
              [--terrain-level N]\n       tuile-bench point <lon> <lat> <bearing-deg> <distance-m>"
@@ -101,4 +110,92 @@ fn point(args: &[String]) -> Result<(), String> {
     let (lon, lat) = offset((*lon, *lat), *bearing, *distance);
     println!("{lon:.7},{lat:.7}");
     Ok(())
+}
+
+fn number<T: std::str::FromStr>(args: &[String], name: &str) -> Result<Option<T>, String> {
+    option(args, name)
+        .map(|v| v.parse::<T>().map_err(|_| format!("{name} {v}")))
+        .transpose()
+}
+
+fn serve(args: &[String]) -> Result<(), String> {
+    use std::sync::Arc;
+    use tuile_bench::corridor::{Corridor, StageOptions};
+    use tuile_bench::network::Profile;
+    use tuile_bench::server::{self, ChannelSink, Config};
+
+    let [dir, ..] = args else {
+        return Err("serve takes a corridor directory".to_owned());
+    };
+    let scenario_file = option(args, "--scenario");
+    let scenario_text = scenario_file
+        .as_ref()
+        .map(|f| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}")))
+        .transpose()?;
+    let network_text = match option(args, "--network") {
+        Some(f) => Some(std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?),
+        None => scenario_text.clone(),
+    };
+    let mut profile = match &network_text {
+        Some(text) => Profile::parse(text)?,
+        None => Profile::unshaped(0, 1 << 16),
+    };
+    if let Some(seed) = number::<u64>(args, "--seed")? {
+        profile.seed = seed;
+    }
+    let options = StageOptions {
+        max_staged_bytes: number(args, "--max-staged-bytes")?,
+    };
+    let port = number::<u16>(args, "--port")?.unwrap_or(0);
+    let log = option(args, "--log");
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    runtime.block_on(async move {
+        let staging = std::time::Instant::now();
+        let corridor = Corridor::open(std::path::Path::new(dir), options).await?;
+        if let Some(text) = &scenario_text {
+            corridor.check_scenario(&Scenario::parse(text)?)?;
+        }
+        eprintln!(
+            "corridor {} {}: {} layers, {} bytes staged and verified in {:.1} s",
+            corridor.spec.name,
+            corridor.digest,
+            corridor.layers().len(),
+            corridor.staged_bytes(),
+            staging.elapsed().as_secs_f64()
+        );
+        let (sink, mut records) = ChannelSink::new();
+        let mut config = Config::new();
+        config.port = port;
+        let handle =
+            server::spawn(Arc::new(corridor), profile.clone(), Arc::new(sink), config).await?;
+        println!("network {} {}", profile.name, profile.digest());
+        println!("{}", handle.viewer_arguments().join(" "));
+        let mut out = match &log {
+            Some(path) => Some(std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?),
+            None => None,
+        };
+        loop {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => break,
+                Some(record) = records.recv() => {
+                    if let Some(file) = out.as_mut() {
+                        use std::io::Write;
+                        let line = serde_json::to_string(&record).map_err(|e| e.to_string())?;
+                        writeln!(file, "{line}").map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+        }
+        let misses = handle.misses();
+        eprintln!(
+            "misses: incomplete {}, outside {}, unknown route {}",
+            misses.incomplete.count, misses.outside.count, misses.unknown_route.count
+        );
+        handle.stop();
+        Ok(())
+    })
 }
