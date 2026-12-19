@@ -116,6 +116,7 @@ struct Flight {
     started: Micros,
     done_at: Option<Micros>,
     outcome: Outcome,
+    diag_wire: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +165,12 @@ pub struct SimNet {
     pub network_starts: u64,
     /// Network bytes transferred, total.
     pub network_bytes: u64,
+    pub diag_arrived: Vec<(ResourceId, u64)>,
+    pub diag_unwanted_bytes: u64,
+    pub diag_cancelled: std::collections::BTreeSet<ResourceId>,
+    pub diag_refetched_bytes: u64,
+    pub diag_partial_bytes: u64,
+    pub diag_clock: Micros,
     /// Whether what arrives fills the local store (a disk cache); off for
     /// a device that keeps nothing between evictions.
     pub store_fills: bool,
@@ -186,6 +193,12 @@ impl SimNet {
             latencies: Vec::new(),
             network_starts: 0,
             network_bytes: 0,
+            diag_arrived: Vec::new(),
+            diag_unwanted_bytes: 0,
+            diag_cancelled: Default::default(),
+            diag_refetched_bytes: 0,
+            diag_partial_bytes: 0,
+            diag_clock: Micros::ZERO,
             store_fills: true,
             outage: None,
             plan: super::world::SimPlan::Rgba8,
@@ -223,6 +236,9 @@ impl SimNet {
             }
             Source::Network => {
                 self.network_starts += 1;
+                if self.diag_cancelled.remove(&s.resource) {
+                    self.diag_refetched_bytes += wire_bytes(s.resource, bytes.gpu.0);
+                }
                 let server = match s.resource {
                     ResourceId::Mesh(_) => self.profile.meshes,
                     ResourceId::Drape { .. } => self.profile.imagery,
@@ -247,6 +263,12 @@ impl SimNet {
             // A derivation reads nothing: the order is answered at once.
             Source::Derived => (Some(now), Outcome::Ok),
         };
+        self.diag_clock = now;
+        let diag_wire = if matches!(s.source, Source::Network) {
+            wire_bytes(s.resource, bytes.gpu.0)
+        } else {
+            0
+        };
         self.flights.insert(
             s.resource,
             Flight {
@@ -254,6 +276,7 @@ impl SimNet {
                 started: now,
                 done_at,
                 outcome,
+                diag_wire,
             },
         );
     }
@@ -261,12 +284,27 @@ impl SimNet {
     /// Cancels a load; its result never comes.
     pub fn cancel(&mut self, r: ResourceId, gen: Generation) {
         if self.flights.get(&r).map(|f| f.gen) == Some(gen) {
+            if let Some(f) = self.flights.get(&r) {
+                // The bytes the link carried before the cancel: a stalled
+                // load (no completion time) counts all it was sent.
+                let part = match f.done_at {
+                    Some(t) if t > f.started => {
+                        let k = self.diag_clock.since(f.started).0.min(t.since(f.started).0);
+                        (u128::from(f.diag_wire) * u128::from(k) / u128::from(t.since(f.started).0))
+                            as u64
+                    }
+                    _ => 0,
+                };
+                self.diag_partial_bytes += part;
+            }
             self.flights.remove(&r);
+            self.diag_cancelled.insert(r);
         }
     }
 
     /// What arrived by `now`, in completion order.
     pub fn poll(&mut self, now: Micros) -> Vec<Arrival> {
+        self.diag_clock = now;
         let mut due: Vec<(Micros, ResourceId)> = self
             .flights
             .iter()
@@ -283,6 +321,7 @@ impl SimNet {
                     let local = self.store.held.contains(&r);
                     if !local {
                         self.network_bytes += wire_bytes(r, cost(r).gpu.0);
+                        self.diag_arrived.push((r, wire_bytes(r, cost(r).gpu.0)));
                         self.latencies
                             .push((at, at.since(f.started).0 as f64 / 1_000.0));
                     }

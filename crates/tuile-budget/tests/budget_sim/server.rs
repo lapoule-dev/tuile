@@ -820,7 +820,13 @@ impl Sim {
 
     /// The network's answers since the last step, handed to the budget.
     fn feed_arrivals(&mut self) {
-        for a in self.net.poll(self.now) {
+        let arrivals = self.net.poll(self.now);
+        for (r, n) in std::mem::take(&mut self.net.diag_arrived) {
+            if self.budget.want_urgency(r).is_none() {
+                self.net.diag_unwanted_bytes += n;
+            }
+        }
+        for a in arrivals {
             match a {
                 Arrival::Loaded(r, g, b) => {
                     self.fresh.insert(r, g);

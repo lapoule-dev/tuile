@@ -25,6 +25,7 @@ mod fade_start;
 mod gpu;
 mod motion;
 mod net;
+mod options;
 mod patterns;
 mod ratchets;
 mod rng;
