@@ -12,6 +12,8 @@
 //!   [`Specification`](tuile_budget::Specification), and its [`Outcome`]:
 //!   the time-integrated deficit, holes (infinite), congestion, settling.
 //! - [`table`]: outcomes as a Parquet table — never CSV.
+//! - [`audit`]: what a run's deficit is made of, by the state of each copy
+//!   the picture waits for.
 //!
 //! The world, the network, the GPU and the server are the budget's own
 //! simulation (`crates/tuile-budget/tests/budget_sim`), compiled here as they
@@ -41,6 +43,7 @@ mod soak;
 #[path = "../../tuile-budget/tests/budget_sim/world.rs"]
 mod world;
 
+pub mod audit;
 pub mod catalogue;
 pub mod objective;
 pub mod table;

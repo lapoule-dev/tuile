@@ -120,6 +120,8 @@ pub struct Outcome {
     /// The measures of the score's before/after
     /// (`docs/explorations/budget-preload-by-expected-value.md` §7bis.9).
     pub measures: Measures,
+    /// What the deficit is made of ([`crate::audit`]).
+    pub audit: crate::audit::Audit,
 }
 
 /// A measure of the machine a run was played on, not of the run: wall
@@ -215,6 +217,9 @@ pub struct Options {
     /// The memory the budget is retargeted to before the first step, MiB:
     /// a device of the same kind with another memory (`None`: its own).
     pub memory_mib: Option<u64>,
+    /// The steps (first, past the last) the audit traces line by line
+    /// ([`crate::audit::Audit::trace`]; `None`: none).
+    pub audit_trace: Option<(u64, u64)>,
 }
 
 impl Default for Options {
@@ -224,6 +229,7 @@ impl Default for Options {
             ahead: Ahead::Nothing,
             rest_seconds: REST_SECONDS,
             memory_mib: None,
+            audit_trace: None,
         }
     }
 }
@@ -425,6 +431,7 @@ fn score(
     let mut floor_in = false;
     let mut settled_at: Option<Micros> = None;
     let secs = dt.0 as f64 / 1e6;
+    let mut audit = crate::audit::Auditor::new(secs, options.audit_trace);
     while sim.now < end {
         let t = sim.now.0 as f64 / 1e6;
         let cam = (scenario.path)(t.min(scenario.seconds));
@@ -513,6 +520,7 @@ fn score(
         };
         let views = sim.views(cam);
         let (need, d) = sim.step(cam);
+        audit.step(&need, &d, &sim.budget);
         o.steps += 1;
         {
             let m = &mut o.measures;
@@ -691,6 +699,7 @@ fn score(
             o.measures.decide_us = WallClock([at(0.5), at(0.99), at(1.0)]);
         }
     }
+    o.audit = audit.out;
     o.settle_seconds = settled_at.map(|at| at.since(end_move).0 as f64 / 1e6);
     o.j = if o.hole_tile_steps > 0 {
         f64::INFINITY
