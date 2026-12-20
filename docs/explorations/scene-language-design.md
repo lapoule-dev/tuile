@@ -336,9 +336,8 @@ language's own values.
 
 | interface | given | returns | replaces or adds |
 |---|---|---|---|
-| `scalar-signal`, `pose-signal` | a time, parameters, the queries | a value | an operator, a camera rig, a pace law |
+| `scalar-signal`, `pose-signal` | a time and the step since the last, parameters, its own state, the inputs it names, the queries | a value and its new state | an operator, a camera rig, an interactive controller, a pace law |
 | `constraint` | a pose, the scene's queries | a corrected pose and a verdict | `keep_in_sight` and its kin |
-| `hand` | gesture events with phase and velocity, the time step, its own state, the queries | a pose and its new state | a way to steer |
 | `layer` | the layer's data, parameters, and — if it asks — the view | geometry: positions, colours, the layer's settings | a layer kind |
 | `surface` | at a point of a layer: its position, normal, the light reaching it, the layer's values | a colour | how a layer's surface looks |
 | `medium` | a height, a wavelength band, parameters | what the air does there: scattering, absorption, the shape of the scattering | the atmosphere's composition |
@@ -982,7 +981,6 @@ A span with `hand` says what the person may do, and within what.
 | `look` | turn the eye from where the plan puts it | a cone |
 | `orbit` | turn around and approach a subject | pitch and distance |
 | `free` | move anywhere | a region and heights |
-| `map` | drag the ground under the finger, pinch to approach, twist and tilt; the eye turns about a point of the ground, or about a subject while one is followed | heights, pitch, a region |
 
 - **`planned` is mandatory.** Every span left to a hand also says what the
   camera does when no hand takes it. That is what a film render, a terminal
@@ -1006,41 +1004,46 @@ A span with `hand` says what the person may do, and within what.
 - **`until`** ends a span: a chapter, a duration, a tap, or the first of
   several.
 
-### The map hand, and what a phone needs of it
+### A hand is not a second thing: it is the camera reading an input
 
-A map application's hand is not `orbit` and not `free`: the finger holds a
-point of the ground, and the camera has laws of its own when let go.
-`hand: map` is that hand, shipped natively, and it has more to say than
-bounds.
+`hand` in a span is shorthand, and nothing more. There is one camera API.
+A person's gestures and a device's attitude are **inputs** — streams, like
+a series — and an interactive camera is a pose expression that reads them:
 
 ```yaml
 camera:
-  hand: map
-  follow:  { subject: { source: own-position }, when: asked }   # the host asks; a drag releases it
-  heading: { law: travel, release_deg: 16, ease_s: 0.6 }        # or north, or device
-  idle:    { after_s: 20, turn_deg_per_s: 2 }                   # a slow turn when left alone
-  device:  { attitude: [pitch, heading] }                       # the phone owns these axes; pinch still approaches
-  insets:  host                                                 # the part of the picture the host's interface covers
-  planned: { follow: { subject: { source: own-position }, pitch_deg: 50, distance_m: 1200 } }
+  controller: globe            # a camera of the library that reads `gestures`
+  with: { pitch_deg: [10, 85], distance_m: [50, 2.0e7] }
+  planned: { … }               # what it does when the input is silent
 ```
 
-- **Heading laws.** The eye's heading follows the direction of travel, the
-  device's compass, or north; a twist beyond `release_deg` takes it from
-  the law, and it eases back when asked.
-- **Axes may have different owners at once**: the device's attitude turns
-  the eye while a pinch still sets the distance.
-- **Insets** are honoured by framing, by constraints, by `visible` and by
-  anchors: the subject is kept in the part of the picture the person can
-  see.
+`hand: look | orbit | free` are three such cameras, shipped in the library
+with the engine's existing controller (drag, pinch, twist, inertia). They
+are not a closed set and not a separate interface.
 
-For this to be writable by an author too, the `hand` extension interface is
-**a stateful step**, not a function of the moment: it is given the gesture
-events with their phase and velocity, the time since the last step, its own
-state, the queries (the ground under a point of the picture, the subject),
-and returns a pose and its new state. Inertia, elastic limits and
-settle-back live there. A host that wants exactly the feel it has today
-supplies its hand as a module or as registered native code under that
-interface; `map` is the one the engine ships.
+What the algebra needs for this, once, for every camera and not for hands
+in particular:
+
+- **Input sources**: `gestures` (events with phase and velocity),
+  `attitude`, `position`, offered by the host and named in `needs`.
+- **Operators with state**: a camera that integrates its input over time
+  (`integrate`, `filter`, a spring, a decay) is already what `smooth` and
+  `pursue` are. An author's own controller is a camera written with them —
+  traced, or a module under `pose-signal` (section 5b) when it needs
+  logic the algebra cannot say.
+- **Queries inside a camera**: the ground under a point of the picture,
+  so a drag can hold the place under the finger.
+- **Insets**: the part of the picture the host's interface covers, given by
+  the host, honoured by framing, constraints, `visible` and anchors.
+
+**What a product's map feels like is that product's camera, not the
+engine's.** A heading that follows the direction of travel and lets go
+past some angle, a slow turn when idle, which axes the device's attitude
+owns: these are one application's laws. They are written in that
+application, as its own camera over the same inputs, and shipped with it.
+Nothing of them is named in this language. The engine ships a generic
+controller; the test of the design is that such a product's camera can be
+written above the language without reaching below it.
 
 ### Moves a host asks for
 
