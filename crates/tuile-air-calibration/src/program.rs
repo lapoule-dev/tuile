@@ -339,3 +339,105 @@ fn write_candidate(
     std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(written)
 }
+
+/// The pyranometer's mean over each capture, by capture name, from the
+/// fetched series (`data__<date>__IRRADIANCE__<Y.M.D.H.M.S>.txt`: a value
+/// in W/m² and a time a line).
+pub fn irradiance(cache: &Path) -> Result<crate::hypothesis::Irradiance, String> {
+    let m = Manifest::committed()?;
+    let sky = m.dataset("sky-measurements-2014")?;
+    let mut out = crate::hypothesis::Irradiance::new();
+    for f in sky
+        .files
+        .iter()
+        .filter(|f| f.name.contains("__IRRADIANCE__"))
+    {
+        let path = verified(cache, sky, &f.name)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let values: Vec<f64> = text
+            .lines()
+            .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+            .filter(|v: &f64| v.is_finite())
+            .collect();
+        if values.is_empty() {
+            continue;
+        }
+        // data__2013-05-27__IRRADIANCE__2013.05.27.09.30.00.txt
+        let stem = f.name.trim_end_matches(".txt");
+        let mut parts = stem.split("__");
+        let (Some(_), Some(date), Some(_), Some(stamp)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let t: Vec<&str> = stamp.split('.').collect();
+        if t.len() < 5 {
+            continue;
+        }
+        let name = format!("{date}___{}.{}.00", t[3], t[4]);
+        out.insert(name, values.iter().sum::<f64>() / values.len() as f64);
+    }
+    Ok(out)
+}
+
+/// Every hypothesis of the catalogue (or `only` of them) at each aureole
+/// radius, fitted and judged; and the scanner's convention per day.
+pub fn hypotheses(
+    cache: &Path,
+    captures_dir: &Path,
+    aureoles: &[f64],
+    only: Option<&[String]>,
+    settings: crate::hypothesis::Settings,
+    held_out: bool,
+) -> Result<serde_json::Value, String> {
+    let derived = derive(cache)?;
+    let captures = sky::read_captures(captures_dir, WAVELENGTHS)?;
+    let convention = sky::azimuth_convention(&captures);
+    let per_day: Vec<(String, Convention)> = crate::hypothesis::days(&captures)
+        .into_iter()
+        .map(|d| {
+            let c: Vec<sky::Capture> = captures
+                .iter()
+                .filter(|c| crate::hypothesis::day_of(&c.name) == d)
+                .cloned()
+                .collect();
+            (d, sky::azimuth_convention(&c))
+        })
+        .collect();
+    let irr = irradiance(cache)?;
+    let data = crate::hypothesis::Data {
+        captures: &captures,
+        irradiance: &irr,
+        sense: convention.sense,
+        offset: convention.offset,
+        base: derived_params(&derived),
+    };
+    let mut judged = Vec::new();
+    for &a in aureoles {
+        for h in crate::hypothesis::catalogue(a) {
+            if only.is_some_and(|o| !o.iter().any(|n| *n == h.name)) {
+                continue;
+            }
+            let t = std::time::Instant::now();
+            let j = crate::hypothesis::judge(&data, &h, settings, held_out)?;
+            eprintln!(
+                "{} at {a}°: objective {:.2}, BIC {:.2}, {} evaluations, {:.0} s",
+                h.name,
+                j.optimum.objective,
+                j.bic,
+                j.optimum.evaluations,
+                t.elapsed().as_secs_f64()
+            );
+            judged.push(j);
+        }
+    }
+    serde_json::to_value(serde_json::json!({
+        "convention": convention,
+        "convention_per_day": per_day,
+        "irradiance": irr,
+        "base": format!("{:?}", data.base),
+        "judged": judged,
+    }))
+    .map_err(|e| e.to_string())
+}

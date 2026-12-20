@@ -15,6 +15,7 @@ pub mod candidate;
 pub mod derive;
 pub mod fetch;
 pub mod fit;
+pub mod hypothesis;
 pub mod manifest;
 pub mod observe;
 pub mod program;

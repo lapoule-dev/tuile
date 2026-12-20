@@ -169,8 +169,43 @@ fn run(args: &[String]) -> Result<String, String> {
             )?;
             serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
         }
+        Some("hypotheses") => {
+            let cache = flag(args, "--cache").ok_or("hypotheses --cache <dir> --captures <dir>")?;
+            let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
+            let captures = flag(args, "--captures").ok_or("hypotheses --captures <dir>")?;
+            let aureoles: Vec<f64> = flag(args, "--aureole")
+                .unwrap_or_else(|| "8".into())
+                .split(',')
+                .map(|a| {
+                    a.parse()
+                        .map_err(|_| "--aureole takes degrees, comma-separated")
+                })
+                .collect::<Result<_, _>>()?;
+            let only: Option<Vec<String>> =
+                flag(args, "--only").map(|o| o.split(',').map(str::to_string).collect());
+            let number = |name: &str, default: u64| -> Result<u64, String> {
+                flag(args, name)
+                    .map(|v| v.parse().map_err(|_| format!("{name} takes a number")))
+                    .transpose()
+                    .map(|v| v.unwrap_or(default))
+            };
+            let settings = tuile_air_calibration::hypothesis::Settings {
+                seed: number("--seed", 20261220)?,
+                max_evaluations: number("--evaluations", 300)? as usize,
+                threads: (number("--threads", 4)? as usize).clamp(1, 4),
+            };
+            let report = tuile_air_calibration::program::hypotheses(
+                &cache,
+                std::path::Path::new(&captures),
+                &aureoles,
+                only.as_deref(),
+                settings,
+                !args.iter().any(|a| a == "--no-held-out"),
+            )?;
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+        }
         Some(other) => Err(format!(
-            "unknown command {other:?}: manifest, observe, fetch, unpack, derive, fit"
+            "unknown command {other:?}: manifest, observe, fetch, unpack, derive, fit, hypotheses"
         )),
         None => Err("a command: manifest, observe".into()),
     }

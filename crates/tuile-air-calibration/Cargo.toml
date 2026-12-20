@@ -16,6 +16,12 @@ workspace = true
 # draws.
 [dependencies]
 glam = { workspace = true }
+# CMA-ES, the hypotheses' optimiser (MIT OR Apache-2.0), without its plots;
+# nalgebra (its own version) for the Hessian's inverse; rayon to hold its
+# parallel generations to a set number of threads.
+cmaes = { version = "=0.2.2", default-features = false }
+nalgebra = "0.33"
+rayon = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The datasets' digests, checked on every fetch and every read.
