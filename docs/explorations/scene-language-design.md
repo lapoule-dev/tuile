@@ -29,7 +29,7 @@ ask the engine for by a call is said in the language:
 The language replaces the interface that says these things today. It does not
 sit beside it.
 
-## 2. Six rules
+## 2. Seven rules
 
 1. **A document is data; code reaches it by three stated roads.** A
    document is a value, and playing one runs nothing that was not declared.
@@ -56,6 +56,11 @@ sit beside it.
 6. **The language is the whole interface.** A host states a scene through a
    document and changes it through patches, and has no other way. Section 12
    says what that takes away from a host, and how it is enforced.
+
+7. **Every part can read every other.** A part gives named values, and any
+   expression may read them: a camera that follows the light, an atmosphere
+   that follows the camera. Couplings are not a list of special cases; they
+   are the one graph of section 4b.
 
 ## 3. The shape of a document
 
@@ -220,6 +225,73 @@ interval of scene time, not per frame.
 
 Open: whether `select` (a conditional) is worth its cost in the validator, or
 `match` over a closed list of cases is enough.
+
+## 4b. Parts read each other: one graph of signals
+
+A scene is not a set of parts that each follow the clock on their own. The
+camera may depend on the light, the atmosphere on the camera, a layer on
+both. The language says this once, for all of them.
+
+**Every part gives named values**, read with `of`:
+
+| part | gives, among others |
+|---|---|
+| `time` | `scene`, `shown`, `pace`, `chapter` |
+| `camera` | `eye`, `looks_at`, `height_above_ground_m`, `speed_m_s`, `heading_deg`, `pitch_deg`, `field_deg`, `subject`, `distance_to: <place>` |
+| `sky` | each body's direction, phase, and whether it is up |
+| `atmosphere` | `visibility_m`, `clarity`, the transmittance between two places |
+| `light` | section 4's value, at any place |
+| `ground` | the height at a place, the slope, whether a place is hidden from another |
+| a layer | its `opacity`, its `extent`, the properties it declares as `gives:` |
+| a source | its series and features, its latest row and its age for a stream |
+| the host's inputs | gestures, attitude, position, and what the host names |
+
+```yaml
+atmosphere:
+  clarity: { lerp: [ 0.6, 0.95, { scale: { of: camera.height_above_ground_m, linear: [[0, 0], [4000, 1]] } } ] }
+camera:
+  follow:
+    subject: { series: walk }
+    heading: { add: [ { of: light.sun.azimuth, at: camera.subject }, 180 ] }   # the sun behind the eye
+layers:
+  - name: labels
+    opacity: { scale: { of: { camera.distance_to: { ref: summit } }, linear: [[2000, 1], [9000, 0]] } }
+```
+
+**The validator builds the graph and orders it.** Each frame, the values
+are evaluated once, in dependency order, before anything is drawn. What
+follows:
+
+- **A loop is refused**, with the cycle named — unless the author breaks it
+  with `previous: <value>`, which reads the value of the frame before. This
+  is the unit delay of every signal-flow and dataflow language, and it is
+  the only state an expression may hold besides `smooth` and the filters of
+  the algebra.
+- **It is the same in a film and live.** The graph is a function of scene
+  time, shown time, the data and the recorded inputs; it reads no clock of
+  the machine. A recorded session replays to the same values.
+- **Brought code is in the graph too.** A traced function, a module's
+  `pose-signal` or `medium` (section 5b) declares the values it reads and
+  the values it gives; it is ordered and checked for loops like the rest.
+  A camera written in Python reacts to the atmosphere by reading
+  `atmosphere.visibility_m`, nothing else.
+- **What comes from the drawn picture is one frame late, by nature.** The
+  mean luminance of the frame, what was picked under a point, whether a
+  layer reached its level: these exist after the draw. They are given as
+  `previous:` values only, so an exposure that follows the picture is
+  written as what it is — a feedback with a delay — and an author damps it
+  with `smooth`.
+- **Cost is the validator's to bound.** A value read per element (a `light`
+  per vertex of a trail) is refused when its cost per frame cannot be
+  bounded; a value read once per frame is free of that check.
+- **The budget reads the same graph.** A part whose need depends on another
+  (detail that follows the camera's speed) states it as an expression; the
+  budget sees the need, never the reason.
+
+What this does not make: a general-purpose reactive program. There are no
+events here, no branches that create parts, no unbounded state; taps and
+patches (section 10) change a scene, the graph only carries values through
+it.
 
 ## 5. Composition
 
