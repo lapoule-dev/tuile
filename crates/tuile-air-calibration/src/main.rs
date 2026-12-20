@@ -200,7 +200,7 @@ fn run(args: &[String]) -> Result<String, String> {
             let settings = tuile_air_calibration::hypothesis::Settings {
                 seed: number("--seed", 20261220)?,
                 max_evaluations: number("--evaluations", 300)? as usize,
-                threads: (number("--threads", 4)? as usize).clamp(1, 4),
+                threads: (number("--threads", 4)? as usize).clamp(1, 8),
             };
             let report = tuile_air_calibration::program::hypotheses(
                 &cache,
