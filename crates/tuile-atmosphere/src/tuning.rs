@@ -268,9 +268,30 @@ pub const LOOK_HIGHLIGHT_KNEE: Knob = knob(
     1,
     "the linear luminance where the roll-off of highlights begins",
 );
+pub const LOOK_LOCAL_TONE: Knob = knob(
+    "TUILE_LOOK_LOCAL_TONE",
+    air_default_text!("look.local_tone_strength"),
+    (0.0, 0.9),
+    1,
+    "the local tone's strength k (crate::tone): how far each region of the picture is pulled towards middle grey on top of the global exposure; 0: the global picture",
+);
+pub const LOOK_LOCAL_TONE_CLAMP: Knob = knob(
+    "TUILE_LOOK_LOCAL_TONE_CLAMP",
+    air_default_text!("look.local_tone_clamp"),
+    (0.0, 4.0),
+    1,
+    "the most the local tone raises or lowers a region, in stops",
+);
+pub const LOOK_LOCAL_TONE_LATITUDE: Knob = knob(
+    "TUILE_LOOK_LOCAL_TONE_LATITUDE",
+    air_default_text!("look.local_tone_latitude"),
+    (0.0, 4.0),
+    1,
+    "the stops about middle grey within which the local tone leaves a region nearly alone",
+);
 
 /// Every tuning value, in the order they are documented.
-pub const KNOBS: [Knob; 29] = [
+pub const KNOBS: [Knob; 32] = [
     TURBIDITY,
     AOD_550,
     MIE_SCALE_HEIGHT,
@@ -299,6 +320,9 @@ pub const KNOBS: [Knob; 29] = [
     LOOK_SUN_LIGHT,
     LOOK_SKY_LIGHT,
     LOOK_HIGHLIGHT_KNEE,
+    LOOK_LOCAL_TONE,
+    LOOK_LOCAL_TONE_CLAMP,
+    LOOK_LOCAL_TONE_LATITUDE,
     // Listed last: a constraint between two, not a value of its own.
     knob(
         "(TUILE_AIR_MIE_SCALE_HEIGHT < TUILE_AIR_RAYLEIGH_SCALE_HEIGHT)",
@@ -352,6 +376,9 @@ pub struct AirTuning {
     pub march_steps: [u32; 2],
     /// [`LOOK_HIGHLIGHT_KNEE`].
     pub highlight_knee: f32,
+    /// [`LOOK_LOCAL_TONE`], [`LOOK_LOCAL_TONE_CLAMP`] and
+    /// [`LOOK_LOCAL_TONE_LATITUDE`].
+    pub local_tone: crate::tone::LocalTone,
     /// The interactive viewer's air.
     pub viewer: AerialAir,
     pub look: LookTuning,
@@ -368,6 +395,12 @@ pub const DEFAULT_VEIL_RELEASE: f32 = crate::air_defaults::LOOK_VEIL_RELEASE;
 pub const DEFAULT_MARCH_STEPS: [u32; 2] = crate::air_defaults::LOOK_MARCH_STEPS;
 /// The knee, today's: `present.wgsl`'s constant.
 pub const DEFAULT_HIGHLIGHT_KNEE: f32 = crate::air_defaults::LOOK_HIGHLIGHT_KNEE;
+/// The local tone, as `air-defaults.toml` states it.
+pub const DEFAULT_LOCAL_TONE: crate::tone::LocalTone = crate::tone::LocalTone {
+    strength: crate::air_defaults::LOOK_LOCAL_TONE_STRENGTH,
+    clamp: crate::air_defaults::LOOK_LOCAL_TONE_CLAMP,
+    latitude: crate::air_defaults::LOOK_LOCAL_TONE_LATITUDE,
+};
 
 impl Default for AirTuning {
     /// Today's constants, every one.
@@ -379,6 +412,7 @@ impl Default for AirTuning {
             veil_release: DEFAULT_VEIL_RELEASE,
             march_steps: DEFAULT_MARCH_STEPS,
             highlight_knee: DEFAULT_HIGHLIGHT_KNEE,
+            local_tone: DEFAULT_LOCAL_TONE,
             viewer: AerialAir::default(),
             look: LookTuning::default(),
         }
@@ -491,6 +525,11 @@ impl AirTuning {
                 steps(&MARCH_STEPS_HIGH, DEFAULT_MARCH_STEPS[1])?,
             ],
             highlight_knee: f(one(&LOOK_HIGHLIGHT_KNEE)?, DEFAULT_HIGHLIGHT_KNEE),
+            local_tone: crate::tone::LocalTone {
+                strength: f(one(&LOOK_LOCAL_TONE)?, DEFAULT_LOCAL_TONE.strength),
+                clamp: f(one(&LOOK_LOCAL_TONE_CLAMP)?, DEFAULT_LOCAL_TONE.clamp),
+                latitude: f(one(&LOOK_LOCAL_TONE_LATITUDE)?, DEFAULT_LOCAL_TONE.latitude),
+            },
             viewer,
             look,
         })

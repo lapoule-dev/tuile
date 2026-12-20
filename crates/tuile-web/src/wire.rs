@@ -161,6 +161,10 @@ pub fn encode_client(message: &ClientMessage) -> Vec<u8> {
             w.u8(class.index() as u8);
             w.u64(*bytes);
         }
+        ClientMessage::ReserveFrame { bytes } => {
+            w.u8(14);
+            w.u64(*bytes);
+        }
         ClientMessage::Compressed {
             resource,
             gen,
@@ -355,6 +359,7 @@ pub fn decode_client(bytes: &[u8]) -> Result<ClientMessage, WireError> {
         },
         12 => ClientMessage::Draws(Draws::NONE.with_sea(r.flag()?)),
         13 => ClientMessage::ImageryFade { micros: r.u64()? },
+        14 => ClientMessage::ReserveFrame { bytes: r.u64()? },
         tag => {
             return Err(WireError::Tag {
                 what: "a client message",
@@ -2223,6 +2228,8 @@ mod tests {
             // The sea drawn, then not (client tag 12).
             ClientMessage::Draws(Draws::NONE.with_sea(true)),
             ClientMessage::Draws(Draws::NONE),
+            // The local tone's scene and grid off the pool (client tag 14).
+            ClientMessage::ReserveFrame { bytes: 15_728_640 },
         ];
         messages.extend(
             [

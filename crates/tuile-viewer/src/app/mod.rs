@@ -378,6 +378,9 @@ pub struct App {
     /// See [`ViewerConfig::imagery_compression`]: the choice in force,
     /// switched under the session by [`compression`].
     imagery_compression: tuile_wgpu::ImageryCompression,
+    /// What the frame's local tone holds, as last reserved off the
+    /// budget's pool: sent again when the surface's size changes it.
+    frame_reserved: u64,
     /// See [`ViewerConfig::keeps_choices`].
     keeps_choices: bool,
     /// See [`ViewerConfig::imagery_encode_level`].
@@ -682,6 +685,7 @@ impl App {
             gpu_on_its_way: None,
             backends: config.backends,
             imagery_compression: config.imagery_compression,
+            frame_reserved: 0,
             keeps_choices: config.keeps_choices,
             imagery_encode_level: config.imagery_encode_level,
             imagery_plan: None,

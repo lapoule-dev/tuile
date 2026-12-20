@@ -63,6 +63,9 @@ pub struct SkyLook {
     pub veil_bound: f32,
     /// [`crate::tuning::VEIL_RELEASE`].
     pub veil_release: f32,
+    /// The local tone ([`crate::tone`]), drawn by a renderer whose last pass
+    /// reads the grid: the viewer's frame where its device builds it.
+    pub local_tone: crate::tone::LocalTone,
     /// [`crate::tuning::MARCH_STEPS`] and its high twin.
     pub march_steps: [u32; 2],
     /// How the night lights' towns are drawn, where a renderer holds night
@@ -94,6 +97,7 @@ impl Default for SkyLook {
             glare: 1.0,
             veil_bound: DEFAULT_VEIL_BOUND,
             veil_release: DEFAULT_VEIL_RELEASE,
+            local_tone: crate::tuning::DEFAULT_LOCAL_TONE,
             march_steps: DEFAULT_MARCH_STEPS,
             towns: TownLook::default(),
         }
@@ -118,6 +122,7 @@ impl SkyLook {
             highlight_knee: air.highlight_knee,
             veil_bound: air.veil_bound,
             veil_release: air.veil_release,
+            local_tone: air.local_tone,
             march_steps: air.march_steps,
             ..self
         }

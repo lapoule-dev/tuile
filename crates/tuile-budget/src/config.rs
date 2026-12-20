@@ -485,6 +485,12 @@ pub struct BudgetConfig {
     /// CPU bytes held outside the decoded copies — the web decode workers'
     /// encodes in flight — taken off `decoded_target`. Zero by default.
     pub decoded_reserved: Bytes,
+    /// GPU bytes the consumer's frame holds beyond the attachments every
+    /// frame has: the local tone's float scene and its grid, which follow
+    /// the surface's size. Taken off the pool's target, overflow and hard
+    /// limit, where there is a pool (a viewer's); a budget without one
+    /// sizes no frame. Zero by default.
+    pub frame_reserved: Bytes,
     /// How long a drape takes to fade in over the one a drawn mesh wore
     /// before it, for the same layer: the imagery crossfade's duration
     /// (`docs/explorations/imagery-crossfade.md`), handed to the consumer
@@ -608,6 +614,7 @@ impl BudgetConfig {
             pool,
             reserved: PerClass::splat(Bytes::ZERO),
             decoded_reserved: Bytes::ZERO,
+            frame_reserved: Bytes::ZERO,
             imagery_fade: IMAGERY_FADE,
             imagery_fade_lag: IMAGERY_FADE_LAG,
             imagery_fade_driver: FadeDriver::DEFAULT,
@@ -664,6 +671,7 @@ impl BudgetConfig {
             pool: Pool::NONE,
             reserved: PerClass::splat(Bytes::ZERO),
             decoded_reserved: Bytes::ZERO,
+            frame_reserved: Bytes::ZERO,
             imagery_fade: IMAGERY_FADE,
             imagery_fade_lag: IMAGERY_FADE_LAG,
             imagery_fade_driver: FadeDriver::DEFAULT,
@@ -698,6 +706,9 @@ impl BudgetConfig {
             if self.reserved[c] > self.hard_limit[c] {
                 return Err(ConfigError::Reserved(c));
             }
+        }
+        if self.frame_reserved > self.pool.hard_limit {
+            return Err(ConfigError::FrameReserved);
         }
         if self.hard_reserve_percent > 50 {
             return Err(ConfigError::Reserve(self.hard_reserve_percent));

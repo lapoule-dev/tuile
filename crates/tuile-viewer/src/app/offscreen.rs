@@ -140,10 +140,11 @@ impl Offscreen {
         // separately is not a clearer signature.
         draw: (
             impl Fn(&mut wgpu::RenderPass<'_>),
+            impl Fn(&mut wgpu::RenderPass<'_>),
             Option<impl Fn(&mut wgpu::CommandEncoder, &tuile_wgpu::FramePass<'_>)>,
         ),
     ) {
-        let (paint, after) = draw;
+        let (paint, over, after) = draw;
         self.begin_frame();
         for (eye, view) in self.eyes.iter_mut().zip(views) {
             // Written before the eye's submit, so the eye's pass reads it:
@@ -158,6 +159,7 @@ impl Offscreen {
                     capture: None,
                 },
                 &paint,
+                Some(&over),
                 after.as_ref(),
             );
         }

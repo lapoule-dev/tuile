@@ -133,6 +133,7 @@ fn a_frame_alone_resolves_its_picture() {
                 capture: Some(&mut readback),
             },
             |_| {},
+            tuile_wgpu::NOTHING_OVER,
             NOTHING_AFTER,
         );
     }
@@ -180,6 +181,7 @@ fn a_pass_after_the_frame_draws_over_the_frames_samples() {
                 capture: Some(&mut readback),
             },
             |_| {},
+            tuile_wgpu::NOTHING_OVER,
             Some(after),
         );
     }
@@ -229,6 +231,7 @@ fn a_pass_after_can_come_and_go() {
                 capture: Some(&mut readback),
             },
             |_| {},
+            tuile_wgpu::NOTHING_OVER,
             with_after.then_some(after),
         );
         let pixels = readback.take(&gpu, (WIDTH, HEIGHT)).expect("read back");

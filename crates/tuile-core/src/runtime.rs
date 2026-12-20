@@ -1449,6 +1449,15 @@ impl State {
                     Err(e) => tracing::warn!(?class, bytes, "reservation refused: {e}"),
                 }
             }
+            ClientMessage::ReserveFrame { bytes } => {
+                match self.budget.reserve_frame(Bytes(bytes)) {
+                    Ok(()) => {
+                        tracing::info!(bytes, "the frame reserved off the pool");
+                        self.events.push(BudgetEvent::FrameReserved(Bytes(bytes)));
+                    }
+                    Err(e) => tracing::warn!(bytes, "frame reservation refused: {e}"),
+                }
+            }
             ClientMessage::Draws(draws) => {
                 let sea_off = self.draws.sea && !draws.sea;
                 self.draws = draws;
@@ -4348,6 +4357,34 @@ mod tests {
             charged(surface),
             Some(content().cost_held(false)),
             "a 3D Tiles mesh charged a CPU copy"
+        );
+    }
+
+    /// **The frame's reservation follows the surface**: `ReserveFrame`
+    /// takes the local tone's bytes off the pool, the step records it, and
+    /// one past the pool's hard limit is refused and changes nothing. Red
+    /// with the message ignored.
+    #[test]
+    fn the_frames_reservation_is_taken_over_the_stream() {
+        let budget = roomy();
+        let meter: SharedMeter = Arc::new(Mutex::new(BudgetMeter::new(&budget)));
+        let mut state = State::new(
+            Config::default(),
+            Budget::new(budget.clone()).expect("budget"),
+            meter,
+        );
+        let (tx, _rx) = futures_channel::mpsc::unbounded();
+        let reserve = |bytes| ClientMessage::ReserveFrame { bytes };
+        state.on_client(reserve(15 << 20), &tx);
+        assert_eq!(state.budget.config().frame_reserved, Bytes(15 << 20));
+        assert!(state
+            .events
+            .contains(&BudgetEvent::FrameReserved(Bytes(15 << 20))));
+        state.on_client(reserve(budget.pool.hard_limit.0 + 1), &tx);
+        assert_eq!(
+            state.budget.config().frame_reserved,
+            Bytes(15 << 20),
+            "a refused reservation changes nothing"
         );
     }
 

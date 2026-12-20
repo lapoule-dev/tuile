@@ -261,6 +261,20 @@ async fn bring_up(
     // Imagery, `crate::app::compression`), and a device cannot gain a
     // feature after it is made. Asking costs nothing until a texture uses it.
     let switchable = tuile_wgpu::switchable_features(&adapter);
+    // The scene drawn in a float target and the picture through the local
+    // tone, where the adapter can; the frame's one pass where it cannot.
+    // Detected, never a setting, and said either way.
+    let scene = tuile_wgpu::scene_format(&adapter);
+    let scene_features = tuile_wgpu::scene_features(&adapter);
+    match scene {
+        Some(format) => tracing::info!(
+            ?format,
+            "the picture's tone: local, the scene in a float target"
+        ),
+        None => tracing::info!(
+            "the picture's tone: global only, the device cannot draw the scene in a float target"
+        ),
+    }
     // Everything the adapter has, which is by definition what it supports: on
     // WebGL2 that is the downlevel set raised to what the context reports, and
     // the renderer fits its imagery slots to it.
@@ -268,7 +282,7 @@ async fn bring_up(
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("viewer"),
             required_limits: adapter.limits(),
-            required_features: features | imagery_features | switchable,
+            required_features: features | imagery_features | switchable | scene_features,
             ..Default::default()
         })
         .await
@@ -291,6 +305,7 @@ async fn bring_up(
         format,
         gpu: GpuContext::with_slot_ceiling(device, queue, slot_ceiling)
             .with_texture_caps(tuile_wgpu::texture_caps(&adapter))
+            .with_scene_format(scene)
             .with_encode_level(encode_level)
             .with_imagery_plan(imagery_plan),
         backend: info.backend,
@@ -457,14 +472,18 @@ impl App {
             reported = gpu.device.limits().max_sampled_textures_per_shader_stage,
             "imagery layers a drape may bind"
         );
-        let mut renderer = TileRenderer::new(&gpu, surface_format);
+        // The scene's pipelines in the scene's format: a float one under the
+        // local tone, the surface's otherwise; the controls over the picture
+        // in the surface's.
+        let scene_format = gpu.scene_format().unwrap_or(surface_format);
+        let mut renderer = TileRenderer::new(&gpu, scene_format);
         renderer.set_baked_filter(self.tileset_filter);
         // The viewer's pass carries depth, so the overlay must declare it too.
         let overlay = OverlayRenderer::new(&gpu, surface_format, Some(DEPTH_FORMAT));
         let overlay_on_top = OverlayRenderer::new(&gpu, surface_format, Some(DEPTH_FORMAT));
         // A host's shapes in the world, drawn into the same frame with the
         // film's own overlay light: see `tuile_wgpu::WorldOverlayRenderer`.
-        let world_overlay = tuile_wgpu::WorldOverlayRenderer::new(&gpu, surface_format);
+        let world_overlay = tuile_wgpu::WorldOverlayRenderer::new(&gpu, scene_format);
         // The render origin tracks the eye (set each frame); start there.
         // The display's refresh, which each frame's upload deadline is made
         // of; sixty when the window cannot say.
@@ -490,7 +509,8 @@ impl App {
         if let Some(watch) = self.frame_watch.take() {
             pump.watch(watch);
         }
-        let targets = tuile_wgpu::FrameTargets::for_surface(&gpu, format, size);
+        let targets = tuile_wgpu::FrameTargets::for_surface(&gpu, format, size)
+            .with_scene(&gpu, gpu.scene_format());
         // Built and uploaded once for the whole session.
         let shell = tuile_wgpu::prepare(&gpu, &crate::backdrop::shell_content(), DVec3::ZERO);
 

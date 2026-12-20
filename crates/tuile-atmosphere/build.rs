@@ -47,7 +47,7 @@ const MEDIUM: [(&str, Kind); 13] = [
 ];
 
 /// Every other value.
-const OTHERS: [(&str, Kind); 31] = [
+const OTHERS: [(&str, Kind); 34] = [
     ("medium.channel_wavelengths_um", Kind::F64x3),
     ("sun.angular_radius_rad", Kind::F64),
     ("sun.limb_darkening.a", Kind::F64),
@@ -72,6 +72,9 @@ const OTHERS: [(&str, Kind); 31] = [
     ("look.highlight_knee", Kind::F32),
     ("look.veil_bound", Kind::F32),
     ("look.veil_release", Kind::F32),
+    ("look.local_tone_strength", Kind::F32),
+    ("look.local_tone_clamp", Kind::F32),
+    ("look.local_tone_latitude", Kind::F32),
     ("look.march_steps", Kind::U32x2),
     ("camera.exposure_follows", Kind::F32),
     ("camera.night_depth_ev", Kind::F32),

@@ -381,6 +381,7 @@ impl PanelScreen {
                         overlay.render(pass);
                         on_top.render(pass);
                     },
+                    tuile_wgpu::NOTHING_OVER,
                     tuile_wgpu::NOTHING_AFTER,
                 );
                 if presented == tuile_wgpu::Presented::Invalid {
@@ -406,6 +407,7 @@ impl PanelScreen {
                         overlay.render(pass);
                         on_top.render(pass);
                     },
+                    tuile_wgpu::NOTHING_OVER,
                     tuile_wgpu::NOTHING_AFTER,
                 );
                 *tag += 1;

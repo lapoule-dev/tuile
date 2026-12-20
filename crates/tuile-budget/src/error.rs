@@ -53,6 +53,9 @@ pub enum ConfigError {
     /// be left to load.
     #[error("class {0:?} reserves more than its hard limit")]
     Reserved(Class),
+    /// The frame's reservation is more than the pool's hard limit.
+    #[error("the frame reserves more than the pool's hard limit")]
+    FrameReserved,
 }
 
 /// A condition that ends a session (Batch only).

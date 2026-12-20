@@ -54,6 +54,9 @@ pub fn sky_look(look: &tuile_film::Look) -> tuile_atmosphere::SkyLook {
         glare: look.glare,
         veil_bound: look.veil_bound,
         veil_release: look.veil_release,
+        // Not yet a film's: its present reads no grid. The next layer of
+        // the local tone gives the film the viewer's (owed, 2026-12-22).
+        local_tone: tuile_atmosphere::tone::LocalTone::NONE,
         march_steps: look.march_steps,
         towns: look.towns,
     }

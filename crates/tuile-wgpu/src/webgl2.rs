@@ -125,6 +125,21 @@ fn every_viewer_shader_runs_on_webgl2() {
         "frame light",
         &tuile_atmosphere::frame_light::wgsl(tuile_atmosphere::gpu::SkyViewPass::Render),
     );
+    // The local tone: the grid's four passes and the picture through it,
+    // fragment passes all, where the device draws float targets
+    // (`EXT_color_buffer_float`).
+    webgl2(
+        "local tone grid",
+        &[
+            tuile_atmosphere::tone_gpu::WGSL,
+            tuile_atmosphere::tone_gpu::PASSES_WGSL,
+        ]
+        .concat(),
+    );
+    webgl2(
+        "local tone picture",
+        &[tuile_atmosphere::tone_gpu::WGSL, crate::tone::PICTURE].concat(),
+    );
     // A host's shapes in the world, with the light it shares with the film:
     // the same text the film compiles, so a WebGL2 browser draws the HUD.
     webgl2(

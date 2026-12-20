@@ -185,7 +185,11 @@ impl TileRenderer {
             tuile_atmosphere::gpu::layout(&gpu.device, wgpu::ShaderStages::VERTEX_FRAGMENT, false);
         let sky_air_bgl =
             tuile_atmosphere::gpu::layout(&gpu.device, wgpu::ShaderStages::FRAGMENT, true);
-        let sky_state = crate::sky::Sky::new(&gpu.device, &sky_air_bgl);
+        let mut sky_state = crate::sky::Sky::new(&gpu.device, &sky_air_bgl);
+        // A float target is the scene before the picture: the pass that
+        // reads it rolls the highlights off (`crate::tone`), not the scene's
+        // shaders.
+        sky_state.defers_roll_off = crate::tone::is_scene_format(target_format);
         let ground_air_bg = sky_state
             .atmosphere
             .bind_group(&gpu.device, &ground_air_bgl, false);

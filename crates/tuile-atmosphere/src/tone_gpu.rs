@@ -19,6 +19,9 @@ use wgpu::util::DeviceExt;
 /// last pass includes it.
 pub const WGSL: &str = include_str!("tone.wgsl");
 
+/// The grid's four passes, after [`WGSL`].
+pub const PASSES_WGSL: &str = include_str!("tone_passes.wgsl");
+
 /// The quarter picture's format: one 32-bit float, the log luminance.
 pub const QUARTER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// The grid's format: two bins a texel, each a weight and a mean.
@@ -83,9 +86,7 @@ impl ToneGrid {
         let size = (size.0.max(1), size.1.max(1));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tuile local tone"),
-            source: wgpu::ShaderSource::Wgsl(
-                [WGSL, include_str!("tone_passes.wgsl")].concat().into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl([WGSL, PASSES_WGSL].concat().into()),
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tuile local tone"),

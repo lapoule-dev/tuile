@@ -49,6 +49,9 @@ glam = { workspace = true }
 # when an eviction's memory is really given back.
 wgpu = { workspace = true, features = ["counters"] }
 image = { workspace = true }
+# The float scene's half floats, rounded as the target holds them
+# (`tests/local_tone_frame.rs`).
+half = { workspace = true }
 pollster = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
