@@ -291,7 +291,7 @@ struct Active {
 /// mesh drawn in another's place (held, standing in) is hatched. The log
 /// line gives the same numbers: how many meshes wear each level, how many
 /// wear less than they asked for, how many the terrain caps.
-pub(crate) const DIAGNOSTICS: [(&str, &str); 8] = [
+pub(crate) const DIAGNOSTICS: [(&str, &str); 9] = [
     ("normal", "the real picture"),
     ("unlit", "imagery only; sun and air off"),
     (
@@ -315,6 +315,10 @@ pub(crate) const DIAGNOSTICS: [(&str, &str); 8] = [
         "sea",
         "the sea texture: grey = land, cyan shallow to blue deep, red = water without a colour",
     ),
+    (
+        "shadows",
+        "the sun's map read: white lit, black shaded, red outside the map, blue no map; faces turned from the sun tinted",
+    ),
 ];
 
 pub struct App {
@@ -329,6 +333,12 @@ pub struct App {
     sea: Option<tuile_sea::SeaField>,
     /// The mist a host states ([`crate::HostFrame::mist`]).
     mist: Option<tuile_atmosphere::mist::MistField>,
+    /// The shadows a host asks for ([`crate::HostFrame::shadows`]).
+    shadows: Option<tuile_wgpu::Shadows>,
+    /// The sun's map the last frame was drawn with, for the status line:
+    /// a texel on the ground, the reach, the sun's height over the eye's
+    /// horizon, in metres, metres and degrees — `None` without shadows.
+    sun_map: Option<(f32, f32, f32)>,
     /// The rate the clock ran at before it was paused: what `P` runs it at
     /// again.
     resume_rate: f64,
@@ -587,6 +597,8 @@ impl App {
             atmosphere,
             sea: None,
             mist: None,
+            shadows: None,
+            sun_map: None,
             air: config.air.viewer,
             active: None,
             session: None,
@@ -1003,6 +1015,21 @@ impl App {
             .iter()
             .map(|eye| eye.view_state(viewport).with_scale(scale))
             .collect();
+        // With shadows drawn, the tiles that cast one into the first eye:
+        // the relief between the sun and the ground seen, on screen or
+        // not (`ViewState::casting`), so that the sun's map holds a ridge
+        // above the frame as well as the ground under it. Priced as the
+        // eye prices; drawn, off screen, and into the sun's map.
+        if let (Some(_), Some(first)) = (
+            self.shadows.filter(|shadows| shadows.strength > 0.0),
+            views.first().copied(),
+        ) {
+            let height = tuile_core::geo::ecef_to_geodetic(first.position()).height;
+            views.push(first.casting(tuile_core::traversal::Casting {
+                to_sun: self.sun.direction_ecef,
+                reach: tuile_core::sun_map::shadow_reach(height),
+            }));
+        }
         // A host's preload views join the union: traversed, so their tiles
         // are asked for, and never drawn — nothing downstream reads past the
         // eyes. They are added after, so an empty list leaves the selection
