@@ -22,7 +22,7 @@
 
 /// The wavelengths the engine's three channels stand for, micrometres:
 /// red, green and blue.
-pub const RGB_WAVELENGTHS_UM: [f64; 3] = [0.680, 0.550, 0.440];
+pub const RGB_WAVELENGTHS_UM: [f64; 3] = crate::air_defaults::MEDIUM_CHANNEL_WAVELENGTHS_UM;
 
 /// How a star's disc dims towards its limb, per channel (red, green, blue).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,7 +39,10 @@ impl LimbDarkening {
     /// `α = −0.023 + 0.292 / λ`.
     pub fn hestroffer_magnan(wavelengths_um: [f64; 3]) -> Self {
         Self::Power {
-            alpha: wavelengths_um.map(|l| -0.023 + 0.292 / l),
+            alpha: wavelengths_um.map(|l| {
+                crate::air_defaults::SUN_LIMB_DARKENING_A
+                    + crate::air_defaults::SUN_LIMB_DARKENING_B_UM / l
+            }),
         }
     }
 

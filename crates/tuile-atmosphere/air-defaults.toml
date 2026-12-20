@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The air's defaults: every number the engine's atmosphere starts from.
+#
+# `build.rs` reads this file at build time and writes each value as a Rust
+# `const` (`src/air_defaults.rs` includes them): there is no other default in
+# the engine, no parser in the binary and no failure at run time. A key the
+# build does not know, a key it misses or a schema it does not know fails
+# the build.
+#
+# Units are in the key names (`_m`, `_per_m`, `_rad`, `_um`, `_ev`);
+# dimensionless keys carry none. Each value is the float the constant is, in
+# its type, written to round-trip: the aerosols' albedo is the f64 quotient
+# 3.996/4.440, not 0.9; the calibration sky's red is the f32 product
+# 0.9 × 0.8, not the f32 nearest 0.72. `tests/air_defaults.rs` holds every
+# one to the bits it had before this file existed.
+#
+# This version is a transcription: nothing in it is fitted.
+
+schema = "tuile-air-defaults/1"
+
+[provenance]
+written_by = "transcription"
+program = "none: transcribed by hand from the constants of the engine"
+inputs = []
+
+# The channels' wavelengths: the model's three channels are monochromatic at
+# these (Bruneton 2017).
+[medium]
+channel_wavelengths_um = [0.680, 0.550, 0.440]
+
+# Molecules: per planet.
+[medium.rayleigh]
+scattering_per_m = [5.802e-6, 13.558e-6, 33.1e-6]
+scale_height_m = 8000.0
+
+# Aerosols: the condition. The default's load is a turbidity.
+[medium.aerosol]
+turbidity = 2.0
+scale_height_m = 1200.0
+single_scattering_albedo = 0.8999999999999999
+anisotropy = 0.8
+
+[medium.ozone]
+absorption_per_m = [0.650e-6, 1.881e-6, 0.085e-6]
+centre_m = 25000.0
+half_width_m = 15000.0
+
+[medium.refraction]
+refractivity = 2.87e-4
+scale_height_m = 9600.0
+
+[planet]
+thickness_m = 100000.0
+ground_albedo = 0.3
+
+[sun]
+angular_radius_rad = 0.004652
+# Hestroffer & Magnan 1998: I(mu) = mu^alpha, alpha = a + b / lambda.
+limb_darkening = { law = "power", a = -0.023, b_um = 0.292 }
+colour_b_v = 0.65
+colour_v_r = 0.36
+
+[moon]
+full_moon_magnitude = -12.73
+sun_magnitude = -26.74
+# Allen: magnitudes fainter than full at a phase angle in degrees.
+phase_law = { linear_per_deg = 0.026, quartic_per_deg4 = 4e-9 }
+colour_b_v = 0.92
+colour_v_r = 0.48
+earth_geometric_albedo = 0.434
+
+# Frozen: the atmosphere the renderer's units are defined by. It does not
+# move with the default medium; only the owner moves it.
+[reference.medium.rayleigh]
+scattering_per_m = [5.802e-6, 13.558e-6, 33.1e-6]
+scale_height_m = 8000.0
+
+[reference.medium.aerosol]
+turbidity = 2.0
+scale_height_m = 1200.0
+single_scattering_albedo = 0.8999999999999999
+anisotropy = 0.8
+
+[reference.medium.ozone]
+absorption_per_m = [0.650e-6, 1.881e-6, 0.085e-6]
+centre_m = 25000.0
+half_width_m = 15000.0
+
+[reference.medium.refraction]
+refractivity = 2.87e-4
+scale_height_m = 9600.0
+
+[reference.planet]
+thickness_m = 100000.0
+ground_albedo = 0.3
+
+# The interactive viewer's closed form: f32 in the engine. Its molecules are
+# the medium's.
+[viewer]
+mie_scattering_per_m = 2.1e-5
+mie_scale_height_m = 1200.0
+mie_anisotropy = 0.76
+strength = 1.0
+
+# Never written by a fit.
+[look]
+calibration_sun_rgb = [2.5, 2.45, 2.3]
+calibration_sky_rgb = [0.71999997, 0.76, 0.8]
+reflectance = 6.5
+exposure_ev = 1.0
+highlight_knee = 0.5
+# The veil over the ground (`tuile_atmosphere::veil`): no bound, fitted
+# against Koschmieder's contrast transmittance and the edges a bound draws
+# at depth steps; the release is not identified with no bound to release.
+veil_bound = 0.0
+veil_release = 1.0
+march_steps = [12, 24]
+
+# Never written by a fit.
+[camera]
+exposure_follows = 0.75
+night_depth_ev = 3.0
+white_adaptation = 0.35
+meter_reflectance = 0.18
+meter_floor = 1.0
+
+[[preset]]
+name = "clear"
+medium.aerosol.turbidity = 1.3
+
+[[preset]]
+name = "hazy"
+medium.aerosol.turbidity = 4.0

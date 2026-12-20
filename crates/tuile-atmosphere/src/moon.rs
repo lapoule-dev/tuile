@@ -79,8 +79,8 @@ pub const MOON_MEAN_DISTANCE: f64 = 384_400_000.0;
 /// The astronomical unit, metres.
 pub const ASTRONOMICAL_UNIT: f64 = 149_597_870_700.0;
 /// The Sun's apparent magnitude, and the full Moon's at its mean distance.
-const SUN_MAGNITUDE: f64 = -26.74;
-const FULL_MOON_MAGNITUDE: f64 = -12.73;
+const SUN_MAGNITUDE: f64 = crate::air_defaults::MOON_SUN_MAGNITUDE;
+const FULL_MOON_MAGNITUDE: f64 = crate::air_defaults::MOON_FULL_MOON_MAGNITUDE;
 
 /// The Moon from the Earth's centre at one instant, in the Earth's frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -286,17 +286,19 @@ fn rot1(a: f64) -> DMat3 {
 /// magnitude law, see the module.
 pub fn moon_irradiance(phase_angle: f64, distance: f64) -> f64 {
     let a = phase_angle.abs().to_degrees().min(180.0);
-    let magnitude = FULL_MOON_MAGNITUDE + 0.026 * a + 4e-9 * a.powi(4);
+    let magnitude = FULL_MOON_MAGNITUDE
+        + crate::air_defaults::MOON_PHASE_LAW_LINEAR_PER_DEG * a
+        + crate::air_defaults::MOON_PHASE_LAW_QUARTIC_PER_DEG4 * a.powi(4);
     let mean = 10f64.powf(-0.4 * (magnitude - SUN_MAGNITUDE));
     mean * (MOON_MEAN_DISTANCE / distance.max(1.0)).powi(2)
 }
 
 /// The Moon's colour indices, B − V and V − R, and the Sun's (Allen's
 /// *Astrophysical Quantities*): what the Moon's colour is worked out from.
-const MOON_B_V: f64 = 0.92;
-const MOON_V_R: f64 = 0.48;
-const SUN_B_V: f64 = 0.65;
-const SUN_V_R: f64 = 0.36;
+const MOON_B_V: f64 = crate::air_defaults::MOON_COLOUR_B_V;
+const MOON_V_R: f64 = crate::air_defaults::MOON_COLOUR_V_R;
+const SUN_B_V: f64 = crate::air_defaults::SUN_COLOUR_B_V;
+const SUN_V_R: f64 = crate::air_defaults::SUN_COLOUR_V_R;
 
 /// The Moon's colour against the Sun's, red, green, blue, at the luminance
 /// of the Sun's light: its reflectance rises towards the red. From the two

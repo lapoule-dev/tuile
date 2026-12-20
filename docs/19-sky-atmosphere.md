@@ -520,6 +520,14 @@ environment and win. Every value that changes the picture is in the look,
 and so in the film's name (`engine::film_prefix`): a film rendered under
 other settings is another film, never a cached one.
 
+The defaults themselves live in one file,
+`crates/tuile-atmosphere/air-defaults.toml` (schema
+`tuile-air-defaults/1`), read at build time into the engine's constants:
+no module holds a default of its own, and the `Default` column of
+`tuning::KNOBS` is generated from the same values. A default is changed in
+that file, and `tests/air_defaults.rs` holds every one to the bits it had
+when the file was transcribed.
+
 | Variable | Default | Range | What it does |
 |---|---|---|---|
 | `TUILE_AIR_TURBIDITY` | 2.0 | 1 – 10 | the air's optical depth in the green over its molecules' alone |

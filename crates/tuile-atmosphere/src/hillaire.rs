@@ -75,7 +75,7 @@ const IRRADIANCE_TABLE_DIRECTIONS: usize = 384;
 /// differ from this one by a few parts in a thousand.
 pub const LUT_RADIUS: f64 = 6_360_000.0;
 /// The sun's angular radius, in radians: half of 0.533°.
-pub const SUN_ANGULAR_RADIUS: f64 = 0.004_652;
+pub const SUN_ANGULAR_RADIUS: f64 = crate::air_defaults::SUN_ANGULAR_RADIUS_RAD;
 
 /// Steps of each ray of the multiple-scattering table, and its directions.
 const MULTI_SCATTERING_STEPS: usize = 20;
@@ -1572,7 +1572,7 @@ impl MeterSums {
 
 /// The reflectance a camera's meter takes a scene for: middle grey. Sky is
 /// metered as the light that would make ground of it as bright.
-pub const METER_REFLECTANCE: f64 = 0.18;
+pub const METER_REFLECTANCE: f64 = crate::air_defaults::CAMERA_METER_REFLECTANCE;
 
 /// The share of the air's optical depth from the ground straight up a
 /// meter's ray of the sky must cross to count whole

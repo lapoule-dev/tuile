@@ -4,6 +4,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod aerial;
+pub mod air_defaults;
 pub mod baked;
 pub mod clock;
 pub mod disc;

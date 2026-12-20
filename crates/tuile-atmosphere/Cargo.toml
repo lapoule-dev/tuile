@@ -28,6 +28,11 @@ wgpu = { workspace = true, optional = true }
 # device: the GPU side only.
 half = { workspace = true, optional = true }
 
+[build-dependencies]
+# Reads `air-defaults.toml` into the defaults' `const`s at build time: the
+# library itself carries no parser.
+toml = "1.1"
+
 [features]
 wgpu = ["dep:wgpu", "dep:half"]
 

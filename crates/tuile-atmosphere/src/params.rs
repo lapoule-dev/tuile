@@ -14,30 +14,31 @@ use tuile_core::geo::{geodetic_to_ecef, Geodetic, WGS84_A, WGS84_F};
 
 /// Rayleigh scattering at sea level, per metre, red, green, blue (Hillaire
 /// 2020, after Bruneton 2017): the reason the sky is blue.
-pub const RAYLEIGH_SCATTERING: [f64; 3] = [5.802e-6, 13.558e-6, 33.1e-6];
+pub const RAYLEIGH_SCATTERING: [f64; 3] = crate::air_defaults::MEDIUM_RAYLEIGH_SCATTERING_PER_M;
 /// The height over which air thins by a factor of e, in metres.
-pub const RAYLEIGH_SCALE_HEIGHT: f64 = 8_000.0;
+pub const RAYLEIGH_SCALE_HEIGHT: f64 = crate::air_defaults::MEDIUM_RAYLEIGH_SCALE_HEIGHT_M;
 /// The height over which aerosols thin by a factor of e, in metres: haze
 /// lies low.
-pub const MIE_SCALE_HEIGHT: f64 = 1_200.0;
+pub const MIE_SCALE_HEIGHT: f64 = crate::air_defaults::MEDIUM_AEROSOL_SCALE_HEIGHT_M;
 /// How far forward aerosols scatter (Cornette-Shanks g).
-pub const MIE_ANISOTROPY: f64 = 0.8;
+pub const MIE_ANISOTROPY: f64 = crate::air_defaults::MEDIUM_AEROSOL_ANISOTROPY;
 /// The share of the light aerosols take that they scatter rather than
 /// absorb (Hillaire 2020: 3.996 of 4.440).
-pub const MIE_SINGLE_SCATTERING_ALBEDO: f64 = 3.996 / 4.440;
+pub const MIE_SINGLE_SCATTERING_ALBEDO: f64 =
+    crate::air_defaults::MEDIUM_AEROSOL_SINGLE_SCATTERING_ALBEDO;
 /// Ozone's absorption at its densest, per metre: what keeps the zenith blue
 /// at twilight (the Chappuis band, absorbing in the green and red).
-pub const OZONE_ABSORPTION: [f64; 3] = [0.650e-6, 1.881e-6, 0.085e-6];
+pub const OZONE_ABSORPTION: [f64; 3] = crate::air_defaults::MEDIUM_OZONE_ABSORPTION_PER_M;
 /// Ozone is a tent: densest at this height, gone this far either side.
-pub const OZONE_CENTRE: f64 = 25_000.0;
-pub const OZONE_HALF_WIDTH: f64 = 15_000.0;
+pub const OZONE_CENTRE: f64 = crate::air_defaults::MEDIUM_OZONE_CENTRE_M;
+pub const OZONE_HALF_WIDTH: f64 = crate::air_defaults::MEDIUM_OZONE_HALF_WIDTH_M;
 /// Where the air is taken to end, over the ground.
-pub const ATMOSPHERE_THICKNESS: f64 = 100_000.0;
+pub const ATMOSPHERE_THICKNESS: f64 = crate::air_defaults::PLANET_THICKNESS_M;
 /// The ground's mean albedo, what light it sends back into the air.
-pub const GROUND_ALBEDO: f64 = 0.3;
+pub const GROUND_ALBEDO: f64 = crate::air_defaults::PLANET_GROUND_ALBEDO;
 /// The turbidity of a clear day (Linke-like: the air's whole optical depth
 /// over the depth of its molecules alone): aerosols as deep as the air.
-pub const CLEAR_TURBIDITY: f64 = 2.0;
+pub const CLEAR_TURBIDITY: f64 = crate::air_defaults::MEDIUM_AEROSOL_TURBIDITY;
 
 /// One atmosphere: its molecules, its aerosols, its ozone and the ground
 /// under it. Canonical and plain: two equal values give the same light to
@@ -105,13 +106,13 @@ impl AtmosphereParams {
     /// The Earth's air after rain, all but free of aerosols: turbidity 1.3,
     /// a deep blue sky and far ridges sharp.
     pub fn clear() -> Self {
-        Self::default().with_turbidity(1.3)
+        Self::default().with_turbidity(crate::air_defaults::PRESET_CLEAR_MEDIUM_AEROSOL_TURBIDITY)
     }
 
     /// A hazy summer's day: turbidity 4, a whitish sky and distance lost in
     /// the veil.
     pub fn hazy() -> Self {
-        Self::default().with_turbidity(4.0)
+        Self::default().with_turbidity(crate::air_defaults::PRESET_HAZY_MEDIUM_AEROSOL_TURBIDITY)
     }
 
     /// The optical depth of the molecules alone, straight up, in the green.

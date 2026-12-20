@@ -77,13 +77,13 @@ impl Default for SkyLook {
         Self {
             calibration: Calibration {
                 // The film's `Vec3 × f32`, channel by channel: the same
-                // floats.
-                sun: [1.0f32 * 2.5, 0.98 * 2.5, 0.92 * 2.5],
-                sky: [0.9f32 * 0.8, 0.95 * 0.8, 1.0 * 0.8],
-                reflectance: 6.5,
+                // floats, as `air-defaults.toml` writes them.
+                sun: crate::air_defaults::LOOK_CALIBRATION_SUN_RGB,
+                sky: crate::air_defaults::LOOK_CALIBRATION_SKY_RGB,
+                reflectance: crate::air_defaults::LOOK_REFLECTANCE,
                 camera: CameraResponse::TODAY,
             },
-            exposure_ev: 1.0,
+            exposure_ev: crate::air_defaults::LOOK_EXPOSURE_EV,
             white_balance: [1.0; 3],
             highlight_knee: DEFAULT_HIGHLIGHT_KNEE,
             air_ev: 0.0,

@@ -54,7 +54,7 @@
 use std::f64::consts::PI;
 
 /// The Earth's geometric albedo (NASA, Earth fact sheet).
-pub const EARTH_GEOMETRIC_ALBEDO: f64 = 0.434;
+pub const EARTH_GEOMETRIC_ALBEDO: f64 = crate::air_defaults::MOON_EARTH_GEOMETRIC_ALBEDO;
 /// The Earth's mean radius, metres (NASA, Earth fact sheet: volumetric
 /// mean radius).
 pub const EARTH_MEAN_RADIUS: f64 = 6_371_000.0;

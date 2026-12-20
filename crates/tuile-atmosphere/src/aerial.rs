@@ -40,23 +40,26 @@ use crate::params::AtmosphereFrame;
 ///
 /// Blue scatters about six times as strongly as red. That ratio is the whole of
 /// why distance looks blue and why sunsets do not.
-pub const RAYLEIGH_SCATTERING: [f32; 3] = [5.802e-6, 13.558e-6, 33.100e-6];
+pub const RAYLEIGH_SCATTERING: [f32; 3] = {
+    let r = crate::air_defaults::MEDIUM_RAYLEIGH_SCATTERING_PER_M;
+    [r[0] as f32, r[1] as f32, r[2] as f32]
+};
 
 /// The height over which Rayleigh density falls by `e` — the bulk of the air.
-pub const RAYLEIGH_SCALE_HEIGHT: f32 = 8_000.0;
+pub const RAYLEIGH_SCALE_HEIGHT: f32 = crate::air_defaults::MEDIUM_RAYLEIGH_SCALE_HEIGHT_M as f32;
 
 /// Mie scattering per metre at sea level: aerosols, haze, dust. Grey rather than
 /// coloured, and strongly forward-biased, which is why looking toward the sun
 /// through haze is bright and looking away from it is not.
-pub const MIE_SCATTERING: f32 = 21.0e-6;
+pub const MIE_SCATTERING: f32 = crate::air_defaults::VIEWER_MIE_SCATTERING_PER_M;
 
 /// Aerosols sit far lower than the air itself; above a couple of kilometres
 /// there is essentially none, which is why mountain air looks so clear.
-pub const MIE_SCALE_HEIGHT: f32 = 1_200.0;
+pub const MIE_SCALE_HEIGHT: f32 = crate::air_defaults::VIEWER_MIE_SCALE_HEIGHT_M;
 
 /// How forward-biased Mie scattering is. 0 would be isotropic; 0.76 is the usual
 /// figure for terrestrial haze.
-pub const MIE_ANISOTROPY: f32 = 0.76;
+pub const MIE_ANISOTROPY: f32 = crate::air_defaults::VIEWER_MIE_ANISOTROPY;
 
 /// Aerosols have to thin out well faster than the air they sit in, or a summit
 /// is as hazy as a valley floor and altitude stops reading as clarity. A build
@@ -142,7 +145,7 @@ impl Default for AerialAir {
             mie_scattering: MIE_SCATTERING,
             mie_scale_height: MIE_SCALE_HEIGHT,
             mie_anisotropy: MIE_ANISOTROPY,
-            strength: 1.0,
+            strength: crate::air_defaults::VIEWER_STRENGTH,
         }
     }
 }

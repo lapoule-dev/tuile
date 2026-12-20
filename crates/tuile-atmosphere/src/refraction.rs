@@ -38,8 +38,9 @@ use crate::params::AtmosphereParams;
 /// 1996's 2.83·10⁻⁴ for dry air at 550 nm at that temperature and
 /// pressure, and 9.6 km. With them the table is Bennett's within 0.21′ at
 /// the horizon and 0.03′ from 1° up (the tests below).
-pub const AIR_REFRACTIVITY: f64 = 2.87e-4;
-pub const AIR_REFRACTIVITY_SCALE_HEIGHT: f64 = 9_600.0;
+pub const AIR_REFRACTIVITY: f64 = crate::air_defaults::MEDIUM_REFRACTION_REFRACTIVITY;
+pub const AIR_REFRACTIVITY_SCALE_HEIGHT: f64 =
+    crate::air_defaults::MEDIUM_REFRACTION_SCALE_HEIGHT_M;
 
 /// How many apparent elevations a table holds.
 pub const TABLE_SIZE: usize = 256;

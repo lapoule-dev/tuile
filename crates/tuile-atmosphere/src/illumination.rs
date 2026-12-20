@@ -49,7 +49,7 @@ pub const DAYLIGHT_EV100: f32 = 15.0;
 
 /// How much of a light's difference from daylight, in stops, the camera's
 /// exposure makes up.
-pub const EXPOSURE_FOLLOWS: f32 = 0.75;
+pub const EXPOSURE_FOLLOWS: f32 = crate::air_defaults::CAMERA_EXPOSURE_FOLLOWS;
 
 /// The most, in stops, a dim light's exposure was raised over daylight's,
 /// when the exposure was capped. It is not any more: see [`shown_ev`].
@@ -58,7 +58,7 @@ pub const MAX_ADAPTATION_EV: f32 = 4.0;
 
 /// How dark the darkest night is shown: the scale, in stops, of
 /// [`shown_ev`]'s logarithm.
-pub const NIGHT_DEPTH_EV: f32 = 3.0;
+pub const NIGHT_DEPTH_EV: f32 = crate::air_defaults::CAMERA_NIGHT_DEPTH_EV;
 
 /// How much darker than daylight, in stops, a light `ev` stops from
 /// daylight's is shown (`ev` negative for a dimmer light): `(1 − F)·ev`
@@ -104,7 +104,7 @@ pub struct CameraResponse {
 /// weighs by its stops and not by its light: ε, the floor under which every
 /// part counts alike, in units of the night floor's light on level ground
 /// ([`ReferenceIllumination::NIGHT_FLOOR`]).
-pub const METER_FLOOR: f64 = 1.0;
+pub const METER_FLOOR: f64 = crate::air_defaults::CAMERA_METER_FLOOR;
 
 impl Default for CameraResponse {
     fn default() -> Self {
@@ -228,7 +228,7 @@ impl ReferenceIllumination {
 
     /// How far the camera's white balance goes towards a light's white:
     /// about a third — a golden hour stays golden, a sunset red.
-    pub const WHITE_ADAPTATION: f32 = 0.35;
+    pub const WHITE_ADAPTATION: f32 = crate::air_defaults::CAMERA_WHITE_ADAPTATION;
 
     /// **Provisional**, until an atmosphere model computes the light: the
     /// sun at `to_sun_ecef`, and the light the renderer's look already
