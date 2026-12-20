@@ -23,7 +23,7 @@ calls a tool server. All three produce the same document; every host plays
 it. The measure of each lot is what an author can do after it that they could
 not do before.
 
-## Four rules that fix the order
+## Five rules that fix the order
 
 - **A lot lands with its removal.** The pull request that makes the document
   say something deletes the older way of saying it, in the same change, with
@@ -36,6 +36,12 @@ not do before.
   TypeScript and the tool server are thin: they build the model's expressions
   and call its `validate` and `compile`. None of them holds a second copy of
   a rule.
+- **A host has no way in but the language.** Two crates are the interface:
+  the scene model and the player. Each lot makes private, in the crates
+  below, what it replaces; a census of the public interface is one of the
+  checks from S5 on, and must show no scene-stating item left below by S16
+  (`scene-language-design.md`, section 12). No drawing registry: what the
+  language lacks is added to the language.
 - **The schema is emitted, never written.** The JSON Schema of the document
   comes from the Rust types. The TypeScript types and the tool server's
   inputs are generated from it, so a binding cannot drift.

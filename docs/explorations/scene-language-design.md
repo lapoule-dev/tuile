@@ -28,7 +28,7 @@ ask the engine for by a call is said in the language:
 The language replaces the interface that says these things today. It does not
 sit beside it.
 
-## 2. Five rules
+## 2. Six rules
 
 1. **Data, never code.** A document is a JSON value. A handheld store forbids
    downloaded code and a stranger's document must run nothing. A function —
@@ -44,10 +44,13 @@ sit beside it.
    a colour scale, a look: each is defined once under a name and referred to.
    A scene is assembled from named parts, and a part can come from another
    document.
-5. **A closed set, and a host's registry.** The language knows a fixed list
-   of operators, layer kinds and actions, so every host can say whether it
-   plays a document before playing it. What the list lacks, a host registers
-   under a name; a host that does not know the name refuses with a sentence.
+5. **A closed set.** The language knows a fixed list of operators, layer
+   kinds and actions, so every host can say whether it plays a document
+   before playing it. What the list lacks is added to the language, for
+   every host; it is not reached around.
+6. **The language is the whole interface.** A host states a scene through a
+   document and changes it through patches, and has no other way. Section 12
+   says what that takes away from a host, and how it is enforced.
 
 ## 3. The shape of a document
 
@@ -228,7 +231,7 @@ holds a credential; it may name one, which the host resolves.
 | `series` | rows over time: a track, with named channels | a session record, or a table with a time column |
 | `model` | one 3D object | a binary glTF |
 | `inline` | a small value written in the document | a few points, a short table |
-| `host` | whatever the host registered under the name | |
+| `host` | bytes, features or rows the host provides under a name: data, never drawing | section 12 |
 
 ```yaml
 sources:
@@ -377,7 +380,7 @@ notion, one way to show, hide, fade, order and pick.
 | `grid` | features gathered into cells, drawn as cells or columns | the aggregate to colour and to raise by |
 | `model` | one 3D object at each position | orientation, scale, colour, animation clock |
 | `mesh` | geometry brought whole | — |
-| `host` | what the host registered under a name | the host's |
+| `beside` | a place in the order where a browser page's own layer framework draws | browser only; section 12 |
 
 Three choices hold the catalogue together.
 
@@ -447,7 +450,7 @@ the other. There are three ways to work together, from the lightest.
 3. **Draw beside the engine.** In a browser, the framework keeps drawing its
    own layers on the same page. The engine gives it, each frame, the view as
    that framework expects it (an eye in f64, a relative-to-eye view and
-   projection, the viewport) and takes a `host` layer in its order, so the
+   projection, the viewport) and takes a `beside` layer in its order, so the
    framework's picture is composed at the right depth. Occlusion by the
    relief needs the engine's depth, which it exposes for that purpose. This
    path is a browser's only, and a document that needs it says so in `needs`.
@@ -560,7 +563,86 @@ from the model.
 Open: where the tool server runs (beside a viewer, or headless with the
 film's renderer for `still`), and how it is given sources it may read.
 
-## 12. What a host does with a document
+## 12. A host cannot go beyond the language
+
+The engine has hosts that make films, phone applications and web pages.
+Today such a host reaches far below any scene vocabulary: it builds the
+traversal's view state itself, calls the camera's path functions one by one,
+implements the film's overlay trait and makes every mesh again each frame,
+reads the atmosphere's frame light to dim its own colours, drives the bake
+and the selection. Each of those is a place where two hosts draw the same
+thing differently, and where a change in the engine breaks a host.
+
+The language ends that. For everything that **describes or plays a scene**,
+a host has the document, patches, and what the player reports back. Nothing
+else is public to it.
+
+### What a host may do
+
+| a host may | through |
+|---|---|
+| state a scene | a document |
+| change a running scene | a patch |
+| give data the engine cannot fetch itself | a `host` source: bytes, features or rows under a name |
+| resolve a credential a source names | the credential resolver |
+| learn what happened | reports: the compiled scene's measures, picks, the clock, chapters reached, refusals |
+| choose the device's side | backend, surface, the budget's envelope, telemetry, its own interface |
+
+### What a host may no longer do
+
+| today | becomes |
+|---|---|
+| make overlay meshes itself, each frame | layers; a shape the catalogue lacks is added to the catalogue |
+| call path functions and assemble a camera | a camera expression; a missing operator is added to the algebra |
+| build a view state, a traversal, a selection | nothing: the player's work |
+| read the frame's light or air to restyle its own drawing | `lit` and `air` on a layer |
+| register a drawing callback, a custom layer, a custom element | nothing. There is no drawing registry |
+| hand the film its own order of what enters each frame | a scene, sampled |
+
+The earlier drafts of this design had a host register layers and elements
+under a name. That is withdrawn: a registry of drawing code is the door
+through which every host would leave the language. A host's need the
+language cannot meet is a gap **in the language**, closed there, in the open,
+for every host — never a private extension.
+
+### The one exception, and its fence
+
+`beside` (section 8) lets a browser page's own layer framework draw at a
+place in the order. It exists for interoperation with existing web
+visualisations, it is a browser capability a document must declare in
+`needs`, and it gives that framework a view and a depth — not the engine's
+internals. A film, a phone and a headset do not have it, so a scene that
+must play everywhere cannot depend on it.
+
+### How it is enforced
+
+A rule that is only written is not held. Four mechanisms, in the plan's
+lots:
+
+1. **Two crates are the interface**: the scene model, and the player (one
+   per kind of host: interactive, film, export). A host depends on those and
+   on nothing below.
+2. **The crates below stop being an interface.** Their items a host used are
+   made private or moved behind the player as each lot lands (the plan's
+   rule: a lot lands with its removal). What remains public below is public
+   to the engine's own crates only, and marked so.
+3. **A census in the checks.** The public interface of the two crates is
+   recorded; a change to it is a reviewed change. A second census lists
+   every public item of the crates below that is not used by the engine
+   itself: it must reach zero for scene-stating items by version 1.
+4. **A conformance suite a host runs.** A host proves it plays the
+   reference documents; it has nothing else to prove, because it has no
+   other way in.
+
+### What is not a scene
+
+Serving tiles, storing them, baking packs and running a render farm are not
+described by a scene document. They keep their own interfaces, and this
+design does not narrow them. The boundary between the two is itself a
+decision (section 15): the farm and the bake take a scene as their input,
+and whether a host may still call below them is to be settled there.
+
+## 13. What a host does with a document
 
 `validate → resolve → compile → play`, as in the proposal, with three
 precisions.
@@ -581,7 +663,7 @@ the versions it knows and refuses others. From version 1, a minor version
 only adds; a host plays a document of its major version whose `needs` it
 meets, and a document never relies on a host ignoring what it does not know.
 
-## 13. What the language does not do
+## 14. What the language does not do
 
 - Run code, in any form, from any source.
 - Hold credentials.
@@ -590,7 +672,7 @@ meets, and a document never relies on a host ignoring what it does not know.
 - Replace the baked forms: a pack and a tape stay what a film and a recorder
   write. A document is what they are made from.
 
-## 14. Open decisions, gathered
+## 15. Open decisions, gathered
 
 1. Where the model lives: a new crate above the camera and planetary crates.
 2. Imports resolved by the host, or flattened by the authoring tool.
@@ -603,8 +685,11 @@ meets, and a document never relies on a host ignoring what it does not know.
 8. The depth buffer offered to a `host` layer, and on which hosts.
 9. Where the tool server runs.
 10. Whether a pose carries roll.
+11. Where the scene boundary stops: whether the bake, the farm and the tile
+    server stay callable by a host, or take a scene and nothing else.
+12. Whether `beside` is worth being the one exception to rule 6.
 
-## 15. What this design rests on, and what it has not read
+## 16. What this design rests on, and what it has not read
 
 Read: the proposal; the overlay crate's public types (`OverlayMesh` and its
 four settings); the film's `Look` fields; the planetary `Sources` contract;
