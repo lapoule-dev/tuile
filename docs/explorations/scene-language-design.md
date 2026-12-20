@@ -1008,6 +1008,38 @@ The engine ships a generic controller. Whatever laws a product gives its
 own camera are written in that product, over the same inputs, and shipped
 with it; none is named or described in this language.
 
+### Moves a host asks for
+
+A person presses a button; the host does not rewrite the scene, it asks the
+camera for a move. These are **actions**, the same set a tap uses
+(section 10), available to every host as cheap calls and recorded like
+patches, so a session replays.
+
+| action | does | known from |
+|---|---|---|
+| `fly_to` | takes the eye to a place, a thing or a framing | the "fly to" of every web map and 3D globe library |
+| `follow` / `release` | attaches the camera to a subject, or lets it go | the tracked entity of 3D globes, the tracking modes of mobile map kits |
+| `frame` | holds named things in the picture, with a margin; `extent: growing` reframes as they grow | "fit bounds" |
+| `go` | moves the scene's date to an instant or a chapter | a globe's clock and timeline |
+
+`fly_to` says how it travels, with `by`:
+
+- `glide` — the eye moves along the great circle at its height, the
+  engine's existing flight between two views;
+- `arc` — it rises, crosses and descends, so that the picture's apparent
+  speed stays even over a long way (the smooth zoom-and-pan path of van
+  Wijk and Nuij, 2003);
+- `cut` — it is there at once.
+
+With `by` left out the engine chooses from the distance, continuously.
+`over_s` or a speed bounds it. An action interrupts inertia and is
+interrupted by a touch; `clear` holds throughout.
+
+```yaml
+- { name: summits, kind: icon, from: { ref: peaks },
+    on_tap: { fly_to: { frame: feature, by: arc, over_s: 3 } } }
+```
+
 A scene with no planned span at all is `camera: { hand: free, planned: … }`:
 a free viewer is the smallest case of the same grammar, not a different
 mode.
