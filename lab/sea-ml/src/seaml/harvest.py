@@ -1,0 +1,193 @@
+"""The pilot harvest: footprint windows around the pilot sites, with their inputs and their water labels.
+
+A sample is one footprint tile (`mercator.FOOTPRINT_Z`) seen as its `Window`: the Bing imagery at the
+reference level with its margin (what the network reads, `MARGIN_PX` past every edge so that two neighbours
+see the same context), the Cesium World Terrain water mask over it, and JRC Global Surface Water occurrence
+over it, both resampled to the footprint's own grid (`TILE` a side). Depth and colour labels join later, from
+their own sources, keyed by the same window.
+
+Windows are a contiguous block around each site, so that P4 can test the seams on real neighbours. Writing
+is idempotent: a sample already on disk is skipped, a new one is written under a temporary name and renamed,
+so an interrupted run resumes where it stopped.
+
+    python -m seaml.harvest --env <tuile>/.env --out data/pilot --cache cache [--per-site 500] [--until 07:00]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import io
+import json
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+
+from . import jrc, mercator, terrain
+from .mercator import TILE, Window
+from .sites import SITES
+
+PILOT = {
+    "mauritius-le-morne": "reef-lagoon",
+    "leman-lavaux": "lake",
+    "rhone-avignon": "river",
+    "wadden-ameland": "turbid",
+    "svalbard-isfjorden": "ice",
+    "azores-faial": "ocean",
+}
+
+
+def block(lon: float, lat: float, n: int) -> list[Window]:
+    """About `n` footprint windows in a square block centred on the site's tile, nearest first."""
+    c = mercator.footprint_of(lon, lat)
+    side = max(1, math.ceil(math.sqrt(n)))
+    half = side // 2
+    cells = [(dx, dy) for dy in range(-half, side - half) for dx in range(-half, side - half)]
+    cells.sort(key=lambda d: (d[0] ** 2 + d[1] ** 2, d))
+    return [c.neighbour(dx, dy) for dx, dy in cells[:n]]
+
+
+def imagery(w: Window, bing, cache: Path) -> np.ndarray | None:  # type: ignore[no-untyped-def]
+    """The window's imagery, (side, side, 3) u8; None when a tile is missing (a hole is not a sample)."""
+    from PIL import Image
+
+    out = np.zeros((w.side, w.side, 3), np.uint8)
+    for x, y, dx, dy in w.tiles():
+        body = bing.tile(w.iz, x, y, cache)
+        if body is None:
+            return None
+        img = np.asarray(Image.open(io.BytesIO(body)).convert("RGB"))
+        x0, y0 = max(dx, 0), max(dy, 0)
+        x1, y1 = min(dx + TILE, w.side), min(dy + TILE, w.side)
+        out[y0:y1, x0:x1] = img[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+    return out
+
+
+def footprint_grid(w: Window) -> tuple[np.ndarray, np.ndarray]:
+    """Longitude and latitude of the centres of the footprint's TILE x TILE cells."""
+    s = w.scale
+    m = w.margin
+    idx = (np.arange(TILE) + 0.5) * s + m
+    lons = np.array([w.lonlat(float(i), float(m))[0] for i in idx])
+    lats = np.array([w.lonlat(float(m), float(i))[1] for i in idx])
+    return np.meshgrid(lons, lats)
+
+
+def cwt_mask(w: Window, t: terrain.Terrain) -> np.ndarray:
+    """The terrain's water mask on the footprint grid: 1 water, 0 land, 255 where the terrain has no tile."""
+    lon, lat = footprint_grid(w)
+    z = terrain.terrain_level_for(mercator.metres_per_pixel(float(lat.mean()), mercator.FOOTPRINT_Z), float(lat.mean()))
+    out = np.full(lon.shape, 255, np.uint8)
+    for zz in range(z, -1, -1):
+        todo = out == 255
+        if not todo.any():
+            break
+        for (i, j) in zip(*np.nonzero(todo)):
+            v = t.water_at(float(lon[i, j]), float(lat[i, j]), zz)
+            if v is not None:
+                out[i, j] = 1 if v else 0
+    return out
+
+
+def jrc_occurrence(w: Window) -> np.ndarray:
+    """JRC occurrence (0-100 %, 255 no data) on the footprint grid, nearest pixel."""
+    lon, lat = footprint_grid(w)
+    west, east = float(lon.min()), float(lon.max())
+    south, north = float(lat.min()), float(lat.max())
+    out = np.full(lon.shape, jrc.NODATA, np.uint8)
+    name_corners = {jrc.tile_name(west + 1e-9, north - 1e-9), jrc.tile_name(east - 1e-9, south + 1e-9)}
+    if len(name_corners) != 1:
+        for i in range(lon.shape[0]):  # a window across a 10-degree edge: point by point
+            vals = jrc.water_at([(float(a), float(b)) for a, b in zip(lon[i], lat[i])])
+            out[i] = [jrc.NODATA if v is None else v for v in vals]
+        return out
+    pad = 0.0005
+    occ = jrc.occurrence(west - pad, south - pad, east + pad, north + pad)
+    if occ is None:
+        return out
+    h, wd = occ.shape
+    cols = np.clip(((lon - (west - pad)) / (east - west + 2 * pad) * wd).astype(int), 0, wd - 1)
+    rows = np.clip((((north + pad) - lat) / (north - south + 2 * pad) * h).astype(int), 0, h - 1)
+    return occ[rows, cols].astype(np.uint8)
+
+
+def sample_path(out: Path, site: str, w: Window) -> Path:
+    return out / site / f"{w.fz}_{w.fx}_{w.fy}.npz"
+
+
+def write_once(path: Path, **arrays: np.ndarray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part.npz")
+    np.savez_compressed(tmp, **arrays)
+    tmp.replace(path)
+
+
+def deadline(until: str | None) -> float:
+    if not until:
+        return math.inf
+    h, m = map(int, until.split(":"))
+    now = dt.datetime.now()
+    end = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if end <= now:
+        end += dt.timedelta(days=1)
+    return end.timestamp()
+
+
+def main() -> None:
+    from aerial.bing import Bing  # noqa: PLC0415 — the aerial lab's client: the token stays in memory
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--env", type=Path, required=True)
+    ap.add_argument("--out", type=Path, default=Path("data/pilot"))
+    ap.add_argument("--cache", type=Path, default=Path("cache"))
+    ap.add_argument("--per-site", type=int, default=500)
+    ap.add_argument("--until", default=None, help="local HH:MM to stop at")
+    ap.add_argument("--sites", default=",".join(PILOT))
+    a = ap.parse_args()
+
+    import aerial.bing as ab
+
+    read = ab._token
+    ab._token = lambda env=a.env: read(env)  # Bing.connect reads the token from its default path otherwise
+    end = deadline(a.until)
+    bing = Bing.connect()
+    ter = terrain.Terrain.connect(a.cache / "terrain", a.env)
+    by_name = {s.name: s for s in SITES}
+    journal = a.out / "journal.jsonl"
+    a.out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    for name in a.sites.split(","):
+        site = by_name[name]
+        made = skipped = holes = 0
+        for w in block(site.lon, site.lat, a.per_site):
+            if time.time() > end:
+                print(f"deadline reached at {name}", flush=True)
+                return
+            p = sample_path(a.out, name, w)
+            if p.exists():
+                skipped += 1
+                continue
+            img = imagery(w, bing, a.cache / "bing")
+            if img is None:
+                holes += 1
+                continue
+            mask = cwt_mask(w, ter)
+            occ = jrc_occurrence(w)
+            write_once(p, imagery=img, cwt=mask, jrc=occ,
+                       window=np.array([w.fz, w.fx, w.fy, w.iz, w.margin], np.int32))
+            made += 1
+            with journal.open("a") as j:
+                j.write(json.dumps({"site": name, "kind": PILOT.get(name, site.kind), "fz": w.fz, "fx": w.fx,
+                                    "fy": w.fy, "cwt_water": float((mask == 1).mean()),
+                                    "jrc_water": float(((occ >= 50) & (occ <= 100)).mean()),
+                                    "bing_requests": bing.requests_made, "t": round(time.time() - t0, 1)}) + "\n")
+            if made % 25 == 0:
+                print(f"{name}: {made} new, {skipped} kept, {holes} holes, {bing.requests_made} Bing requests, "
+                      f"{time.time() - t0:.0f}s", flush=True)
+        print(f"{name} done: {made} new, {skipped} kept, {holes} holes", flush=True)
+
+
+if __name__ == "__main__":
+    main()
