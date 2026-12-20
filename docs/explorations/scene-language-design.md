@@ -31,10 +31,13 @@ sit beside it.
 
 ## 2. Six rules
 
-1. **Data, never code.** A document is a JSON value. A handheld store forbids
-   downloaded code and a stranger's document must run nothing. A function —
-   an accessor, a formatter, a callback — is always an *expression*: a small
-   tree of named operators, evaluated by the engine.
+1. **A document is data; code reaches it by three stated roads.** A
+   document is a value, and playing one runs nothing that was not declared.
+   That is not a ban on code: an author must be able to bring their own
+   camera, their own layer, their own anything, written in Rust, Python or
+   TypeScript. Section 5b says how — traced into the algebra, sampled into
+   data, or carried as a sandboxed module named by its digest — and what
+   each road costs.
 2. **Intents, never volumes.** Nothing about memory, caches or loads in
    flight is written. The graphics budget reads the compiled scene.
 3. **One vocabulary of expressions for everything that varies.** The camera's
@@ -45,10 +48,11 @@ sit beside it.
    a colour scale, a look: each is defined once under a name and referred to.
    A scene is assembled from named parts, and a part can come from another
    document.
-5. **A closed set.** The language knows a fixed list of operators, layer
-   kinds and actions, so every host can say whether it plays a document
-   before playing it. What the list lacks is added to the language, for
-   every host; it is not reached around.
+5. **A known set, extended in the open.** The language knows a list of
+   operators, layer kinds and actions, so every host can say whether it
+   plays a document before playing it. An author extends that list with
+   their own implementations (section 5b); an extension is declared, named
+   by its digest, and sees the language's interface and nothing below it.
 6. **The language is the whole interface.** A host states a scene through a
    document and changes it through patches, and has no other way. Section 12
    says what that takes away from a host, and how it is enforced.
@@ -217,6 +221,152 @@ camera: { use: shots.orbit, with: { … } }
 Open: whether imports are resolved by the host at load, or flattened by the
 authoring tool so that a played document is always whole. Flattening keeps
 hosts simpler and offline play trivial; it is this design's leaning.
+
+## 5b. Bringing your own code
+
+The cameras, layers and laws that ship are a library, not the limit. An
+author must be able to supply their own implementation of anything — a
+camera rig, an operator, a pace law, a constraint, a layer, a format, a
+provider — in Rust, Python or TypeScript. Three roads, tried in this order.
+
+### Road 1: traced — your function becomes an expression
+
+The author writes ordinary code in their language, over the language's
+value types. Those types are symbolic: an operation on them does not
+compute, it records. Calling the function once yields the expression tree,
+and the engine — in Rust, on every target — evaluates it.
+
+```python
+@camera
+def chase(flight, t):
+    subject = flight.at(t).smooth(1.5)
+    speed   = flight.channel("speed").at(t)
+    back    = lerp(400, 2500, (speed / 60).clamp(0, 1))      # farther when faster
+    side    = 30 * sin(t / 7)                                # a slow weave
+    return follow(subject, heading=flight.heading(t) + side, pitch_deg=35, distance_m=back)
+
+scene = Scene(camera=chase(series("flight")), …)
+```
+
+```ts
+const chase = camera((flight, t) => {
+  const speed = flight.channel("speed").at(t);
+  return follow(flight.at(t).smooth(1.5),
+                { distance_m: lerp(400, 2500, speed.div(60).clamp(0, 1)), pitch_deg: 35 });
+});
+```
+
+```rust
+#[camera]
+fn chase(flight: Series, t: Time) -> Pose {
+    let back = lerp(400.0, 2500.0, (flight.channel("speed").at(t) / 60.0).clamp(0.0, 1.0));
+    follow(flight.at(t).smooth(1.5)).pitch_deg(35.0).distance_m(back)
+}
+```
+
+The three produce the same expression, with the same digest. Nothing of
+Python or TypeScript is left in the document: the algebra is rewritten into
+the engine's, transparently, and the result plays on a phone, in a page and
+in a film, deterministically.
+
+What tracing can carry: arithmetic, the operators, `select` on a condition,
+a loop whose count is known when traced (it is unrolled), calls to other
+traced functions, parameters. What it cannot: a branch on a value known
+only at play time written as the host language's `if` (the tracer refuses
+it and says to use `select`), unbounded iteration, state kept between
+calls, I/O, a library's native numerics. The algebra therefore needs to be
+rich enough that road 1 is the usual one: general arithmetic and
+trigonometry on every value type, `select`, `integrate` and `differentiate`
+over time, `filter` (the smoothers as one family), `solve` (a bounded
+fixed point or minimisation over a scalar), and reductions over a series.
+
+### Road 2: sampled — your program's result becomes data
+
+Any code at all — a solver, a neural network, a physics library — may run
+**when the scene is authored**, and hand over what it computed: a series of
+poses, a table, a mesh. The document holds that data, by digest. It plays
+everywhere and is as deterministic as a file.
+
+```python
+poses = my_optimiser(track, terrain)             # anything: numpy, a model, hours of compute
+scene = Scene(camera=sampled(poses, per_second=60).clear(60), …)
+```
+
+Its limit is that it is fixed: it cannot answer a hand, a live source or a
+change of pace. The engine's operators still apply on top of it (`clear`,
+`blend`, `retime`), which recovers part of that.
+
+### Road 3: a module — your code runs in the player
+
+When the logic must run at play time and the algebra cannot say it, the
+author ships a **module**: code compiled to a sandboxed, portable binary
+(WebAssembly), implementing one of the language's extension interfaces.
+
+```yaml
+needs: [modules]
+define:
+  my-rig:
+    module: { from: { url: "https://store.example/rig.wasm" }, digest: "sha256:…",
+              implements: pose-signal, params: { stiffness: number } }
+camera: { use: my-rig, with: { stiffness: 0.8 }, subject: { series: flight } }
+```
+
+- **Any language that compiles to it**: Rust directly; TypeScript and
+  Python through their toolchains to that target, with the size and speed
+  those bring. The authoring packages build and digest the module.
+- **It sees the interface, never the engine.** A module is called with
+  values of the language and returns values of the language. It has no
+  file, no network, no clock of its own, no access to the GPU or the
+  budget; what it needs of the world it asks through the same queries a
+  host has (`height`, a series' row).
+- **It is deterministic and metered**: fixed fuel per call, no threads, no
+  randomness but a seeded stream the scene provides. A module that exceeds
+  its fuel is a refusal, with a `planned` fallback where one is required.
+- **A host says whether it runs modules.** It is a capability. A store that
+  forbids downloaded code is met by bundling the module with the
+  application, by its digest; a film render and a page run them freely.
+- **A host that links Rust** may register a native implementation of the
+  same interface under the same digest-named contract, for speed. It is the
+  same interface: native code gets no more than a module does.
+
+### The extension interfaces
+
+One per thing an author may replace. Each is small, and stated in the
+language's own values.
+
+| interface | given | returns | replaces or adds |
+|---|---|---|---|
+| `scalar-signal`, `pose-signal` | a time, parameters, the queries | a value | an operator, a camera rig, a pace law |
+| `constraint` | a pose, the scene's queries | a corrected pose and a verdict | `keep_in_sight` and its kin |
+| `hand` | the gesture stream, the current pose, bounds | a pose | a way to steer |
+| `layer` | the layer's data, parameters, and — if it asks — the view | geometry: positions, colours, the layer's settings | a layer kind |
+| `format` | a value, a locale | text | a number or date format |
+| `provider` | a request for a tile, a feature set, rows | bytes or rows | a place content comes from |
+| `scale` | a value | a number or a colour | a data mapping |
+
+A `layer` module returns **geometry, not drawing**: the engine draws it,
+with its depth, its light, its budget and its precision rules. That is what
+keeps a custom layer correct on every host and inside the memory envelope,
+and it is the line this design holds: an author may replace what is
+computed, never how the engine draws or what it loads.
+
+### Which road, when
+
+| need | road |
+|---|---|
+| a camera or a law that is arithmetic over the scene's values | 1 |
+| a result of heavy or exotic computation, fixed once computed | 2 |
+| logic that must react at play time and that the algebra cannot say | 3 |
+
+The authoring packages try road 1 first and say why when it fails, naming
+the line. They never fall to road 3 silently: a module is a capability a
+scene declares.
+
+Open: the module format's exact profile and its cost in each host; whether
+TypeScript and Python modules are practical in size, or whether road 3 is
+in practice Rust plus the traced road for the others; the fuel a call may
+spend; the list of algebra operators needed for road 1 to cover the
+cameras that exist today.
 
 ## 6. Sources
 
@@ -951,14 +1101,16 @@ else is public to it.
 | call path functions and assemble a camera | a camera expression; a missing operator is added to the algebra |
 | build a view state, a traversal, a selection | nothing: the player's work |
 | read the frame's light or air to restyle its own drawing | `lit` and `air` on a layer |
-| register a drawing callback, a custom layer, a custom element | nothing. There is no drawing registry |
+| register a drawing callback that reaches the renderer | a `layer` module or traced layer that returns geometry (section 5b) |
 | hand the film its own order of what enters each frame | a scene, sampled |
 
-The earlier drafts of this design had a host register layers and elements
-under a name. That is withdrawn: a registry of drawing code is the door
-through which every host would leave the language. A host's need the
-language cannot meet is a gap **in the language**, closed there, in the open,
-for every host — never a private extension.
+An author's own code is not a way around this. It comes by the three
+roads of section 5b, and on each it meets the language's interface: a
+traced function is the algebra, sampled data is data, and a module is
+called with the language's values and returns them. A custom layer returns
+geometry and the engine draws it. What a host may not do is draw by itself
+inside the engine's frame, read the engine's internals, or decide what is
+loaded.
 
 ### The one exception, and its fence
 
@@ -1049,7 +1201,8 @@ meets, and a document never relies on a host ignoring what it does not know.
 
 ## 14. What the language does not do
 
-- Run code, in any form, from any source.
+- Run code that a scene did not declare, or give code anything but the
+  language's own interface.
 - Hold credentials.
 - Address the graphics budget.
 - Describe the host's own interface: its menus, its buttons, its pages.

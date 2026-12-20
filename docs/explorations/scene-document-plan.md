@@ -40,8 +40,8 @@ not do before.
   the scene model and the player. Each lot makes private, in the crates
   below, what it replaces; a census of the public interface is one of the
   checks from S5 on, and must show no scene-stating item left below by S16
-  (`scene-language-design.md`, section 12). No drawing registry: what the
-  language lacks is added to the language.
+  (`scene-language-design.md`, section 12). An author's own code comes by tracing,
+  sampling or a module, and meets the same interface.
 - **The schema is emitted, never written.** The JSON Schema of the document
   comes from the Rust types. The TypeScript types and the tool server's
   inputs are generated from it, so a binding cannot drift.
@@ -94,6 +94,8 @@ merged.
 | S7b | The player's reports and queries: anchors, project, height, verdicts, clock, credits | S6 | have a host draw its own interface exactly over the scene, and refuse a bad film |
 | S7c | Camera constraints solved against the ground as drawn: keep in sight, keep in frame; the solved camera as a value with a digest | S6 | say what must stay in the picture |
 | S8 | The Python package: operators, `compile`, the report, the still | S7 | write a scene in a notebook |
+| S8b | Tracing: a function written over the language's values in Python, TypeScript or Rust becomes an expression; the algebra widened (trigonometry, `select`, `integrate`, `filter`, `solve`) until today's cameras are expressible; sampled results as data | S8, S9 | write their own camera in their own language and have it play everywhere |
+| S8c | Modules: the extension interfaces, the sandboxed runtime in each host, fuel and determinism, digests | S8b | ship logic the algebra cannot say |
 | S9 | The TypeScript package: generated types, a builder, `play` in the page's worker. `ViewerOptions` loses its scene options for one `scene`; the package's major version moves | S6 | write and embed a scene in a web page |
 | S10 | The camera's spans left to a hand (`look`, `orbit`, `free`, `scrub`), each with its planned fallback; chapters; a layer's tap and its closed actions | S6 | make a scene interactive |
 | S11 | The handheld apps play a scene, hand spans included; their scene-stating launch arguments and plist keys are removed | S10 | ship an interactive scene to a phone |
