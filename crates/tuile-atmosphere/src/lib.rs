@@ -13,6 +13,7 @@ pub mod frame_light;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
 pub mod hillaire;
+pub mod horizon;
 pub mod illumination;
 pub mod limb;
 pub mod look;
@@ -28,6 +29,7 @@ pub mod stars;
 pub mod sun;
 pub mod towns;
 pub mod tuning;
+pub mod twilight;
 pub mod veil;
 
 pub use aerial::{AerialAir, AerialPerspective, WGSL};

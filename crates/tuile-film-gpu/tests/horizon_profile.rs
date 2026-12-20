@@ -567,40 +567,26 @@ struct Model {
     through: Vec<[f64; 3]>,
 }
 
+/// [`tuile_atmosphere::horizon::horizon_profile`], the model's own, at the
+/// bins' angles.
 fn cpu_model(case: &Case) -> Model {
     let lut = LutAtmosphere::of(AtmosphereParams::default());
-    let r = tuile_atmosphere::hillaire::LUT_RADIUS;
-    let h = case.height.max(0.0);
-    let tangent = -(r / (r + h)).acos();
     let (az, el) = (case.sun.0.to_radians(), case.sun.1.to_radians());
     let sun = DVec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
-    let n = bins();
-    let mut m = Model {
-        light: Vec::with_capacity(n),
-        through: Vec::with_capacity(n),
-    };
-    for i in 0..n {
-        let e = tangent + (bin_centre(i) / 60.0).to_radians();
-        let dir = DVec3::new(0.0, e.cos(), e.sin());
-        let ray = lut.march(h, dir, sun, None, 1024, false);
-        let mut light = ray.inscattered;
-        // The march lights the ground it ends on by the sun alone: the
-        // sky's light on it too, as the GPU's ground has.
-        let r0 = r + h;
-        let disc = r0 * r0 * dir.z * dir.z - (r0 * r0 - r * r);
-        if dir.z < 0.0 && disc >= 0.0 {
-            let t = -r0 * dir.z - disc.sqrt();
-            let up = (DVec3::new(0.0, 0.0, r0) + dir * t).normalize();
-            let sky = lut.level_irradiance(0.0, up.dot(sun));
-            let albedo = lut.params().ground_albedo / std::f64::consts::PI;
-            for c in 0..3 {
-                light[c] += ray.transmittance[c] * sky[c] * albedo;
-            }
-        }
-        m.light.push(light);
-        m.through.push(ray.transmittance);
+    let elevations: Vec<f64> = (0..bins())
+        .map(|i| (bin_centre(i) / 60.0).to_radians())
+        .collect();
+    let profile = tuile_atmosphere::horizon::horizon_profile(
+        &lut,
+        case.height.max(0.0),
+        sun,
+        &elevations,
+        1024,
+    );
+    Model {
+        light: profile.samples.iter().map(|s| s.light).collect(),
+        through: profile.samples.iter().map(|s| s.through).collect(),
     }
-    m
 }
 
 /// The width of the transition, arc-minutes: between where the light
