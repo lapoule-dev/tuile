@@ -315,13 +315,13 @@ fn the_look_and_the_camera_are_todays_to_the_bit() {
     // The veil's law as `veil.rs` fitted it: no bound, a release of one.
     same("veil bound", tuning::DEFAULT_VEIL_BOUND, 0.0f32);
     same("veil release", tuning::DEFAULT_VEIL_RELEASE, 1.0f32);
-    // The local tone's candidate from the acceptance stills (`tone.rs`).
+    // The local tone off until it is fitted (`tone.rs`).
     same(
         "local tone strength",
         tuning::DEFAULT_LOCAL_TONE.strength,
-        0.55f32,
+        0.0f32,
     );
-    same("local tone clamp", tuning::DEFAULT_LOCAL_TONE.clamp, 2.0f32);
+    same("local tone clamp", tuning::DEFAULT_LOCAL_TONE.clamp, 1.5f32);
     same(
         "local tone latitude",
         tuning::DEFAULT_LOCAL_TONE.latitude,
