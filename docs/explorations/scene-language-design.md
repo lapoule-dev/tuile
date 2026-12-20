@@ -18,7 +18,8 @@ describes it and does not program the engine. Everything they would otherwise
 ask the engine for by a call is said in the language:
 
 - where the ground and its pictures come from;
-- how the scene is lit and what the air does;
+- what time it is, what shines, what the air does and how the picture is
+  rendered;
 - where the camera goes, and at what pace;
 - what is drawn over the ground: tracks, markers, extruded shapes, 3D
   objects, and the layers of a data visualisation;
@@ -54,18 +55,50 @@ sit beside it.
 scene: 0                       # the language's version
 needs: [tilesets, models]      # capabilities the document requires
 
-define:   { … }                # named expressions and parts (section 5)
-sources:  { … }                # where bytes come from (section 6)
-light:    { … }                # clock, sun, air, look (section 7)
-layers:   [ … ]                # everything drawn, in order (section 8)
-camera:   { … }                # a pose expression (section 9)
-pace:     { … }                # scene time for each instant shown
-passages: [ … ]                # where a hand may take over (section 10)
+define:     { … }              # named expressions and parts (section 5)
+sources:    { … }              # where bytes come from (section 6)
+time:       { … }              # the date, and how fast it runs (section 7)
+sky:        { … }              # the sun, the Moon, the stars (section 7)
+atmosphere: { … }              # the air: what it scatters, hides and tints (section 7)
+look:       { … }              # how the camera renders the picture (section 7)
+layers:     [ … ]              # everything drawn, the sea included, in order (section 8)
+camera:     { … }              # a pose expression (section 9)
+passages:   [ … ]              # where a hand may take over (section 10)
 ```
 
-Seven parts, each optional but `scene`. An empty document is a lit globe
-seen from far with the host's default sources. YAML is used in this text for
-reading; the document is JSON, and a host accepts nothing else.
+Nine parts, each optional but `scene`. An empty document is a globe under
+today's sky, seen from far, with the host's default sources.
+
+### Two notations, one document
+
+A document is a tree of maps, lists, strings, numbers and booleans. It has
+two notations, and every host reads both.
+
+- **JSON** is the interchange form: what a program emits, what a tool server
+  returns, what is stored and shared.
+- **YAML** is the hand's form: comments, little punctuation, readable
+  expressions. It is what the examples of this text use.
+
+They must mean the same thing, so the YAML accepted is a **strict profile**,
+not the whole of it:
+
+- the core schema of version 1.2 only: `no`, `on`, `yes` are strings, never
+  booleans;
+- no anchors, aliases or merge keys (naming and reuse are `define`'s work),
+  no tags, one document per file;
+- a duplicate key is refused, in both notations;
+- a number is a number in both: `1.10` is 1.1, and a version or an
+  identifier that looks like one must be quoted — the schema says which
+  fields are strings, and a number found there is refused with that advice.
+
+A document's **digest** is taken on its canonical JSON (sorted keys, shortest
+numbers), never on the text: the same scene written in either notation, with
+or without comments, has one digest, and a film names itself by it. The
+profile's reader is one implementation, in Rust, compiled to every target;
+no surface parses YAML with its own library.
+
+Open: the cost of that reader in the wasm build, to be measured; if it is
+not negligible the browser reads YAML in the page's worker only.
 
 ## 4. Expressions
 
@@ -101,7 +134,7 @@ An expression has a **domain**: what it may depend on.
 | domain | depends on | where it is allowed |
 |---|---|---|
 | constant | nothing | everywhere |
-| time | the scene clock | any animated property; the camera; the light |
+| time | the scene clock | any animated property; the camera; the sky, the atmosphere and the look |
 | feature | one row of a layer's data (`get`) | a layer's per-feature properties |
 | feature × time | both | per-feature properties of an animated layer |
 | view | the camera (distance, zoom, lines of the picture) | sizes and visibility only |
@@ -216,41 +249,92 @@ not exist is refused before anything is fetched.
 Open: the columnar encoding accepted (one, chosen for its readers on every
 target, wasm included), and a size above which a source must be tiled.
 
-## 7. Light
+## 7. Time, sky, atmosphere and look
 
-Everything that makes the picture's light is one part, and each of its
-numbers is an expression of time.
+Four parts of the first level say when it is, what shines, what the air does
+to that light, and how the camera records the result. They are separate
+because an author changes them for different reasons, and because each has
+its own truth: the first two are astronomy, the third is physics, the fourth
+is photography.
+
+### `time`
 
 ```yaml
-light:
-  clock:  { at: "2026-06-21T19:42:00Z", rate: 30 }
-  sun:    real                       # from the clock; or { azimuth_deg, elevation_deg }
-  moon:   real
-  stars:  on
-  air:    { use: looks.alpine-evening }        # or its numbers: turbidity, haze…
-  sea:    on
-  look:
-    exposure_ev: { keys: [[0, 0], [60, -1.5]] }
-    contrast: 1.05
-    saturation: 0.95
-    white_balance: daylight
-  ground: lit                        # lit, or flat as the pictures are
+time:
+  at:   "2026-06-21T19:42:00Z"       # the scene's instant at its start
+  pace: { keys: [[0, 0], [30, 1200], [50, 1400], [90, 5400]] }
 ```
 
-- **The clock is the only cause.** The sun's and the Moon's places, the
-  sky's colours and the stars follow it. A document that sets the sun by hand
-  says so and loses the Moon's phase with it.
-- **`air` and `look` are the two things an author tunes.** `air` is physical
-  (how clear, how hazy, how high the haze); `look` is the picture's rendering
-  (exposure, contrast, saturation, white balance). Both accept a named preset
-  and overrides.
-- **What stays the renderer's**: the number of march steps, table sizes, the
-  camera's response curve. They are quality, set by the host and its budget.
-- **A layer says whether it takes the scene's light** (section 8): a data
-  layer's colours are data and are not dimmed at dusk unless asked.
+`at` is a date. `pace` gives the scene's seconds elapsed for each second
+shown: a constant rate (`pace: 30`), or a curve that slows over a climb. A
+series' rows, the sky and every time expression read this one clock. The
+camera's expression does not change when the pace does.
 
-Open: which of the look's numbers a film may set that an interactive host
-may ignore, stated as capabilities.
+### `sky`
+
+```yaml
+sky:
+  sun:   real                        # or { azimuth_deg: 250, elevation_deg: 8 }
+  moon:  real                        # or off; its phase follows the date
+  stars: on
+```
+
+By default the sky is the real one for `time`. A document that sets the sun
+by hand says so, and keeps a Moon only if it sets that too.
+
+### `atmosphere`
+
+The air is a part of its own. It is what turns a lit globe into a place: the
+blue overhead, the red at the horizon, the distance fading, the valley's
+haze, the towns' glow at night. It is physical, and it is the same air for
+the ground, the layers drawn in it and the sky seen through it.
+
+```yaml
+atmosphere:
+  use: looks.alpine-evening          # a named atmosphere, then overrides
+  clarity: 0.8                       # 1: after rain; 0: a hazy summer afternoon
+  haze:  { density: 0.3, top_m: 1800 }     # a layer of haze and where it ends
+  refraction: on                     # the air lifts what is near the horizon
+  aerial_perspective: on             # distance fades and tints the ground
+  towns: { glow: 1.0 }               # the lights of towns at night
+```
+
+- **It can be absent.** `atmosphere: off` is a globe in space light: no sky
+  colour, no fading. A host for a diagram wants this.
+- **Its numbers are an author's, not the model's.** `clarity` and `haze` are
+  what someone tunes; the scattering coefficients they stand for are the
+  engine's, and a document that wants them exactly sets them under
+  `physical:` and accepts that few hosts read all of them.
+- **Each number is an expression of time.** Haze lifting through a morning
+  is `{ keys: … }` on `haze.density`.
+- **A layer says how it meets the air** (section 8): drawn in it, and faded
+  by distance like the ground, or over it.
+- **Room is kept for what is not built**: clouds, rain and fog are parts of
+  the atmosphere when they exist; a document that names one today is refused
+  by capability, not misread.
+
+### `look`
+
+```yaml
+look:
+  exposure_ev: auto                  # or a number, or { keys: … }
+  contrast: 1.05
+  saturation: 0.95
+  white_balance: daylight
+  ground: lit                        # lit by the sky, or flat as the pictures are
+```
+
+The look is the camera's, not the world's: two looks of the same scene show
+the same air. A film and a phone may honour it differently, and say so by
+capability.
+
+### What none of the four holds
+
+The number of march steps, table sizes, the camera's response curve: they
+are quality, set by the host and its budget.
+
+Open: which of the atmosphere's physical numbers are part of version 1;
+whether `towns` belongs to the atmosphere or is a layer.
 
 ## 8. Layers
 
@@ -266,7 +350,8 @@ notion, one way to show, hide, fade, order and pick.
   data: towns              # a features or series source, where the kind reads one
   visible: true            # bool expression of time
   opacity: 1               # number expression of time
-  lit: false               # takes the scene's light, or keeps its colours
+  lit: false               # takes the sky's light, or keeps its colours
+  air: in                  # in the atmosphere (faded by distance), or over it
   depth: scene             # scene (hidden by relief), always, or ground (draped)
   blend: over              # over, add
   pick: true               # a tap on it is reported, with the feature
@@ -279,6 +364,7 @@ notion, one way to show, hide, fade, order and pick.
 | kind | draws | per-feature properties (expressions over `get`) |
 |---|---|---|
 | `imagery` | a raster source on the ground | — |
+| `sea` | the water's surface where the ground is sea | — |
 | `tileset` | a 3D Tiles source | — |
 | `path` | lines along positions; a ribbon when it has a width in metres | colour, width |
 | `trail` | a series up to the clock: the track drawn as it is flown | colour, width |
@@ -378,7 +464,7 @@ depth buffer on handheld hosts.
 ## 9. The camera
 
 A camera is a pose expression of time, as the proposal describes; the pace is
-a clock. Two additions make it easy to compose.
+`time`'s. Two additions make it easy to compose.
 
 - **A camera may look at a layer.** `{ subject: { centre: towns } }`,
   `{ frame: [flight, summit] }`: the eye and the distance that hold named
@@ -404,7 +490,7 @@ feature) and an action from a closed set. Two additions.
 - **A scene is changed by patches.** A running scene is not driven by calls;
   it is given a patch: a path into the document and a new value.
   `scene.patch("layers/towns/opacity", 0.4)`,
-  `scene.patch("light/clock/rate", 0)`. The engine validates the patched
+  `scene.patch("time/pace", 0)`. The engine validates the patched
   document and applies the difference. Every surface — Rust, Python,
   TypeScript, the tool server — speaks patches, so a change made anywhere is
   the same change, recorded and replayable.
@@ -430,7 +516,8 @@ The same scene in three of them:
 flight  = series("flight")
 subject = flight.smooth(1.5)
 scene = Scene(
-    light  = Light(clock=at("2026-06-21T19:42:00Z"), air=looks.alpine_evening),
+    time   = Time(at="2026-06-21T19:42:00Z", pace=30),
+    atmosphere = looks.alpine_evening.with_(clarity=0.8),
     layers = [imagery("aerial"),
               trail(flight, width_px=3, colour=scale(get("climb_ms"), [-3, 0, 3], BLUE_WHITE_RED)),
               model("glider", along=flight)],
@@ -444,7 +531,8 @@ image  = scene.still(at=42)
 ```ts
 const flight = series("flight");
 const scene = defineScene({
-  light:  { clock: { at: "2026-06-21T19:42:00Z" }, air: looks.alpineEvening },
+  time:   { at: "2026-06-21T19:42:00Z", pace: 30 },
+  atmosphere: { use: looks.alpineEvening, clarity: 0.8 },
   layers: [imagery("aerial"), trail(flight, { width_px: 3 }), model("glider", { along: flight })],
   camera: follow(smooth(flight, 1.5), { pitch_deg: 45, distance_m: 3500 }),
 });
@@ -508,8 +596,8 @@ meets, and a document never relies on a host ignoring what it does not know.
 2. Imports resolved by the host, or flattened by the authoring tool.
 3. `select` as an operator, or `match` only.
 4. The columnar encoding of `features` and `series`, and the tiling threshold.
-5. Environment parts (sea, sky) as layers, or apart in `light`. This design
-   keeps them in `light`: they are not ordered among drawn things.
+5. The sea as a layer (this design: it is drawn, ordered and can be hidden)
+   and the towns' lights in the atmosphere or as a layer.
 6. Several imagery layers drawn together, with an order and an opacity.
 7. Aggregation layers on the GPU or the CPU.
 8. The depth buffer offered to a `host` layer, and on which hosts.
