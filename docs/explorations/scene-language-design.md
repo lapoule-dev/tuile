@@ -814,28 +814,47 @@ compute itself. The player gives back, and a host may ask:
 Reports are values, with the same digest discipline as the scene. They are
 the only thing that flows from the player to the host besides the picture.
 
-### Inserts: photographs and clips
+### Inserts
 
-A photograph taken during the outing, shown full screen for three seconds
-while the world waits, is not an edit made after the render. It is a layer
-and a flat stretch of pace, and so it is in the scene's digest and plays on
-a phone as it does in a film.
+An insert is something shown over the picture for a while: a photograph
+taken during the outing, a clip, a vector drawing, a title, a composed card.
+It is not an edit made after the render. It is a layer and, when the world
+must wait, a flat stretch of pace; so it is in the scene's digest and plays
+on a phone as it does in a film.
 
 ```yaml
-define:
-  summit-photo: { source: { gives: image, from: { url: "https://store.example/p1.jpg" } } }
 time:
-  inserts:                               # sugar: each opens a hold in `pace`
-    - { at: { scene: "2026-06-21T14:31:00Z" }, for_s: 3, show: summit-photo, fit: contain,
+  inserts:
+    - { at: { scene: "2026-06-21T14:31:00Z" }, for_s: 3, world: holds,
+        show: { picture: { ref: summit-photo }, fit: contain },
         enter: { fade_s: 0.4 }, leave: { fade_s: 0.4 } }
+    - { at: { chapter: climb }, for_s: 4, world: runs,
+        show: { drawing: { ref: climb-profile }, place: { right: 0.04, bottom: 0.06, height_ln: 180 },
+                draw_on_s: 1.5 } }                       # the strokes appear in order
+    - { at: { shown: 0 }, for_s: 2.5, world: holds,
+        show: { card: { use: cards.title, with: { title: "Aiguille du Midi", date: { get: day } } } } }
 ```
 
-`inserts` is shorthand, expanded at validation into what it means: a
-`picture` layer in `screen` space, visible over a span of shown time, and a
-hold of that length in `pace` at that scene date. Written by hand the long
-way, it is the same scene with the same digest. A clip is the same with
-`gives: clip`; its own sound is the host's to mix, since a scene carries no
-soundtrack.
+| an insert shows | from | notes |
+|---|---|---|
+| `picture` | an `image` source | fitted, cropped or placed; a slow move across it is `{ from: …, to: … }` on its frame |
+| `clip` | a `clip` source | its length may set `for_s`; its own sound is the host's to mix |
+| `drawing` | a `drawing` source (vector) | scaled without loss at any size; colours overridable; may be drawn on stroke by stroke |
+| `text` | a string with bound fields, a `font` source | |
+| `card` | a composition of the four above, a part with parameters | titles, badges, an end card |
+| `model` | a 3D object before the camera | an animated logo |
+
+Common to all: where on the picture (`place`, in fractions and lines), how
+it enters and leaves (fade, slide, scale, draw-on, each a shown-time
+expression), whether the world `holds` or `runs` meanwhile, and whether the
+camera keeps moving (`camera: runs`, the default) or stills.
+
+`inserts` is shorthand, expanded at validation into what it means: a layer
+of that kind in `screen` (or `camera`) space, visible over a span of shown
+time, and, with `world: holds`, a flat stretch in `pace` at that instant.
+Written by hand the long way, it is the same scene with the same digest.
+Everything an insert can show, a permanent layer can show too: a logo in a
+corner for the whole film is the same `drawing`, without `at` or `for_s`.
 
 ## 11. Four surfaces, one model
 
