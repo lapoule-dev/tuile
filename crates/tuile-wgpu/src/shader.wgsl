@@ -27,6 +27,19 @@ struct ViewUniform {
 }
 @group(0) @binding(0) var<uniform> view: ViewUniform;
 
+// The sun's view of the frame (`tuile_core::sun_map::SunView`): the
+// orthographic projection its map was drawn through, from the render
+// origin, and what the map is — x how much of the sun a shadow takes, 0
+// for no shadows at all; y a texel of the map on the ground, in metres; z
+// its side, in texels; w how far from the origin shadows reach, in metres.
+struct SunMap {
+    view_proj: mat4x4f,
+    shadow: vec4f,
+}
+@group(0) @binding(2) var<uniform> sun_map: SunMap;
+@group(0) @binding(3) var shadow_map: texture_depth_2d;
+@group(0) @binding(4) var shadow_samp: sampler_comparison;
+
 // How many rows of strips a tile carries for one state of its stitching, and
 // how far into the tile a correction reaches: both set from the Rust side
 // (`prepare::STITCH_ROWS`, `tuile_core::stitch::BAND`) when the module is
@@ -278,6 +291,47 @@ fn vs_main(in: VsIn) -> VsOut {
     }
     return out;
 }
+
+// The same vertex, through the sun's view: what the sun's map is drawn
+// with. Stitched as the frame draws it, so that the shadow a tile casts is
+// the tile's own edge. Depth is clamped at the near plane rather than
+// clipped: ground between the sun and the map's near plane still casts.
+@vertex
+fn vs_sun(in: VsIn) -> @builtin(position) vec4f {
+    let world = vec4f((tile.model * vec4f(stitched(in.position, in.uv), 1.0)).xyz + tile.fine.xyz, 1.0);
+    var clip = sun_map.view_proj * world;
+    clip.z = max(clip.z, 0.0);
+    return clip;
+}
+
+// How much of the sun reaches `p` (from the render origin, its normal `n`):
+// 1 where nothing in the sun's map is nearer the sun, over 3×3 texels each
+// read through the comparison's own bilinear filter. The film's `sunlit`
+// (`tuile-film-gpu/src/shaders/sunlit.wgsl`), for one map.
+//
+// The point is moved off its surface by two texels before it is looked up,
+// so that ground does not shade itself across the texel it falls in. And
+// what the map does not hold is lit: beyond it nothing is known to stand
+// before the sun, and unknown is never dark.
+fn sunlit(p: vec3f, n: vec3f) -> f32 {
+    let at = sun_map.view_proj * vec4f(p + n * (2.0 * sun_map.shadow.y), 1.0);
+    let uv = vec2f(at.x, -at.y) * 0.5 + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || at.z < 0.0 || at.z > 1.0) {
+        return 1.0;
+    }
+    let texel = 1.0 / sun_map.shadow.z;
+    var lit = 0.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let to = uv + vec2f(f32(i), f32(j)) * texel;
+            lit += textureSampleCompareLevel(shadow_map, shadow_samp, to, at.z);
+        }
+    }
+    // Towards where they stop, shadows fade: no line across the ground
+    // where the map ends.
+    let fade = smoothstep(0.8 * sun_map.shadow.w, sun_map.shadow.w, length(p));
+    return lit / 9.0 * (1.0 - fade) + fade;
+}
 /// thing left behind.
 fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32) -> vec4f {
     return blend_layer_biased(
@@ -451,6 +505,13 @@ fn outlined(colour: vec3f, uv: vec2f, d: vec2f) -> vec3f {
 // that saw no imagery.
 const DIAGNOSTIC_SEA: f32 = 7.0;
 
+// The sun's map as the ground reads it: how much of the sun reaches the
+// fragment, black none to white all; red where the fragment falls outside
+// the map, blue where the frame has no map. Faces turned from the sun,
+// which the map never darkens further, are tinted. The instrument for a
+// shadow that is not there, or one that should not be.
+const DIAGNOSTIC_SHADOW: f32 = 8.0;
+
 // The sea where the tile's sea texture says the ground is water: its
 // surface drawn in the imagery's place, by `tuile_sea`'s one
 // implementation, and no more than the imagery where the texture says
@@ -550,7 +611,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         }
         n = normalize(in.world - centre);
     }
-    let lambert = max(dot(n, -view.sun_dir.xyz), 0.0);
+    var lambert = max(dot(n, -view.sun_dir.xyz), 0.0);
+    // What the sun's map takes from the sun, where the frame has shadows:
+    // nothing is read, and nothing changes, without them.
+    var sun_share = 1.0;
+    if (sun_map.shadow.x > 0.0 && lambert > 0.0) {
+        sun_share = 1.0 - sun_map.shadow.x * (1.0 - sunlit(in.world, n));
+        lambert *= sun_share;
+    }
     let ambient = view.params.x;
     let lit = albedo.rgb * (ambient + (1.0 - ambient) * lambert);
 
@@ -607,6 +675,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // The outlines, over the picture as it is drawn below — after its light
     // and its air, so the line is the same line at every distance.
     let outlines = view.params.z > 0.5;
+    if (mode == DIAGNOSTIC_SHADOW) {
+        if (sun_map.shadow.x <= 0.0) { return vec4f(0.0, 0.0, 0.5, first); }
+        let at = sun_map.view_proj * vec4f(in.world + n * (2.0 * sun_map.shadow.y), 1.0);
+        let uv = vec2f(at.x, -at.y) * 0.5 + 0.5;
+        if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || at.z < 0.0 || at.z > 1.0) {
+            return vec4f(0.6, 0.0, 0.0, first);
+        }
+        let reached = 0.1 + 0.9 * sunlit(in.world, n);
+        let tint = select(vec3f(1.0), vec3f(1.0, 0.85, 0.5), dot(n, -view.sun_dir.xyz) <= 0.0);
+        return vec4f(vec3f(reached) * tint, first);
+    }
     // Unlit: the imagery exactly as sampled, with lighting and air removed. If
     // the black survives this, no amount of sun or atmosphere caused it.
     if (mode == DIAGNOSTIC_UNLIT) {
@@ -655,7 +734,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
             radiance = baked_seen_through(base, ground, ambient, veil_graded(air.veil), air.through);
         } else {
             radiance = ground_seen_through(
-                base, p, ground, facing, ambient, 1.0, veil_graded(air.veil), air.through,
+                base, p, ground, facing, ambient, sun_share, veil_graded(air.veil), air.through,
             );
         }
         var seen = graded(radiance);

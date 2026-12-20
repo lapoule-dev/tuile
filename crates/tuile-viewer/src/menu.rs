@@ -38,8 +38,8 @@ use crate::steer::Command;
 
 /// The diagnostic views, in the order `D` cycles them, as a menu names them.
 /// The same order as `app::DIAGNOSTICS`; a test holds the two together.
-pub(crate) const DIAGNOSTICS: [&str; 8] = [
-    "Normal", "Unlit", "Coverage", "Geometry", "Levels", "Lag", "Cap", "Sea",
+pub(crate) const DIAGNOSTICS: [&str; 9] = [
+    "Normal", "Unlit", "Coverage", "Geometry", "Levels", "Lag", "Cap", "Sea", "Shadows",
 ];
 
 /// What a key or a menu item asks for, before it is a command: relative

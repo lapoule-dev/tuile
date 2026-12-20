@@ -9,6 +9,7 @@ use crate::host::TargetLayout;
 use crate::prepare::{PreparedTile, Vertex};
 use glam::Mat4;
 use tuile_atmosphere::AerialPerspective;
+use tuile_core::sun_map::SunView;
 use wgpu::util::DeviceExt;
 
 /// Per-frame view data. `view_proj` must be relative to the same render
@@ -87,6 +88,9 @@ const REPLACED: u32 = 2;
 /// stands in front, and a cliff's overhangs were seen through the snow
 /// slope before it. The mark only keeps the surface's stand-ins out of it.
 const SURFACE: u32 = 4;
+/// The sun's map's depth: 32 bits, as the film's, for a map that spans
+/// kilometres.
+const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// The pipelines the ground is drawn with: one set a shader module.
 struct Ground {
@@ -134,11 +138,63 @@ pub struct TileRenderer {
     /// in group 0; no sea unless [`TileRenderer::set_sea`] says so.
     sea_buf: wgpu::Buffer,
     view_bg: wgpu::BindGroup,
+    /// The sun's view of the frame (`SunMap` in `shader.wgsl`), beside the
+    /// view in group 0, and alone in the sun pass's own group; no shadows
+    /// unless [`TileRenderer::set_shadows`] says so.
+    sun_buf: wgpu::Buffer,
+    sun_bg: wgpu::BindGroup,
+    /// The sun's map: the ground's depth down the sun's rays, drawn by
+    /// [`TileRenderer::render_shadows`] through `vs_sun`, `shadow_side`
+    /// texels across, read by the ground through a comparison sampler.
+    sun_pipeline: wgpu::RenderPipeline,
+    shadow_view: wgpu::TextureView,
+    shadow_side: u32,
     line_buf: Option<(wgpu::Buffer, u32)>,
     /// Point clouds: their pipeline and the frame's size law
     /// ([`Self::set_points`]).
     points: crate::points::PointsPipeline,
 }
+
+/// `SunMap` in `shader.wgsl`, byte for byte: the sun's view of the frame
+/// and what its map is. Zero — the default — is a frame without shadows.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct SunMapUniform {
+    view_proj: [[f32; 4]; 4],
+    /// x: how much of the sun a shadow takes, 0 for no shadows at all;
+    /// y: a texel of the map on the ground, in metres; z: its side, in
+    /// texels; w: how far from the render origin shadows reach, in metres.
+    shadow: [f32; 4],
+}
+
+/// Cast shadows a host asks a frame for: the ground shaded where other
+/// ground stands between it and the sun (`HostFrame::shadows` in the
+/// viewer).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadows {
+    /// How much of the sun a shadow takes, 0 to 1: 1 leaves the shaded
+    /// ground its ambient light alone.
+    pub strength: f32,
+}
+
+impl Default for Shadows {
+    fn default() -> Self {
+        Self { strength: 1.0 }
+    }
+}
+
+/// The sun's map a frame draws its shadows with: what
+/// [`TileRenderer::set_shadows`] packs. The view is fitted from the frame's
+/// render origin ([`SunView::fitted`] with the tiles' spheres from it), so
+/// call it with the frame's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowFrame {
+    pub view: SunView,
+    pub strength: f32,
+}
+
+/// The side of the sun's map, in texels, unless the device binds less.
+pub const SHADOW_SIDE: u32 = 4096;
 
 /// The sea a frame draws, seen from its render origin: what
 /// [`TileRenderer::set_sea`] packs.
@@ -437,6 +493,80 @@ impl TileRenderer {
         let ground = ground_of(&shader);
         let dry = dry_shader.as_ref().map(ground_of);
 
+        // The sun's map: the same vertices through the sun's view, depth
+        // only, both faces — a tile seen edge-on by the sun still casts.
+        // Ground seen at a grazing angle by the sun is pushed back by its
+        // own slope, so that it does not shade itself (the film's bias).
+        let sun_layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("tuile sun"),
+                bind_group_layouts: &[Some(&gpu.sun_bgl), Some(&gpu.tile_bgl)],
+                immediate_size: 0,
+            });
+        let sun_pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("tuile sun map"),
+                layout: Some(&sun_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_sun"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(Vertex::LAYOUT)],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: SHADOW_FORMAT,
+                    depth_write_enabled: Some(true),
+                    // Zero is nearest the sun.
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: Default::default(),
+                fragment: None,
+                multiview_mask: None,
+                cache: None,
+            });
+        let shadow_side = SHADOW_SIDE.min(gpu.device.limits().max_texture_dimension_2d);
+        let shadow_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("tuile shadow map"),
+            size: wgpu::Extent3d {
+                width: shadow_side,
+                height: shadow_side,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SHADOW_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_view = shadow_texture.create_view(&Default::default());
+        // Lit where the map holds nothing nearer the sun: the comparison
+        // passes where the fragment's depth is at most the map's.
+        let shadow_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tuile shadow sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+
         let line_shader = gpu
             .device
             .create_shader_module(wgpu::include_wgsl!("lines.wgsl"));
@@ -590,6 +720,13 @@ impl TileRenderer {
                 contents: bytemuck::bytes_of(&tuile_sea::SeaUniform::default()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
+        let sun_buf = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("tuile sun map uniform"),
+                contents: bytemuck::bytes_of(&SunMapUniform::default()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
         let view_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tuile view"),
             layout: &gpu.view_bgl,
@@ -602,7 +739,27 @@ impl TileRenderer {
                     binding: 1,
                     resource: sea_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: crate::context::SUN_MAP_BINDING,
+                    resource: sun_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: crate::context::SUN_MAP_BINDING + 1,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: crate::context::SUN_MAP_BINDING + 2,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
             ],
+        });
+        let sun_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tuile sun"),
+            layout: &gpu.sun_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: crate::context::SUN_MAP_BINDING,
+                resource: sun_buf.as_entire_binding(),
+            }],
         });
 
         Self {
@@ -620,6 +777,11 @@ impl TileRenderer {
             view_buf,
             sea_buf,
             view_bg,
+            sun_buf,
+            sun_bg,
+            sun_pipeline,
+            shadow_view,
+            shadow_side,
             line_buf: None,
             points,
         }
@@ -638,6 +800,75 @@ impl TileRenderer {
     /// picture of some pixels.
     pub fn points_sized(&self) -> bool {
         self.points.sized()
+    }
+
+    /// The side of the sun's map, in texels: what [`SunView::fitted`] is
+    /// given.
+    pub fn shadow_side(&self) -> u32 {
+        self.shadow_side
+    }
+
+    /// The sun's map this frame reads its shadows from — or none, the
+    /// default, which lights the ground as if nothing stood before the sun
+    /// and reads nothing. With one, call [`Self::render_shadows`] before
+    /// the frame's pass, with the tiles the frame draws: the map is theirs.
+    pub fn set_shadows(&self, queue: &wgpu::Queue, shadows: Option<&ShadowFrame>) {
+        let uniform = match shadows {
+            Some(frame) if frame.strength > 0.0 => SunMapUniform {
+                view_proj: frame.view.view_proj.to_cols_array_2d(),
+                shadow: [
+                    frame.strength.clamp(0.0, 1.0),
+                    frame.view.texel,
+                    self.shadow_side as f32,
+                    frame.view.reach,
+                ],
+            },
+            _ => SunMapUniform::default(),
+        };
+        queue.write_buffer(&self.sun_buf, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    /// Draws the sun's map: `tiles`' depth down the sun's rays, through the
+    /// view [`Self::set_shadows`] was last given — on its own encoder,
+    /// submitted here, so that the frame's pass that follows reads it.
+    /// Every tile the frame draws as ground belongs in `tiles`: what is not
+    /// drawn here casts no shadow.
+    pub fn render_shadows<'t>(
+        &self,
+        gpu: &GpuContext,
+        tiles: impl Iterator<Item = &'t PreparedTile>,
+    ) {
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("tuile sun map"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("tuile sun map"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.sun_pipeline);
+            pass.set_bind_group(0, &self.sun_bg, &[]);
+            for tile in tiles {
+                pass.set_bind_group(1, &tile.tile_bg, &[]);
+                for mesh in &tile.meshes {
+                    pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                }
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
     }
 
     /// The sea this frame draws where a tile's mask says water — or none,

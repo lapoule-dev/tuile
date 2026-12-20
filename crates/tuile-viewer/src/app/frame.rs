@@ -257,6 +257,7 @@ impl App {
                 overlays: &mut overlays,
                 atmosphere: &mut self.atmosphere,
                 sea: &mut self.sea,
+                shadows: &mut self.shadows,
                 wall: super::wall_seconds(),
                 viewport: (w as u32, h as u32),
                 // The viewer's own relief, the one the controller keeps its
@@ -769,6 +770,8 @@ impl App {
         // The same clearance the tiles' view uniform is built with, so an
         // overlay and the ground share one clip space.
         let clearance = self.controller.height_above_ground();
+        // The render origin: the eye (`view_uniforms`).
+        let eye = self.controller.camera.position;
         // Whether this frame is due a picture of the recording, and the
         // frame index it carries.
         let snap = self.picture_due();
@@ -841,6 +844,55 @@ impl App {
             tile.open_under(&active.gpu, opening);
         }
         active.renderer.set_ground_cut(opening.is_some());
+        // The sun's map, when a host asked for shadows: fitted to the ground
+        // this frame draws, as the film fits its own (`tuile_film_gpu`'s
+        // `sun_of`), and drawn before the frame's pass, which reads it. The
+        // render origin is the eye (`view_uniforms`), so the spheres and the
+        // view are from it; the reach is the film's rule, from the eye's
+        // height over the ellipsoid, so that the two pictures agree.
+        let sun_fit = self
+            .shadows
+            .filter(|shadows| shadows.strength > 0.0)
+            .and_then(|shadows| {
+                let view = views.first()?;
+                let to_sun = -glam::Vec3::from_slice(&view.sun_dir[..3]);
+                let casters = drawn.exact.iter().chain(drawn.fallback.iter());
+                let spheres = casters.map(|tile| tile.bounding_sphere_from(eye));
+                let height = tuile_core::geo::ecef_to_geodetic(eye).height;
+                tuile_wgpu::SunView::fitted(
+                    to_sun,
+                    eye,
+                    spheres,
+                    &camera_rays(&self.controller.camera, picture.aspect() as f32),
+                    tuile_wgpu::shadow_reach(height),
+                    active.renderer.shadow_side(),
+                )
+                .map(|view| tuile_wgpu::ShadowFrame {
+                    view,
+                    strength: shadows.strength,
+                })
+            });
+        self.sun_map = sun_fit.map(|fit| {
+            let up = eye.normalize().as_vec3();
+            let to_sun = -glam::Vec3::from_slice(&views[0].sun_dir[..3]);
+            (
+                fit.view.texel,
+                fit.view.reach,
+                up.dot(to_sun.normalize())
+                    .clamp(-1.0, 1.0)
+                    .asin()
+                    .to_degrees(),
+            )
+        });
+        active
+            .renderer
+            .set_shadows(&active.gpu.queue, sun_fit.as_ref());
+        if sun_fit.is_some() {
+            active.renderer.render_shadows(
+                &active.gpu,
+                drawn.exact.iter().chain(drawn.fallback.iter()).copied(),
+            );
+        }
         // The floor behind the draw set, each tile in its own drape: `resolve`
         // has brought it onto the render origin with everything else.
         let backdrop = crate::backdrop::shell_enabled();
@@ -1141,6 +1193,16 @@ impl App {
             // numbers a soft picture is read by, beside the counts that say
             // whether it is complete.
             let levels = resolution.levels_line();
+            // The sun's map, when the frame has one: how coarse, how far,
+            // and how high the sun stands — what a shadow's edge and a
+            // missing shadow are both read by.
+            let sun_map = match self.sun_map {
+                Some((texel, reach, elevation)) => format!(
+                    " | sun map: {texel:.0} m/texel, reach {:.0} km, sun {elevation:.0}° up",
+                    reach / 1000.0
+                ),
+                None => String::new(),
+            };
             // Which origins are out of reach: the store serves alone there,
             // and only what it lacks waits for them to answer.
             let offline = match (m.terrain_offline.get() > 0, m.imagery_offline.get() > 0) {
@@ -1173,7 +1235,7 @@ impl App {
             tracing::info!(
                 "alt {:.0} km | ground {:.0} m | {} tiles, {complete}, {sharpness} | \
                  {} bare | {} loading | {:.0} MiB | {budget} | {levels} | \
-                 near {:.0} m far {:.0} km{pacing}{offline}{view}",
+                 near {:.0} m far {:.0} km{pacing}{sun_map}{offline}{view}",
                 cam.altitude() / 1000.0,
                 self.controller.height_above_ground(),
                 rendered,
@@ -1529,6 +1591,24 @@ fn overlays_digest(
         floats(&mut h, &l.color);
     }
     h.finish()
+}
+
+/// Unit rays that bound what `camera` sees at `aspect`: its four corners,
+/// the middles of its four edges, and its centre — what the sun's map is
+/// fitted within ([`tuile_wgpu::SunView::fitted`]), the film's
+/// `bounding_rays`.
+fn camera_rays(camera: &tuile_camera::GlobeCamera, aspect: f32) -> [glam::Vec3; 9] {
+    let fwd = camera.direction.normalize().as_vec3();
+    let right = camera.right().as_vec3();
+    let up = right.cross(fwd).normalize();
+    let tan_y = (camera.fovy as f32 * 0.5).tan();
+    let tan_x = tan_y * aspect;
+    let mut rays = [glam::Vec3::ZERO; 9];
+    for (ray, at) in rays.iter_mut().zip(0..9) {
+        let (x, y) = ((at % 3) as f32 - 1.0, (at / 3) as f32 - 1.0);
+        *ray = (fwd + x * tan_x * right + y * tan_y * up).normalize();
+    }
+    rays
 }
 
 #[cfg(test)]
