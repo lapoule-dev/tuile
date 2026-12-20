@@ -61,11 +61,13 @@ fn main() {
     };
     let out = PathBuf::from(flag(&flags, "--out").unwrap_or("videos/blur-study"));
     std::fs::create_dir_all(&out).expect("out");
-    let compression = compression_named(flag(&flags, "--compression").unwrap_or("off")).unwrap();
+    let compression =
+        compression_named(flag(&flags, "--compression").unwrap_or("off")).expect("--compression");
     let store = PathBuf::from(flag(&flags, "--store").expect("--store"));
     let mut host: Arc<dyn tuile_viewer::ViewerHost> = Arc::new(tuile_wgpu_viewer::Public);
     if let Some(config) = flag(&flags, "--config") {
-        host = tuile_viewer::control::configured(host, std::path::Path::new(config)).unwrap();
+        host = tuile_viewer::control::configured(host, std::path::Path::new(config))
+            .expect("--config");
     }
     let mut run = Headless::start(Start {
         view,
@@ -74,11 +76,12 @@ fn main() {
             number(&flags, "--height", 1000.0) as u32,
         ),
         scale: 2.0,
-        lit_at: parse_rfc3339(flag(&flags, "--at").unwrap_or("2026-11-20T11:00:00Z")).unwrap(),
+        lit_at: parse_rfc3339(flag(&flags, "--at").unwrap_or("2026-11-20T11:00:00Z"))
+            .expect("--at"),
         imagery_compression: compression,
         ..Start::new(host, store)
     })
-    .unwrap_or_else(|e| panic!("{e}"));
+    .expect("the headless view starts");
     if let Some(layer) = flag(&flags, "--layer") {
         run.act(&Action::Url(format!("tuile://imagery?name={layer}")));
     }
