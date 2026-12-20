@@ -23,7 +23,8 @@ ask the engine for by a call is said in the language:
 - where the camera goes, and at what pace;
 - what is drawn over the ground: tracks, markers, extruded shapes, 3D
   objects, and the layers of a data visualisation;
-- when a person may take the camera and what a tap does.
+- when the camera is planned and when it is left to a person's hand, and
+  what a tap does.
 
 The language replaces the interface that says these things today. It does not
 sit beside it.
@@ -65,11 +66,10 @@ atmosphere: { … }              # the air: what it scatters, hides and tints (s
 look:       { … }              # how the camera renders the picture (section 7)
 ground:     { … }              # the relief everything stands on (section 6)
 layers:     [ … ]              # everything drawn, the sea included, in order (section 8)
-camera:     { … }              # a pose expression (section 9)
-passages:   [ … ]              # where a hand may take over (section 10)
+camera:     { … }              # where the eye is: planned, or left to a hand (section 9)
 ```
 
-Nine parts, each optional but `scene`. An empty document is a globe under
+Eight parts, each optional but `scene`. An empty document is a globe under
 today's sky, seen from far, with the host's default sources.
 
 ### Two notations, one document
@@ -590,40 +590,106 @@ depth buffer on handheld hosts.
 
 ## 9. The camera
 
-A camera is a pose expression of time, as the proposal describes; the pace is
-`time`'s. Two additions make it easy to compose.
+There is one camera, over the whole scene. At some moments it is planned; at
+others it is left to a person's hand. Both are the same thing — where the eye
+is — and they are written in the same place, as the spans of one sequence.
+There is no separate part for interaction.
+
+```yaml
+camera:
+  then:
+    - follow: { subject: { smooth: [ { series: flight }, 1.5 ] },
+                pitch_deg: 45, distance_m: 3500 }
+      until: climb                         # a chapter of `time`
+    - hand: orbit                          # the person turns around the subject
+      about: { series: flight }
+      limits: { pitch_deg: [10, 80], distance_m: [200, 3000] }
+      planned: { follow: { subject: { series: flight }, pitch_deg: 30, distance_m: 900 } }
+      until: summit
+    - hand: free                           # the person goes where they like
+      within: { radius_m: 5000, above_ground_m: [50, 4000] }
+      time: holds                          # the scene's clock waits
+      planned: { use: orbit, with: { about: { ref: summit }, radius_m: 1200, turns: 1, over_s: 20 } }
+      until: { tap: continue, after_s: 20 }
+    - follow: { subject: { series: flight }, pitch_deg: 25, distance_m: 400 }
+  clear: { clearance_m: 60 }               # holds for every span, a hand's included
+  blend_s: 2                               # how one span hands over to the next
+```
+
+### Planned spans
+
+A pose expression of time, as the proposal describes: `follow`, `look_at`,
+`keys`, the operators, the laws. Two additions make it easy to compose.
 
 - **A camera may look at a layer.** `{ subject: { centre: towns } }`,
   `{ frame: [flight, summit] }`: the eye and the distance that hold named
-  things in the picture, with a margin in lines. This is how an author who
-  does not think in metres writes a shot.
+  things in the picture, with a margin in lines. An author who does not
+  think in metres writes a shot this way.
 - **Shots are parts.** `orbit`, `fly-along`, `reveal`, `top-down` ship as a
-  library document (section 5), written in the language itself. They are
-  examples an author can read and copy, not engine features.
+  library document (section 5), written in the language itself.
 
-A person's hand is section 10.
+### Spans left to a hand
 
-## 10. Interaction
+A span with `hand` says what the person may do, and within what.
 
-As in the proposal: a scene is a film by default; a **passage** is a span
-where a person has a hand; a **target** names a layer (and optionally a
-feature) and an action from a closed set. Two additions.
+| `hand` | the person may | bounded by |
+|---|---|---|
+| `look` | turn the eye from where the plan puts it | a cone |
+| `orbit` | turn around and approach a subject | pitch and distance |
+| `free` | move anywhere | a region and heights |
+| `scrub` | move the scene's time; the camera stays planned | the span |
+
+- **`planned` is mandatory.** Every span left to a hand also says what the
+  camera does when no hand takes it. That is what a film render, a terminal
+  and a host without input play, and what the picture shows until the first
+  touch. It is the law of the proposal, made a rule of the grammar: **a
+  scene whose every `hand` is ignored is a whole film.**
+- **The hand-over is the camera's.** When a span ends, the next takes the
+  eye from wherever it was left, over `blend_s`. Leaving a hand and joining
+  two planned spans are one mechanism.
+- **`clear` and the scene's bounds hold for a hand too.** A person cannot
+  put the eye under the ground or outside `within`.
+- **`time` in a span** says what the scene's clock does meanwhile: `runs`
+  (the default), `holds`, or follows the hand (`scrub`).
+- **`until`** ends a span: a chapter, a duration, a tap, or the first of
+  several.
+
+A scene with no planned span at all is `camera: { hand: free, planned: … }`:
+a free viewer is the smallest case of the same grammar, not a different
+mode.
+
+Open: whether a hand may be offered **during** a planned span without
+ending it (a glance aside that springs back), written as `hand: look` with
+`returns: true`.
+
+## 10. What a tap does, and how a scene is changed
+
+With the camera's hand in section 9, three things are left of interaction,
+and none needs a part of its own.
+
+- **Chapters are named instants**, in `time` (`chapters: { climb: 30,
+  summit: 75 }`, in shown seconds or as scene dates). Spans, actions and
+  hosts refer to them.
+- **A tap is a layer's property.** A layer with `on_tap` gives an action
+  from a closed set — `go` to a chapter, `show`, `hide` or `toggle` a layer,
+  `hold`, `continue`, `frame` a thing — for the layer or for the feature
+  touched. No expression, no script.
+
+  ```yaml
+  - { name: turnpoints, kind: icon, from: { ref: task }, on_tap: { go: { get: chapter } } }
+  - { name: legend, kind: text, space: screen, on_tap: { toggle: city } }
+  ```
 
 - **Picking reports, the host decides.** A tap on a layer with `pick: true`
-  is reported to the host as `{ layer, feature, position }`. A closed action
-  may be attached in the document (`go`, `show`, `hide`, `toggle`, `hold`,
-  `continue`, `frame`); anything else is the host's own code, outside the
-  document.
+  is also reported to the host as `{ layer, feature, position }`; anything
+  beyond the closed actions is the host's own code, outside the document.
 - **A scene is changed by patches.** A running scene is not driven by calls;
   it is given a patch: a path into the document and a new value.
-  `scene.patch("layers/towns/opacity", 0.4)`,
-  `scene.patch("time/pace", 0)`. The engine validates the patched
-  document and applies the difference. Every surface — Rust, Python,
-  TypeScript, the tool server — speaks patches, so a change made anywhere is
-  the same change, recorded and replayable.
-
-The law of the proposal stands: with every passage ignored and no patch, a
-scene is a whole film.
+  `scene.patch("layers/towns/opacity", 0.4)`, `scene.patch("time/pace", 0)`.
+  The engine validates the patched document and applies the difference.
+  Every surface — Rust, Python, TypeScript, the tool server — speaks
+  patches, so a change made anywhere is the same change, recorded and
+  replayable.
 
 ## 11. Four surfaces, one model
 

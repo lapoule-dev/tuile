@@ -93,8 +93,8 @@ merged.
 | S7 | Measures: rates and jerk of a compiled camera against a stated bound; a still of a scene at a time | S6 | judge a camera before a frame is drawn, and see one picture |
 | S8 | The Python package: operators, `compile`, the report, the still | S7 | write a scene in a notebook |
 | S9 | The TypeScript package: generated types, a builder, `play` in the page's worker. `ViewerOptions` loses its scene options for one `scene`; the package's major version moves | S6 | write and embed a scene in a web page |
-| S10 | Passages and targets: when a hand may take the camera, what a tap does, the clock that runs, holds or follows | S6 | make a scene interactive |
-| S11 | The handheld apps play a scene, passages included; their scene-stating launch arguments and plist keys are removed | S10 | ship an interactive scene to a phone |
+| S10 | The camera's spans left to a hand (`look`, `orbit`, `free`, `scrub`), each with its planned fallback; chapters; a layer's tap and its closed actions | S6 | make a scene interactive |
+| S11 | The handheld apps play a scene, hand spans included; their scene-stating launch arguments and plist keys are removed | S10 | ship an interactive scene to a phone |
 | S12 | The tool server: validate, compile, measures and still as tools, the schema as their inputs | S7 | have a model write a scene and correct it from the refusals and the picture |
 | S13 | Layers, first kinds: `path`, `trail`, `scatter`, `icon`, `text`, `polygon`, `mesh`; data-driven properties (`get`, `scale`); draping and height above ground by the engine; each host's own overlay vocabulary is removed | S5 | draw data over the ground |
 | S13b | Layers, the 3D kinds: `column`, `arc`, `grid`, and `model` (a glTF object placed, oriented and animated), each registered in the budget | S13 | raise data in 3D and place objects in a scene |
