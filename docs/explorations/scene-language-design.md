@@ -338,7 +338,7 @@ language's own values.
 |---|---|---|---|
 | `scalar-signal`, `pose-signal` | a time, parameters, the queries | a value | an operator, a camera rig, a pace law |
 | `constraint` | a pose, the scene's queries | a corrected pose and a verdict | `keep_in_sight` and its kin |
-| `hand` | the gesture stream, the current pose, bounds | a pose | a way to steer |
+| `hand` | gesture events with phase and velocity, the time step, its own state, the queries | a pose and its new state | a way to steer |
 | `layer` | the layer's data, parameters, and — if it asks — the view | geometry: positions, colours, the layer's settings | a layer kind |
 | `surface` | at a point of a layer: its position, normal, the light reaching it, the layer's values | a colour | how a layer's surface looks |
 | `medium` | a height, a wavelength band, parameters | what the air does there: scattering, absorption, the shape of the scattering | the atmosphere's composition |
@@ -982,6 +982,7 @@ A span with `hand` says what the person may do, and within what.
 | `look` | turn the eye from where the plan puts it | a cone |
 | `orbit` | turn around and approach a subject | pitch and distance |
 | `free` | move anywhere | a region and heights |
+| `map` | drag the ground under the finger, pinch to approach, twist and tilt; the eye turns about a point of the ground, or about a subject while one is followed | heights, pitch, a region |
 
 - **`planned` is mandatory.** Every span left to a hand also says what the
   camera does when no hand takes it. That is what a film render, a terminal
@@ -1004,6 +1005,58 @@ A span with `hand` says what the person may do, and within what.
   eye as the phone is turned.
 - **`until`** ends a span: a chapter, a duration, a tap, or the first of
   several.
+
+### The map hand, and what a phone needs of it
+
+A map application's hand is not `orbit` and not `free`: the finger holds a
+point of the ground, and the camera has laws of its own when let go.
+`hand: map` is that hand, shipped natively, and it has more to say than
+bounds.
+
+```yaml
+camera:
+  hand: map
+  follow:  { subject: { source: own-position }, when: asked }   # the host asks; a drag releases it
+  heading: { law: travel, release_deg: 16, ease_s: 0.6 }        # or north, or device
+  idle:    { after_s: 20, turn_deg_per_s: 2 }                   # a slow turn when left alone
+  device:  { attitude: [pitch, heading] }                       # the phone owns these axes; pinch still approaches
+  insets:  host                                                 # the part of the picture the host's interface covers
+  planned: { follow: { subject: { source: own-position }, pitch_deg: 50, distance_m: 1200 } }
+```
+
+- **Heading laws.** The eye's heading follows the direction of travel, the
+  device's compass, or north; a twist beyond `release_deg` takes it from
+  the law, and it eases back when asked.
+- **Axes may have different owners at once**: the device's attitude turns
+  the eye while a pinch still sets the distance.
+- **Insets** are honoured by framing, by constraints, by `visible` and by
+  anchors: the subject is kept in the part of the picture the person can
+  see.
+
+For this to be writable by an author too, the `hand` extension interface is
+**a stateful step**, not a function of the moment: it is given the gesture
+events with their phase and velocity, the time since the last step, its own
+state, the queries (the ground under a point of the picture, the subject),
+and returns a pose and its new state. Inertia, elastic limits and
+settle-back live there. A host that wants exactly the feel it has today
+supplies its hand as a module or as registered native code under that
+interface; `map` is the one the engine ships.
+
+### Moves a host asks for
+
+A person presses a button; the host does not rewrite the scene, it asks for
+a move. These are **actions**, the same closed set a tap uses (section 10),
+available to the host as cheap calls, recorded like patches:
+
+| action | does |
+|---|---|
+| `fly_to` | takes the eye to a place, a thing or a framing, by `glide`, `hop` or `fly` |
+| `follow` / `release` | attaches the hand to a subject, or lets it go |
+| `frame` | holds named things in the picture, and reframes as they grow (`extent: growing`) |
+| `go` | moves the scene's date to an instant or a chapter |
+| `show`, `hide`, `toggle` | a layer |
+
+An action interrupts a hand's inertia and is interrupted by a touch.
 
 A scene with no planned span at all is `camera: { hand: free, planned: … }`:
 a free viewer is the smallest case of the same grammar, not a different
@@ -1056,6 +1109,19 @@ compute itself. The player gives back, and a host may ask:
 | `verdicts` | per frame: constraints not held, layers not yet at their level, fallbacks drawn | refusing a film in which the subject was hidden; a quality gate |
 | `clock` | shown time, scene time, the chapter | a host's own timeline |
 | `credits` | the attributions in use now | the host's legal line |
+
+A phone host needs more of the same kind, and needs them cheap:
+
+| report or query | gives | note |
+|---|---|---|
+| `anchors`, pulled | the same, written into a buffer the host supplies, with each feature's values and, for a thing behind the eye, the direction to it | no allocation per frame |
+| `cut` | whether the relief hides a place, asked for on demand | not computed for every anchor each frame: the cost is the host's to spend |
+| `visible` | the region of the ground in the picture, insets honoured | what to query a server for |
+| `ready` | whether the picture has reached its level | when to hide a spinner, when to take a still |
+| `height` | as drawn, as resident, or — asynchronously — along a line, loaded inside the budget | an elevation profile without a second terrain reader |
+| `camera` | the pose, the hand's state, who owns the eye | the host's compass and buttons |
+| `stats` | the frame's cost, the budget's state | the host's diagnostics |
+| gesture phases | began, moved, let go, settled | haptics, interface that hides while dragging |
 
 Reports are values, with the same digest discipline as the scene. They are
 the only thing that flows from the player to the host besides the picture.
@@ -1294,6 +1360,39 @@ precisions.
 the versions it knows and refuses others. From version 1, a minor version
 only adds; a host plays a document of its major version whose `needs` it
 meets, and a document never relies on a host ignoring what it does not know.
+
+### What a host owns: the surface, the lifecycle, the device
+
+A host gives the player a surface to draw on and tells it what happens to
+the device. It configures none of the engine.
+
+- **Lifecycle calls**: the surface appeared, resized, went away; the
+  application went to the background; the system warned of memory or of
+  heat. The player answers each by its own means (it releases, it draws
+  less often). A host does not tune the budget.
+- **A device profile is the player's**: the graphics backend, the driver
+  workarounds and the memory envelope are derived live by the player from
+  the device, never set by the host.
+- **Credentials** reach providers through a resolver the host registers
+  (section 6); nothing else of fetching is the host's.
+
+### The quality ladder
+
+Section 13 says a host never silently draws something else. A handheld
+device must still be allowed to draw less when frames run late. The two
+are reconciled by the scene saying what may be given up:
+
+```yaml
+atmosphere:
+  accept: [full, light, haze, off]     # in this order, when frames run late; never further
+layers:
+  - { name: city, kind: tileset, accept: [full, coarse, hidden] }
+```
+
+The player steps down and up along `accept`, by a continuous law and never
+on a threshold that flickers, and reports where it stands (`verdicts`). A
+film render never steps down. A scene with no `accept` is drawn whole or
+refused.
 
 ## 14. What the language does not do
 
