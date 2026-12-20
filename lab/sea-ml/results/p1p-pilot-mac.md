@@ -55,4 +55,42 @@ ONNX → NNEF: 846 KB, tract vs PyTorch max |Δ| 2.9e-6 on a 640² window
 
 - The L4 under Cloud Batch: cost per hour measured, a forced preemption
   resumed from its checkpoint, GPU occupancy ≥ 85 % (needs the GPU quota).
-- Depth, colour, kind and ice: their labels are P1's next step.
+- Colour, kind and ice: their labels are P1's next step (depth: below).
+
+## Depth (same night, second run)
+
+Labels: EMODnet DTM (~115 m) for Wadden, Azores, Svalbard and the Camargue
+edge of the Rhône block; swissBATHY3D for the Léman (to 309.8 m, its known
+deepest). Mauritius had no depth label for this run (GEBCO's boxes came after
+it). `train_pilot --labels`: water BCE + L1 on log1p depth over 0–30 m +
+0.5 × BCE on P(optically deep) beyond, 20 epochs, same split.
+
+Held-out blocks, water texels with a depth label, against the hand rule the
+network replaces (`sea_depth_of_colour`, the green channel, applied to the
+same imagery averaged to the footprint grid):
+
+| Band | Network MAE | Green-channel rule MAE | Gain | Texels |
+|---|---|---|---|---|
+| 0–10 m | 1.55 m | 14.03 m | 89 % | 630 634 |
+| 10–20 m | 9.16 m | 22.21 m | 59 % | 67 286 |
+| 20–30 m | 18.60 m | 27.20 m | 32 % | 53 761 |
+
+| Site | 0–10 m (net / rule) | 10–20 m | 20–30 m |
+|---|---|---|---|
+| wadden-ameland | 1.18 / 11.75 | 9.28 / 3.38 | — |
+| rhone-avignon | 1.41 / 12.96 | — | — |
+| leman-lavaux | 2.69 / 28.18 | 4.42 / 25.48 | 12.58 / 25.29 |
+| svalbard-isfjorden | 3.14 / 8.43 | 10.63 / 5.81 | 20.30 / 11.28 |
+| azores-faial | 5.74 / 83.55 | 5.74 / 72.69 | 15.44 / 63.23 |
+
+F1 of "optically deep" (> 30 m): 0.963. Water IoU fell to 0.62 (0.85 trained
+on water alone): the terms are not balanced yet. NNEF 844 KB, tract 2.9e-6.
+Log: `p1p-pilot-mac-depth-log.jsonl`.
+
+Read against P3's criteria, on a pilot: the gain over the green-channel rule
+(≥ 40 %) holds over 0–20 m; MAE ≤ 1.5 m over 0–10 m is at 1.55 m; MAE ≤ 3 m
+over 10–20 m is far (9.2 m), and the network is worse than the rule in
+Svalbard's fjord and the Wadden's channels past 10 m. Causes to test, in
+order: labels at 115 m against a 19 m footprint (the channels' edges blur),
+few texels past 10 m (9 % of the shallow ones), the square blocks' land
+share, a network of 0.23 M parameters, loss weights untuned.
