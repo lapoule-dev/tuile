@@ -22,6 +22,7 @@ import json
 import math
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -49,7 +50,7 @@ def block(lon: float, lat: float, n: int) -> list[Window]:
     return [c.neighbour(dx, dy) for dx, dy in cells[:n]]
 
 
-def imagery(w: Window, bing, cache: Path) -> np.ndarray | None:  # type: ignore[no-untyped-def]
+def imagery(w: Window, bing: Any, cache: Path) -> np.ndarray | None:
     """The window's imagery, (side, side, 3) u8; None when a tile is missing (a hole is not a sample)."""
     from PIL import Image
 
@@ -61,7 +62,7 @@ def imagery(w: Window, bing, cache: Path) -> np.ndarray | None:  # type: ignore[
         img = np.asarray(Image.open(io.BytesIO(body)).convert("RGB"))
         x0, y0 = max(dx, 0), max(dy, 0)
         x1, y1 = min(dx + TILE, w.side), min(dy + TILE, w.side)
-        out[y0:y1, x0:x1] = img[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+        out[y0:y1, x0:x1] = img[y0 - dy : y1 - dy, x0 - dx : x1 - dx]
     return out
 
 
@@ -78,13 +79,15 @@ def footprint_grid(w: Window) -> tuple[np.ndarray, np.ndarray]:
 def cwt_mask(w: Window, t: terrain.Terrain) -> np.ndarray:
     """The terrain's water mask on the footprint grid: 1 water, 0 land, 255 where the terrain has no tile."""
     lon, lat = footprint_grid(w)
-    z = terrain.terrain_level_for(mercator.metres_per_pixel(float(lat.mean()), mercator.FOOTPRINT_Z), float(lat.mean()))
+    z = terrain.terrain_level_for(
+        mercator.metres_per_pixel(float(lat.mean()), mercator.FOOTPRINT_Z), float(lat.mean())
+    )
     out = np.full(lon.shape, 255, np.uint8)
     for zz in range(z, -1, -1):
         todo = out == 255
         if not todo.any():
             break
-        for (i, j) in zip(*np.nonzero(todo)):
+        for i, j in zip(*np.nonzero(todo)):
             v = t.water_at(float(lon[i, j]), float(lat[i, j]), zz)
             if v is not None:
                 out[i, j] = 1 if v else 0
@@ -120,7 +123,8 @@ def sample_path(out: Path, site: str, w: Window) -> Path:
 def write_once(path: Path, **arrays: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part.npz")
-    np.savez_compressed(tmp, **arrays)
+    # numpy's stub types the keyword arrays as its `allow_pickle` flag.
+    np.savez_compressed(tmp, **arrays)  # type: ignore[arg-type]
     tmp.replace(path)
 
 
@@ -136,7 +140,7 @@ def deadline(until: str | None) -> float:
 
 
 def main() -> None:
-    from aerial.bing import Bing  # noqa: PLC0415 — the aerial lab's client: the token stays in memory
+    from aerial.bing import Bing
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--env", type=Path, required=True)
@@ -175,17 +179,37 @@ def main() -> None:
                 continue
             mask = cwt_mask(w, ter)
             occ = jrc_occurrence(w)
-            write_once(p, imagery=img, cwt=mask, jrc=occ,
-                       window=np.array([w.fz, w.fx, w.fy, w.iz, w.margin], np.int32))
+            write_once(
+                p,
+                imagery=img,
+                cwt=mask,
+                jrc=occ,
+                window=np.array([w.fz, w.fx, w.fy, w.iz, w.margin], np.int32),
+            )
             made += 1
             with journal.open("a") as j:
-                j.write(json.dumps({"site": name, "kind": PILOT.get(name, site.kind), "fz": w.fz, "fx": w.fx,
-                                    "fy": w.fy, "cwt_water": float((mask == 1).mean()),
-                                    "jrc_water": float(((occ >= 50) & (occ <= 100)).mean()),
-                                    "bing_requests": bing.requests_made, "t": round(time.time() - t0, 1)}) + "\n")
+                j.write(
+                    json.dumps(
+                        {
+                            "site": name,
+                            "kind": PILOT.get(name, site.kind),
+                            "fz": w.fz,
+                            "fx": w.fx,
+                            "fy": w.fy,
+                            "cwt_water": float((mask == 1).mean()),
+                            "jrc_water": float(((occ >= 50) & (occ <= 100)).mean()),
+                            "bing_requests": bing.requests_made,
+                            "t": round(time.time() - t0, 1),
+                        }
+                    )
+                    + "\n"
+                )
             if made % 25 == 0:
-                print(f"{name}: {made} new, {skipped} kept, {holes} holes, {bing.requests_made} Bing requests, "
-                      f"{time.time() - t0:.0f}s", flush=True)
+                print(
+                    f"{name}: {made} new, {skipped} kept, {holes} holes, {bing.requests_made} Bing requests, "
+                    f"{time.time() - t0:.0f}s",
+                    flush=True,
+                )
         print(f"{name} done: {made} new, {skipped} kept, {holes} holes", flush=True)
 
 

@@ -14,9 +14,23 @@ import numpy as np
 
 # Floats a record carries, in order (see `_ENTRY`).
 LAYOUT = [
-    ("p", 2), ("depth", 1), ("fp", 1), ("normal", 3), ("crest", 1), ("foam_age", 1),
-    ("aerated", 1), ("state", 1), ("gust", 1), ("local", 3), ("has_local", 1),
-    ("v", 3), ("sun", 3), ("sun_col", 3), ("sky_r", 3), ("f", 1), ("r", 3),
+    ("p", 2),
+    ("depth", 1),
+    ("fp", 1),
+    ("normal", 3),
+    ("crest", 1),
+    ("foam_age", 1),
+    ("aerated", 1),
+    ("state", 1),
+    ("gust", 1),
+    ("local", 3),
+    ("has_local", 1),
+    ("v", 3),
+    ("sun", 3),
+    ("sun_col", 3),
+    ("sky_r", 3),
+    ("f", 1),
+    ("r", 3),
 ]
 STRIDE = sum(n for _, n in LAYOUT)
 WAVES = 16
@@ -89,8 +103,15 @@ def pack(records: dict[str, np.ndarray]) -> np.ndarray:
     return np.ascontiguousarray(np.concatenate(cols, axis=1))
 
 
-def run(crate: Path, records: dict[str, np.ndarray], *, time=0.0, crest_norm=1.0, gusts=0.7,
-        deep=(0.010, 0.075, 0.160)) -> np.ndarray:
+def run(
+    crate: Path,
+    records: dict[str, np.ndarray],
+    *,
+    time=0.0,
+    crest_norm=1.0,
+    gusts=0.7,
+    deep=(0.010, 0.075, 0.160),
+) -> np.ndarray:
     """`sea_compose` of every record on the GPU: (N, 4) colour and opacity."""
     import wgpu
 
@@ -100,17 +121,22 @@ def run(crate: Path, records: dict[str, np.ndarray], *, time=0.0, crest_norm=1.0
     dev = adapter.request_device_sync()
     module = dev.create_shader_module(code=_BINDINGS + sea_wgsl(crate) + _entry())
     usage = wgpu.BufferUsage
-    b_sea = dev.create_buffer_with_data(data=uniform_bytes(time, crest_norm, gusts, deep), usage=usage.UNIFORM)
+    b_sea = dev.create_buffer_with_data(
+        data=uniform_bytes(time, crest_norm, gusts, deep), usage=usage.UNIFORM
+    )
     b_rec = dev.create_buffer_with_data(data=data.tobytes(), usage=usage.STORAGE)
     b_out = dev.create_buffer(size=n * 16, usage=usage.STORAGE | usage.COPY_SRC)
     b_cnt = dev.create_buffer_with_data(data=np.array([n, 0, 0, 0], np.uint32).tobytes(), usage=usage.UNIFORM)
     pipe = dev.create_compute_pipeline(layout="auto", compute={"module": module, "entry_point": "oracle"})
-    group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
-        {"binding": 0, "resource": {"buffer": b_sea}},
-        {"binding": 1, "resource": {"buffer": b_rec}},
-        {"binding": 2, "resource": {"buffer": b_out}},
-        {"binding": 3, "resource": {"buffer": b_cnt}},
-    ])
+    group = dev.create_bind_group(
+        layout=pipe.get_bind_group_layout(0),
+        entries=[
+            {"binding": 0, "resource": {"buffer": b_sea}},
+            {"binding": 1, "resource": {"buffer": b_rec}},
+            {"binding": 2, "resource": {"buffer": b_out}},
+            {"binding": 3, "resource": {"buffer": b_cnt}},
+        ],
+    )
     enc = dev.create_command_encoder()
     cp = enc.begin_compute_pass()
     cp.set_pipeline(pipe)

@@ -11,8 +11,8 @@ import pytest
 from seaml import batch, mercator, sources, strata, terrain
 from seaml.sites import KINDS, SITES, coverage
 
-
 # --- sites --------------------------------------------------------------------------------------------------
+
 
 def test_every_kind_has_reference_sites_and_names_are_unique() -> None:
     cov = coverage()
@@ -33,6 +33,7 @@ def test_every_site_label_is_a_known_trainable_source() -> None:
 
 # --- sources ------------------------------------------------------------------------------------------------
 
+
 def test_non_commercial_share_alike_and_unread_sources_are_refused() -> None:
     for bad in ("magicbathynet", "osm", "globathy", "ibcao", "nowhere"):
         with pytest.raises(sources.UntrainableSource):
@@ -41,11 +42,12 @@ def test_non_commercial_share_alike_and_unread_sources_are_refused() -> None:
 
 
 def test_attributions_are_deduplicated() -> None:
-    a = sources.attributions({"gebco", "gebco", "jrc-gsw"})
+    a = sources.attributions({"gebco", "jrc-gsw"})
     assert len(a) == 2 and "Source: EC JRC/Google" in a
 
 
 # --- mercator -----------------------------------------------------------------------------------------------
+
 
 def test_pixel_round_trip() -> None:
     for lon, lat in ((6.70, 46.47), (-151.74, -16.50), (15.6, 78.22), (179.99, -64.8)):
@@ -61,7 +63,7 @@ def test_window_covers_the_footprint_and_its_margin() -> None:
     assert len(tiles) == 16  # 2 x 2 inner tiles plus one ring cut by a 64-pixel margin
     covered = np.zeros((w.side, w.side), bool)
     for _, _, dx, dy in tiles:
-        covered[max(0, dy):max(0, dy + 256), max(0, dx):max(0, dx + 256)] = True
+        covered[max(0, dy) : max(0, dy + 256), max(0, dx) : max(0, dx + 256)] = True
     assert covered.all()
 
 
@@ -83,6 +85,7 @@ def test_window_wraps_the_antimeridian() -> None:
 
 
 # --- terrain ------------------------------------------------------------------------------------------------
+
 
 def _tile(extensions: list[tuple[int, bytes]], vertices: int = 3) -> bytes:
     out = bytearray(88)
@@ -128,6 +131,7 @@ def test_geographic_tiles_and_mask_lookup() -> None:
 
 # --- strata -------------------------------------------------------------------------------------------------
 
+
 def test_infeasible_cells_are_not_asked_for() -> None:
     cs = strata.cells()
     assert not any(c.kind == "ice" and c.band in (-1, 0) for c in cs)
@@ -161,9 +165,17 @@ def test_southern_seasons_are_flipped() -> None:
 
 # --- batch --------------------------------------------------------------------------------------------------
 
+
 def test_jobs_are_spot_only_with_preemption_retried() -> None:
-    spec = batch.JobSpec("sea-ml-pilot", "europe-docker.pkg.dev/p/r/seaml:1", ["python", "-m", "x"], 10, 5,
-                         machine_type="g2-standard-8", gpu="nvidia-l4")
+    spec = batch.JobSpec(
+        "sea-ml-pilot",
+        "europe-docker.pkg.dev/p/r/seaml:1",
+        ["python", "-m", "x"],
+        10,
+        5,
+        machine_type="g2-standard-8",
+        gpu="nvidia-l4",
+    )
     j = spec.to_json()
     policy = j["allocationPolicy"]["instances"][0]["policy"]  # type: ignore[index]
     assert policy["provisioningModel"] == "SPOT"
@@ -185,12 +197,13 @@ def test_jobs_are_bounded() -> None:
 def test_shards_are_stable_and_complete() -> None:
     items = [f"t{i}" for i in range(23)]
     parts = [batch.task_shard(i, 4, items) for i in range(4)]
-    assert sorted(sum(parts, [])) == sorted(items)
+    assert sorted(item for part in parts for item in part) == sorted(items)
     assert batch.task_shard(2, 4, items) == parts[2]
     assert batch.missing(["a", "b", "c"], {"a", "c"}) == ["b"]
 
 
 # --- jrc ----------------------------------------------------------------------------------------------------
+
 
 def test_jrc_tiles_are_named_by_west_and_north_edges() -> None:
     from seaml import jrc

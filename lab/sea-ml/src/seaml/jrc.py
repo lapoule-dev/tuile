@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
+from typing import Any
 
 import numpy as np
 
@@ -25,15 +26,15 @@ WATER_OCCURRENCE = 50
 
 
 def tile_name(lon: float, lat: float) -> str:
-    west = int(math.floor(lon / 10.0) * 10)
-    north = int(math.floor(lat / 10.0) * 10 + 10)
+    west = math.floor(lon / 10.0) * 10
+    north = math.floor(lat / 10.0) * 10 + 10
     ew = f"{abs(west)}{'E' if west >= 0 else 'W'}"
     ns = f"{abs(north)}{'N' if north >= 0 else 'S'}"  # the tile whose north edge is the equator is "0N"
     return f"occurrence_{ew}_{ns}v1_4_2021.tif"
 
 
 @lru_cache(maxsize=32)
-def _open(name: str):  # type: ignore[no-untyped-def]
+def _open(name: str) -> Any:
     import rasterio
 
     try:
@@ -52,7 +53,9 @@ def occurrence(west: float, south: float, east: float, north: float) -> np.ndarr
     ds = _open(name)
     if ds is None:
         return None
-    return ds.read(1, window=from_bounds(west, south, east, north, ds.transform), boundless=True, fill_value=NODATA)
+    return ds.read(
+        1, window=from_bounds(west, south, east, north, ds.transform), boundless=True, fill_value=NODATA
+    )
 
 
 def water_at(points: list[tuple[float, float]]) -> list[int | None]:

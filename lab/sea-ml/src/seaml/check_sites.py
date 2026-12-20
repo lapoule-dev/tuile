@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 from pathlib import Path
+from typing import Any
 
 from .mercator import TILE, footprint_of, metres_per_pixel
 from .sites import SITES, Site
@@ -35,7 +37,7 @@ def _terrain_level(terrain: Terrain, lon: float, lat: float, z: int) -> int | No
     return None
 
 
-def _jrc_grid(w, points):  # type: ignore[no-untyped-def]
+def _jrc_grid(w: Any, points: list[tuple[float, float]]) -> list[int | None]:
     """JRC occurrence at each lattice point, from one window over the footprint."""
     from . import jrc
 
@@ -66,8 +68,11 @@ def water_share(site: Site, terrain: Terrain, use_jrc: bool = True) -> tuple[flo
     w = footprint_of(site.lon, site.lat)
     want = terrain_level_for(metres_per_pixel(site.lat, w.iz) * w.inner / 256.0, site.lat)
     z = _terrain_level(terrain, site.lon, site.lat, want)
-    points = [w.lonlat(w.margin + (i + 0.5) * w.inner / GRID, w.margin + (j + 0.5) * w.inner / GRID)
-              for j in range(GRID) for i in range(GRID)]
+    points = [
+        w.lonlat(w.margin + (i + 0.5) * w.inner / GRID, w.margin + (j + 0.5) * w.inner / GRID)
+        for j in range(GRID)
+        for i in range(GRID)
+    ]
     t = [None if z is None else terrain.water_at(lon, lat, z) for lon, lat in points]
     j = _jrc_grid(w, points) if use_jrc else [None] * len(points)
 
@@ -87,7 +92,7 @@ TARGET_RIVER = (0.05, 0.5)
 
 
 def verdict(site: Site, share: float) -> str:
-    if share != share:  # NaN: no mask at all
+    if math.isnan(share):  # no mask at all
         return "NO-MASK"
     if share < (MIN_RIVER if site.kind == "river" else MIN_WATER):
         return "MOVE"
@@ -114,7 +119,7 @@ def relocate(site: Site, terrain: Terrain, radius: int = 5) -> tuple[Site, float
                 lon, lat = n.lonlat(n.margin + n.inner / 2, n.margin + n.inner / 2)
                 cand = replace(site, lon=round(lon, 4), lat=round(lat, 4))
                 _, _, share = water_share(cand, terrain)
-                if share == share and lo <= share <= hi:
+                if not math.isnan(share) and lo <= share <= hi:
                     closeness = abs(share - (lo + hi) / 2)
                     if best is None or closeness < best[0]:
                         best = (closeness, cand, share)
@@ -132,16 +137,30 @@ def main() -> None:
     a = ap.parse_args()
     t = Terrain.connect(a.cache, a.env)
     rows = []
-    print(f"{'site':30} {'kind':12} {'footprint':16} {'side':>7}  {'terrain':>7} {'jrc':>7} {'either':>7}  verdict")
+    print(
+        f"{'site':30} {'kind':12} {'footprint':16} {'side':>7}  {'terrain':>7} {'jrc':>7} {'either':>7}  verdict"
+    )
     for s in SITES:
         w = footprint_of(s.lon, s.lat)
         mask, occ, share = water_share(s, t)
         side_m = metres_per_pixel(s.lat, w.fz) * TILE
         v = verdict(s, share)
-        rows.append({"site": s.name, "kind": s.kind, "tile": f"{w.fz}/{w.fx}/{w.fy}", "side_m": round(side_m),
-                     "terrain_mask": round(mask, 3), "jrc": round(occ, 3), "water": round(share, 3), "verdict": v})
-        print(f"{s.name:30} {s.kind:12} {w.fz}/{w.fx}/{w.fy:<10} {side_m:5.0f} m  {mask:7.1%} {occ:7.1%} "
-              f"{share:7.1%}  {v}")
+        rows.append(
+            {
+                "site": s.name,
+                "kind": s.kind,
+                "tile": f"{w.fz}/{w.fx}/{w.fy}",
+                "side_m": round(side_m),
+                "terrain_mask": round(mask, 3),
+                "jrc": round(occ, 3),
+                "water": round(share, 3),
+                "verdict": v,
+            }
+        )
+        print(
+            f"{s.name:30} {s.kind:12} {w.fz}/{w.fx}/{w.fy:<10} {side_m:5.0f} m  {mask:7.1%} {occ:7.1%} "
+            f"{share:7.1%}  {v}"
+        )
         if v == "MOVE" and a.relocate:
             moved = relocate(s, t)
             if moved is None:

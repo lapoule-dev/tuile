@@ -16,13 +16,23 @@ OUT = 1 + 1 + 1 + 3 + 6 + 1 + 1 + 1  # depth, deep, k, colour, kind (6), ice, br
 
 
 def _block(i: int, o: int) -> nn.Sequential:
-    return nn.Sequential(nn.Conv2d(i, o, 3, padding=1), nn.ReLU(inplace=True),
-                         nn.Conv2d(o, o, 3, padding=1), nn.ReLU(inplace=True))
+    return nn.Sequential(
+        nn.Conv2d(i, o, 3, padding=1),
+        nn.ReLU(inplace=True),
+        nn.Conv2d(o, o, 3, padding=1),
+        nn.ReLU(inplace=True),
+    )
 
 
 class UNet(nn.Module):
-    def __init__(self, cin: int = 4, widths: tuple[int, ...] = (16, 32, 48, 64), out: int = OUT,
-                 margin: int = 64, scale: int = 2):
+    def __init__(
+        self,
+        cin: int = 4,
+        widths: tuple[int, ...] = (16, 32, 48, 64),
+        out: int = OUT,
+        margin: int = 64,
+        scale: int = 2,
+    ):
         super().__init__()
         self.margin, self.scale = margin, scale
         self.down = nn.ModuleList()

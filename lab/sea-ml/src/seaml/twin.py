@@ -17,8 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import torch
-
-Tensor = torch.Tensor
+from torch import Tensor
 
 _M32 = 0xFFFFFFFF
 
@@ -123,17 +122,21 @@ def noise_fields(p: Tensor, t: float) -> Tensor:
     px, py = p[..., 0], p[..., 1]
     pwx = px + 1.6 * (vnoise(px * 0.31, py * 0.31) - 0.5)
     pwy = py + 1.6 * (vnoise(px * 0.31 + 17.0, py * 0.31 + 17.0) - 0.5)
-    return torch.stack([
-        vnoise(px / 380.0 + t * 0.004, py / 380.0 + t * 0.004),
-        vnoise(px * 1.3 + t * 0.15, py * 1.3 + t * 0.15),
-        vnoise(px * 4.1 - t * 0.22, py * 4.1 - t * 0.22),
-        vnoise(px / 9.0 + t * 0.10, py / 9.0 + t * 0.10),
-        vnoise(px / 25.0, py / 25.0),
-        pwx, pwy,
-        vnoise(pwx * 0.55 + t * 0.03, pwy * 0.55 + t * 0.03),
-        vnoise(pwx * 1.9 - t * 0.05, pwy * 1.9 - t * 0.05),
-        vnoise(pwx * 6.1 + t * 0.07, pwy * 6.1 + t * 0.07),
-    ], -1)
+    return torch.stack(
+        [
+            vnoise(px / 380.0 + t * 0.004, py / 380.0 + t * 0.004),
+            vnoise(px * 1.3 + t * 0.15, py * 1.3 + t * 0.15),
+            vnoise(px * 4.1 - t * 0.22, py * 4.1 - t * 0.22),
+            vnoise(px / 9.0 + t * 0.10, py / 9.0 + t * 0.10),
+            vnoise(px / 25.0, py / 25.0),
+            pwx,
+            pwy,
+            vnoise(pwx * 0.55 + t * 0.03, pwy * 0.55 + t * 0.03),
+            vnoise(pwx * 1.9 - t * 0.05, pwy * 1.9 - t * 0.05),
+            vnoise(pwx * 6.1 + t * 0.07, pwy * 6.1 + t * 0.07),
+        ],
+        -1,
+    )
 
 
 def compose(
@@ -165,12 +168,12 @@ def compose(
     deep = look.deep if look.deep is not None else torch.tensor(u.deep, dtype=dt, device=depth.device)
     n = noise if noise is not None else noise_fields(p, t)
     nz = {k: n[..., i] for i, k in enumerate(NOISE)}
-    c = lambda x: x.unsqueeze(-1)  # noqa: E731 — a scalar field against a colour
+    c = lambda x: x.unsqueeze(-1)
 
     far = smoothstep(2.0, 12.0, fp)
     d = mix(depth, torch.clamp(depth, min=look.far_cap), far)
     gain = look.local_gain
-    if torch.is_tensor(gain) and gain.dim() > 0:
+    if isinstance(gain, Tensor) and gain.dim() > 0:
         gain = c(gain)
     body = mix(mix(deep, local * gain, c(has_local)), deep, c(smoothstep(look.deep_lo, look.deep_hi, d)))
     body = body * c(0.90 + 0.22 * nz["body"])
@@ -178,8 +181,12 @@ def compose(
     body = body * c(mix(1.0, 1.10 - 0.32 * s.gust, u.gusts))
     lam = torch.clamp(_dot(s.normal, sun) / torch.clamp(sun[..., 2], min=0.15), 0.0, 2.0)
     body = body * c(mix(1.0, lam * lam, 0.85 - 0.45 * smoothstep(1.5, 10.0, fp)))
-    body = body + torch.tensor([0.02, 0.10, 0.09], dtype=dt, device=depth.device) * 0.8 * c(smoothstep(0.15, 1.3, s.crest / u.crest_norm))
-    body = mix(body, torch.tensor([0.10, 0.36, 0.37], dtype=dt, device=depth.device), c(0.45 * s.aerated * s.aerated))
+    body = body + torch.tensor([0.02, 0.10, 0.09], dtype=dt, device=depth.device) * 0.8 * c(
+        smoothstep(0.15, 1.3, s.crest / u.crest_norm)
+    )
+    body = mix(
+        body, torch.tensor([0.10, 0.36, 0.37], dtype=dt, device=depth.device), c(0.45 * s.aerated * s.aerated)
+    )
     body = body * c(0.30 + 0.70 * smoothstep(0.0, 0.45, sun[..., 2]))
 
     rough = torch.clamp(smoothstep(0.2, 6.0, fp) + u.gusts * (s.gust - 0.5) * 0.9, 0.0, 1.0)
@@ -194,14 +201,22 @@ def compose(
     lace = (1.0 - smoothstep(0.0, 0.38, d)) * (0.45 + 0.75 * foam_n) * smoothstep(0.30, 0.70, nz["lace"])
     run = torch.sin(d * 2.2 + t * 0.9 + 5.0 * nz["run"])
     bands = smoothstep(0.80, 1.0, run) * (1.0 - smoothstep(0.25, 0.9, d)) * smoothstep(0.35, 0.65, foam_n)
-    web = (0.55 * (1.0 - torch.abs(2.0 * nz["web_a"] - 1.0))
-           + 0.30 * (1.0 - torch.abs(2.0 * nz["web_b"] - 1.0))
-           + 0.15 * (1.0 - torch.abs(2.0 * nz["web_c"] - 1.0)))
+    web = (
+        0.55 * (1.0 - torch.abs(2.0 * nz["web_a"] - 1.0))
+        + 0.30 * (1.0 - torch.abs(2.0 * nz["web_b"] - 1.0))
+        + 0.15 * (1.0 - torch.abs(2.0 * nz["web_c"] - 1.0))
+    )
     web = mix(web, 0.62, smoothstep(0.6, 3.0, fp))
     lip = smoothstep(0.0, 0.30, s.foam_age - (1.0 - web) * 0.95)
     foam = torch.clamp(lace + bands + lip, 0.0, 1.0)
-    foam_col = (torch.tensor([0.80, 0.84, 0.86], dtype=dt, device=depth.device) * c(0.82 + 0.18 * web)
-                * (sun_col * c(torch.clamp(sun[..., 2], min=0.0)) * 0.9 + torch.tensor([0.30, 0.36, 0.44], dtype=dt, device=depth.device)))
+    foam_col = (
+        torch.tensor([0.80, 0.84, 0.86], dtype=dt, device=depth.device)
+        * c(0.82 + 0.18 * web)
+        * (
+            sun_col * c(torch.clamp(sun[..., 2], min=0.0)) * 0.9
+            + torch.tensor([0.30, 0.36, 0.44], dtype=dt, device=depth.device)
+        )
+    )
     col = mix(col, foam_col, c(foam))
     alpha = torch.maximum(alpha, foam * 0.92)
     return col, alpha

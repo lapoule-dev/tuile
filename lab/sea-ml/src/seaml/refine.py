@@ -20,11 +20,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import torch
+from torch import Tensor
 from torch.func import grad
 
 from . import twin
-
-Tensor = torch.Tensor
 
 CONTROL = 8
 CHANNELS = ("log_depth", "log_k", "deep_r", "deep_g", "deep_b")
@@ -32,13 +31,26 @@ CHANNELS = ("log_depth", "log_k", "deep_r", "deep_g", "deep_b")
 # Graph inputs, in order: name, shape given the texel count n.
 INPUTS = (
     ("theta", lambda n: (len(CHANNELS), CONTROL, CONTROL)),
-    ("log_depth", lambda n: (n,)), ("log_k", lambda n: (n,)), ("deep", lambda n: (n, 3)),
-    ("local", lambda n: (n, 3)), ("has_local", lambda n: (n,)), ("fp", lambda n: (n,)),
+    ("log_depth", lambda n: (n,)),
+    ("log_k", lambda n: (n,)),
+    ("deep", lambda n: (n, 3)),
+    ("local", lambda n: (n, 3)),
+    ("has_local", lambda n: (n,)),
+    ("fp", lambda n: (n,)),
     ("noise", lambda n: (n, len(twin.NOISE))),
-    ("normal", lambda n: (n, 3)), ("crest", lambda n: (n,)), ("foam_age", lambda n: (n,)),
-    ("aerated", lambda n: (n,)), ("state", lambda n: (n,)), ("gust", lambda n: (n,)),
-    ("sun", lambda n: (n, 3)), ("sun_col", lambda n: (n, 3)), ("sky_r", lambda n: (n, 3)),
-    ("f", lambda n: (n,)), ("r", lambda n: (n, 3)), ("under", lambda n: (n, 3)), ("target", lambda n: (n, 3)),
+    ("normal", lambda n: (n, 3)),
+    ("crest", lambda n: (n,)),
+    ("foam_age", lambda n: (n,)),
+    ("aerated", lambda n: (n,)),
+    ("state", lambda n: (n,)),
+    ("gust", lambda n: (n,)),
+    ("sun", lambda n: (n, 3)),
+    ("sun_col", lambda n: (n, 3)),
+    ("sky_r", lambda n: (n, 3)),
+    ("f", lambda n: (n,)),
+    ("r", lambda n: (n, 3)),
+    ("under", lambda n: (n, 3)),
+    ("target", lambda n: (n, 3)),
     ("time", lambda n: (1,)),
 )
 
@@ -75,7 +87,7 @@ def _at_texels(theta: Tensor, wy: Tensor, wx: Tensor) -> tuple[Tensor, Tensor, T
     the selection's backward on the grid: taken on the texels it became a
     scatter as large as the window, with an index tensor to match.
     """
-    up = lambda g: torch.matmul(torch.matmul(wy, g), wx.T)  # noqa: E731
+    up = lambda g: torch.matmul(torch.matmul(wy, g), wx.T)
     n = wy.shape[0] * wx.shape[0]
     log_depth = up(theta[0]).reshape(n)
     log_k = up(theta[1]).reshape(n)
@@ -96,8 +108,22 @@ def render(theta: Tensor, x: dict, cfg: Config, wy: Tensor, wx: Tensor) -> Tenso
     shift = torch.zeros(len(twin.NOISE), dtype=x["noise"].dtype)
     shift[twin.NOISE.index("run")] = 0.18
     noise = x["noise"] + shift * x["time"]
-    col, alpha = twin.compose(None, depth, x["fp"], s, x["local"], x["has_local"], x["sun"], x["sun_col"],
-                              x["sky_r"], x["f"], x["r"], u, look, noise=noise)
+    col, alpha = twin.compose(
+        None,
+        depth,
+        x["fp"],
+        s,
+        x["local"],
+        x["has_local"],
+        x["sun"],
+        x["sun_col"],
+        x["sky_r"],
+        x["f"],
+        x["r"],
+        u,
+        look,
+        noise=noise,
+    )
     a = alpha.unsqueeze(-1)
     return col * a + x["under"] * (1.0 - a)
 
@@ -143,18 +169,29 @@ def example(cfg: Config, seed: int = 0, dtype=torch.float32) -> tuple[Tensor, ..
     up = torch.tensor([0.0, 0.0, 1.0]).expand(n, 3)
     r = up
     p = torch.stack([xx.reshape(-1), yy.reshape(-1)], -1) * 2000.0
-    rand = lambda *s: torch.rand(*s, generator=g)  # noqa: E731
+    rand = lambda *s: torch.rand(*s, generator=g)
     vals = {
         "theta": torch.zeros(len(CHANNELS), CONTROL, CONTROL),
-        "log_depth": torch.log(depth), "log_k": torch.full((n,), torch.log(torch.tensor(0.45))),
+        "log_depth": torch.log(depth),
+        "log_k": torch.full((n,), torch.log(torch.tensor(0.45))),
         "deep": torch.tensor([0.010, 0.075, 0.160]).expand(n, 3).clone(),
-        "local": 0.05 + 0.4 * rand(n, 3), "has_local": torch.ones(n), "fp": torch.full((n,), 1.0),
+        "local": 0.05 + 0.4 * rand(n, 3),
+        "has_local": torch.ones(n),
+        "fp": torch.full((n,), 1.0),
         "noise": twin.noise_fields(p, 0.0),
-        "normal": up.clone(), "crest": torch.zeros(n), "foam_age": torch.zeros(n), "aerated": torch.zeros(n),
-        "state": torch.ones(n), "gust": torch.full((n,), 0.5),
-        "sun": sun.clone(), "sun_col": torch.tensor([1.0, 0.97, 0.9]).expand(n, 3).clone(),
-        "sky_r": torch.tensor([0.35, 0.55, 0.8]).expand(n, 3).clone(), "f": torch.full((n,), 0.02),
-        "r": r.clone(), "under": 0.2 + 0.5 * rand(n, 3), "target": 0.02 + 0.3 * rand(n, 3),
+        "normal": up.clone(),
+        "crest": torch.zeros(n),
+        "foam_age": torch.zeros(n),
+        "aerated": torch.zeros(n),
+        "state": torch.ones(n),
+        "gust": torch.full((n,), 0.5),
+        "sun": sun.clone(),
+        "sun_col": torch.tensor([1.0, 0.97, 0.9]).expand(n, 3).clone(),
+        "sky_r": torch.tensor([0.35, 0.55, 0.8]).expand(n, 3).clone(),
+        "f": torch.full((n,), 0.02),
+        "r": r.clone(),
+        "under": 0.2 + 0.5 * rand(n, 3),
+        "target": 0.02 + 0.3 * rand(n, 3),
         "time": torch.zeros(1),
     }
     return tuple(vals[name].to(dtype).contiguous() for name, _ in INPUTS)
@@ -187,8 +224,14 @@ class _Flat(torch.nn.Module):
 def export(cfg: Config, path: str, args: tuple[Tensor, ...]) -> None:
     """The traced descent as ONNX (the dynamo exporter: it decomposes the backward's operators)."""
     names = [name for name, _ in INPUTS]
-    prog = torch.onnx.export(_Flat(trace(cfg, args)), args, input_names=names,
-                             output_names=["theta_out", "trail"], dynamo=True, optimize=False)
+    prog = torch.onnx.export(
+        _Flat(trace(cfg, args)),
+        args,
+        input_names=names,
+        output_names=["theta_out", "trail"],
+        dynamo=True,
+        optimize=False,
+    )
     prog.save(path)
     import onnx
     from onnx import helper
@@ -198,7 +241,11 @@ def export(cfg: Config, path: str, args: tuple[Tensor, ...]) -> None:
     # tract 0.23.12 infers f64 for it and refuses the graph. Stated.
     for node in m.graph.node:
         if node.op_type == "ConstantOfShape" and not node.attribute:
-            node.attribute.append(helper.make_attribute("value", helper.make_tensor("value", onnx.TensorProto.FLOAT, [1], [0.0])))
+            node.attribute.append(
+                helper.make_attribute(
+                    "value", helper.make_tensor("value", onnx.TensorProto.FLOAT, [1], [0.0])
+                )
+            )
         # The exporter keeps each operator's Python stack: most of the file,
         # and nothing a runtime reads.
         del node.metadata_props[:]

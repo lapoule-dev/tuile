@@ -65,7 +65,7 @@ def watermask_of(tile: bytes) -> np.ndarray | None:
             raise TerrainError("quantized-mesh truncated reading an extension")
         ext_id = b[pos]
         (length,) = struct.unpack_from("<I", b, pos + 1)
-        payload = b[pos + 5: pos + 5 + length]
+        payload = b[pos + 5 : pos + 5 + length]
         if len(payload) != length:
             raise TerrainError("quantized-mesh truncated reading an extension's data")
         pos += 5 + length
@@ -135,9 +135,12 @@ class Terrain:
         if none.exists():
             return None
         try:
-            r = self.session.get(f"{self.base}{z}/{x}/{y}.terrain", params={"v": "1.2.0", "extensions": "watermask"},
-                                 headers={"Accept": "application/vnd.quantized-mesh;extensions=watermask"},
-                                 timeout=60)
+            r = self.session.get(
+                f"{self.base}{z}/{x}/{y}.terrain",
+                params={"v": "1.2.0", "extensions": "watermask"},
+                headers={"Accept": "application/vnd.quantized-mesh;extensions=watermask"},
+                timeout=60,
+            )
         except requests.RequestException:
             raise TerrainError(f"terrain tile {z}/{x}/{y} request failed") from None
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -167,6 +170,8 @@ class Terrain:
 def terrain_level_for(metres: float, lat: float) -> int:
     """The coarsest terrain level whose mask texel is no larger than ``metres`` at ``lat``."""
     z = 0
-    while 180.0 / (1 << z) / MASK_SIDE * 111_320.0 * max(0.05, math.cos(math.radians(lat))) > metres and z < 15:
+    while (
+        180.0 / (1 << z) / MASK_SIDE * 111_320.0 * max(0.05, math.cos(math.radians(lat))) > metres and z < 15
+    ):
         z += 1
     return z

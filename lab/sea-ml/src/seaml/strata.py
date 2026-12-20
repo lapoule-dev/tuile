@@ -75,12 +75,22 @@ def feasible(c: Cell) -> bool:
 
 
 def cells() -> list[Cell]:
-    return [c for c in (Cell(k, b, d, t, s) for k in KINDS for b in BANDS for d in range(len(DEPTH_BINS) - 1)
-                        for t in TURBIDITY_BINS for s in SEASONS) if feasible(c)]
+    return [
+        c
+        for c in (
+            Cell(k, b, d, t, s)
+            for k in KINDS
+            for b in BANDS
+            for d in range(len(DEPTH_BINS) - 1)
+            for t in TURBIDITY_BINS
+            for s in SEASONS
+        )
+        if feasible(c)
+    ]
 
 
 def block_of(lon: float, lat: float) -> tuple[int, int]:
-    return int(math.floor((lon + 180.0) / BLOCK_DEG)), int(math.floor((lat + 90.0) / BLOCK_DEG))
+    return math.floor((lon + 180.0) / BLOCK_DEG), math.floor((lat + 90.0) / BLOCK_DEG)
 
 
 def _site_blocks() -> set[tuple[int, int]]:
@@ -109,5 +119,7 @@ def short_cells(samples: Iterable[Cell], present: set[Cell] | None = None) -> li
     """Feasible cells holding fewer than ``MIN_PER_CELL`` samples. ``present``: the cells the world was found to
     have (from the candidate pool); a cell the world does not have is not short."""
     cov = coverage(samples)
-    return sorted(((c, k) for c, k in cov.items() if k < MIN_PER_CELL and (present is None or c in present)),
-                  key=lambda ck: (ck[0].kind, ck[0].band, ck[0].depth, ck[0].turbidity, ck[0].season))
+    return sorted(
+        ((c, k) for c, k in cov.items() if k < MIN_PER_CELL and (present is None or c in present)),
+        key=lambda ck: (ck[0].kind, ck[0].band, ck[0].depth, ck[0].turbidity, ck[0].season),
+    )

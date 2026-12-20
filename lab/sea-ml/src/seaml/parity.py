@@ -20,7 +20,7 @@ from . import oracle, twin
 
 def draw(n: int, seed: int = 0) -> dict[str, np.ndarray]:
     g = np.random.default_rng(seed)
-    unit = lambda v: v / np.linalg.norm(v, axis=1, keepdims=True)  # noqa: E731
+    unit = lambda v: v / np.linalg.norm(v, axis=1, keepdims=True)
     normal = unit(np.c_[g.normal(0, 0.25, (n, 2)), np.ones(n)])
     sun = unit(np.c_[g.normal(0, 1, (n, 2)), g.uniform(-0.1, 1.0, n)])
     w = np.clip((sun[:, 2] - 0.0) / 0.5, 0, 1)
@@ -52,10 +52,23 @@ def draw(n: int, seed: int = 0) -> dict[str, np.ndarray]:
 
 
 def twin_of(rec: dict[str, np.ndarray], u: twin.Uniform, dtype=torch.float32, look=None):
-    T = lambda k: torch.as_tensor(np.asarray(rec[k]), dtype=dtype)  # noqa: E731
+    T = lambda k: torch.as_tensor(np.asarray(rec[k]), dtype=dtype)
     s = twin.Surface(T("normal"), T("crest"), T("foam_age"), T("aerated"), T("state"), T("gust"))
-    col, alpha = twin.compose(T("p"), T("depth"), T("fp"), s, T("local"), T("has_local"), T("sun"),
-                              T("sun_col"), T("sky_r"), T("f"), T("r"), u, look)
+    col, alpha = twin.compose(
+        T("p"),
+        T("depth"),
+        T("fp"),
+        s,
+        T("local"),
+        T("has_local"),
+        T("sun"),
+        T("sun_col"),
+        T("sky_r"),
+        T("f"),
+        T("r"),
+        u,
+        look,
+    )
     return torch.cat([col, alpha.unsqueeze(-1)], -1)
 
 
@@ -66,7 +79,13 @@ def to_srgb(c: np.ndarray) -> np.ndarray:
 
 def lab(srgb: np.ndarray) -> np.ndarray:
     c = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
-    m = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]])
+    m = np.array(
+        [
+            [0.4124564, 0.3575761, 0.1804375],
+            [0.2126729, 0.7151522, 0.0721750],
+            [0.0193339, 0.1191920, 0.9503041],
+        ]
+    )
     xyz = c @ m.T / np.array([0.95047, 1.0, 1.08883])
     f = np.where(xyz > 216 / 24389, np.cbrt(xyz), (24389 / 27 * xyz + 16) / 116)
     return np.c_[116 * f[:, 1] - 16, 500 * (f[:, 0] - f[:, 1]), 200 * (f[:, 1] - f[:, 2])]
@@ -87,8 +106,18 @@ def ciede2000(l1: np.ndarray, l2: np.ndarray) -> np.ndarray:
     dHp = 2 * np.sqrt(C1p * C2p) * np.sin(np.radians(dh / 2))
     Lpm, Cpm = (L1 + L2) / 2, (C1p + C2p) / 2
     hs = h1p + h2p
-    hpm = np.where(C1p * C2p == 0, hs, np.where(np.abs(h1p - h2p) <= 180, hs / 2, np.where(hs < 360, (hs + 360) / 2, (hs - 360) / 2)))
-    T = 1 - 0.17 * np.cos(np.radians(hpm - 30)) + 0.24 * np.cos(np.radians(2 * hpm)) + 0.32 * np.cos(np.radians(3 * hpm + 6)) - 0.20 * np.cos(np.radians(4 * hpm - 63))
+    hpm = np.where(
+        C1p * C2p == 0,
+        hs,
+        np.where(np.abs(h1p - h2p) <= 180, hs / 2, np.where(hs < 360, (hs + 360) / 2, (hs - 360) / 2)),
+    )
+    T = (
+        1
+        - 0.17 * np.cos(np.radians(hpm - 30))
+        + 0.24 * np.cos(np.radians(2 * hpm))
+        + 0.32 * np.cos(np.radians(3 * hpm + 6))
+        - 0.20 * np.cos(np.radians(4 * hpm - 63))
+    )
     dth = 30 * np.exp(-(((hpm - 275) / 25) ** 2))
     Rc = 2 * np.sqrt(Cpm**7 / (Cpm**7 + 25.0**7))
     Sl = 1 + 0.015 * (Lpm - 50) ** 2 / np.sqrt(20 + (Lpm - 50) ** 2)
@@ -104,7 +133,7 @@ def measure(shader: np.ndarray, tw: np.ndarray) -> dict:
     byte_delta = np.maximum(np.abs(sb - tb).max(1), np.abs(ab - at))
     de = ciede2000(lab(to_srgb(shader[:, :3])), lab(to_srgb(tw[:, :3])))
     return {
-        "n": int(len(shader)),
+        "n": len(shader),
         "share_within_1_byte": float((byte_delta <= 1).mean()),
         "max_byte_delta": int(byte_delta.max()),
         "mean_ciede2000": float(de.mean()),
