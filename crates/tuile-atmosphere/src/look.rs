@@ -152,9 +152,14 @@ pub fn luminance(c: [f64; 3]) -> f64 {
 /// `roll_off` in `seen.wgsl`, on the CPU: past `knee`, a colour's luminance
 /// is bent towards one by a `tanh`, its channels keeping their ratios —
 /// nothing is clipped here; a display clips each channel at one after it.
-/// Below the knee, the identity. Held to the shader by
+/// Below the knee, the identity; a knee of one or more rolls nothing off
+/// (a picture whose highlights are rolled off by a later pass, the local
+/// tone's: [`crate::tone`]). Held to the shader by
 /// `tests/disc_seen.rs`.
 pub fn roll_off(linear: [f64; 3], knee: f64) -> [f64; 3] {
+    if knee >= 1.0 {
+        return linear;
+    }
     let lit = luminance(linear);
     if lit <= knee {
         return linear;

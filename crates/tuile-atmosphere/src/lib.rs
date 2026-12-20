@@ -27,6 +27,9 @@ pub mod scenes;
 pub mod sky;
 pub mod stars;
 pub mod sun;
+pub mod tone;
+#[cfg(feature = "wgpu")]
+pub mod tone_gpu;
 pub mod towns;
 pub mod tuning;
 pub mod twilight;
