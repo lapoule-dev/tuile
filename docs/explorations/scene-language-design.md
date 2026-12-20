@@ -742,6 +742,28 @@ The look is the camera's, not the world's: two looks of the same scene show
 the same air. A film and a phone may honour it differently, and say so by
 capability.
 
+### These three parts follow the engine's atmosphere, which is moving
+
+`sky`, `atmosphere` and `look` describe a model that is being changed while
+this design is written. The parts are settled only once these have landed,
+and each is written to follow them, not to freeze today's knobs:
+
+- **Bodies are seen and light the scene where the air shows them**
+  (refraction by height). A body's `direction` or ephemeris in a document
+  is always the true one; the lift is the atmosphere's, and
+  `atmosphere.refraction` is the one place it is set.
+- **The horizon and the limb** are being measured and corrected in the
+  drawing. Nothing in a document may stand in for that correction: there is
+  no "horizon softness" property.
+- **The defaults come from a calibration**, a file of values fitted to
+  public measurements and committed with the engine. `atmosphere.physical`
+  reads the **same schema** as that file: a scene that writes nothing gets
+  the calibrated defaults, a scene that writes a key overrides that key,
+  and a preset (`atmosphere: { preset: … }`) is a named set of them. A
+  document records the schema version it was written against.
+- **Table sizes and other costs of the model** are the engine's, never a
+  scene's.
+
 ### What none of the four holds
 
 The number of march steps, table sizes, the camera's response curve: they
