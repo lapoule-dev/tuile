@@ -528,6 +528,18 @@ fn sea_derive(@builtin(global_invocation_id) id: vec3u) {
     if (wet_share < 1.0) {
         ramp = 2.0 * SEA_SHORE_ALPHA * wet_share;
     }
-    let a = min(sea_depth_texel(depth), ramp);
+    // The ramp is the waterline's, a few texels wide: past them the depth
+    // stands alone, the ramp fading out over as many again. Held to the
+    // ramp wherever it was under the depth's alpha, a texture of coarse
+    // texels — a film's far tile, a hundred metres and more a texel — had
+    // its water a metre or two deep to the farthest ring and past it,
+    // where no shore is: the swell dead over the tile, the next tile's
+    // alive, and the sea a patchwork of squares to the horizon.
+    let own = sea_depth_texel(depth);
+    let a = mix(
+        min(own, ramp),
+        own,
+        smoothstep(SEA_SHORE_RAMP_TEXELS, 2.0 * SEA_SHORE_RAMP_TEXELS, d),
+    );
     textureStore(derive_out, p, vec4f(colour, a));
 }
