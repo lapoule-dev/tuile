@@ -342,7 +342,9 @@ language's own values.
 | `layer` | the layer's data, parameters, and — if it asks — the view | geometry: positions, colours, the layer's settings | a layer kind |
 | `surface` | at a point of a layer: its position, normal, the light reaching it, the layer's values | a colour | how a layer's surface looks |
 | `medium` | a height, a wavelength band, parameters | what the air does there: scattering, absorption, the shape of the scattering | the atmosphere's composition |
-| `sky` | a direction, the bodies, the eye's height, parameters | radiance, and the transmittance along a ray | the atmosphere as a whole |
+| `air` | a direction, the bodies, the eye's height, parameters | radiance, and the transmittance along a ray | the atmosphere as a whole |
+| `body` | a date, the observer's place | a direction, an apparent size, a radiance, a phase, and optionally a picture of its face | a sun, a moon, a planet: the shipped ephemerides or any other |
+| `backdrop` | a direction, a date | the radiance arriving from beyond the air | the stars, a panorama, a nebula |
 | `format` | a value, a locale | text | a number or date format |
 | `provider` | a request for a tile, a feature set, rows | bytes or rows | a place content comes from |
 | `scale` | a value | a number or a colour | a data mapping |
@@ -388,7 +390,7 @@ of three depths.
    medium fitted to measurements, and everything that depends on the air —
    the colour of the sun at the horizon, the aerial perspective on the
    ground, the twilight — follows consistently.
-3. **The whole thing** — the `sky` interface: the author's own model gives
+3. **The whole thing** — the `air` interface: the author's own model gives
    radiance and transmittance for a direction. Traced, the engine compiles
    it and evaluates it per pixel; as a module or sampled, it fills tables
    the engine reads (so it is refreshed as the sun moves, not per pixel).
@@ -405,10 +407,43 @@ The fence is the same as for a layer: an author's atmosphere answers
 questions the engine asks, in the language's values; it does not draw. And
 `atmosphere: off` remains a model too — the one that answers nothing.
 
-Open: what a `sky` at depth 3 must also answer for the engine to light the
+Open: what an `air` at depth 3 must also answer for the engine to light the
 ground and place the refracted bodies consistently (irradiance at the
 ground, the apparent elevation), and how much of the shipped model's
 calibration tests a replacement must pass to be called conforming.
+
+### Your own sky
+
+`sky` is what lies beyond the air: the bodies that light the scene and the
+backdrop behind them. Both can be the author's.
+
+- **Bodies.** The shipped sky has the Sun, the Moon and the stars, placed
+  by ephemerides at the scene's date. A `body` is anything that answers
+  where it is, how large and how bright, at a date: a traced orbit, a
+  sampled table of positions, a module. Two suns, another planet's moons,
+  an eclipse rehearsed with a moved Moon, a studio light that never sets.
+
+  ```yaml
+  sky:
+    bodies:
+      - sun                                        # the shipped one
+      - { use: my-moon, with: { period_days: 9.2 }, face: { ref: moon-map } }
+      - { name: key-light, direction: { azimuth_deg: 220, elevation_deg: 35 },
+          radiance: 4.0, colour: "#fff1dc", size_deg: 3 }     # a constant body
+  ```
+
+  Every body lights the ground and the air by the same path as the Sun
+  does, is lifted by refraction, and is dimmed by the author's atmosphere
+  if there is one. A body is a light; the engine does the lighting.
+- **The backdrop.** What arrives from beyond the air where no body is: the
+  shipped star catalogue, an author's own catalogue (a `table` source), a
+  panorama (an `image` source in a stated projection), or a traced function
+  of direction and date. It is seen through the atmosphere like everything
+  else, so stars still redden and fade toward the horizon.
+
+A scene can therefore replace the sky and keep the air, replace the air and
+keep the sky, or replace both; each answers its own questions and the
+engine composes them.
 
 ### Which road, when
 
@@ -417,7 +452,7 @@ calibration tests a replacement must pass to be called conforming.
 | a camera or a law that is arithmetic over the scene's values | 1 |
 | a result of heavy or exotic computation, fixed once computed | 2 |
 | logic that must react at play time and that the algebra cannot say | 3 |
-| anything evaluated for every pixel: a surface's look, a sky | 1 only |
+| anything evaluated for every pixel: a surface's look, an air, a backdrop | 1, or tables filled by 2 or 3 |
 
 The authoring packages try road 1 first and say why when it fails, naming
 the line. They never fall to road 3 silently: a module is a capability a
