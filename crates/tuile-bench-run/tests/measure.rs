@@ -132,7 +132,8 @@ fn a_run_s_render_with_the_encoder_and_without() {
         size: (1920, 1080),
         per_second: 60,
         poses: 600,
-        pace: Pace::Wall,
+        // The period is the tape's: `common::tape` states it.
+        pace: Pace::Wall(None),
         refresh_hz: 60.0,
     };
     for encoder in encoders.iter().cloned().map(Some).chain([None]) {
