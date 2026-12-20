@@ -163,9 +163,60 @@ list is the emitted schema.
 | arithmetic | `add`, `mul`, `lerp`, `clamp`, `min`, `max`, `select` | on numbers, angles, points and colours where it has a meaning |
 | data | `get`, `scale` (linear, log, quantile, threshold, ordinal), `format`, `match` | a feature's attribute to a number, a colour or a text |
 | place | `place`, `bearing`, `centre`, `diagonal`, `offset`, `on_ground` | points from points |
+| progress | `timed` | a line without times becomes a series, by a law of progress |
+| light | `light` | at a place and an instant: where the sun and the Moon stand, and whether the relief hides them |
 
 No loop, no recursion, no user function. What needs a loop is the author's
 program, which emits the document.
+
+### A line without times: `timed`
+
+A planned route is a line; it has no clock, so `time.pace`, `follow` and a
+trail revealed "up to now" have nothing to read. `timed` gives it one:
+
+```yaml
+define:
+  walk: { timed: { of: { ref: route }, law: tobler, start: "2027-07-14T07:30:00+02:00" } }
+```
+
+The result is a `series` like any other. The law is the author's choice
+among published ones, each with its own parameters and no default of the
+engine's: `constant` (a speed), `naismith` (Naismith 1892: time from
+distance and climb), `tobler` (Tobler 1993: speed from slope),
+`munter` (the Munter method: effort units from distance and height), or a
+`scalar-signal` of the author's (section 5b) that returns a speed from
+slope, height and distance done. `scale` stretches the result; `arrive`
+may replace `start`. Heights are read from the ground as drawn, inside the
+budget, and the computed series is part of the compiled scene, so its
+digest covers it.
+
+### Light as data: `light`
+
+The scene already knows where the sun and the Moon stand: it draws them.
+`light` gives the same answer as a value, at a place and at an instant of
+scene time, so a property, a camera or a query may read it:
+
+| field | gives |
+|---|---|
+| `sun.elevation`, `sun.azimuth` (and `moon.…`) | the body's direction as the air shows it from that place: the same lifted direction the picture is lit by |
+| `sun.hidden` (and `moon.hidden`) | whether the relief stands between the place and the body |
+| `sun.lit` | the body is above the horizon and not hidden |
+| `moon.phase` | the lit fraction |
+
+```yaml
+- kind: trail
+  from: { ref: walk }
+  colour: { match: { of: { light: { at: here, get: sun.lit } },
+                     cases: { true: "#f2c14e", false: "#44546a" } } }
+```
+
+There are no named states of the day and no palette in the language: an
+author derives "dusk" from an elevation and chooses the colours. The
+positions come from the engine's ephemerides (the published algorithms of
+Meeus), the occlusion from the ground as drawn. Evaluated per element it
+is bounded: the validator refuses a `light` whose cost per frame it cannot
+bound, and a per-element use on a static layer is computed once per
+interval of scene time, not per frame.
 
 Open: whether `select` (a conditional) is worth its cost in the validator, or
 `match` over a closed list of cases is enough.
@@ -627,6 +678,24 @@ A stream's rows arrive late and unevenly. A source may state a `delay_s`:
 the scene shows the stream that much behind, and interpolates between the
 rows it has — the entity interpolation of networked games — so a live
 subject moves smoothly instead of jumping at each arrival.
+
+### Sources with a date
+
+Some rasters exist once per acquisition: a satellite pass, a season's
+survey, a forecast step. Such a source states which one it wants:
+
+```yaml
+from: { collection: { url: "https://catalog.example/snow" }, at: scene, pick: nearest }
+```
+
+`at` is a date, or `scene` for the scene's own `time.at`; `pick` is
+`nearest`, `latest_before` or `first_after`, with an optional `within`
+beyond which the source is absent rather than wrong. The acquisition chosen
+is reported with the source's `credits`, date included, so a picture always
+says what day it shows. A collection is read through a provider (catalogues
+of dated assets with a datetime query are a published convention); a scene
+whose time moves across acquisitions swaps them as any layer swaps: the new
+one active before the old is released.
 
 ### Credentials
 
@@ -1214,6 +1283,12 @@ The queries every map library offers complete the list:
 | `ready` | whether the picture has reached its level | a map's "loaded", a tileset's "all tiles loaded" |
 | `hidden` | whether the relief hides a place from the eye, asked on demand | a globe's horizon occluder and depth test |
 | `height` along a line | heights sampled along a path, asynchronously, loaded inside the budget | terrain sampling of globes and maps; an elevation profile |
+
+| `light` | the `light` value of section 4 at a place and an instant, or sampled along a series | hours of sun on a route; when a slope falls into shade |
+| `aligns` | the instants, in a span of time, when a body stands in the direction of one place seen from another, within a tolerance | the Moon rising behind a summit; used by planners of photographs for decades |
+
+`light` and `aligns` draw nothing: a host may ask them of a compiled scene
+with no surface at all.
 
 Reports are values, with the same digest discipline as the scene. They are
 the only thing that flows from the player to the host besides the picture.
