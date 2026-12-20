@@ -219,38 +219,118 @@ hosts simpler and offline play trivial; it is this design's leaning.
 
 ## 6. Sources
 
-A source is where bytes come from, and what protocol they speak. It never
-holds a credential; it may name one, which the host resolves.
+A scene says where each of its sources comes from, **source by source**. One
+scene may take its relief from an asset service, its aerial pictures from a
+third party's tiles, and its fine imagery from the host's own tile service.
+Nothing about sources is global to a session.
 
-| kind | gives | notes |
-|---|---|---|
-| `terrain` | a relief | quantized-mesh, or a height raster |
-| `raster` | pictures by tile | a URL template or a tile archive; a tiling scheme and a level range |
-| `tileset` | 3D Tiles content | bounded by what the decoder supports |
-| `features` | vector features with attributes | a feature collection, or a columnar table |
-| `series` | rows over time: a track, with named channels | a session record, or a table with a time column |
-| `model` | one 3D object | a binary glTF |
-| `inline` | a small value written in the document | a few points, a short table |
-| `host` | bytes, features or rows the host provides under a name: data, never drawing | section 12 |
+A source has two independent sides.
+
+- **What it gives** (`gives`): the kind of content, which decides who may
+  read it — a layer, the ground, an expression.
+- **Where it comes from** (`from`): a provider, and that provider's own way
+  of naming the thing.
 
 ```yaml
 sources:
-  relief:  { terrain: { url: "https://tiles.example/terrain" } }
-  aerial:  { raster: { template: "https://tiles.example/{z}/{x}/{y}.webp",
-                       levels: [0, 19], attribution: "© Example" } }
-  flight:  { series: { url: "https://store.example/flight.mcap", time: t,
-                       channels: [lon, lat, altitude, speed, climb_ms] } }
-  towns:   { features: { url: "https://store.example/towns.arrow", credential: store } }
-  glider:  { model: { url: "https://store.example/glider.glb" } }
-  summit:  { inline: { point: { lon: 6.865, lat: 45.833, above_ground_m: 0 } } }
+  relief:
+    gives: terrain
+    from: { asset-service: { service: main, asset: 1 } }
+  aerial:
+    gives: raster
+    from: { tiles: { template: "https://tiles.example/{z}/{x}/{y}.webp",
+                     scheme: webmercator, levels: [0, 19] } }
+    attribution: "© Example"
+  fine:
+    gives: raster
+    from: { tile-service: { service: own, layer: aerial-fine } }
+    far:  { source: aerial, gap: 4 }          # a coarser source beyond a distance
+  city:
+    gives: tileset
+    from: { url: "https://tiles.example/city/tileset.json" }
+  flight:
+    gives: series
+    from: { url: "https://store.example/flight.mcap" }
+    time: t
+    channels: [lon, lat, altitude, speed, climb_ms]
+  towns:
+    gives: features
+    from: { archive: { url: "https://store.example/towns.pmtiles" }, credential: store }
+  glider:
+    gives: model
+    from: { url: "https://store.example/glider.glb" }
+  summit:
+    gives: point
+    from: { inline: { lon: 6.865, lat: 45.833, above_ground_m: 0 } }
 ```
 
-`features` and `series` are what a data layer reads, and what `get` reads
-from. Their columns are declared, so an expression over a column that does
-not exist is refused before anything is fetched.
+### What a source gives
 
-Open: the columnar encoding accepted (one, chosen for its readers on every
-target, wasm included), and a size above which a source must be tiled.
+| `gives` | content | read by |
+|---|---|---|
+| `terrain` | a relief | the ground |
+| `raster` | pictures by tile | an `imagery` layer |
+| `tileset` | 3D Tiles content | a `tileset` layer |
+| `features` | vector features with declared attributes | data layers, `get` |
+| `series` | rows over time with named channels | `series`, `trail`, `get`, the camera |
+| `model` | one 3D object | a `model` layer |
+| `point`, `table` | a small value | expressions |
+
+`features` and `series` declare their columns, so an expression over a
+column that does not exist is refused before anything is fetched.
+
+### Where it comes from: providers are modules
+
+The language does not know every place tiles can come from, and must not.
+A **provider** is a module: it adds one key to `from`, with its own
+arguments and its own schema fragment, and it turns that into the engine's
+source traits. The core ships a few; connectors bring the others.
+
+| provider | ships with | names a thing by |
+|---|---|---|
+| `url` | the core | an address that speaks a protocol the engine knows (a tileset, a relief's layer description, a file) |
+| `tiles` | the core | a URL template, a tiling scheme, a level range |
+| `archive` | the core | a single-file tile archive, read by ranges |
+| `inline` | the core | the value, written in the document |
+| `asset-service` | a connector | a service the host configured, and an asset number |
+| `tile-service` | a connector | a service the host configured, and a layer of its catalogue |
+| `host` | the host | a name: bytes, features or rows the host provides; data, never drawing |
+
+- **A connector names its service; the language does not.** `asset-service`
+  and `tile-service` are roles. Which service stands behind `main` or `own`
+  — its address, its account, its token — is the host's configuration, never
+  the document's. The same scene plays against a test service and a
+  production one without a word changing.
+- **A scene declares the providers it needs** in `needs`
+  (`needs: [provider/asset-service, provider/tile-service]`). A host that
+  lacks one refuses the scene and names it, before anything is fetched.
+- **A provider is data's door only.** It gives bytes, tiles, features or
+  rows. It cannot draw, and it cannot see the camera except through the
+  requests the engine makes of it.
+- **What a provider may add to a source**: derived layers its service
+  computes (a coarser level rebuilt on the server, a mosaic of several
+  origins), stated as that provider's arguments. They are the service's
+  contract, read by the provider, and stay out of the core's schema.
+- **Credits follow the source.** Each source carries its attribution, or
+  the provider fetches it; the scene's credits are gathered from the sources
+  in use at each instant.
+
+Modularity is one rule applied three times in this language: providers add
+`from` kinds, connectors for layer frameworks add translations
+(section 8), and libraries add definitions (section 5). None adds drawing
+code, and each is declared in `needs`.
+
+### Credentials
+
+Never in a document. A source may name a credential (`credential: store`);
+the host resolves it with the rights of whoever is watching. An
+`asset-service` or `tile-service` carries its own through the host's
+configuration of that service.
+
+Open: the columnar encoding accepted for `features` and `table`, and a size
+above which a source must be tiled; whether a `far` substitute belongs to
+the source (as here) or to the layer; how a provider's schema fragment is
+versioned against the language's.
 
 ## 7. Time, sky, atmosphere and look
 
