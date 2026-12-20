@@ -42,6 +42,8 @@ class JobSpec:
     env: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
     service_account: str | None = None
+    # (bucket path, mount path): a Cloud Storage bucket mounted in the task (and its container).
+    gcs_volume: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
         if not (1 <= self.parallelism <= self.task_count):
@@ -60,6 +62,9 @@ class JobSpec:
                 {"action": "RETRY_TASK", "actionCondition": {"exitCodes": [PREEMPTED_EXIT_CODE]}},
             ],
         }
+        if self.gcs_volume:
+            remote, mount = self.gcs_volume
+            task["volumes"] = [{"gcs": {"remotePath": remote}, "mountPath": mount}]
         policy: dict[str, object] = {
             "machineType": self.machine_type,
             "provisioningModel": "SPOT",

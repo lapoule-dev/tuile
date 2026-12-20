@@ -212,3 +212,34 @@ def test_jrc_tiles_are_named_by_west_and_north_edges() -> None:
     assert jrc.tile_name(-59.9, -3.13) == "occurrence_60W_0Nv1_4_2021.tif"  # north edge on the equator
     assert jrc.tile_name(57.31, -20.45) == "occurrence_50E_20Sv1_4_2021.tif"
     assert jrc.tile_name(-0.07, 47.26) == "occurrence_10W_50Nv1_4_2021.tif"
+
+
+def test_a_bucket_volume_is_mounted_in_the_task():
+    from seaml.batch import JobSpec
+
+    spec = JobSpec("j", "img", ["true"], 1, 1, gcs_volume=("bucket", "/mnt/disks/lab")).to_json()
+    task = spec["taskGroups"][0]["taskSpec"]  # type: ignore[index]
+    assert task["volumes"] == [{"gcs": {"remotePath": "bucket"}, "mountPath": "/mnt/disks/lab"}]
+    assert spec["allocationPolicy"]["instances"][0]["policy"]["provisioningModel"] == "SPOT"  # type: ignore[index]
+
+
+def test_gebco_job_cuts_one_box_per_site_and_is_spot():
+    from seaml import jobs_gebco
+    from seaml.sites import SITES
+
+    assert len(jobs_gebco.boxes()) == len(SITES)
+    _name, w, n, e, s = jobs_gebco.boxes()[0].split()
+    assert float(w) < float(e) and float(s) < float(n)
+    j = jobs_gebco.spec().to_json()
+    assert j["allocationPolicy"]["instances"][0]["policy"]["provisioningModel"] == "SPOT"  # type: ignore[index]
+
+
+def test_grid_sample_is_bilinear_and_nan_outside():
+    import numpy as np
+
+    from seaml.labels import Grid, depth_of
+
+    g = Grid(np.array([[0.0, 10.0], [20.0, 30.0]], np.float32), west=0.0, north=2.0, res_x=1.0, res_y=1.0)
+    v = g.sample(np.array([1.0, 5.0]), np.array([1.0, 1.0]))
+    assert abs(v[0] - 15.0) < 1e-5 and np.isnan(v[1])
+    assert np.isnan(depth_of(np.array([3.0]))[0]) and depth_of(np.array([-4.0]))[0] == 4.0
