@@ -84,6 +84,7 @@ merged.
 | lot | what | needs | an author can then |
 |---|---|---|---|
 | S0 | The open decisions settled: where the model lives, whether a pose carries roll, the versioning rule, references between documents, host actions | — | — |
+| S0b | Standing participants in the budget: one contract (lifetime, bytes from dimensions, need, accept, floor), a registry instead of the class enum; the atmosphere's tables, the Moon, the stars and the night lights registered through it; a conformance test that charged bytes equal created bytes | — | nothing yet: every part of a later scene is in the budget by construction |
 | S1 | `Angle` and one `Pose` in the camera crate; every public signature that exchanged a `GlobeCamera` or a `predict::Pose` takes `Pose` | S0 | — |
 | S2 | Signals over scalars, angles and points; the operators that lift the existing path functions | S1 | — |
 | S3 | Pose signals: follow, look at, clear, then, blend, retime; `path` leaves the public interface | S2 | describe a camera in Rust |

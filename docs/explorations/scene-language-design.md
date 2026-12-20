@@ -926,6 +926,50 @@ Open: the aggregation layers (`grid`) on the GPU or once on the CPU; the
 `model` layer's cost in the budget; whether `host` layers may ask for the
 depth buffer on handheld hosts.
 
+## 8b. Every part of a scene is in the budget, by construction
+
+Today a thing that holds GPU memory is in the graphics budget only if
+someone wired it there by hand: tiles are, the atmosphere's tables, the
+Moon's surface and the star table are not. A scene made of parts and layers
+is the occasion to end that: **the budget's participants are the scene's
+parts, and nothing draws that is not one.**
+
+Each part and each layer kind implements one contract with the budget —
+the descriptor of `budget-extensible-resource-classes.md`, which this design
+adopts rather than restates — and the player registers it when the scene is
+compiled. No host, and no author of a scene, registers anything.
+
+| what a part declares | meaning | examples |
+|---|---|---|
+| its **lifetime** | `static` content that follows the camera; `versioned` content that follows a clock; `standing` content held while the part is active | tiles; a forecast's steps; the atmosphere's tables, a body's surface, the star table, an insert's picture |
+| its **bytes**, from its own dimensions | computed from the same numbers that size its textures and buffers, never a literal; the peak of a rebuild included (the new allocation is active before the old is released) | a table widened in the engine is accounted without a line elsewhere |
+| its **need** | what it asks for in this view, in the budget's one currency | a tileset's selection; a `standing` part: present or not, at a quality |
+| what it **accepts** | the `accept` ladder of section 13: what may be given up, in order | `atmosphere: [full, reduced, off]` |
+| its **floor** | what must never be withdrawn | the ground's coarse levels: black ground is a bug |
+
+What follows from it:
+
+- **No fixed reservation.** A standing part's bytes are in the shared pool
+  and go back to it when the part is off or out of view. The split between
+  parts follows the view.
+- **The classes are the scene's, not an enum.** The budget's statistics,
+  its audit and the viewer's budget view list the scene's parts and layers
+  by name; a new layer kind appears there with no code elsewhere.
+- **A part that an author brings** (section 5b) meets the same contract: a
+  `layer` module declares its bytes and what it accepts, or the scene is
+  refused. Sampled data is charged at its size.
+- **Order of protection is the scene's order of meaning**, not of
+  registration: the ground's floor, then what the camera's subject needs,
+  then the rest by value.
+- A conformance test holds it: the bytes the budget charges for a compiled
+  scene equal the bytes of the resources actually created for it, for every
+  kind.
+
+The first parts to move are those that exist and are uncounted today: the
+atmosphere's tables, the Moon, the stars, the night lights' own resources.
+They land in the engine as standing participants before any scene document
+exists; the document then only names what is already accounted.
+
 ## 9. The camera
 
 There is one camera, over the whole scene. At some moments it is planned; at
