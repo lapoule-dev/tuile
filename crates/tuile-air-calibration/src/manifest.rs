@@ -3,12 +3,17 @@
 
 //! The datasets' manifest (`data/manifest.toml`) and its licence gate.
 //!
-//! Every dataset carries its licence as found and a verdict: **C**
-//! (committed, with its licence and citation), **D** (derived numbers only,
-//! fetched by digest), **L** (local only, never an input of the committed
-//! defaults) or **X** (not used). A verdict the owner has not settled
-//! counts as **L**. The committed defaults are made from approved **C** and
-//! **D** inputs only, each fetchable without an account.
+//! Every dataset carries its licence as found, the date it was read, and a
+//! verdict: **C** (committed, with its licence and citation), **D**
+//! (derived numbers only, fetched by digest), **F** (fit allowed, data
+//! never shipped: terms that restrict the data itself, not numbers fitted
+//! from it), **L** (local only, never an input of the committed defaults)
+//! or **X** (not used). A verdict the owner has not settled counts as
+//! **L**. The committed defaults are made from approved **C**, **D** and
+//! **F** inputs, each fetchable without an account; the raw data of an
+//! **F** input never enters the repository, a pull request, a CI artifact
+//! or a shared cache, so a fit that reads one runs on one machine. A fitted
+//! file records which inputs fed each value ([`Sources`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +30,10 @@ pub enum Verdict {
     C,
     /// Fetched by digest, never committed; derived numbers committed.
     D,
+    /// Fit allowed, data never shipped: the terms restrict the data
+    /// (no commercial use, no passing to third parties), and what ships is
+    /// the fit's result. The data stays on the machine that fits.
+    F,
     /// Local only: never an input of the committed defaults.
     L,
     /// Not used.
@@ -53,12 +62,46 @@ pub struct Dataset {
     pub sha256: String,
     /// The owner agreed to fetch it.
     pub approved: bool,
+    /// When its terms were read, `YYYY-MM-DD`.
+    pub terms_read: String,
+    /// A decision of the owner's on it, or what is left to him.
+    pub note: String,
+    /// What its own documentation states about its quality.
+    pub quality: Quality,
+}
+
+/// What a dataset's documentation states about its quality, each field
+/// "not documented" where it says nothing, and the page it was read on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quality {
+    pub uncertainty: String,
+    pub traceability: String,
+    pub resolution: String,
+    pub coverage: String,
+    pub years: String,
+    pub url: String,
+}
+
+/// One quantity the fit adjusts, and what it rests on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quantity {
+    pub name: String,
+    /// The sources it is fitted to.
+    pub reference: Vec<String>,
+    /// The sources it is only compared with.
+    pub cross_checks: Vec<String>,
+    /// False: no reference-grade source in the manifest; a fitted value
+    /// resting on it says so in the fitted file.
+    pub reference_grade: bool,
+    pub why: String,
 }
 
 impl Dataset {
     /// The verdict that holds today: an unsettled one is local only.
     pub fn effective(&self) -> Verdict {
-        if self.owner && matches!(self.verdict, Verdict::C | Verdict::D) {
+        if self.owner && matches!(self.verdict, Verdict::C | Verdict::D | Verdict::F) {
             Verdict::L
         } else {
             self.verdict
@@ -68,7 +111,19 @@ impl Dataset {
     /// May it be an input of the committed defaults: approved, a C or D
     /// that holds, fetchable without an account.
     pub fn may_feed_the_defaults(&self) -> bool {
-        self.approved && matches!(self.effective(), Verdict::C | Verdict::D) && !self.account
+        self.approved
+            && matches!(self.effective(), Verdict::C | Verdict::D | Verdict::F)
+            && !self.account
+    }
+
+    /// May its data, or an extract, be committed.
+    pub fn may_enter_the_repository(&self) -> bool {
+        self.effective() == Verdict::C
+    }
+
+    /// May its data be fetched in CI or kept in a shared cache or artifact.
+    pub fn may_enter_ci(&self) -> bool {
+        matches!(self.effective(), Verdict::C | Verdict::D)
     }
 }
 
@@ -79,6 +134,8 @@ pub struct Manifest {
     pub schema: String,
     #[serde(rename = "dataset")]
     pub datasets: Vec<Dataset>,
+    #[serde(rename = "quantity")]
+    pub quantities: Vec<Quantity>,
 }
 
 impl Manifest {
@@ -111,6 +168,12 @@ impl Manifest {
             if d.licence.trim().is_empty() {
                 return Err(format!("{}: no licence stated", d.id));
             }
+            if !is_date(&d.terms_read) {
+                return Err(format!(
+                    "{}: terms_read {:?} is no date",
+                    d.id, d.terms_read
+                ));
+            }
             if d.citation.trim().is_empty() && d.urls.is_empty() && d.effective() != Verdict::L {
                 return Err(format!("{}: neither a citation nor a source", d.id));
             }
@@ -121,11 +184,92 @@ impl Manifest {
                     d.effective()
                 ));
             }
+            let q = &d.quality;
+            if [
+                &q.uncertainty,
+                &q.traceability,
+                &q.resolution,
+                &q.coverage,
+                &q.years,
+            ]
+            .iter()
+            .any(|f| f.trim().is_empty())
+            {
+                return Err(format!(
+                    "{}: a quality field left empty (\"not documented\")",
+                    d.id
+                ));
+            }
             if d.approved && d.sha256.len() != 64 {
                 return Err(format!(
                     "{}: approved without the SHA-256 of what was agreed",
                     d.id
                 ));
+            }
+        }
+        for q in &self.quantities {
+            if q.reference.is_empty() {
+                return Err(format!("{}: rests on nothing", q.name));
+            }
+            for id in q.reference.iter().chain(&q.cross_checks) {
+                let d = self
+                    .datasets
+                    .iter()
+                    .find(|d| &d.id == id)
+                    .ok_or_else(|| format!("{}: {id} is not in the manifest", q.name))?;
+                if q.reference.contains(id) && d.effective() == Verdict::X {
+                    return Err(format!("{}: rests on {id}, which is excluded", q.name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The quantities no reference-grade source holds: a fitted value of
+    /// one says so in the fitted file.
+    pub fn weak_quantities(&self) -> Vec<&str> {
+        self.quantities
+            .iter()
+            .filter(|q| !q.reference_grade)
+            .map(|q| q.name.as_str())
+            .collect()
+    }
+}
+
+/// `YYYY-MM-DD`.
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// Which inputs fed each value of a fitted file, by the value's key path
+/// (`medium.aerosol.turbidity`): what a fitted `air-defaults.toml` records
+/// under `[provenance.sources]`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sources(pub std::collections::BTreeMap<String, Vec<String>>);
+
+impl Sources {
+    /// Every input named must be in `manifest` and allowed to feed the
+    /// committed defaults.
+    pub fn check(&self, manifest: &Manifest) -> Result<(), String> {
+        for (key, ids) in &self.0 {
+            if ids.is_empty() {
+                return Err(format!("{key}: fitted from no input"));
+            }
+            for id in ids {
+                let d = manifest
+                    .datasets
+                    .iter()
+                    .find(|d| &d.id == id)
+                    .ok_or_else(|| format!("{key}: {id} is not in the manifest"))?;
+                if !d.may_feed_the_defaults() {
+                    return Err(format!("{key}: {id} may not feed the defaults"));
+                }
             }
         }
         Ok(())
@@ -188,15 +332,101 @@ mod tests {
     }
 
     #[test]
-    fn no_dataset_under_terms_that_forbid_it_feeds_the_defaults() {
+    fn data_restricted_by_its_terms_may_feed_the_fit_and_never_ships() {
+        let base = Manifest::committed().unwrap_or_else(|e| panic!("{e}"));
+        let mut m = base.clone();
+        let i = m
+            .datasets
+            .iter()
+            .position(|d| d.id == "bsrn")
+            .unwrap_or_else(|| panic!("bsrn"));
+        assert_eq!(m.datasets[i].verdict, Verdict::F);
+        // Today it needs an account and the owner's word: it feeds nothing.
+        assert!(!m.datasets[i].may_feed_the_defaults());
+        // Settled, reachable, approved with its digest: it feeds the fit,
+        // its data never enters the repository nor CI.
+        let d = &mut m.datasets[i];
+        d.owner = false;
+        d.account = false;
+        d.approved = true;
+        d.sha256 = "0".repeat(64);
+        assert!(m.check().is_ok());
+        let d = &m.datasets[i];
+        assert!(d.may_feed_the_defaults());
+        assert!(!d.may_enter_the_repository());
+        assert!(!d.may_enter_ci());
+        // A fitted value names its inputs, each allowed.
+        let mut sources = Sources::default();
+        sources
+            .0
+            .insert("medium.aerosol.turbidity".into(), vec!["bsrn".into()]);
+        assert!(sources.check(&m).is_ok());
+        assert!(sources.check(&base).is_err());
+        sources.0.insert("planet.ground_albedo".into(), vec![]);
+        assert!(sources.check(&m).is_err());
+        let mut unknown = Sources::default();
+        unknown
+            .0
+            .insert("planet.ground_albedo".into(), vec!["nowhere".into()]);
+        assert!(unknown.check(&m).is_err());
+    }
+
+    #[test]
+    fn every_quantity_rests_on_listed_sources_and_the_weak_ones_are_named() {
+        let base = Manifest::committed().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(base.quantities.len(), 8);
+        assert_eq!(
+            base.weak_quantities(),
+            ["twilight", "horizon contrast and visual range"]
+        );
+        let mut m = base.clone();
+        m.quantities[0].reference.push("nowhere".into());
+        assert!(m.check().is_err());
+        let mut m = base.clone();
+        m.quantities[0].reference.clear();
+        assert!(m.check().is_err());
+        let mut m = base.clone();
+        m.datasets[0].quality.years = String::new();
+        assert!(m.check().is_err());
+    }
+
+    #[test]
+    fn the_owners_decisions_on_restricted_and_unlicensed_data() {
         let m = Manifest::committed().unwrap_or_else(|e| panic!("{e}"));
-        for id in ["bsrn", "analytic-sky-model-2012", "fitted-sky-model-2021"] {
-            let d = m
-                .datasets
+        let get = |id: &str| {
+            m.datasets
                 .iter()
                 .find(|d| d.id == id)
-                .unwrap_or_else(|| panic!("{id}"));
-            assert!(matches!(d.effective(), Verdict::L | Verdict::X), "{id}");
-        }
+                .unwrap_or_else(|| panic!("{id}"))
+        };
+        // No licence stated: the owner lets it feed the fit, never shipped.
+        let unlicensed = get("analytic-sky-model-2012");
+        assert_eq!(unlicensed.effective(), Verdict::F);
+        assert!(!unlicensed.may_enter_the_repository() && !unlicensed.may_enter_ci());
+        // Restrictive terms and an account: F, still the owner's.
+        assert_eq!(get("bsrn").verdict, Verdict::F);
+        assert_eq!(get("bsrn").effective(), Verdict::L);
+        // No data licence, not decided: the owner's.
+        assert_eq!(get("fitted-sky-model-2021").effective(), Verdict::L);
+    }
+
+    #[test]
+    fn every_entry_says_when_its_terms_were_read() {
+        let base = Manifest::committed().unwrap_or_else(|e| panic!("{e}"));
+        let mut m = base.clone();
+        m.datasets[0].terms_read = "soon".into();
+        assert!(m.check().is_err());
+    }
+
+    #[test]
+    fn an_undecided_dataset_without_a_data_licence_feeds_nothing() {
+        let m = Manifest::committed().unwrap_or_else(|e| panic!("{e}"));
+        let d = m
+            .datasets
+            .iter()
+            .find(|d| d.id == "fitted-sky-model-2021")
+            .unwrap_or_else(|| panic!("fitted-sky-model-2021"));
+        assert!(!d.may_feed_the_defaults());
+        assert!(matches!(d.effective(), Verdict::L | Verdict::X));
     }
 }

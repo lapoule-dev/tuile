@@ -49,6 +49,9 @@ fn run(args: &[String]) -> Result<String, String> {
                         "account": d.account,
                         "approved": d.approved,
                         "may_feed_the_defaults": d.may_feed_the_defaults(),
+                        "may_enter_the_repository": d.may_enter_the_repository(),
+                        "may_enter_ci": d.may_enter_ci(),
+                        "terms_read": d.terms_read,
                         "licence": d.licence,
                         "urls": d.urls,
                     })

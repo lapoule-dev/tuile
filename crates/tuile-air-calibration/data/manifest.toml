@@ -8,14 +8,28 @@
 #      its licence and citation.
 #   D  derived only: fetched by digest, never committed; the fitted values
 #      and a handful of derived numbers are committed with the citation.
-#   L  local only: terms forbid redistribution or commercial use; never an
-#      input of the committed defaults, never in CI.
-#   X  excluded: no licence stated, or terms that forbid the use.
+#   F  fit allowed, data never shipped: the terms restrict the data itself
+#      (no commercial use, no passing to third parties), not numbers fitted
+#      from it. It may feed the fit; the raw data never enters the
+#      repository, a pull request, a CI artifact or any shared cache, and
+#      a fit that reads it is run on one machine, never in CI. (The owner's
+#      decision: what ships is the fit's result, not the data.)
+#   L  local only: terms unsettled or not read; never an input of the
+#      committed defaults, never in CI.
+#   X  excluded: terms that forbid the use itself, or no licence stated
+#      and no decision of the owner's.
 #
-# `owner = true` marks a verdict the owner has not settled: such an entry is
-# treated as L until he does. Nothing here is fetched yet: every `sha256` is
-# empty until the owner agrees to a download, and `approved` stays false
-# until then. Sizes are as the source states them, empty where it does not.
+# `owner = true` marks a verdict the owner has not settled — an entry that
+# needs an account stays so — and such an entry is treated as L until he
+# does. `terms_read` is the date its terms were read. A fitted
+# `air-defaults.toml` records, value by value, which entries fed it.
+# `quality` is what each entry's own documentation states, "not documented"
+# where it says nothing, with the page it was read on; `[[quantity]]` at the
+# end says which source each fitted quantity rests on.
+#
+# Nothing here is fetched yet: every `sha256` is empty until the owner
+# agrees to a download, and `approved` stays false until then. Sizes are as
+# the source states them, empty where it does not.
 
 schema = "tuile-air-calibration-manifest/1"
 
@@ -32,6 +46,9 @@ pins = ["rayleigh column and scale height", "refractivity profile"]
 citation = "NOAA, NASA, USAF, U.S. Standard Atmosphere, 1976, U.S. Government Printing Office, Washington D.C."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "a defined model atmosphere, not a measurement", resolution = "tables to 1000 km; a different model above 86 km", coverage = "one mid-latitude mean atmosphere", years = "1976", url = "https://ntrs.nasa.gov/citations/19770009539" }
 
 [[dataset]]
 id = "bodhaine-1999"
@@ -46,6 +63,9 @@ pins = ["rayleigh optical depth by wavelength and pressure"]
 citation = "Bodhaine, B. A., Wood, N. B., Dutton, E. G., Slusser, J. R., J. Atmos. Oceanic Technol. 16 (1999) 1854-1861."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "no figure in the abstract; errors stated to rival aerosol depth in the UV for older formulas", traceability = "first principles, refractive index of air, current physical constants", resolution = "any wavelength, pressure, CO2", coverage = "any standard atmosphere", years = "1999", url = "https://doi.org/10.1175/1520-0426(1999)016<1854:ORODC>2.0.CO;2" }
 
 [[dataset]]
 id = "bucholtz-1995"
@@ -60,6 +80,9 @@ pins = ["rayleigh optical depth and depolarisation, cross-check"]
 citation = "Bucholtz, A., Appl. Opt. 34 (1995) 2765-2773."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "none stated; -1.3 % to +3 % against earlier work at mid-visible, phase function about 1 %", traceability = "computed for six model atmospheres", resolution = "0.20 to 4.00 um tables, fits split at 0.5 um", coverage = "six model atmospheres", years = "1995", url = "https://opg.optica.org/ao/abstract.cfm?uri=ao-34-15-2765" }
 
 [[dataset]]
 id = "ozone-cross-sections-serdyuchenko"
@@ -74,6 +97,9 @@ pins = ["ozone absorption ratios between the three channels"]
 citation = "Gorshelev et al. and Serdyuchenko et al., Atmos. Meas. Tech. 7 (2014) 609-624 and 625-636."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "absolute better than 3 % over most of the range; wavelength better than 0.005 nm", traceability = "laboratory Fourier-transform and echelle spectroscopy", resolution = "0.02 to 0.06 nm UV-visible, 0.12 to 0.24 nm IR; sampled at 0.01 nm", coverage = "213 to 1100 nm, 193 to 293 K in 10 K steps", years = "2014", url = "https://amt.copernicus.org/articles/7/609/2014/" }
 
 [[dataset]]
 id = "ozone-column-climatology"
@@ -88,6 +114,9 @@ pins = ["ozone column by season"]
 citation = ""
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "not documented", resolution = "not documented", coverage = "not documented", years = "not documented", url = "https://ozonewatch.gsfc.nasa.gov/data/omi/" }
 
 [[dataset]]
 id = "opac-4"
@@ -102,6 +131,9 @@ pins = ["aerosol single-scattering albedo, asymmetry and Angstrom exponent by ty
 citation = "Hess, Koepke & Schult, BAMS 79 (1998) 831-844; Koepke, Gasteiger & Hess, ACP 15 (2015) 5947-5956."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "no error bars; spheroid against sphere: phase function up to 60 %, asymmetry under 2 %", traceability = "a compiled model of aerosol components, not a measurement", resolution = "not documented", coverage = "component mixtures by type and humidity", years = "1998, mineral shapes 2015, repacked 2022", url = "https://acp.copernicus.org/articles/15/5947/2015/" }
 
 [[dataset]]
 id = "aeronet-v3"
@@ -116,6 +148,9 @@ pins = ["aerosol optical depth at 550 nm", "aerosol single-scattering albedo and
 citation = "Giles et al., AMT 12 (2019); Sinyuk et al., AMT 13 (2020); Dubovik et al., J. Atmos. Sci. 59 (2002)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "AOD 0.01 to 0.02 (largest in the UV); single-scattering albedo 0.03 or less where AOD(440) > 0.5 and the sun more than 40 degrees from zenith", traceability = "reference photometers calibrated by Langley at Mauna Loa and Izana every 3 to 8 months; field instruments calibrated before and after deployment", resolution = "340 to 1640 nm bands; almucantar and principal plane", coverage = "over 600 instruments worldwide by 2018; air mass up to 7", years = "1993 to now", url = "https://amt.copernicus.org/articles/12/169/2019/" }
 
 [[dataset]]
 id = "tsis-1-hsrs"
@@ -130,6 +165,9 @@ pins = ["the Sun's spectral weights at the three wavelengths"]
 citation = "Coddington et al., Geophys. Res. Lett. 48 (2021), doi:10.1029/2020GL091709."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "0.3 % from 460 to 2365 nm, 1.3 % outside", traceability = "spaceborne spectral irradiance monitors calibrated at a spectral radiometric facility; line data scaled to their absolute scale", resolution = "0.01 to 0.001 nm", coverage = "202 to 2730 nm, outside the air", years = "2018 onwards", url = "https://calvalportal.ceos.org/tsis-1-hsrs" }
 
 [[dataset]]
 id = "astm-g173"
@@ -144,6 +182,9 @@ pins = ["ground irradiance end to end in one defined atmosphere"]
 citation = "ASTM G173-03, Standard Tables for Reference Solar Spectral Irradiances."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "computed with a radiative-transfer model (SMARTS 2.9.2), not measured", resolution = "not documented", coverage = "one atmosphere: US 1976, air mass 1.5, turbidity 0.084 at 500 nm, 1.42 cm water, 0.34 cm ozone", years = "2003", url = "https://www.nlr.gov/grid/solar-resource/spectra-am1.5.html" }
 
 [[dataset]]
 id = "sky-measurements-2014"
@@ -158,6 +199,9 @@ pins = ["sky radiance over the whole dome"]
 citation = "Kider et al., A Framework for the Experimental Comparison of Solar and Skydome Illumination, ACM TOG 33 (2014)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "not documented", resolution = "not documented", coverage = "one rooftop site (42.44 N); 20 captures over two days", years = "2013", url = "https://github.com/spectralskylight/sky-measurements-2014" }
 
 [[dataset]]
 id = "fitted-sky-model-2021"
@@ -172,6 +216,9 @@ pins = ["sky radiance and transmittance at any geometry (an oracle)"]
 citation = "Wilkie et al., ACM TOG 40 (2021)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = "The data's licence is not stated: a case of no licence, not of restrictive terms, as the analytic model of 2012; left for the owner."
+quality = { uncertainty = "not documented", traceability = "a model fitted to radiative-transfer simulation; the source data not documented on the pages read", resolution = "11 channels 320 to 760 nm (55 to 2480 nm in the SWIR set)", coverage = "eye 0 to 15 km, visibility 20 to 132 km, sun -4.2 to 90 degrees", years = "2021", url = "https://github.com/PetrVevoda/pragueskymodel" }
 
 [[dataset]]
 id = "analytic-sky-model-2012"
@@ -179,13 +226,16 @@ title = "An analytic model for full spectral sky-dome radiance, source and data"
 urls = ["https://cgg.mff.cuni.cz/projects/SkylightModelling/"]
 size = ""
 licence = "No licence stated."
-verdict = "X"
+verdict = "F"
 owner = false
 account = false
-pins = []
+pins = ["sky radiance by direction (a model, cross-check)"]
 citation = "Hosek & Wilkie, ACM TOG 31 (2012)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = "Owner's decision (2026-12-20): no licence is stated; the files may feed the fit and are never shipped."
+quality = { uncertainty = "not documented", traceability = "fitted to brute-force radiative-transfer simulation", resolution = "not documented", coverage = "turbidity 1 to 10 (as charted), ground albedo", years = "2012", url = "https://cgg.mff.cuni.cz/projects/SkylightModelling/" }
 
 [[dataset]]
 id = "libradtran-output"
@@ -200,6 +250,9 @@ pins = ["radiance in spherical geometry, limb and deep twilight (an oracle)"]
 citation = "Mayer & Kylling, ACP 5 (2005); Emde et al., GMD 9 (2016)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "a radiative-transfer solver; accuracy depends on the solver and inputs chosen", resolution = "any", coverage = "any geometry the solver allows", years = "release 2.0.6 (2024)", url = "https://www.libradtran.org/doku.php" }
 
 [[dataset]]
 id = "bsrn"
@@ -207,13 +260,16 @@ title = "Baseline Surface Radiation Network, 1-minute direct, diffuse and global
 urls = ["https://bsrn.awi.de/data/conditions-of-data-release/"]
 size = ""
 licence = "Must not be passed to a third party without the agreement of the WRMC; direct commercial use (selling) is forbidden; for bona fide research."
-verdict = "X"
+verdict = "F"
 owner = true
 account = true
-pins = []
+pins = ["ground irradiance, direct and diffuse, by sun elevation"]
 citation = "Driemel et al., ESSD 10 (2018)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = "Owner's decision (2026-12-20): what ships is the fit's result, not the data; the data may feed the fit and never leaves the machine that fits. Still waits on the owner for the account."
+quality = { uncertainty = "not documented", traceability = "not documented", resolution = "1 minute", coverage = "about 80 stations, 80 N to 90 S", years = "1992 to now", url = "https://bsrn.awi.de" }
 
 [[dataset]]
 id = "rolo-lunar-model"
@@ -228,6 +284,9 @@ pins = ["the Moon's disc-integrated irradiance by phase"]
 citation = "Kieffer & Stone, The spectral irradiance of the Moon, AJ 129 (2005)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "relative under 1 %; absolute 5 to 10 % from a summary, not confirmed in the paper", traceability = "absolute scale on Vega and returned lunar samples", resolution = "32 bands, 350 to 2450 nm", coverage = "phase and libration over years of imaging", years = "2005", url = "https://www.usgs.gov/publications/spectral-irradiance-moon" }
 
 [[dataset]]
 id = "published-laws"
@@ -242,6 +301,9 @@ pins = ["the Moon's phase law", "the Sun's limb darkening"]
 citation = "Allen's Astrophysical Quantities; Hestroffer & Magnan, A&A 333 (1998)."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "published laws", resolution = "not documented", coverage = "not documented", years = "not documented", url = "" }
 
 [[dataset]]
 id = "earth-science-products"
@@ -256,6 +318,9 @@ pins = ["ground albedo by place", "aerosol optical depth climatology", "aerosol 
 citation = ""
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "no figure retrieved; the aerosol reanalysis assimilates AERONET, so it is no independent check", traceability = "not documented", resolution = "not documented", coverage = "global", years = "not documented", url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5859955" }
 
 [[dataset]]
 id = "atmosphere-reanalysis-aerosols"
@@ -270,6 +335,9 @@ pins = ["aerosol optical depth and species, 3-D extinction"]
 citation = ""
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "not documented", resolution = "not documented", coverage = "not documented", years = "not documented", url = "" }
 
 [[dataset]]
 id = "surface-visibility"
@@ -284,6 +352,9 @@ pins = ["aerosol extinction at the ground (Koschmieder: 3.912 / visual range)"]
 citation = ""
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented; values over 160 km recorded as 160 km; quality codes per value", traceability = "not documented (observer or instrument)", resolution = "hourly", coverage = "worldwide stations", years = "not documented", url = "https://www.ncei.noaa.gov/products/land-based-station/integrated-surface-database" }
 
 [[dataset]]
 id = "limb-radiance-profiles"
@@ -298,6 +369,9 @@ pins = ["the limb seen from orbit"]
 citation = ""
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "not documented", resolution = "not documented", coverage = "not documented", years = "not documented", url = "https://www.star.nesdis.noaa.gov/JPSS/documents/ATBD/ATBD_OMPS_LP_SDR_NASA.pdf" }
 
 [[dataset]]
 id = "standard-general-skies"
@@ -312,3 +386,67 @@ pins = ["the shape of the sky's luminance"]
 citation = "CIE S 011/E:2003, ISO 15469:2004."
 sha256 = ""
 approved = false
+terms_read = "2026-12-20"
+note = ""
+quality = { uncertainty = "not documented", traceability = "the measurements the 15 types were derived from are not documented in what was read", resolution = "relative luminance by direction", coverage = "15 sky types", years = "2003", url = "https://www.cie.co.at/node/1359" }
+
+# What each quantity's fit rests on: `reference` the source it is fitted to,
+# `cross_checks` the ones it is compared with only. `reference_grade` false:
+# no reference-grade source exists in this list for it, and a fitted value
+# resting on it says so in the fitted file.
+
+[[quantity]]
+name = "molecular scattering"
+reference = ["us-standard-atmosphere-1976", "bodhaine-1999"]
+cross_checks = ["bucholtz-1995"]
+reference_grade = true
+why = "a defined atmosphere and a first-principles formula: derived, not fitted"
+
+[[quantity]]
+name = "ozone"
+reference = ["ozone-cross-sections-serdyuchenko"]
+cross_checks = ["ozone-column-climatology"]
+reference_grade = true
+why = "laboratory cross-sections to 3 %; the column by season waits on the owner (account)"
+
+[[quantity]]
+name = "aerosols"
+reference = ["aeronet-v3"]
+cross_checks = ["opac-4", "surface-visibility", "earth-science-products", "atmosphere-reanalysis-aerosols"]
+reference_grade = true
+why = "calibrated sun photometers, AOD to 0.01-0.02, albedo to 0.03 in stated conditions; OPAC has no error bars, the reanalysis assimilates AERONET"
+
+[[quantity]]
+name = "solar spectrum"
+reference = ["tsis-1-hsrs"]
+cross_checks = ["astm-g173", "bsrn"]
+reference_grade = true
+why = "0.3 % from 460 to 2365 nm; G173 is modelled; ground irradiance only checks end to end"
+
+[[quantity]]
+name = "sky radiance and its angular distribution"
+reference = ["aeronet-v3"]
+cross_checks = ["sky-measurements-2014", "libradtran-output", "fitted-sky-model-2021", "analytic-sky-model-2012", "standard-general-skies"]
+reference_grade = true
+why = "calibrated almucantar and principal-plane radiances (3 % radiometric); only those two planes; the whole-dome measurement is one site over two days, uncertainty not documented"
+
+[[quantity]]
+name = "twilight"
+reference = ["libradtran-output"]
+cross_checks = ["bsrn"]
+reference_grade = false
+why = "no measured twilight curve with documented uncertainty in the list; an oracle in spherical geometry, itself waiting on the owner"
+
+[[quantity]]
+name = "horizon contrast and visual range"
+reference = ["surface-visibility"]
+cross_checks = ["aeronet-v3", "limb-radiance-profiles", "libradtran-output"]
+reference_grade = false
+why = "visual range reported by stations, observer or instrument not documented, capped at 160 km"
+
+[[quantity]]
+name = "moon"
+reference = ["rolo-lunar-model"]
+cross_checks = ["published-laws"]
+reference_grade = true
+why = "relative under 1 %; the absolute scale (5 to 10 %) not confirmed in the paper"
