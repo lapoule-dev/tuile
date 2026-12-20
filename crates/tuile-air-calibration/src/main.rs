@@ -169,6 +169,14 @@ fn run(args: &[String]) -> Result<String, String> {
             )?;
             serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
         }
+        Some("veil") => {
+            if args.iter().any(|a| a == "--ridges") {
+                tuile_air_calibration::veil_fit::ridges();
+            } else {
+                tuile_air_calibration::veil_fit::fit();
+            }
+            Ok(String::new())
+        }
         Some("hypotheses") => {
             let cache = flag(args, "--cache").ok_or("hypotheses --cache <dir> --captures <dir>")?;
             let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
@@ -205,7 +213,7 @@ fn run(args: &[String]) -> Result<String, String> {
             serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
         }
         Some(other) => Err(format!(
-            "unknown command {other:?}: manifest, observe, fetch, unpack, derive, fit, hypotheses"
+            "unknown command {other:?}: manifest, observe, fetch, unpack, derive, fit, hypotheses, veil"
         )),
         None => Err("a command: manifest, observe".into()),
     }

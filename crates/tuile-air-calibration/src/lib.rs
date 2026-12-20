@@ -20,3 +20,4 @@ pub mod manifest;
 pub mod observe;
 pub mod program;
 pub mod sky;
+pub mod veil_fit;
