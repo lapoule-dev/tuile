@@ -12,6 +12,8 @@ dependencies = ["numpy>=1.24", "pandas>=2", "pyarrow>=14", "requests>=2.31", "pi
 [project.optional-dependencies]
 # Only inside the Cloud Batch task image.
 batch = ["google-cloud-storage>=2.14"]
+# The differentiable twin, its oracle (the shader on a GPU) and its export to tract.
+twin = ["torch>=2.6", "wgpu>=0.33", "onnx>=1.18", "onnxscript>=0.3", "tract>=0.23.12"]
 
 [tool.ruff]
 line-length = 110
