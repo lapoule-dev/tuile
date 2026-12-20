@@ -23,6 +23,8 @@ from .harvest import deadline
 from .net import OUT, UNet
 
 WATER = OUT - 1  # the last channel: P(water)
+DEPTH, DEEP = 0, 1  # depth (log1p metres, 0-30 m) and P(optically deep), the contract's first two
+SHALLOW_MAX = 30.0
 BLOCK = 4  # footprint tiles a side of a split block
 HELD_OUT = 0.15
 
@@ -33,8 +35,11 @@ def split_of(fx: int, fy: int) -> str:
 
 
 class Windows(torch.utils.data.Dataset):
-    def __init__(self, files: list[Path]):
+    """Each window's imagery, water, where water is known, and depth (NaN unknown) when labels are given."""
+
+    def __init__(self, files: list[Path], labels: Path | None = None):
         self.files = files
+        self.labels = labels
 
     def __len__(self) -> int:
         return len(self.files)
@@ -45,7 +50,31 @@ class Windows(torch.utils.data.Dataset):
         jrc, cwt = d["jrc"], d["cwt"]
         water = ((jrc >= 50) & (jrc <= 100)) | (cwt == 1)
         known = (jrc <= 100) | (cwt != 255)
-        return img, torch.from_numpy(water.astype(np.float32)), torch.from_numpy(known.astype(np.float32))
+        depth = np.full(jrc.shape, np.nan, np.float32)
+        if self.labels is not None:
+            lp = self.labels / self.files[i].parent.name / self.files[i].name
+            if lp.exists():
+                depth = np.load(lp)["depth"].astype(np.float32)
+        return (
+            img,
+            torch.from_numpy(water.astype(np.float32)),
+            torch.from_numpy(known.astype(np.float32)),
+            torch.from_numpy(depth),
+        )
+
+
+def depth_terms(out: torch.Tensor, depth: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """L1 on log1p depth where the depth is known and shallow, BCE on P(deep) where it is known."""
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+    known = torch.isfinite(depth)
+    d = torch.nan_to_num(depth, nan=0.0)
+    shallow = known & (d <= SHALLOW_MAX)
+    zero = out.sum() * 0.0
+    l1 = (out[:, DEPTH] - torch.log1p(d)).abs()[shallow].mean() if shallow.any() else zero
+    deep = (
+        bce(out[:, DEEP], (d > SHALLOW_MAX).float(), reduction="none")[known].mean() if known.any() else zero
+    )
+    return l1, deep
 
 
 def files_by_split(root: Path) -> dict[str, list[Path]]:
@@ -66,21 +95,42 @@ def save_atomic(obj: dict, path: Path) -> None:
 
 
 def evaluate(net, loader, dev) -> dict:
+    """IoU of water; depth MAE over 0-10 m and 10-20 m of truth; F1 of 'optically deep'."""
     inter = union = 0.0
     n = 0
+    err = {"0_10": [0.0, 0], "10_20": [0.0, 0]}
+    tp = fp = fn = 0.0
     net.eval()
     with torch.no_grad():
-        for img, water, known in loader:
-            img, water, known = img.to(dev), water.to(dev), known.to(dev)
+        for img, water, known, depth in loader:
+            img, water, known, depth = img.to(dev), water.to(dev), known.to(dev), depth.to(dev)
             with torch.autocast(dev.type, dtype=torch.bfloat16):
-                p = torch.sigmoid(net(img)[:, WATER].float()) > 0.5
+                out = net(img).float()
+            p = torch.sigmoid(out[:, WATER]) > 0.5
             w = water > 0.5
             k = known > 0.5
             inter += float((p & w & k).sum())
             union += float(((p | w) & k).sum())
             n += img.shape[0]
+            dk = torch.isfinite(depth)
+            if dk.any():
+                d = torch.nan_to_num(depth, nan=0.0)
+                pred = torch.expm1(out[:, DEPTH]).clamp(min=0.0)
+                for key, lo, hi in (("0_10", 0.0, 10.0), ("10_20", 10.0, 20.0)):
+                    m = dk & (d >= lo) & (d < hi)
+                    err[key][0] += float((pred - d).abs()[m].sum())
+                    err[key][1] += int(m.sum())
+                pd, td = torch.sigmoid(out[:, DEEP]) > 0.5, d > SHALLOW_MAX
+                tp += float((pd & td & dk).sum())
+                fp += float((pd & ~td & dk).sum())
+                fn += float((~pd & td & dk).sum())
     net.train()
-    return {"iou_water": inter / max(union, 1.0), "n": n}
+    rec: dict[str, object] = {"iou_water": inter / max(union, 1.0), "n": n}
+    for key, (total, count) in err.items():
+        rec[f"mae_{key}_m"] = total / count if count else None
+        rec[f"texels_{key}"] = count
+    rec["f1_deep"] = 2 * tp / (2 * tp + fp + fn) if tp + fp + fn else None
+    return rec
 
 
 def main() -> None:
@@ -92,6 +142,7 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--every-min", type=float, default=10.0)
     ap.add_argument("--until", default=None)
+    ap.add_argument("--labels", type=Path, default=None, help="depth labels tree (seaml.labels)")
     a = ap.parse_args()
 
     end = deadline(a.until)
@@ -101,7 +152,12 @@ def main() -> None:
     sets = files_by_split(a.data)
     print(json.dumps({"device": dev.type, "train": len(sets["train"]), "val": len(sets["val"])}), flush=True)
     mk = lambda fs, sh: torch.utils.data.DataLoader(
-        Windows(fs), batch_size=a.batch, shuffle=sh, num_workers=6, persistent_workers=True, drop_last=sh
+        Windows(fs, a.labels),
+        batch_size=a.batch,
+        shuffle=sh,
+        num_workers=6,
+        persistent_workers=True,
+        drop_last=sh,
     )
     train, val = mk(sets["train"], True), mk(sets["val"], False)
     net = UNet(cin=3).to(dev)
@@ -123,7 +179,7 @@ def main() -> None:
     log = (a.out / "log.jsonl").open("a")
     for epoch in range(start_epoch, a.epochs):
         t0, seen, total = time.time(), 0, 0.0
-        for img, water, known in train:
+        for img, water, known, depth in train:
             if time.time() > end:
                 save_atomic(
                     {
@@ -137,10 +193,13 @@ def main() -> None:
                 )
                 print("deadline reached: checkpoint written", flush=True)
                 return
-            img, water, known = img.to(dev), water.to(dev), known.to(dev)
+            img, water, known, depth = img.to(dev), water.to(dev), known.to(dev), depth.to(dev)
             with torch.autocast(dev.type, dtype=torch.bfloat16):
-                logit = net(img)[:, WATER].float()
-            loss = (bce(logit, water, reduction="none") * known).sum() / known.sum().clamp(min=1)
+                out = net(img).float()
+            loss = (bce(out[:, WATER], water, reduction="none") * known).sum() / known.sum().clamp(min=1)
+            if a.labels is not None:
+                l1, deep = depth_terms(out, depth)
+                loss = loss + l1 + 0.5 * deep
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()

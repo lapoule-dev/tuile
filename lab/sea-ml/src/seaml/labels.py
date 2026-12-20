@@ -6,6 +6,9 @@ water's surface (float16, NaN where the source says nothing or the ground stands
 request and cached, then sampled at the footprint grid's cell centres (bilinear, NaN-aware).
 
 - EMODnet Bathymetry DTM (`emodnet`): European seas, 1/16 arc-minute (~115 m), WCS 2.0.1, CC BY 4.0.
+- GEBCO 2024 (`gebco`): the whole globe at 15 arc-seconds (~450 m), public domain with attribution; boxes
+  around each site cut by the Spot job `seaml.jobs_gebco` and copied to `<cache>/gebco2024/<site>.tif`.
+  The last resort: any finer source overrides it.
 - swissBATHY3D (`swissbathy3d`): the Swiss lakes' beds, 2 m in LV95 with LN02 heights, swisstopo (open
   data, attribution); depth is the lake's mean level less the bed. It takes precedence where it has data.
 
@@ -27,7 +30,7 @@ from .mercator import Window
 
 UA = "tuile-sea-lab/0.1 (research dataset)"
 EMODNET = "https://ows.emodnet-bathymetry.eu/wcs"
-SOURCES = {"none": 0, "emodnet": 1, "swissbathy3d": 2}
+SOURCES = {"none": 0, "emodnet": 1, "swissbathy3d": 2, "gebco": 3}
 
 # Site -> (swissBATHY3D lake directory under the cache, the lake's mean level in metres LN02).
 LAKES = {"leman-lavaux": ("swissbathy3d/lacleman", 372.0)}
@@ -145,6 +148,19 @@ def lake_depth(site: str, lon: np.ndarray, lat: np.ndarray, cache: Path) -> np.n
     return np.where(bed < level, level - bed, np.nan)
 
 
+def gebco(site: str, cache: Path) -> Grid | None:
+    """The site's GEBCO box (elevation, metres), or None when the job has not cut it."""
+    import rasterio
+
+    path = cache / "gebco2024" / f"{site}.tif"
+    if not path.exists():
+        return None
+    with rasterio.open(path) as ds:
+        a = ds.read(1).astype(np.float32)
+        t = ds.transform
+        return Grid(a, t.c, t.f, t.a, -t.e)
+
+
 def depth_of(elevation: np.ndarray) -> np.ndarray:
     """Depth below the surface from an elevation (metres, negative under the sea); NaN above it."""
     return np.where(elevation < 0, -elevation, np.nan)
@@ -176,6 +192,7 @@ def main() -> None:
         south = min(float(g[1].min()) for g in grids) - 0.01
         north = max(float(g[1].max()) for g in grids) + 0.01
         src = emodnet(west, south, east, north, a.cache)
+        world = gebco(site_dir.name, a.cache)
         made = labelled = 0
         for (f, _w), (lon, lat) in zip(wins, grids):
             p = a.out / site_dir.name / f.name
@@ -183,6 +200,10 @@ def main() -> None:
                 continue
             depth = np.full(lon.shape, np.nan, np.float32)
             source = np.zeros(lon.shape, np.uint8)
+            if world is not None:
+                d = depth_of(world.sample(lon, lat))
+                hit = np.isfinite(d)
+                depth[hit], source[hit] = d[hit], SOURCES["gebco"]
             if src is not None:
                 d = depth_of(src.sample(lon, lat))
                 hit = np.isfinite(d)
@@ -196,7 +217,13 @@ def main() -> None:
             labelled += int(np.isfinite(depth).any())
         print(
             json.dumps(
-                {"site": site_dir.name, "windows": made, "with_depth": labelled, "emodnet": src is not None}
+                {
+                    "site": site_dir.name,
+                    "windows": made,
+                    "with_depth": labelled,
+                    "emodnet": src is not None,
+                    "gebco": world is not None,
+                }
             ),
             flush=True,
         )
