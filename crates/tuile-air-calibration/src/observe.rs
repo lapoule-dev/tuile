@@ -172,12 +172,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_defaults_visual_range_is_koschmieders() {
-        // σ(550) at sea level, turbidity 2: 1.04e-4 /m, a visual range of
-        // some 37.6 km.
-        let v = visual_range_km(&AtmosphereParams::default());
+    fn the_visual_range_is_koschmieders() {
+        // The air named here, not the defaults (which the calibration
+        // moves): the model's former reference air, Rayleigh at 5.802,
+        // 13.558 and 33.1 per 10⁶ m over 8 km, turbidity 2. σ(550) at sea
+        // level 1.04e-4 /m: a visual range of some 37.6 km.
+        let mut air = AtmosphereParams::default();
+        air.rayleigh_scattering = [5.802e-6, 13.558e-6, 33.1e-6];
+        air.rayleigh_scale_height = 8_000.0;
+        let air = air.with_turbidity(2.0);
+        let v = visual_range_km(&air);
         assert!((v - 37.6).abs() < 0.1, "{v}");
-        assert!(visual_range_km(&AtmosphereParams::hazy()) < v);
+        assert!(visual_range_km(&air.with_turbidity(4.0)) < v);
+        let defaults = AtmosphereParams::default();
+        assert!(visual_range_km(&AtmosphereParams::hazy()) < visual_range_km(&defaults));
     }
 
     #[test]
