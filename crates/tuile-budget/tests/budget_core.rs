@@ -995,18 +995,24 @@ mod requests {
     }
 
     /// C11, §4: a drawn, drawable tile wearing a coarser drape asks for its
-    /// own at the Drape tier.
+    /// own at the Drape tier — outside the screen's centre region. Within
+    /// it, a drape worn two levels or more under its need is asked as
+    /// urgently as a missing mesh (`Params::centre_region_permille`).
     #[test]
     fn a_drawable_tile_wearing_a_coarser_drape_asks_at_the_drape_tier() {
-        let mut r = Rig::interactive();
         let a = t(2, 1, 1);
-        r.settle(&drawn_draped(&[a], 3), 20);
-        r.step(&drawn_draped(&[a], 5));
-        assert_eq!(
-            r.b.resource(dr(a, 5)).and_then(|v| v.urgency),
-            Some(Urgency::Drape),
-            "{RED}"
-        );
+        let at = |centrality: f32, level: u32| NeedSet {
+            drawn: vec![(a, draped(a, level).with_centrality(centrality))],
+            ..NeedSet::default()
+        };
+        let asked = |centrality: f32| {
+            let mut r = Rig::interactive();
+            r.settle(&at(centrality, 3), 20);
+            r.step(&at(centrality, 5));
+            r.b.resource(dr(a, 5)).and_then(|v| v.urgency)
+        };
+        assert_eq!(asked(0.0), Some(Urgency::Drape), "{RED}");
+        assert_eq!(asked(1.0), Some(Urgency::Hole), "{RED}: at the centre");
     }
     /// D-A4, I16 by layer: two layers of one tile are two requests, one
     /// per layer, and one draw item wearing both.
