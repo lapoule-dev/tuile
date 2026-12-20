@@ -255,6 +255,16 @@ fn air_of(data: &Data, coords: &[Coordinate], x: &[f64], day: &str) -> Atmospher
     p.with_aerosol_depth(depth)
 }
 
+/// One kept direction's residual, for the maps: its scattering angle and
+/// zenith angle (degrees) and its log residual per channel, the capture's
+/// mean taken out.
+#[derive(Debug, Clone, Copy)]
+pub struct Point {
+    pub scattering_deg: f64,
+    pub zenith_deg: f64,
+    pub residual: [f64; 3],
+}
+
 /// The sums of one day: shape residuals (per channel) and irradiance.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct DaySums {
@@ -266,7 +276,7 @@ pub struct DaySums {
     /// (scattering angle °, zenith angle °, residual per channel) of every
     /// kept direction, for the maps.
     #[serde(skip)]
-    pub points: Vec<(f64, f64, [f64; 3])>,
+    pub points: Vec<Point>,
 }
 
 /// One day's residuals under values `x`, over `captures` of that day.
@@ -326,13 +336,17 @@ fn day_sums_with(
         let mean = [0, 1, 2].map(|k| rows.iter().map(|r| r.2[k]).sum::<f64>() / n);
         for (sa, za, r) in rows {
             let d = [0, 1, 2].map(|k| r[k] - mean[k]);
-            for k in 0..3 {
-                s.shape_sq[k] += d[k] * d[k];
-                s.shape_worst[k] = s.shape_worst[k].max(d[k].abs());
+            for (k, dk) in d.iter().enumerate() {
+                s.shape_sq[k] += dk * dk;
+                s.shape_worst[k] = s.shape_worst[k].max(dk.abs());
             }
             s.shape_n += 1;
             if want_points {
-                s.points.push((sa, za, d));
+                s.points.push(Point {
+                    scattering_deg: sa,
+                    zenith_deg: za,
+                    residual: d,
+                });
             }
         }
         if let Some(&e) = data.irradiance.get(&c.name) {
@@ -631,29 +645,41 @@ fn figures(sums: &[(String, DaySums)]) -> Figures {
 /// (10°) and of zenith angle (15°).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Maps {
-    pub by_scattering_angle: Vec<(f64, usize, [f64; 3])>,
-    pub by_zenith_angle: Vec<(f64, usize, [f64; 3])>,
+    pub by_scattering_angle: Vec<Bin>,
+    pub by_zenith_angle: Vec<Bin>,
 }
 
-fn maps(points: &[(f64, f64, [f64; 3])]) -> Maps {
-    let bin = |key: &dyn Fn(&(f64, f64, [f64; 3])) -> f64, width: f64, count: usize| {
+/// One bin of a map.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Bin {
+    pub centre_deg: f64,
+    pub directions: usize,
+    pub mean_residual: [f64; 3],
+}
+
+fn maps(points: &[Point]) -> Maps {
+    let bin = |key: &dyn Fn(&Point) -> f64, width: f64, count: usize| {
         (0..count)
             .map(|b| {
                 let lo = b as f64 * width;
-                let sel: Vec<&(f64, f64, [f64; 3])> = points
+                let sel: Vec<&Point> = points
                     .iter()
                     .filter(|p| (lo..lo + width).contains(&key(p)))
                     .collect();
                 let n = sel.len();
-                let m =
-                    [0, 1, 2].map(|k| sel.iter().map(|p| p.2[k]).sum::<f64>() / n.max(1) as f64);
-                (lo + width / 2.0, n, m)
+                let m = [0, 1, 2]
+                    .map(|k| sel.iter().map(|p| p.residual[k]).sum::<f64>() / n.max(1) as f64);
+                Bin {
+                    centre_deg: lo + width / 2.0,
+                    directions: n,
+                    mean_residual: m,
+                }
             })
             .collect()
     };
     Maps {
-        by_scattering_angle: bin(&|p| p.0, 10.0, 18),
-        by_zenith_angle: bin(&|p| p.1, 15.0, 6),
+        by_scattering_angle: bin(&|p| p.scattering_deg, 10.0, 18),
+        by_zenith_angle: bin(&|p| p.zenith_deg, 15.0, 6),
     }
 }
 
@@ -712,7 +738,7 @@ pub fn judge(
             )
         })
         .collect();
-    let points: Vec<(f64, f64, [f64; 3])> = sums.iter().flat_map(|s| s.1.points.clone()).collect();
+    let points: Vec<Point> = sums.iter().flat_map(|s| s.1.points.clone()).collect();
     let n: usize = sums.iter().map(|s| 3 * s.1.shape_n + s.1.irr_n).sum();
     let parameters = coords
         .iter()

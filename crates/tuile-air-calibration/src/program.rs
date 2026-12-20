@@ -227,6 +227,16 @@ pub fn fit(
     Ok(report)
 }
 
+/// One value the candidate writes: where, what, from which datasets, and
+/// why it rests on a weak source if it does.
+struct Row<'a> {
+    section: &'a str,
+    key: &'a str,
+    value: String,
+    sources: Vec<&'a str>,
+    weak: Option<&'a str>,
+}
+
 fn write_candidate(
     d: &Derived,
     a: &AerosolFit,
@@ -242,55 +252,62 @@ fn write_candidate(
         sky only)";
     let weak_ozone = "the column is the committed one: the column climatology is not fetched; \
         only the channels' ratios are the cross-sections'";
-    let rows: Vec<(&str, &str, String, Vec<&str>, Option<&str>)> = vec![
-        (
-            "medium.rayleigh",
-            "scattering_per_m",
-            candidate::array(&d.molecules.scattering_per_m),
-            vec!["us-standard-atmosphere-1976", "bodhaine-1999"],
-            None,
-        ),
-        (
-            "medium.rayleigh",
-            "scale_height_m",
-            format!("{:?}", d.molecules.scale_height_m),
-            vec!["us-standard-atmosphere-1976"],
-            None,
-        ),
-        (
-            "medium.ozone",
-            "absorption_per_m",
-            candidate::array(&d.ozone.absorption_per_m),
-            vec!["ozone-cross-sections-serdyuchenko"],
-            Some(weak_ozone),
-        ),
-        (
-            "medium.aerosol",
-            "turbidity",
-            format!("{turbidity:?}"),
-            vec!["sky-measurements-2014"],
-            Some(weak_aerosol),
-        ),
-        (
-            "medium.aerosol",
-            "anisotropy",
-            format!("{:?}", a.anisotropy),
-            vec!["sky-measurements-2014"],
-            Some(weak_aerosol),
-        ),
-        (
-            "moon",
-            "phase_law",
-            format!(
+    let rows: Vec<Row> = vec![
+        Row {
+            section: "medium.rayleigh",
+            key: "scattering_per_m",
+            value: candidate::array(&d.molecules.scattering_per_m),
+            sources: vec!["us-standard-atmosphere-1976", "bodhaine-1999"],
+            weak: None,
+        },
+        Row {
+            section: "medium.rayleigh",
+            key: "scale_height_m",
+            value: format!("{:?}", d.molecules.scale_height_m),
+            sources: vec!["us-standard-atmosphere-1976"],
+            weak: None,
+        },
+        Row {
+            section: "medium.ozone",
+            key: "absorption_per_m",
+            value: candidate::array(&d.ozone.absorption_per_m),
+            sources: vec!["ozone-cross-sections-serdyuchenko"],
+            weak: Some(weak_ozone),
+        },
+        Row {
+            section: "medium.aerosol",
+            key: "turbidity",
+            value: format!("{turbidity:?}"),
+            sources: vec!["sky-measurements-2014"],
+            weak: Some(weak_aerosol),
+        },
+        Row {
+            section: "medium.aerosol",
+            key: "anisotropy",
+            value: format!("{:?}", a.anisotropy),
+            sources: vec!["sky-measurements-2014"],
+            weak: Some(weak_aerosol),
+        },
+        Row {
+            section: "moon",
+            key: "phase_law",
+            value: format!(
                 "{{ linear_per_deg = {:?}, quartic_per_deg4 = {:?} }}",
                 moon.linear_per_deg, moon.quartic_per_deg4
             ),
-            vec!["rolo-lunar-model"],
-            None,
-        ),
+            sources: vec!["rolo-lunar-model"],
+            weak: None,
+        },
     ];
     let mut written = Vec::new();
-    for (section, key, value, sources, weak) in rows {
+    for Row {
+        section,
+        key,
+        value,
+        sources,
+        weak,
+    } in rows
+    {
         let before = candidate::set(&mut text, section, key, &value)?;
         written.push(Written {
             key: format!("{section}.{key}"),
@@ -416,7 +433,7 @@ pub fn hypotheses(
     let mut judged = Vec::new();
     for &a in aureoles {
         for h in crate::hypothesis::catalogue(a) {
-            if only.is_some_and(|o| !o.iter().any(|n| *n == h.name)) {
+            if only.is_some_and(|o| !o.contains(&h.name)) {
                 continue;
             }
             let t = std::time::Instant::now();
