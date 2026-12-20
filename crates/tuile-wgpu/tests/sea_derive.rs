@@ -105,6 +105,27 @@ fn drape_of(gpu: &GpuContext, id: TileId, with_imagery: bool) -> (ResourceId, Pr
     (resource, prepare_drape(gpu, &content))
 }
 
+/// A tile twenty kilometres across that is all water, and a drape of deep
+/// water's colour over it: a far tile of the open sea, which derives at
+/// the open side — sixty-four texels, three hundred metres each.
+const OPEN_HALF: f32 = 10_000.0;
+fn open_sea() -> DecodedTileContent {
+    let mut content = coast();
+    content.water = Some(WaterMask::Uniform(WaterMask::WATER));
+    for p in &mut content.meshes[0].positions {
+        p[0] = p[0].signum() * OPEN_HALF;
+        p[1] = p[1].signum() * OPEN_HALF;
+    }
+    content
+}
+
+fn drape_deep(gpu: &GpuContext, id: TileId) -> (ResourceId, PreparedDrape) {
+    let texture = painted(gpu, 256, 256, |_, _| [DEEP[0], DEEP[1], DEEP[2], 255]);
+    let content = whole_drape(id, 5, texture);
+    let resource = ResourceId::drape(id, content.layer, content.level);
+    (resource, prepare_drape(gpu, &content))
+}
+
 /// A drape of imagery that is black everywhere over `id`: what Bing serves
 /// over the open sea at many levels.
 fn drape_black(gpu: &GpuContext, id: TileId) -> (ResourceId, PreparedDrape) {
@@ -303,6 +324,40 @@ fn without_imagery_the_mask_alone_gives_a_shore_that_deepens_to_open_water() {
     assert!(far > 100.0, "open water without imagery is deep: {far}");
     let c = texel(&bytes, 0.7);
     assert_eq!([c[0], c[1], c[2]], [0, 0, 0], "no imagery, no local colour");
+}
+
+#[test]
+fn open_water_at_coarse_texels_is_as_deep_as_its_colour_says() {
+    let Some(gpu) = gpu() else { return };
+    let mut tile = prepare(&gpu, &open_sea(), ORIGIN);
+    let (resource, drape) = drape_deep(&gpu, TileId::from_terrain(5, 3, 7));
+    drape.derive_sea(&gpu, &tile, [None; 4]);
+    tile.dress(
+        &gpu,
+        &[(resource, &drape, UvTransform::IDENTITY)],
+        Levels::default(),
+    );
+    let texture = tile.sea_texture().expect("a derived sea texture");
+    let side = texture.width();
+    assert_eq!(side, tuile_sea::DERIVED_SIDE_OPEN, "all water: the open side");
+    let bytes = read_back(&gpu, texture);
+    // The waterline's ramp held every texel of the open sea, three
+    // hundred metres each and no shore within the farthest ring, to a
+    // metre and a half: the swell dead over the whole tile, and the sea
+    // beside a tile with a shore a patchwork of squares.
+    let depth_at = |x: u32, y: u32| depth_of(bytes[((y * side + x) * 4 + 3) as usize]);
+    let said = {
+        // `sea_depth_of_colour` in derive.wgsl, of the deep water's green.
+        let t = ((f32::from(DEEP[1]) - 15.0) / 155.0).clamp(0.0, 1.0);
+        150.0 * (1.0f32 / 150.0).powf(t)
+    };
+    for (x, y) in [(0, 0), (side / 2, side / 2), (side - 1, side - 1), (3, side / 3)] {
+        let depth = depth_at(x, y);
+        assert!(
+            (depth - said).abs() < said * 0.1,
+            "the depth the colour says, {said:.1} m, at ({x}, {y}): {depth:.1} m"
+        );
+    }
 }
 
 #[test]
