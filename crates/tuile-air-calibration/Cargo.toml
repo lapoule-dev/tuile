@@ -1,0 +1,22 @@
+[package]
+name = "tuile-air-calibration"
+description = "The air's calibration: public datasets in, the engine's own model as the forward model, the air's defaults out"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# A tool, never linked by a renderer. It reads the engine only through
+# tuile-atmosphere's public functions: the model it fits is the model that
+# draws.
+[dependencies]
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "1.1"
+tuile-atmosphere = { version = "0.19.0", path = "../tuile-atmosphere" }

@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# Every dataset the air's calibration may read, with its licence as found
+# and the verdict on its use:
+#
+#   C  commit: the data, or a small extract, may live in the repository with
+#      its licence and citation.
+#   D  derived only: fetched by digest, never committed; the fitted values
+#      and a handful of derived numbers are committed with the citation.
+#   L  local only: terms forbid redistribution or commercial use; never an
+#      input of the committed defaults, never in CI.
+#   X  excluded: no licence stated, or terms that forbid the use.
+#
+# `owner = true` marks a verdict the owner has not settled: such an entry is
+# treated as L until he does. Nothing here is fetched yet: every `sha256` is
+# empty until the owner agrees to a download, and `approved` stays false
+# until then. Sizes are as the source states them, empty where it does not.
+
+schema = "tuile-air-calibration-manifest/1"
+
+[[dataset]]
+id = "us-standard-atmosphere-1976"
+title = "U.S. Standard Atmosphere, 1976 (NOAA-S/T 76-1562, NASA-TM-X-74335)"
+urls = ["https://ntrs.nasa.gov/citations/19770009539"]
+size = ""
+licence = "Work of the US Gov. Public Use Permitted."
+verdict = "C"
+owner = false
+account = false
+pins = ["rayleigh column and scale height", "refractivity profile"]
+citation = "NOAA, NASA, USAF, U.S. Standard Atmosphere, 1976, U.S. Government Printing Office, Washington D.C."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "bodhaine-1999"
+title = "Bodhaine, Wood, Dutton & Slusser 1999, On Rayleigh optical depth calculations"
+urls = ["https://doi.org/10.1175/1520-0426(1999)016<1854:ORODC>2.0.CO;2"]
+size = ""
+licence = "Journal copyright on the paper; the closed-form fit is a published fact, used and cited."
+verdict = "C"
+owner = false
+account = false
+pins = ["rayleigh optical depth by wavelength and pressure"]
+citation = "Bodhaine, B. A., Wood, N. B., Dutton, E. G., Slusser, J. R., J. Atmos. Oceanic Technol. 16 (1999) 1854-1861."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "bucholtz-1995"
+title = "Bucholtz 1995, Rayleigh-scattering calculations for the terrestrial atmosphere"
+urls = ["https://doi.org/10.1364/AO.34.002765"]
+size = ""
+licence = "Journal copyright on the paper; tabulated values are facts, cited."
+verdict = "D"
+owner = false
+account = false
+pins = ["rayleigh optical depth and depolarisation, cross-check"]
+citation = "Bucholtz, A., Appl. Opt. 34 (1995) 2765-2773."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "ozone-cross-sections-serdyuchenko"
+title = "Serdyuchenko-Gorshelev ozone absorption cross-sections, 213-1100 nm, 193-293 K"
+urls = ["https://zenodo.org/record/5793206"]
+size = "12.5 MB (one ASCII file)"
+licence = "CC BY 4.0"
+verdict = "C"
+owner = false
+account = false
+pins = ["ozone absorption ratios between the three channels"]
+citation = "Gorshelev et al. and Serdyuchenko et al., Atmos. Meas. Tech. 7 (2014) 609-624 and 625-636."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "ozone-column-climatology"
+title = "Total-column ozone climatology by latitude and month (satellite products)"
+urls = []
+size = ""
+licence = "Not read: the candidate products need an account (free, with attribution)."
+verdict = "L"
+owner = true
+account = true
+pins = ["ozone column by season"]
+citation = ""
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "opac-4"
+title = "OPAC 4.0, Optical Properties of Aerosols and Clouds (repacked)"
+urls = ["https://zenodo.org/records/7275005"]
+size = "about 1 MB"
+licence = "Other (Public Domain), as the record states."
+verdict = "C"
+owner = false
+account = false
+pins = ["aerosol single-scattering albedo, asymmetry and Angstrom exponent by type"]
+citation = "Hess, Koepke & Schult, BAMS 79 (1998) 831-844; Koepke, Gasteiger & Hess, ACP 15 (2015) 5947-5956."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "aeronet-v3"
+title = "AERONET version 3: direct-sun aerosol optical depth and Angstrom exponent; almucantar inversions"
+urls = ["https://aeronet.gsfc.nasa.gov/new_web/data_usage.html"]
+size = ""
+licence = "Public domain data contributed by the International AERONET Federation; the PI has priority use and is entitled to be informed of any other use; cite the key papers; redistribution and commercial use not addressed (recommended guidelines)."
+verdict = "D"
+owner = true
+account = false
+pins = ["aerosol optical depth at 550 nm", "aerosol single-scattering albedo and asymmetry at sites", "almucantar sky radiance"]
+citation = "Giles et al., AMT 12 (2019); Sinyuk et al., AMT 13 (2020); Dubovik et al., J. Atmos. Sci. 59 (2002)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "tsis-1-hsrs"
+title = "TSIS-1 Hybrid Solar Reference Spectrum"
+urls = ["https://calvalportal.ceos.org/tsis-1-hsrs"]
+size = ""
+licence = "No terms found on the pages read."
+verdict = "L"
+owner = true
+account = false
+pins = ["the Sun's spectral weights at the three wavelengths"]
+citation = "Coddington et al., Geophys. Res. Lett. 48 (2021), doi:10.1029/2020GL091709."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "astm-g173"
+title = "ASTM G173-03 reference spectra, AM1.5 direct normal and global tilted"
+urls = ["https://www.nlr.gov/grid/solar-resource/spectra-am1.5.html"]
+size = ""
+licence = "Offered freely under the host's data disclaimer (not read); the standard's text is the standard body's."
+verdict = "D"
+owner = true
+account = false
+pins = ["ground irradiance end to end in one defined atmosphere"]
+citation = "ASTM G173-03, Standard Tables for Reference Solar Spectral Irradiances."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "sky-measurements-2014"
+title = "Clear-sky measurements: spectral sky radiance samples, HDR sky images, pyranometer irradiance"
+urls = ["https://github.com/spectralskylight/sky-measurements-2014"]
+size = ""
+licence = "Apache-2.0"
+verdict = "C"
+owner = false
+account = false
+pins = ["sky radiance over the whole dome"]
+citation = "Kider et al., A Framework for the Experimental Comparison of Solar and Skydome Illumination, ACM TOG 33 (2014)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "fitted-sky-model-2021"
+title = "A fitted radiance and attenuation model for realistic atmospheres (data files)"
+urls = ["https://github.com/PetrVevoda/pragueskymodel", "https://cgg.mff.cuni.cz/publications/skymodel-2021/"]
+size = "103 MB (ground) to 2.2 GB (full)"
+licence = "Code Apache-2.0; the data file's licence is not stated separately."
+verdict = "L"
+owner = true
+account = false
+pins = ["sky radiance and transmittance at any geometry (an oracle)"]
+citation = "Wilkie et al., ACM TOG 40 (2021)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "analytic-sky-model-2012"
+title = "An analytic model for full spectral sky-dome radiance, source and data"
+urls = ["https://cgg.mff.cuni.cz/projects/SkylightModelling/"]
+size = ""
+licence = "No licence stated."
+verdict = "X"
+owner = false
+account = false
+pins = []
+citation = "Hosek & Wilkie, ACM TOG 31 (2012)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "libradtran-output"
+title = "Radiative-transfer computations (libRadtran 2.0.6), run as a separate tool"
+urls = ["https://www.libradtran.org/doku.php"]
+size = ""
+licence = "GPL for the tool, never linked; its output tables are generally not covered by it; bundled data files carry their own terms."
+verdict = "L"
+owner = true
+account = false
+pins = ["radiance in spherical geometry, limb and deep twilight (an oracle)"]
+citation = "Mayer & Kylling, ACP 5 (2005); Emde et al., GMD 9 (2016)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "bsrn"
+title = "Baseline Surface Radiation Network, 1-minute direct, diffuse and global irradiance"
+urls = ["https://bsrn.awi.de/data/conditions-of-data-release/"]
+size = ""
+licence = "Must not be passed to a third party without the agreement of the WRMC; direct commercial use (selling) is forbidden; for bona fide research."
+verdict = "X"
+owner = true
+account = true
+pins = []
+citation = "Driemel et al., ESSD 10 (2018)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "rolo-lunar-model"
+title = "ROLO lunar irradiance model coefficients"
+urls = ["https://doi.org/10.1086/430185"]
+size = "328 coefficients"
+licence = "Public Domain, as the agency lists it (the agency's page now returns 404)."
+verdict = "C"
+owner = false
+account = false
+pins = ["the Moon's disc-integrated irradiance by phase"]
+citation = "Kieffer & Stone, The spectral irradiance of the Moon, AJ 129 (2005)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "published-laws"
+title = "Allen's magnitude law of the Moon; Hestroffer & Magnan 1998 solar limb law"
+urls = []
+size = ""
+licence = "Published facts, already in the engine."
+verdict = "C"
+owner = false
+account = false
+pins = ["the Moon's phase law", "the Sun's limb darkening"]
+citation = "Allen's Astrophysical Quantities; Hestroffer & Magnan, A&A 333 (1998)."
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "earth-science-products"
+title = "Satellite albedo, aerosol monthly climatology and aerosol profiles (free account)"
+urls = []
+size = ""
+licence = "The agency's open data policy (the policy page refused the fetch)."
+verdict = "L"
+owner = true
+account = true
+pins = ["ground albedo by place", "aerosol optical depth climatology", "aerosol extinction profiles"]
+citation = ""
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "atmosphere-reanalysis-aerosols"
+title = "Atmosphere reanalysis and aerosol climatology (European programme)"
+urls = []
+size = ""
+licence = "The programme's licence (the licence document's address tried is gone)."
+verdict = "L"
+owner = true
+account = true
+pins = ["aerosol optical depth and species, 3-D extinction"]
+citation = ""
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "surface-visibility"
+title = "Surface visibility (meteorological optical range) from public weather-station archives"
+urls = []
+size = ""
+licence = "US Government archives, open (to be read)."
+verdict = "D"
+owner = true
+account = false
+pins = ["aerosol extinction at the ground (Koschmieder: 3.912 / visual range)"]
+citation = ""
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "limb-radiance-profiles"
+title = "Limb radiance profiles from orbit (a limb profiler's level-1 radiances)"
+urls = []
+size = ""
+licence = "The agency's open data (to be read)."
+verdict = "D"
+owner = true
+account = false
+pins = ["the limb seen from orbit"]
+citation = ""
+sha256 = ""
+approved = false
+
+[[dataset]]
+id = "standard-general-skies"
+title = "Standard general skies: relative luminance gradation and indicatrix by sky type"
+urls = []
+size = "15 coefficient sets"
+licence = "The standard is sold; the coefficient sets are published in papers: at most the coefficients as facts, never the text."
+verdict = "L"
+owner = true
+account = false
+pins = ["the shape of the sky's luminance"]
+citation = "CIE S 011/E:2003, ISO 15469:2004."
+sha256 = ""
+approved = false

@@ -10025,6 +10025,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
+name = "tuile-air-calibration"
+version = "0.19.0"
+dependencies = [
+ "glam 0.33.2",
+ "serde",
+ "serde_json",
+ "toml 1.1.8+spec-1.1.0",
+ "tuile-atmosphere",
+]
+
+[[package]]
 name = "tuile-atmosphere"
 version = "0.19.0"
 dependencies = [
