@@ -3,6 +3,8 @@
 
 //! The CPU twins of what the sky's shader draws last: the sun's disc
 //! (`tuile_atmosphere::disc::disc_seen`, `disc_seen` in `seen.wgsl`) and
+//! the Moon's (`tuile_atmosphere::disc::reflector_seen`, the shader's
+//! reflector branch, its surface sampled from the table the GPU holds) and
 //! the roll-off of highlights (`tuile_atmosphere::look::roll_off`,
 //! `roll_off`), each held to the shader along the same lines of sight and
 //! colours, read back from a compute probe. The disc's light comes from
@@ -13,9 +15,10 @@
 #![cfg(feature = "wgpu")]
 
 use glam::{DMat3, DVec3};
-use tuile_atmosphere::disc::{disc_seen, Emitter};
+use tuile_atmosphere::disc::{disc_seen, reflector_seen, Emitter, MoonTable, Reflector};
 use tuile_atmosphere::gpu::{layout, AtmosphereGpu, AtmosphereUniform, SkyViewPass};
 use tuile_atmosphere::hillaire::{Moment, SUN_ANGULAR_RADIUS};
+use tuile_atmosphere::illumination::Moonlight;
 use tuile_atmosphere::look::roll_off;
 use tuile_atmosphere::{AtmosphereParams, LutAtmosphere, SkyLook};
 use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic};
@@ -29,7 +32,8 @@ fn probe(@builtin(global_invocation_id) id: vec3u) {
     let line = probes[2u * id.x];
     let colour = probes[2u * id.x + 1u];
     let n = normalize(line.xyz);
-    let disc = disc_seen(n, n, line.w, body_of(0u));
+    // A colour's weight under nought asks for the Moon.
+    let disc = disc_seen(n, n, line.w, body_of(select(0u, 1u, colour.w < 0.0)));
     results[3u * id.x] = vec4f(disc.radiance, disc.cover);
     results[3u * id.x + 1u] = vec4f(transmittance(atmosphere.sun.w, dot(atmosphere.up.xyz, n)), 0.0);
     results[3u * id.x + 2u] = vec4f(roll_off(colour.xyz, colour.w), 0.0);
@@ -119,13 +123,22 @@ fn to_sun(elevation: f64) -> DVec3 {
 }
 
 fn uniform(air: &LutAtmosphere, sun: DVec3, look: &SkyLook) -> AtmosphereUniform {
+    uniform_with(air, sun, None, look)
+}
+
+fn uniform_with(
+    air: &LutAtmosphere,
+    sun: DVec3,
+    moon: Option<Moonlight>,
+    look: &SkyLook,
+) -> AtmosphereUniform {
     let at = place();
     let light = air.light(
         air,
         at,
         Moment {
             to_sun_ecef: sun,
-            moon: None,
+            moon,
             compensation_ev: 0.0,
         },
         &[],
@@ -360,6 +373,190 @@ fn the_roll_offs_twin_is_the_shaders() {
                 close(*ours, f64::from(theirs), 1e-5, 1e-7),
                 "{c:?} channel {k}: {ours} against the shader's {theirs}"
             );
+        }
+    }
+}
+
+/// The Moon 40° up in the south-east of the place, `alpha` from full, its
+/// surface turned some way by `turn` when it is laid on.
+fn moonlight(alpha: f64, surface: bool) -> Moonlight {
+    let enu = enu_frame(place());
+    let (az, el) = (135f64.to_radians(), 40f64.to_radians());
+    let to_moon =
+        enu.x_axis * az.sin() * el.cos() + enu.y_axis * az.cos() * el.cos() + enu.z_axis * el.sin();
+    let turn = DMat3::from_axis_angle(DVec3::new(0.3, -0.5, 0.8).normalize(), 2.1);
+    Moonlight {
+        to_moon_ecef: to_moon,
+        phase_angle: alpha as f32,
+        angular_radius: 0.004_5,
+        moon_rgb: [0.0; 3],
+        ecef_to_moon: surface.then_some(turn),
+    }
+}
+
+/// The table as the GPU holds it: in half floats.
+fn table_as_held() -> MoonTable {
+    let mut table = MoonTable::of_surface(tuile_atmosphere::gpu::MOON_SURFACE_LEVELS);
+    for (_, _, texels) in &mut table.levels {
+        for t in texels.iter_mut() {
+            *t = t.map(|v| half::f16::from_f32(v).to_f32());
+        }
+    }
+    table
+}
+
+#[test]
+fn the_moons_twin_is_the_shaders() {
+    let Some(mut gpu) = gpu() else {
+        eprintln!("skipping GPU test: no usable adapter with compute");
+        return;
+    };
+    let air = LutAtmosphere::today();
+    let sun = to_sun(-8.0);
+    let max_level = f64::from(tuile_atmosphere::gpu::MOON_SURFACE_LEVELS - 1);
+    for (alpha, surface, scale) in [
+        (0.3, false, 1.0),
+        (1.2, false, 1.0),
+        (2.4, false, 3.0),
+        (0.3, true, 1.0),
+        (1.2, true, 1.0),
+        (2.4, true, 3.0),
+    ] {
+        let look = SkyLook {
+            moon_scale: scale as f32,
+            ..SkyLook::default()
+        };
+        let m = moonlight(alpha, surface);
+        let u = uniform_with(&air, sun, Some(m), &look);
+        let towards = DVec3::new(u.moon[0].into(), u.moon[1].into(), u.moon[2].into());
+        let body = Reflector::moon(
+            m.to_moon_ecef,
+            sun,
+            f64::from(m.phase_angle),
+            f64::from(m.angular_radius),
+            f64::from(u.moon[3]),
+            scale,
+            m.ecef_to_moon.map(|b| (b, table_as_held())),
+        );
+        // The uniform's arithmetic, twinned: what it hands the shader is
+        // the twin's, narrowed to f32.
+        let f32_close = |ours: f64, theirs: f32, what: &str| {
+            assert!(
+                close(ours, f64::from(theirs), 1e-6, 1e-30),
+                "α {alpha} surface {surface}: {what} {ours} against the uniform's {theirs}"
+            );
+        };
+        f32_close(body.mean, u.moon_shade[0], "mean");
+        f32_close(body.earth, u.moon_shade[1], "earthshine");
+        f32_close(body.solid, u.moon_shade[2], "solid angle");
+        f32_close(body.alpha, u.moon_shade[3], "phase");
+        f32_close(body.centre, u.moon_light[0], "centre");
+        for k in 0..3 {
+            assert!((body.towards[k] - towards[k]).abs() < 1e-7);
+            f32_close(body.axis[k], u.moon_disc[k], "axis");
+        }
+        let rho = body.rho;
+        let across = [
+            body.axis,
+            body.towards.cross(body.axis),
+            (body.axis - body.towards.cross(body.axis)).normalize(),
+        ];
+        let at = |side: DVec3, angle: f64| (body.towards + side * angle.tan()).normalize();
+        let mut lines = Vec::new();
+        for per_disc in [0.5, 2.0, 4.0, 8.0, 40.0, 200.0] {
+            let pixel = rho / per_disc;
+            for side in across {
+                for apart in [-0.7, -0.3, 0.0, 0.3, 0.7, 0.95, 1.0, 1.05, 1.5, 3.0] {
+                    let angle = apart * rho;
+                    lines.push(Line {
+                        n: at(side, angle),
+                        pixel,
+                        moved: [
+                            at(side, angle - F32_DIRECTION),
+                            at(side, angle + F32_DIRECTION),
+                        ],
+                    });
+                }
+            }
+        }
+        let probes: Vec<[f32; 8]> = lines
+            .iter()
+            .map(|line| {
+                let n = line.n.as_vec3();
+                [n.x, n.y, n.z, line.pixel as f32, 0.0, 0.0, 0.0, -1.0]
+            })
+            .collect();
+        let read = probe(&mut gpu, &u, &probes);
+        let colour = [0, 1, 2].map(|c| f64::from(u.moon_colour[c]));
+        let night_less = Reflector {
+            earth: 0.0,
+            ..body.clone()
+        };
+        let mut night_side = 0;
+        let peak = (0..lines.len())
+            .map(|i| reflector_seen(lines[i].n, lines[i].pixel, &body, max_level).radiance[1])
+            .fold(0.0, f64::max);
+        for (line, r) in lines.iter().zip(&read) {
+            let pixel = line.pixel;
+            let cpu = reflector_seen(line.n, pixel, &body, max_level);
+            assert!(
+                close(cpu.cover, f64::from(r.cover), 1e-3, 3e-3),
+                "α {alpha} surface {surface} pixel {pixel}: cover {} against the shader's {}",
+                cpu.cover,
+                r.cover
+            );
+            let moved = line
+                .moved
+                .map(|m| reflector_seen(m, pixel, &body, max_level).radiance);
+            // The night side, lit by the Earth alone, is thousands of times
+            // fainter than the peak: held to its own light, as close as the
+            // table's half floats, which the twin reads too, leave it.
+            // Away from the terminator by a twentieth of the radius: the
+            // relief tilts the ground there by more than the shader's f32
+            // directions and lights a texel the twin leaves dark, or the
+            // other way.
+            let (u_axis, v_axis) = (body.axis, body.towards.cross(body.axis));
+            let unlit = [DVec3::ZERO, u_axis, -u_axis, v_axis, -v_axis]
+                .iter()
+                .all(|d| {
+                    let m = (line.n + *d * 0.05 * rho).normalize();
+                    reflector_seen(m, pixel, &night_less, max_level).radiance == [0.0; 3]
+                });
+            if unlit && cpu.radiance[1] > 0.0 {
+                night_side += 1;
+                for (c, &tint) in colour.iter().enumerate() {
+                    let t = f64::from(r.transmittance[c]) * tint;
+                    let expected = cpu.radiance[c] * t;
+                    assert!(
+                        close(expected, f64::from(r.radiance[c]), 1e-2, 0.0),
+                        "α {alpha} surface {surface} ×{scale} pixel {pixel} channel {c}, night \
+                         side: {expected} against the shader's {}",
+                        r.radiance[c]
+                    );
+                }
+            }
+            for (c, &tint) in colour.iter().enumerate() {
+                let t = f64::from(r.transmittance[c]) * tint;
+                let expected = cpu.radiance[c] * t;
+                let wobble = moved
+                    .iter()
+                    .map(|m| (m[c] - cpu.radiance[c]).abs())
+                    .fold(0.0, f64::max);
+                assert!(
+                    close(
+                        expected,
+                        f64::from(r.radiance[c]),
+                        2e-3,
+                        (3e-3 * peak + wobble) * t
+                    ),
+                    "α {alpha} surface {surface} ×{scale} pixel {pixel} channel {c}: {expected} \
+                     against the shader's {}",
+                    r.radiance[c]
+                );
+            }
+        }
+        if alpha > 1.0 {
+            assert!(night_side > 0, "α {alpha}: no line on the night side");
         }
     }
 }

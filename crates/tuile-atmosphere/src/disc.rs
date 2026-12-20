@@ -3,9 +3,9 @@
 
 //! The sun's disc as the sky draws it, on the CPU: `disc_seen` in
 //! `seen.wgsl` for an emitter, in f64, held to the shader by
-//! `tests/disc_seen.rs`. A reflector's branch of the shader — the Moon's
-//! phase, its surface's albedo and relief read from its table — is not
-//! twinned here.
+//! `tests/disc_seen.rs`; and for a reflector, the Moon — its phase,
+//! its surface's albedo and relief read from its table as the shader
+//! samples it ([`reflector_seen`]).
 //!
 //! What a line of sight sends the eye of the disc is its law at the point
 //! of the disc the line meets — the limb darkened channel by channel
@@ -186,6 +186,243 @@ pub fn disc_seen(n: DVec3, pixel: f64, body: &Emitter) -> DiscSeen {
     let soft = flux * soft_image(along, off.dot(across), va, vc);
     // The blend is on how far its light spreads against the pixel: twice
     // its widest deviation.
+    let spread = 2.0 * body.variance[0].max(body.variance[1]).sqrt() * rho;
+    let k = ((spread / pixel - 2.5) / 2.5).clamp(0.0, 1.0);
+    DiscSeen {
+        radiance: sharp.map(|s| soft + (s - soft) * k),
+        cover,
+    }
+}
+
+/// The Moon's table as a shader samples it (`moon_ground` in `seen.wgsl`):
+/// its mip levels ([`crate::moon_surface::MoonSurface::texture_levels`]),
+/// each texel the albedo and the height over the Moon's radius, read
+/// between texels as a linear, clamped sampler reads them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoonTable {
+    /// Each level: its width, its height and its texels.
+    pub levels: Vec<(u32, u32, Vec<[f32; 2]>)>,
+}
+
+impl MoonTable {
+    /// The embedded surface's first `levels` levels, in f32.
+    pub fn of_surface(levels: u32) -> Self {
+        Self {
+            levels: crate::moon_surface::moon_surface().texture_levels(levels),
+        }
+    }
+
+    /// The rows of the first level: what a texel is, in radians of the
+    /// Moon's arc, from.
+    fn rows(&self) -> f64 {
+        f64::from(self.levels[0].1)
+    }
+
+    /// The table at `uv`, level `level`: a linear sampler clamped at the
+    /// edges.
+    fn sample(&self, u: f64, v: f64, level: usize) -> [f64; 2] {
+        let (w, h, texels) = &self.levels[level.min(self.levels.len() - 1)];
+        let (w, h) = (*w as i64, *h as i64);
+        let x = u * w as f64 - 0.5;
+        let y = v * h as f64 - 0.5;
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let at = |i: i64, j: i64| {
+            let t = texels[(j.clamp(0, h - 1) * w + i.clamp(0, w - 1)) as usize];
+            [f64::from(t[0]), f64::from(t[1])]
+        };
+        let (i, j) = (x0 as i64, y0 as i64);
+        let [a, b, c, d] = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
+        [0, 1].map(|k| {
+            let top = a[k] + (b[k] - a[k]) * fx;
+            let bottom = c[k] + (d[k] - c[k]) * fx;
+            top + (bottom - top) * fy
+        })
+    }
+
+    /// The table at latitude `lat`, east longitude `lon`, radians.
+    fn at(&self, lat: f64, lon: f64, level: usize) -> [f64; 2] {
+        use std::f64::consts::PI;
+        self.sample((lon + PI) / (2.0 * PI), (0.5 * PI - lat) / PI, level)
+    }
+}
+
+/// The Moon's surface laid on its disc: the turn from the Earth's frame to
+/// the Moon's, one over the near side's mean albedo, the table and its
+/// last level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaidSurface {
+    pub body: glam::DMat3,
+    pub inverse_near_mean: f64,
+    pub table: MoonTable,
+}
+
+/// A disc that sends back the sun's light: the Moon, as `body_of(1u)` in
+/// `seen.wgsl` holds it, from what `AtmosphereUniform::new` hands it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reflector {
+    /// Towards its centre, unit.
+    pub towards: DVec3,
+    /// Its drawn angular radius, radians.
+    pub rho: f64,
+    /// Its own angular radius, radians.
+    pub true_rho: f64,
+    /// The solid angle of its own disc.
+    pub solid: f64,
+    /// Its light outside the air, against the sun's.
+    pub weight: f64,
+    /// Across the sky towards the sun, unit and square to `towards`: the
+    /// phase's axis on the disc.
+    pub axis: DVec3,
+    /// Its light's centre along `axis`, in units of `rho`.
+    pub centre: f64,
+    /// Its light's variance along `axis` and across it.
+    pub variance: [f64; 2],
+    /// The phase angle, radians.
+    pub alpha: f64,
+    /// What the sunlit law is divided by: its mean over the disc, the
+    /// surface laid on it when it is.
+    pub mean: f64,
+    /// The earthshine against that mean.
+    pub earth: f64,
+    /// The surface, or `None` for a uniform, smooth Moon.
+    pub surface: Option<LaidSurface>,
+}
+
+impl Reflector {
+    /// The Moon towards `to_moon` (unit), at phase angle `alpha`, of
+    /// angular radius `angular_radius`, its light `weight` against the
+    /// sun's, the sun towards `to_sun`, drawn `scale` times its size, its
+    /// surface laid on from `table` when `ecef_to_moon` turns it: the
+    /// uniform's arithmetic (`AtmosphereUniform::new`), in f64.
+    pub fn moon(
+        to_moon: DVec3,
+        to_sun: DVec3,
+        alpha: f64,
+        angular_radius: f64,
+        weight: f64,
+        scale: f64,
+        surface: Option<(glam::DMat3, MoonTable)>,
+    ) -> Self {
+        let towards = to_moon.normalize_or_zero();
+        let towards_eye = -towards;
+        let axis = (to_sun - towards_eye * to_sun.dot(towards_eye))
+            .try_normalize()
+            .unwrap_or_else(|| towards_eye.any_orthonormal_vector());
+        let distance = crate::moon::MOON_RADIUS / angular_radius.sin().max(1e-9);
+        let disc = crate::moon_light::MoonDisc::at(alpha, distance);
+        let (mean, surface) = match surface {
+            Some((body, table)) => {
+                let near = crate::moon_surface::MoonSurface::embedded_near_side_mean();
+                let laid = crate::moon_surface::moon_surface()
+                    .disc(alpha, towards, axis, body, disc.mean, near);
+                (
+                    laid.lit_mean,
+                    Some(LaidSurface {
+                        body,
+                        inverse_near_mean: 1.0 / near,
+                        table,
+                    }),
+                )
+            }
+            None => (disc.mean, None),
+        };
+        Self {
+            towards,
+            rho: angular_radius * scale.max(0.0),
+            true_rho: angular_radius,
+            solid: disc_solid_angle(angular_radius),
+            weight,
+            axis,
+            centre: disc.centroid,
+            variance: disc.variance,
+            alpha: disc.alpha,
+            mean: mean.max(1e-30),
+            earth: disc.earthshine / disc.mean,
+            surface,
+        }
+    }
+}
+
+/// `moon_ground` in `seen.wgsl`: the albedo ratio and the normal, the
+/// relief's slopes tilting it, of the Moon's ground whose untilted normal
+/// is `n`, read at `level`.
+fn moon_ground(surface: &Option<LaidSurface>, n: DVec3, level: f64) -> (f64, DVec3) {
+    let Some(s) = surface else {
+        return (1.0, n);
+    };
+    let q = (s.body * n).normalize();
+    let lat = q.z.clamp(-1.0, 1.0).asin();
+    let lon = q.y.atan2(q.x);
+    let l = level as usize;
+    let d = std::f64::consts::PI / s.table.rows() * level.exp2();
+    let here = s.table.at(lat, lon, l);
+    let east_slope = (s.table.at(lat, lon + d, l)[1] - s.table.at(lat, lon - d, l)[1])
+        / (2.0 * d * lat.cos().max(d));
+    let north_slope = (s.table.at(lat + d, lon, l)[1] - s.table.at(lat - d, lon, l)[1]) / (2.0 * d);
+    let east = DVec3::new(-lon.sin(), lon.cos(), 0.0);
+    let north = DVec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
+    let tilted = (q - east * east_slope - north * north_slope).normalize();
+    (here[0] * s.inverse_near_mean, s.body.transpose() * tilted)
+}
+
+/// `disc_law` for a reflector: Akimov's law in its phase at its ground's
+/// own facing, times the ground's albedo ratio, over the sunlit mean, and
+/// the earthshine, the albedo's too; the sum one and the earthshine.
+fn reflector_law(body: &Reflector, p: DVec3, mu: f64, level: f64) -> DiscLaw {
+    let (ratio, n) = moon_ground(&body.surface, p - body.towards * mu, level);
+    let x1 = n.dot(body.axis);
+    let x2 = n.dot(body.towards.cross(body.axis));
+    let lit =
+        ratio * crate::moon_light::akimov(body.alpha, x1, x2, -n.dot(body.towards)) / body.mean;
+    let law = lit + body.earth * ratio;
+    DiscLaw {
+        law: [law; 3],
+        sum: 1.0 + body.earth,
+    }
+}
+
+/// `disc_seen` for a reflector: the Moon `body` along the unit `n`, drawn
+/// for a pixel `pixel` radians wide, its table read at `max_level` at most
+/// — before the transmittance and the Moon's colour, which the shader
+/// multiplies it by.
+pub fn reflector_seen(n: DVec3, pixel: f64, body: &Reflector, max_level: f64) -> DiscSeen {
+    let none = DiscSeen {
+        radiance: [0.0; 3],
+        cover: 0.0,
+    };
+    if body.weight <= 0.0 || body.rho <= 0.0 {
+        return none;
+    }
+    let c = n.dot(body.towards);
+    if c <= 0.0 {
+        return none;
+    }
+    let off = n - body.towards * c;
+    let apart = off.length();
+    let rho = body.rho;
+    let sigma = 0.8 * pixel;
+    let va = sigma * sigma + body.variance[0] * rho * rho;
+    let vc = sigma * sigma + body.variance[1] * rho * rho;
+    if apart > rho + pixel + SOFT_CUT * va.max(vc).sqrt() {
+        return none;
+    }
+    let x = (apart.min(2.0 * rho - apart) / rho).clamp(0.0, 1.0);
+    let p = off / apart.max(1e-30) * x;
+    let mu = (1.0 - x * x).max(0.0).sqrt();
+    let rows = body.surface.as_ref().map_or(1.0, |s| s.table.rows());
+    let texels = pixel / rho * rows / std::f64::consts::PI;
+    let level = texels.max(1e-6).log2().clamp(0.0, max_level).round();
+    let law = reflector_law(body, p, mu, level);
+    let cover = ((rho - apart) / pixel + 0.5).clamp(0.0, 1.0);
+    let sharp = law
+        .law
+        .map(|l| body.weight * l / body.solid * cover / (1.0 + pixel * pixel / (12.0 * rho * rho)));
+    let scale = rho / body.true_rho;
+    let flux = body.weight * law.sum * scale * scale;
+    let across = body.towards.cross(body.axis);
+    let along = off.dot(body.axis) - body.centre * rho;
+    let soft = flux * soft_image(along, off.dot(across), va, vc);
     let spread = 2.0 * body.variance[0].max(body.variance[1]).sqrt() * rho;
     let k = ((spread / pixel - 2.5) / 2.5).clamp(0.0, 1.0);
     DiscSeen {
