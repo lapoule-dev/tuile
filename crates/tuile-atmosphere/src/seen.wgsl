@@ -176,7 +176,7 @@ fn akimov(alpha: f32, x1: f32, x2: f32, mu: f32) -> f32 {
     if (room <= 1e-6 || mu < 0.0) { return 0.0; }
     let k = ATMOSPHERE_PI / room;
     // π/2 − γ: 0 at the limb on the sun's side, π at the far limb.
-    let u = atan2(mu, x1);
+    let u = angle_of(mu, x1);
     if (k * u >= ATMOSPHERE_PI) { return 0.0; }
     let s = sin(u);
     var ratio = k;
@@ -210,8 +210,8 @@ fn moon_ground(n: vec3f, level: f32) -> MoonGround {
     let rows = atmosphere.moon_body;
     if (rows[0].w <= 0.0) { return g; }
     let q = normalize(vec3f(dot(rows[0].xyz, n), dot(rows[1].xyz, n), dot(rows[2].xyz, n)));
-    let lat = asin(clamp(q.z, -1.0, 1.0));
-    let lon = atan2(q.y, q.x);
+    let lat = elevation_of(q.z);
+    let lon = angle_of(q.y, q.x);
     // A texel of the level, radians of the Moon's arc.
     let d = ATMOSPHERE_PI / f32(textureDimensions(moon_surface).y) * exp2(level);
     let here = moon_surface_at(lat, lon, level);
