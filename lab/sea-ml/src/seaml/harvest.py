@@ -95,25 +95,29 @@ def cwt_mask(w: Window, t: terrain.Terrain) -> np.ndarray:
 
 
 def jrc_occurrence(w: Window) -> np.ndarray:
-    """JRC occurrence (0-100 %, 255 no data) on the footprint grid, nearest pixel."""
+    """JRC occurrence (0-100 %, 255 no data) on the footprint grid, nearest pixel.
+
+    A window across a 10-degree edge of the product is read one tile's share at a time.
+    """
     lon, lat = footprint_grid(w)
-    west, east = float(lon.min()), float(lon.max())
-    south, north = float(lat.min()), float(lat.max())
     out = np.full(lon.shape, jrc.NODATA, np.uint8)
-    name_corners = {jrc.tile_name(west + 1e-9, north - 1e-9), jrc.tile_name(east - 1e-9, south + 1e-9)}
-    if len(name_corners) != 1:
-        for i in range(lon.shape[0]):  # a window across a 10-degree edge: point by point
-            vals = jrc.water_at([(float(a), float(b)) for a, b in zip(lon[i], lat[i])])
-            out[i] = [jrc.NODATA if v is None else v for v in vals]
-        return out
     pad = 0.0005
-    occ = jrc.occurrence(west - pad, south - pad, east + pad, north + pad)
-    if occ is None:
-        return out
-    h, wd = occ.shape
-    cols = np.clip(((lon - (west - pad)) / (east - west + 2 * pad) * wd).astype(int), 0, wd - 1)
-    rows = np.clip((((north + pad) - lat) / (north - south + 2 * pad) * h).astype(int), 0, h - 1)
-    return occ[rows, cols].astype(np.uint8)
+    tx = np.floor(lon / 10.0)
+    ty = np.ceil(lat / 10.0)
+    for cx, cy in {(float(a), float(b)) for a, b in zip(tx.ravel(), ty.ravel())}:
+        sel = (tx == cx) & (ty == cy)
+        west = max(float(lon[sel].min()) - pad, cx * 10.0 + 1e-7)
+        east = min(float(lon[sel].max()) + pad, cx * 10.0 + 10.0 - 1e-7)
+        north = min(float(lat[sel].max()) + pad, cy * 10.0 - 1e-7)
+        south = max(float(lat[sel].min()) - pad, cy * 10.0 - 10.0 + 1e-7)
+        occ = jrc.occurrence(west, south, east, north)
+        if occ is None:
+            continue
+        h, wd = occ.shape
+        cols = np.clip(((lon[sel] - west) / (east - west) * wd).astype(int), 0, wd - 1)
+        rows = np.clip(((north - lat[sel]) / (north - south) * h).astype(int), 0, h - 1)
+        out[sel] = occ[rows, cols]
+    return out
 
 
 def sample_path(out: Path, site: str, w: Window) -> Path:

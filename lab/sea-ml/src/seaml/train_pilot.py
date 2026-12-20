@@ -205,7 +205,7 @@ def export(net: UNet, out: Path) -> None:
         with torch.no_grad():
             ref = net(x).numpy()
         got = tract.nnef().load(str(out / "net.nnef.tgz")).into_runnable().run([x.numpy()])[0].to_numpy()
-        rec = {
+        rec: dict[str, object] = {
             "tract_max_abs": float(np.abs(got - ref).max()),
             "nnef_bytes": (out / "net.nnef.tgz").stat().st_size,
             "params": sum(p.numel() for p in net.parameters()),

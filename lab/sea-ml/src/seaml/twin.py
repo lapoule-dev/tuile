@@ -140,7 +140,7 @@ def noise_fields(p: Tensor, t: float) -> Tensor:
 
 
 def compose(
-    p: Tensor,
+    p: Tensor | None,
     depth: Tensor,
     fp: Tensor,
     s: Surface,
@@ -166,7 +166,11 @@ def compose(
     t = u.time
     dt = depth.dtype
     deep = look.deep if look.deep is not None else torch.tensor(u.deep, dtype=dt, device=depth.device)
-    n = noise if noise is not None else noise_fields(p, t)
+    if noise is None:
+        if p is None:
+            raise ValueError("compose needs the position or its noise")
+        noise = noise_fields(p, t)
+    n = noise
     nz = {k: n[..., i] for i, k in enumerate(NOISE)}
     c = lambda x: x.unsqueeze(-1)
 

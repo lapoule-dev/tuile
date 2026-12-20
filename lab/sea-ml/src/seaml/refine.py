@@ -17,6 +17,7 @@ settle; what this module proves is that the steps export and run alike.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -153,6 +154,8 @@ class Descent(torch.nn.Module):
         self.cfg = cfg
         self.register_buffer("wy", tent(cfg.side, dtype=dtype))
         self.register_buffer("wx", tent(cfg.side, dtype=dtype))
+        self.wy: Tensor
+        self.wx: Tensor
 
     def forward(self, *args: Tensor) -> tuple[Tensor, Tensor]:
         x = {name: a for (name, _), a in zip(INPUTS, args)}
@@ -173,7 +176,7 @@ def example(cfg: Config, seed: int = 0, dtype=torch.float32) -> tuple[Tensor, ..
     vals = {
         "theta": torch.zeros(len(CHANNELS), CONTROL, CONTROL),
         "log_depth": torch.log(depth),
-        "log_k": torch.full((n,), torch.log(torch.tensor(0.45))),
+        "log_k": torch.full((n,), math.log(0.45)),
         "deep": torch.tensor([0.010, 0.075, 0.160]).expand(n, 3).clone(),
         "local": 0.05 + 0.4 * rand(n, 3),
         "has_local": torch.ones(n),
@@ -232,6 +235,7 @@ def export(cfg: Config, path: str, args: tuple[Tensor, ...]) -> None:
         dynamo=True,
         optimize=False,
     )
+    assert prog is not None
     prog.save(path)
     import onnx
     from onnx import helper
