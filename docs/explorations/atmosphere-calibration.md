@@ -738,6 +738,14 @@ gap (one exponential aerosol layer with no boundary-layer top, no aerosol
 multiple scattering along the aerial path beyond Hillaire's isotropic term).
 Only after the drawing fix does the fit hold the profile as an observable.
 
+**Resolved (#620, 2026-12-20).** The first cause was the drawing: the veil's
+soft cap. Made a continuous family (`tuile_atmosphere::veil`: bound `B`,
+release `1 - T^p`) and fitted by CMA-ES against Koschmieder's contrast
+transmittance and the edges a bound draws at depth steps
+(`tuile-air-calibration veil`), the bound goes to none and the release is
+not identified; the default is the air's whole veil. Ridge tops then follow
+`C0 T` within 0.08 from 3.75 km, 36 km and 214 km, each farther ridge paler.
+
 ### 8.2 Other gaps
 
 | Gap | Effect | What it would need |
@@ -898,6 +906,83 @@ TOML's values renders the same digest as no scene document.
 9. **The viewer's closed form**: fit it to the model, or retire it if lot (b)
    finds it no longer drawn.
 10. **Program and crate name**: `tuile-air-calibration` proposed.
+
+---
+
+## 12. The air's state through date, hour and place
+
+The calibration separates three things.
+
+1. **Model shape constants**: what is true of air everywhere: the
+   molecules' cross-sections and King factor, the ozone cross-sections, the
+   aerosols' phase law (Cornette-Shanks), the multiple-scattering scheme,
+   the refraction law. These are validated by reproducing each measured day
+   **given that day's air**, never by one compromise air fitted across days.
+2. **Air state inputs**: what changes from hour to hour and place to place:
+   aerosol optical depth at 550 nm and its type (Angstrom exponent,
+   anisotropy, single-scattering albedo, scale height), the ozone column,
+   the water-vapour column, and the surface pressure (the molecules' column).
+3. **A default state**: a continuous function of day of year, local solar
+   hour, latitude, longitude and altitude. It is periodic in the day of
+   year (low-order harmonics) and smooth in place (bilinear on a coarse
+   grid, or a formula). It never steps: no monthly table read by its index,
+   no switch between presets.
+
+### 12.1 Climatology candidates (nothing fetched; each needs the owner's word)
+
+| Quantity | Product | Period, grid | Size of a climatology | Terms |
+|---|---|---|---|---|
+| AOD 550, Angstrom | MERRA-2 aerosol diagnostics (M2TMNXAER, monthly) | 1980-, 0.5 x 0.625 deg | 12 months x 2 fields, about 20 MB raw; as 3 harmonics on a 5 deg grid, about 100 KB | NASA open data; an Earthdata account to download |
+| AOD 550, type | CAMS reanalysis EAC4 (monthly) | 2003-, 0.75 deg | similar to MERRA-2 | Copernicus licence (attribution); an ADS account |
+| AOD, type at sites | AERONET Level 2.0 monthly averages, V3 inversions | 1993-, about 500 sites | a few MB of tables | free, acknowledgement asked; no account; used for validation, not as the field |
+| Ozone column | a total-ozone climatology from OMI/TOMS (for example the zonal-monthly climatology of McPeters and Labow 2012) | 1978-, 1 deg or zonal | under 1 MB; zonal harmonics a few KB | NASA open data |
+| Water vapour column | MERRA-2 TQV or ERA5 monthly means | 1979-/1940-, 0.5 deg / 0.25 deg | about 20 MB raw; harmonics about 100 KB | NASA open data with an account / Copernicus licence with an account |
+| Surface pressure | the U.S. Standard Atmosphere 1976 at the ground's height | formula | none | public domain |
+
+The preferred form is formula-like: for each quantity and each cell of a
+5 deg grid, a mean and two annual harmonics (five numbers), fitted once by the
+program and committed as numbers with their source and digest. Five
+quantities on 36 x 72 cells come to about 260 KB of f32 in the engine.
+Aerosols have a weak daily cycle in their column; their **scale height**
+follows the mixing layer's depth, which follows the local solar hour (a
+few hundred metres at night to one or two kilometres in the afternoon).
+That is the one hourly term, written as a smooth function of the hour.
+
+### 12.2 In the engine
+
+- **What ships**: the harmonic coefficients (about 260 KB) and the evaluator,
+  a few lines of f64 arithmetic in `tuile-atmosphere`. Nothing at run time
+  reads a file.
+- **How the state enters the scene**: the scene's clock and place already
+  give the date, hour and place. The frame's medium is the default state at
+  that instant and place, unless the scene states a value, which then wins
+  value by value. There is no mode and no switch: a stated value and the
+  default are the same kind of input.
+- **What rebuilds**: the transmittance, multiple-scattering and irradiance
+  tables depend on the medium (3 s on the CPU today, milliseconds as a GPU
+  compute pass); the sky-view and aerial tables are already rebuilt every
+  frame.
+- **Continuous drift without steps**: two sets of medium tables are held.
+  The frame's tables are an interpolation between the set built for the
+  state at t0 and the set for t1, weighted by time. The set for t2 builds
+  in the background while t0 to t1 is drawn. The interval is chosen so
+  that the change of a stated observable (the horizon's transmittance, the
+  zenith's colour) across it stays under a hundredth. At a fixed place and
+  a normal flight speed this is minutes.
+- **Graphics budget**: both table sets are GPU memory (about 2 x 0.5 MB) and
+  register as scene items in the budget, as the Moon's surface does.
+
+### 12.3 Validation under this design
+
+- Shape constants: each measured day reproduced from that day's own air
+  state (the day's AOD and type from the nearest AERONET site and
+  instant, its ozone from the column climatology), scored on held-out
+  captures and held-out days.
+- Default state: its values at the scan sites and instants against the
+  measured states; its error stated per quantity as a spread, not a single
+  number.
+- Engine: the interpolated tables against tables built for the
+  intermediate state, within the observable tolerance above.
 
 ---
 
