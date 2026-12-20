@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+
+[project]
+name = "seaml"
+version = "0.1.0"
+description = "Learned parameters for the procedural sea: reference sites, labelled dataset, training and export (lab, never shipped)."
+requires-python = ">=3.10"
+license = "MIT OR Apache-2.0"
+dependencies = ["numpy>=1.24", "pandas>=2", "pyarrow>=14", "requests>=2.31", "pillow>=10"]
+
+[project.optional-dependencies]
+# Only inside the Cloud Batch task image.
+batch = ["google-cloud-storage>=2.14"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../esrgan-aerial/src"]
