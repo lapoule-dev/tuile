@@ -63,12 +63,13 @@ time:       { … }              # the date, and how fast it runs (section 7)
 sky:        { … }              # the sun, the Moon, the stars (section 7)
 atmosphere: { … }              # the air: what it scatters, hides and tints (section 7)
 look:       { … }              # how the camera renders the picture (section 7)
+ground:     { … }              # the relief everything stands on (section 6)
 layers:     [ … ]              # everything drawn, the sea included, in order (section 8)
 camera:     { … }              # a pose expression (section 9)
 passages:   [ … ]              # where a hand may take over (section 10)
 ```
 
-Eight parts, each optional but `scene`. An empty document is a globe under
+Nine parts, each optional but `scene`. An empty document is a globe under
 today's sky, seen from far, with the host's default sources.
 
 ### Two notations, one document
