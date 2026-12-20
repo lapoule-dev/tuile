@@ -63,7 +63,7 @@ public interface breaks at each of these lots; each is a minor release of the
 | sources by asset number in the host contract | `ViewerHost`, planetary `Sources` | sources named by the document, resolved by the host; the host keeps credentials only | S5 |
 | the glide between two views | viewer `app/flight` | `keys` on a great circle, a signal | S6 |
 | the driven camera and the tape replay's driver | viewer `app/tape`, `control` | `play` of a signal; a tape is a `series` | S6 |
-| steering commands that state the scene: goto, north, imagery layer, tileset on or off, scene clock | viewer `steer`, URLs | "open this document" and the passages' closed actions | S6, S10 |
+| steering commands that state the scene: goto, north, imagery layer, tileset on or off, scene clock | viewer `steer`, URLs | "open this document" and the layers' closed tap actions | S6, S10 |
 | the web package's scene options: `sources`, `view`, `time`, `timeOffset`, `timeRate`, `lighting`, `tilesets`, `tilesetFilter` | `ViewerOptions` | one `scene` option | S9 |
 | the handheld apps' launch arguments and plist keys that state a scene | viewer bundle | a document handed to the host | S11 |
 | the overlay vocabulary of each host | overlay crate, film, head-up elements | the document's overlay elements | S13 |
@@ -91,6 +91,8 @@ merged.
 | S5 | The scene model: sources, ground, imagery, environment, camera and time; validate, capability, resolve. The configuration file and sources by asset number are removed; an importer turns an existing configuration file into a document once | S4 | write a whole scene without overlays |
 | S6 | The controller plays a signal and yields to a hand; the viewer plays a scene, desktop and browser. The glide, the driven camera and the tape's driver are removed for signals, recorded goldens unmoved; the steering commands that state a scene are removed for "open this document" | S5 | open a scene in the viewer and in a page |
 | S7 | Measures: rates and jerk of a compiled camera against a stated bound; a still of a scene at a time | S6 | judge a camera before a frame is drawn, and see one picture |
+| S7b | The player's reports and queries: anchors, project, height, verdicts, clock, credits | S6 | have a host draw its own interface exactly over the scene, and refuse a bad film |
+| S7c | Camera constraints solved against the ground as drawn: keep in sight, keep in frame; the solved camera as a value with a digest | S6 | say what must stay in the picture |
 | S8 | The Python package: operators, `compile`, the report, the still | S7 | write a scene in a notebook |
 | S9 | The TypeScript package: generated types, a builder, `play` in the page's worker. `ViewerOptions` loses its scene options for one `scene`; the package's major version moves | S6 | write and embed a scene in a web page |
 | S10 | The camera's spans left to a hand (`look`, `orbit`, `free`, `scrub`), each with its planned fallback; chapters; a layer's tap and its closed actions | S6 | make a scene interactive |
@@ -98,9 +100,10 @@ merged.
 | S12 | The tool server: validate, compile, measures and still as tools, the schema as their inputs | S7 | have a model write a scene and correct it from the refusals and the picture |
 | S13 | Layers, first kinds: `path`, `trail`, `scatter`, `icon`, `text`, `polygon`, `mesh`; data-driven properties (`get`, `scale`); draping and height above ground by the engine; each host's own overlay vocabulary is removed | S5 | draw data over the ground |
 | S13b | Layers, the 3D kinds: `column`, `arc`, `grid`, and `model` (a glTF object placed, oriented and animated), each registered in the budget | S13 | raise data in 3D and place objects in a scene |
+| S13e | Camera and screen space: layers attached to the eye or the picture, on the shown clock; units in lines; `picture`, `card`, `wall`; a model's bindings; formats with a locale and a zone; shadows; inserts | S13 | make instruments, badges, titles, an end card and photographs part of the scene |
 | S13c | Patches: a running scene changed by a path and a value, on every surface; picking reported to the host | S6, S13 | change a scene while it plays |
 | S13d | The connector for a layer framework of the web: its layer list translated into a document's layers, and the browser-only path where the framework draws beside the engine | S9, S13b | bring an existing data visualisation onto the globe |
-| S14 | The film plays a scene, sampled; the budget's film specification derived from it. The film's own camera and order input is removed; frozen film digests must not move, or the lot stops for a decision | S6, S13 | render the same scene as a film |
+| S14 | The bake and the render take a compiled scene and a `play` block (size, rate, eyes, range): poses, layer names, the look and the overlay trait leave their interfaces; the chunk law tested; frozen film digests must not move, or the lot stops for a decision | S6, S7c, S13 | render the same scene as a film, in chunks on a farm |
 | S15 | Tilesets, after a fresh compatibility audit; `TilesetOffer` and the tileset commands are removed | S5 | place 3D Tiles content in a scene |
 | S16 | Version 1: the document's version 1 frozen with a conformance suite every host and binding passes; a census of the public interface showing no scene-stating surface left outside the document; the workspace, the model crate and both packages at 1.0 | all above | rely on a document being played the same next year |
 
@@ -116,7 +119,7 @@ merged.
   S7 and S8.
 - **Interactivity (S10, S11) before overlays and the film.** A film can be
   made today by other means; an interactive scene on a phone cannot be made
-  at all. The law that a scene with every passage ignored is still a whole
+  at all. The law that a scene whose every `hand` is ignored is still a whole
   film keeps S14 open.
 - **The tool server (S12) after the still.** A model corrects a scene from
   two things: a refusal that names the node, and a picture. Before both

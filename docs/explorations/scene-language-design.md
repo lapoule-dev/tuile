@@ -113,7 +113,7 @@ not negligible the browser reads YAML in the page's worker only.
 | `angle` | wrapped, interpolated the short way | `heading_deg: 350` |
 | `point` | a place: longitude, latitude, height above the ellipsoid or the ground | `{ lon: 6.86, lat: 45.83, above_ground_m: 50 }` |
 | `pose` | an eye and where it looks | section 9 |
-| `colour` | linear RGB with alpha; written as a hex string or four numbers | `"#ffb000"` |
+| `colour` | a hex string is sRGB, as every design tool writes it; four numbers are linear RGB with alpha | `"#ffb000"` |
 | `text` | a string with bound fields | `"{altitude} m"` |
 | `bool` | | |
 
@@ -137,10 +137,11 @@ An expression has a **domain**: what it may depend on.
 | domain | depends on | where it is allowed |
 |---|---|---|
 | constant | nothing | everywhere |
-| time | the scene clock | any animated property; the camera; the sky, the atmosphere and the look |
+| scene time | the world's clock: a date that moves | the world: series, the sky, the atmosphere, layers in the world |
+| shown time | the camera's clock: seconds of picture since the start | the camera, the look, and layers attached to the camera or the screen |
 | feature | one row of a layer's data (`get`) | a layer's per-feature properties |
-| feature × time | both | per-feature properties of an animated layer |
-| view | the camera (distance, zoom, lines of the picture) | sizes and visibility only |
+| feature × time | a row and the layer's clock | per-feature properties of an animated layer |
+| view | the camera: its pose, the distance to a thing, the lines of the picture | sizes, visibility, and — for what faces or follows the eye — positions and orientations |
 
 The validator computes an expression's domain and refuses one used where its
 domain is not allowed, naming the node. That single check is what keeps the
@@ -318,6 +319,9 @@ define:            # each entry below is `name: { source: { … } }`, shortened 
 | `features` | vector features with declared attributes | data layers, `get` |
 | `series` | rows over time with named channels | `series`, `trail`, `get`, the camera |
 | `model` | one 3D object | a `model` layer |
+| `image`, `clip` | a picture, a short film | `picture`, `card` |
+| `drawing` | a vector drawing | `icon`, `card` |
+| `font` | glyph outlines | `text`, `card`, a model's text slots |
 | `point`, `table` | a small value | expressions |
 
 `features` and `series` declare their columns, so an expression over a
@@ -364,6 +368,16 @@ Modularity is one rule applied three times in this language: providers add
 (section 8), and libraries add definitions (section 5). None adds drawing
 code, and each is declared in `needs`.
 
+### Sources that grow
+
+A `series` or `features` source may be a stream: rows arrive while the scene
+plays (`from: { host: { name: live-tracks, stream: true } }`, or a provider's
+own subscription). With `time.at: now` this is a live scene: a competition
+as it happens, the watcher's own position. A patch is for changing the
+scene; a stream is for data arriving. Device inputs the engine may read —
+position, attitude — are named sources of this kind, offered by the host
+and listed in `needs`.
+
 ### Credentials
 
 Never in a document. A source may name a credential (`credential: store`);
@@ -384,18 +398,43 @@ because an author changes them for different reasons, and because each has
 its own truth: the first two are astronomy, the third is physics, the fourth
 is photography.
 
-### `time`
+### `time`: two clocks, and the layer that owns the second
+
+A scene has two clocks, and confusing them is the commonest fault in a film
+of a real event.
+
+- **Scene time** is the world's: a date that moves. The athlete on the
+  track, the sun, the Moon, the haze and every number read from a series
+  live on it.
+- **Shown time** is the camera's: seconds of picture since the first one.
+  The camera's own motion, a title that fades in, an instrument's entry
+  animation, an end card and a logo live on it.
+
+They are not two parts of the document. Scene time is `time`. Shown time
+belongs to **the camera, and to the layers attached to it** (section 8): a
+layer in the world reads the scene's clock, a layer in the camera's or the
+screen's space reads the camera's. An author never chooses a clock; the
+space of a thing chooses it.
+
+`time` says how the first follows the second.
 
 ```yaml
 time:
-  at:   "2026-06-21T19:42:00Z"       # the scene's instant at its start
-  pace: { keys: [[0, 0], [30, 1200], [50, 1400], [90, 5400]] }
+  at:    "2026-06-21T13:05:00Z"          # the scene's date at the first picture; or `now`
+  pace:  { keys: [[0, 0], [30, 1200], [50, 1400], [90, 5400]] }
+  chapters: { launch: 0, climb: 30, summit: 75 }      # shown seconds, or scene dates
 ```
 
-`at` is a date. `pace` gives the scene's seconds elapsed for each second
-shown: a constant rate (`pace: 30`), or a curve that slows over a climb. A
-series' rows, the sky and every time expression read this one clock. The
-camera's expression does not change when the pace does.
+- **`pace`** gives scene seconds elapsed for each shown second: a constant
+  (`pace: 30`), a curve, or a law over data — `{ hurry: { over: { get:
+  ground_speed }, below: 1.5, by: 8 } }` runs fast through a halt. Where the
+  curve is flat, the world **holds** while pictures go on: the athlete
+  stands still as the camera turns, a photograph stays up, the end card
+  plays. A hold is a flat pace, nothing more.
+- **`at: now`** is a live scene: scene time is the wall clock, and sources
+  may be streams (section 6).
+- **The camera's expression does not change when the pace does.**
+- A film's length is the shown time of its camera's last span.
 
 ### `sky`
 
@@ -477,14 +516,44 @@ notion, one way to show, hide, fade, order and pick.
   from: { ref: towns }     # the layer's source: written here, or a named one
   visible: true            # bool expression of time
   opacity: 1               # number expression of time
-  lit: false               # takes the sky's light, or keeps its colours
+  lit: false               # false, true, or { by: sky, floor: 0.35, tint: "#ffe9c8" }
   air: in                  # in the atmosphere (faded by distance), or over it
+  space: world             # world, camera or screen (below)
+  shadow: none             # none, casts, or projected on the ground
   depth: scene             # scene (hidden by relief), always, or ground (draped)
   blend: over              # over, add
   pick: true               # a tap on it is reported, with the feature
   zoom: [6, 14]            # view-domain visibility
   … the kind's own properties
 ```
+
+### Space: the world, the camera, the screen
+
+`space` says what a layer is attached to, and with it which clock it reads
+and what it may depend on.
+
+| `space` | attached to | positions in | clock | example |
+|---|---|---|---|---|
+| `world` | the ground | places | scene | a track, columns, a town's model |
+| `camera` | the eye | metres in front of the eye, or lines of the picture at a depth | shown | instruments in relief, a mascot hung before the lens |
+| `screen` | the picture | fractions and lines of the frame | shown | a title, a logo, a photograph, an end card |
+
+- **A camera layer is a head-up display.** It moves with the eye, is drawn
+  for each eye of a stereo picture at its depth, and runs on the camera's
+  clock. It may still *read* the world: an instrument shows `{ get: speed }`
+  of a series at the scene's instant, formatted for a language and a time
+  zone (`format: { of: …, unit: km/h, locale: fr, zone: Europe/Paris }`).
+  Its animation (an entry, a pulse) is in shown seconds.
+- **Depth against the world is asked for, not assumed**: `depth: { ground:
+  sounded }` places a camera layer just before the ground the eye sees
+  there, so that it never sinks into a slope in stereo.
+- **Units in lines.** A size or an offset may be in metres (`_m`), pixels
+  (`_px`) or **lines** (`_ln`: thousandths of the picture's height), which
+  is what stays the same from a phone to a 4K film.
+- **Facing.** A world layer's element says what it faces: the world, the
+  eye (`face: eye`, a badge or a label turned to the viewer), or the eye
+  about the vertical only. That is the view domain at work: the element's
+  orientation is computed each frame from the camera.
 
 ### The kinds
 
@@ -502,7 +571,10 @@ notion, one way to show, hide, fade, order and pick.
 | `column` | extruded prisms at positions | radius, height, fill |
 | `arc` | curves between two positions | colours at both ends, width, height |
 | `grid` | features gathered into cells, drawn as cells or columns | the aggregate to colour and to raise by |
-| `model` | one 3D object at each position | orientation, scale, colour, animation clock |
+| `model` | one 3D object at each position | orientation, scale, colour, animation clock; `bind`: a node's transform or a text slot set by an expression |
+| `picture` | an image or a clip, in the world, before the camera or on the screen | — |
+| `card` | a panel composed of pictures, drawings and bound text: a badge, a title, an end card | its fields |
+| `wall` | a vertical surface raised along a path: a curtain under a track | colour, height |
 | `mesh` | geometry brought whole | — |
 | `beside` | a place in the order where a browser page's own layer framework draws | browser only; section 12 |
 
@@ -628,6 +700,33 @@ A pose expression of time, as the proposal describes: `follow`, `look_at`,
 - **Shots are parts.** `orbit`, `fly-along`, `reveal`, `top-down` ship as a
   library document (section 5), written in the language itself.
 
+### Constraints, solved against the ground as drawn
+
+An author does not only say where the eye goes; they say what must stay
+true, and the player moves the eye the least that makes it so.
+
+```yaml
+camera:
+  then: [ … ]
+  clear:         { clearance_m: 60 }
+  keep_in_sight: { subject: { series: flight }, from: every-eye }
+  keep_in_frame: { subject: { series: flight }, inside: { left: 0.2, right: 0.8, top: 0.15, bottom: 0.7 },
+                   outside: [instruments] }       # zones other layers occupy
+```
+
+- `keep_in_sight` holds a subject visible over the relief, for each eye
+  that is rendered. `keep_in_frame` holds it inside a zone of the picture,
+  and out of the zones named layers occupy.
+- **They are solved against the ground the player draws**, at its level of
+  detail, not against a coarse height model: a ridge that hides the subject
+  in the picture is the ridge that counts. Compiling a film's camera
+  therefore reads the ground.
+- **A constraint that cannot be held gives a verdict, not a silent
+  failure** (section 10): the frames where the subject was hidden, and for
+  how long. A host may refuse a film on it.
+- A solved camera is a value with a digest: a farm solves it once and every
+  chunk of the film plays the same one.
+
 ### Spans left to a hand
 
 A span with `hand` says what the person may do, and within what.
@@ -637,7 +736,6 @@ A span with `hand` says what the person may do, and within what.
 | `look` | turn the eye from where the plan puts it | a cone |
 | `orbit` | turn around and approach a subject | pitch and distance |
 | `free` | move anywhere | a region and heights |
-| `scrub` | move the scene's time; the camera stays planned | the span |
 
 - **`planned` is mandatory.** Every span left to a hand also says what the
   camera does when no hand takes it. That is what a film render, a terminal
@@ -650,7 +748,14 @@ A span with `hand` says what the person may do, and within what.
 - **`clear` and the scene's bounds hold for a hand too.** A person cannot
   put the eye under the ground or outside `within`.
 - **`time` in a span** says what the scene's clock does meanwhile: `runs`
-  (the default), `holds`, or follows the hand (`scrub`).
+  (the default), `holds`, or `by-hand`: the finger moves the scene's date
+  back and forth along the span while the camera stays planned, to look
+  again at a turn or a climb.
+- **`in_film`** says what a render does with the span: `planned` (the
+  default: it plays `planned`) or `skip`. A span that ends only on a tap is
+  refused unless it also states a duration: a film must have a length.
+- **A device may be the hand**: `hand: look` with `by: attitude` turns the
+  eye as the phone is turned.
 - **`until`** ends a span: a chapter, a duration, a tap, or the first of
   several.
 
@@ -662,7 +767,7 @@ Open: whether a hand may be offered **during** a planned span without
 ending it (a glance aside that springs back), written as `hand: look` with
 `returns: true`.
 
-## 10. What a tap does, and how a scene is changed
+## 10. What a tap does, how a scene is changed, and what the player reports
 
 With the camera's hand in section 9, three things are left of interaction,
 and none needs a part of its own.
@@ -690,6 +795,47 @@ and none needs a part of its own.
   Every surface — Rust, Python, TypeScript, the tool server — speaks
   patches, so a change made anywhere is the same change, recorded and
   replayable.
+
+### What the player reports
+
+A host that cannot reach below the language must be told what it used to
+compute itself. The player gives back, and a host may ask:
+
+| report or query | gives | used for |
+|---|---|---|
+| `anchors` | each frame, for the layers that ask (`anchor: true`): the place on the picture of each feature, and whether the relief hides it | a phone drawing its own platform labels and badges exactly over the map |
+| `project`, `unproject` | a place to a point of the picture, and back to the ground | a host's own gestures and menus |
+| `height` | the ground's height at a place, as drawn | placing data before a scene is written |
+| `pick` | the layer and feature under a point | section 10's taps |
+| `verdicts` | per frame: constraints not held, layers not yet at their level, fallbacks drawn | refusing a film in which the subject was hidden; a quality gate |
+| `clock` | shown time, scene time, the chapter | a host's own timeline |
+| `credits` | the attributions in use now | the host's legal line |
+
+Reports are values, with the same digest discipline as the scene. They are
+the only thing that flows from the player to the host besides the picture.
+
+### Inserts: photographs and clips
+
+A photograph taken during the outing, shown full screen for three seconds
+while the world waits, is not an edit made after the render. It is a layer
+and a flat stretch of pace, and so it is in the scene's digest and plays on
+a phone as it does in a film.
+
+```yaml
+define:
+  summit-photo: { source: { gives: image, from: { url: "https://store.example/p1.jpg" } } }
+time:
+  inserts:                               # sugar: each opens a hold in `pace`
+    - { at: { scene: "2026-06-21T14:31:00Z" }, for_s: 3, show: summit-photo, fit: contain,
+        enter: { fade_s: 0.4 }, leave: { fade_s: 0.4 } }
+```
+
+`inserts` is shorthand, expanded at validation into what it means: a
+`picture` layer in `screen` space, visible over a span of shown time, and a
+hold of that length in `pace` at that scene date. Written by hand the long
+way, it is the same scene with the same digest. A clip is the same with
+`gives: clip`; its own sound is the host's to mix, since a scene carries no
+soundtrack.
 
 ## 11. Four surfaces, one model
 
@@ -824,13 +970,42 @@ lots:
    reference documents; it has nothing else to prove, because it has no
    other way in.
 
-### What is not a scene
+### What is not a scene, and where a scene must still be the input
 
-Serving tiles, storing them, baking packs and running a render farm are not
-described by a scene document. They keep their own interfaces, and this
-design does not narrow them. The boundary between the two is itself a
-decision (section 15): the farm and the bake take a scene as their input,
-and whether a host may still call below them is to be settled there.
+Serving tiles, storing them, running a render farm, encoding and joining
+video, and the mathematics of the globe are not described by a scene. They
+stay public, each as its own contract: the tile server and its catalogue,
+the repository and stores, the fetchers and the source traits a provider
+implements, the farm's job and run store, the encoder's hand-off, and a
+small crate of geodesy and ephemerides.
+
+Two of the pipeline's steps, though, are where a host restates a scene
+outside any document today, and they are the real leaks:
+
+| today a host hands | to | which restates |
+|---|---|---|
+| poses, frame by frame | the bake | the camera |
+| layer names and asset numbers | the pack's content | the sources |
+| a look, a sky, an air — even a sun | the render's specification | `sky`, `atmosphere`, `look` |
+| meshes, a light and a sea, each frame | the film's overlay trait | `layers`, and again the sky |
+| view states built by hand | the selection's calibration | the camera and the ground |
+
+So **the bake and the render take a compiled scene, and nothing that a
+scene says.** What they take besides is the player's own, and is not scene
+content:
+
+```yaml
+play:                      # given to a player, never part of a scene's digest
+  size: [3840, 2160]
+  per_second: 60
+  eyes: stereo             # mono, stereo, or a spatial layout
+  range: { from_s: 120, to_s: 180 }      # a chunk; chunks of one scene join exactly
+  quality: film
+```
+
+The same scene with two `play` blocks is the same scene, drawn twice. The
+chunk law — any split of the shown time renders the same pictures as the
+whole — is a property of the player, tested there.
 
 ## 13. What a host does with a document
 
@@ -875,8 +1050,7 @@ meets, and a document never relies on a host ignoring what it does not know.
 8. The depth buffer offered to a `host` layer, and on which hosts.
 9. Where the tool server runs.
 10. Whether a pose carries roll.
-11. Where the scene boundary stops: whether the bake, the farm and the tile
-    server stay callable by a host, or take a scene and nothing else.
+11. The soundtrack: outside the scene (this design), or a part of it.
 12. Whether `beside` is worth being the one exception to rule 6.
 
 ## 16. What this design rests on, and what it has not read
@@ -884,6 +1058,11 @@ meets, and a document never relies on a host ignoring what it does not know.
 Read: the proposal; the overlay crate's public types (`OverlayMesh` and its
 four settings); the film's `Look` fields; the planetary `Sources` contract;
 the web package's declared options.
+
+Also read: a study of what the engine's main host does with it today — its
+film camera, its overlays, its instruments, its phone application — from
+which sections 7 to 10 and 12 took the two clocks, the camera's and the
+screen's space, the constraints, the reports and the inserts.
 
 Not read: the bodies of the camera's path functions; the overlay
 tessellation each host does today; the 3D Tiles decoder; the tape's session
