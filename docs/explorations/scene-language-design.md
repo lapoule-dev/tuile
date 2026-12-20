@@ -337,7 +337,7 @@ language's own values.
 | interface | given | returns | replaces or adds |
 |---|---|---|---|
 | `scalar-signal`, `pose-signal` | a time and the step since the last, parameters, its own state, the inputs it names, the queries | a value and its new state | an operator, a camera rig, an interactive controller, a pace law |
-| `constraint` | a pose, the scene's queries | a corrected pose and a verdict | `keep_in_sight` and its kin |
+| `constraint` | a pose, the scene's queries | a corrected pose | `clear` and its kin |
 | `layer` | the layer's data, parameters, and — if it asks — the view | geometry: positions, colours, the layer's settings | a layer kind |
 | `surface` | at a point of a layer: its position, normal, the light reaching it, the layer's values | a colour | how a layer's surface looks |
 | `medium` | a height, a wavelength band, parameters | what the air does there: scattering, absorption, the shape of the scattering | the atmosphere's composition |
@@ -648,12 +648,12 @@ is photography.
 A scene has two clocks, and confusing them is the commonest fault in a film
 of a real event.
 
-- **Scene time** is the world's: a date that moves. The athlete on the
+- **Scene time** is the world's: a date that moves. A moving subject on its
   track, the sun, the Moon, the haze and every number read from a series
   live on it.
 - **Shown time** is the camera's: seconds of picture since the first one.
-  The camera's own motion, a title that fades in, an instrument's entry
-  animation, an end card and a logo live on it.
+  The camera's own motion, a title that fades in, a readout's entry
+  animation and a closing title live on it.
 
 They are not two parts of the document. Scene time is `time`. Shown time
 belongs to **the camera, and to the layers attached to it** (section 8): a
@@ -671,11 +671,9 @@ time:
 ```
 
 - **`pace`** gives scene seconds elapsed for each shown second: a constant
-  (`pace: 30`), a curve, or a law over data — `{ hurry: { over: { get:
-  ground_speed }, below: 1.5, by: 8 } }` runs fast through a halt. Where the
-  curve is flat, the world **holds** while pictures go on: the athlete
-  stands still as the camera turns, a photograph stays up, the end card
-  plays. A hold is a flat pace, nothing more.
+  (`pace: 30`), a curve, or a law over data. Where the
+  curve is flat, the world **holds** while pictures go on: the subject
+  stands still as the camera turns, a picture stays up, a title plays. A hold is a flat pace, nothing more.
 - **`at: now`** is a live scene: scene time is the wall clock, and sources
   may be streams (section 6).
 - **The camera's expression does not change when the pace does.**
@@ -780,23 +778,20 @@ and what it may depend on.
 | `space` | attached to | positions in | clock | example |
 |---|---|---|---|---|
 | `world` | the ground | places | scene | a track, columns, a town's model |
-| `camera` | the eye | metres in front of the eye, or lines of the picture at a depth | shown | instruments in relief, a mascot hung before the lens |
-| `screen` | the picture | fractions and lines of the frame | shown | a title, a logo, a photograph, an end card |
+| `camera` | the eye | metres in front of the eye, or lines of the picture at a depth | shown | a head-up readout, a reticle |
+| `screen` | the picture | fractions and lines of the frame | shown | a title, a legend, a picture |
 
 - **A camera layer is a head-up display.** It moves with the eye, is drawn
   for each eye of a stereo picture at its depth, and runs on the camera's
-  clock. It may still *read* the world: an instrument shows `{ get: speed }`
+  clock. It may still *read* the world: a readout shows `{ get: speed }`
   of a series at the scene's instant, formatted for a language and a time
   zone (`format: { of: …, unit: km/h, locale: fr, zone: Europe/Paris }`).
   Its animation (an entry, a pulse) is in shown seconds.
-- **Depth against the world is asked for, not assumed**: `depth: { ground:
-  sounded }` places a camera layer just before the ground the eye sees
-  there, so that it never sinks into a slope in stereo.
 - **Units in lines.** A size or an offset may be in metres (`_m`), pixels
   (`_px`) or **lines** (`_ln`: thousandths of the picture's height), which
   is what stays the same from a phone to a 4K film.
 - **Facing.** A world layer's element says what it faces: the world, the
-  eye (`face: eye`, a badge or a label turned to the viewer), or the eye
+  eye (`face: eye`, a label turned to the viewer), or the eye
   about the vertical only. That is the view domain at work: the element's
   orientation is computed each frame from the camera.
 
@@ -818,8 +813,7 @@ and what it may depend on.
 | `grid` | features gathered into cells, drawn as cells or columns | the aggregate to colour and to raise by |
 | `model` | one 3D object at each position | orientation, scale, colour, animation clock; `bind`: a node's transform or a text slot set by an expression |
 | `picture` | an image or a clip, in the world, before the camera or on the screen | — |
-| `card` | a panel composed of pictures, drawings and bound text: a badge, a title, an end card | its fields |
-| `wall` | a vertical surface raised along a path: a curtain under a track | colour, height |
+| `card` | a panel composed of pictures, drawings and bound text: a title, a legend, a caption | its fields |
 | `mesh` | geometry brought whole | — |
 | `beside` | a place in the order where a browser page's own layer framework draws | browser only; section 12 |
 
@@ -945,33 +939,6 @@ A pose expression of time, as the proposal describes: `follow`, `look_at`,
 - **Shots are parts.** `orbit`, `fly-along`, `reveal`, `top-down` ship as a
   library document (section 5), written in the language itself.
 
-### Constraints, solved against the ground as drawn
-
-An author does not only say where the eye goes; they say what must stay
-true, and the player moves the eye the least that makes it so.
-
-```yaml
-camera:
-  then: [ … ]
-  clear:         { clearance_m: 60 }
-  keep_in_sight: { subject: { series: flight }, from: every-eye }
-  keep_in_frame: { subject: { series: flight }, inside: { left: 0.2, right: 0.8, top: 0.15, bottom: 0.7 },
-                   outside: [instruments] }       # zones other layers occupy
-```
-
-- `keep_in_sight` holds a subject visible over the relief, for each eye
-  that is rendered. `keep_in_frame` holds it inside a zone of the picture,
-  and out of the zones named layers occupy.
-- **They are solved against the ground the player draws**, at its level of
-  detail, not against a coarse height model: a ridge that hides the subject
-  in the picture is the ridge that counts. Compiling a film's camera
-  therefore reads the ground.
-- **A constraint that cannot be held gives a verdict, not a silent
-  failure** (section 10): the frames where the subject was hidden, and for
-  how long. A host may refuse a film on it.
-- A solved camera is a value with a digest: a farm solves it once and every
-  chunk of the film plays the same one.
-
 ### Spans left to a hand
 
 A span with `hand` says what the person may do, and within what.
@@ -1034,32 +1001,12 @@ in particular:
 - **Queries inside a camera**: the ground under a point of the picture,
   so a drag can hold the place under the finger.
 - **Insets**: the part of the picture the host's interface covers, given by
-  the host, honoured by framing, constraints, `visible` and anchors.
+  the host, honoured by framing and anchors.
 
-**What a product's map feels like is that product's camera, not the
-engine's.** A heading that follows the direction of travel and lets go
-past some angle, a slow turn when idle, which axes the device's attitude
-owns: these are one application's laws. They are written in that
-application, as its own camera over the same inputs, and shipped with it.
-Nothing of them is named in this language. The engine ships a generic
-controller; the test of the design is that such a product's camera can be
-written above the language without reaching below it.
-
-### Moves a host asks for
-
-A person presses a button; the host does not rewrite the scene, it asks for
-a move. These are **actions**, the same closed set a tap uses (section 10),
-available to the host as cheap calls, recorded like patches:
-
-| action | does |
-|---|---|
-| `fly_to` | takes the eye to a place, a thing or a framing, by `glide`, `hop` or `fly` |
-| `follow` / `release` | attaches the hand to a subject, or lets it go |
-| `frame` | holds named things in the picture, and reframes as they grow (`extent: growing`) |
-| `go` | moves the scene's date to an instant or a chapter |
-| `show`, `hide`, `toggle` | a layer |
-
-An action interrupts a hand's inertia and is interrupted by a touch.
+**An application's feel is that application's camera, not the engine's.**
+The engine ships a generic controller. Whatever laws a product gives its
+own camera are written in that product, over the same inputs, and shipped
+with it; none is named or described in this language.
 
 A scene with no planned span at all is `camera: { hand: free, planned: … }`:
 a free viewer is the smallest case of the same grammar, not a different
@@ -1105,34 +1052,20 @@ compute itself. The player gives back, and a host may ask:
 
 | report or query | gives | used for |
 |---|---|---|
-| `anchors` | each frame, for the layers that ask (`anchor: true`): the place on the picture of each feature, and whether the relief hides it | a phone drawing its own platform labels and badges exactly over the map |
+| `anchors` | each frame, for the layers that ask (`anchor: true`): the place on the picture of each feature, and whether the relief hides it | a host drawing its own platform labels exactly over the scene |
 | `project`, `unproject` | a place to a point of the picture, and back to the ground | a host's own gestures and menus |
 | `height` | the ground's height at a place, as drawn | placing data before a scene is written |
 | `pick` | the layer and feature under a point | section 10's taps |
-| `verdicts` | per frame: constraints not held, layers not yet at their level, fallbacks drawn | refusing a film in which the subject was hidden; a quality gate |
+| `verdicts` | per frame: layers not yet at their level, fallbacks drawn | a quality gate before a film is kept |
 | `clock` | shown time, scene time, the chapter | a host's own timeline |
 | `credits` | the attributions in use now | the host's legal line |
-
-A phone host needs more of the same kind, and needs them cheap:
-
-| report or query | gives | note |
-|---|---|---|
-| `anchors`, pulled | the same, written into a buffer the host supplies, with each feature's values and, for a thing behind the eye, the direction to it | no allocation per frame |
-| `cut` | whether the relief hides a place, asked for on demand | not computed for every anchor each frame: the cost is the host's to spend |
-| `visible` | the region of the ground in the picture, insets honoured | what to query a server for |
-| `ready` | whether the picture has reached its level | when to hide a spinner, when to take a still |
-| `height` | as drawn, as resident, or — asynchronously — along a line, loaded inside the budget | an elevation profile without a second terrain reader |
-| `camera` | the pose, the hand's state, who owns the eye | the host's compass and buttons |
-| `stats` | the frame's cost, the budget's state | the host's diagnostics |
-| gesture phases | began, moved, let go, settled | haptics, interface that hides while dragging |
 
 Reports are values, with the same digest discipline as the scene. They are
 the only thing that flows from the player to the host besides the picture.
 
 ### Inserts
 
-An insert is something shown over the picture for a while: a photograph
-taken during the outing, a clip, a vector drawing, a title, a composed card.
+An insert is something shown over the picture for a while: a photograph, a clip, a vector drawing, a title, a composed card.
 It is not an edit made after the render. It is a layer and, when the world
 must wait, a flat stretch of pace; so it is in the scene's digest and plays
 on a phone as it does in a film.
@@ -1156,7 +1089,7 @@ time:
 | `clip` | a `clip` source | its length may set `for_s`; its own sound is the host's to mix |
 | `drawing` | a `drawing` source (vector) | scaled without loss at any size; colours overridable; may be drawn on stroke by stroke |
 | `text` | a string with bound fields, a `font` source | |
-| `card` | a composition of the four above, a part with parameters | titles, badges, an end card |
+| `card` | a composition of the four above, a part with parameters | titles, captions |
 | `model` | a 3D object before the camera | an animated logo |
 
 Common to all: where on the picture (`place`, in fractions and lines), how
@@ -1379,24 +1312,6 @@ the device. It configures none of the engine.
 - **Credentials** reach providers through a resolver the host registers
   (section 6); nothing else of fetching is the host's.
 
-### The quality ladder
-
-Section 13 says a host never silently draws something else. A handheld
-device must still be allowed to draw less when frames run late. The two
-are reconciled by the scene saying what may be given up:
-
-```yaml
-atmosphere:
-  accept: [full, light, haze, off]     # in this order, when frames run late; never further
-layers:
-  - { name: city, kind: tileset, accept: [full, coarse, hidden] }
-```
-
-The player steps down and up along `accept`, by a continuous law and never
-on a threshold that flickers, and reports where it stands (`verdicts`). A
-film render never steps down. A scene with no `accept` is drawn whole or
-refused.
-
 ## 14. What the language does not do
 
 - Run code that a scene did not declare, or give code anything but the
@@ -1423,16 +1338,21 @@ refused.
 11. The soundtrack: outside the scene (this design), or a part of it.
 12. Whether `beside` is worth being the one exception to rule 6.
 
+## 15b. Where this design may take its ideas from
+
+From the OGC standard, from published work, from the engine's own code and
+documents, and from what its owner asks for. **Not from the code of a
+product built on the engine.** Such a product is a test of the language —
+can it be written above it without reaching below — never a source of its
+vocabulary, its laws or its numbers. A capability a product has is, at
+most, a question put to this design; the answer is designed here, afresh,
+or left to that product.
+
 ## 16. What this design rests on, and what it has not read
 
 Read: the proposal; the overlay crate's public types (`OverlayMesh` and its
 four settings); the film's `Look` fields; the planetary `Sources` contract;
 the web package's declared options.
-
-Also read: a study of what the engine's main host does with it today — its
-film camera, its overlays, its instruments, its phone application — from
-which sections 7 to 10 and 12 took the two clocks, the camera's and the
-screen's space, the constraints, the reports and the inserts.
 
 Not read: the bodies of the camera's path functions; the overlay
 tessellation each host does today; the 3D Tiles decoder; the tape's session
