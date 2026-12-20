@@ -623,6 +623,11 @@ scene; a stream is for data arriving. Device inputs the engine may read —
 position, attitude — are named sources of this kind, offered by the host
 and listed in `needs`.
 
+A stream's rows arrive late and unevenly. A source may state a `delay_s`:
+the scene shows the stream that much behind, and interpolates between the
+rows it has — the entity interpolation of networked games — so a live
+subject moves smoothly instead of jumping at each arrival.
+
 ### Credentials
 
 Never in a document. A source may name a credential (`credential: store`);
@@ -802,7 +807,7 @@ and what it may depend on.
 | `imagery` | a raster source on the ground | — |
 | `sea` | the water's surface where the ground is sea | — |
 | `tileset` | a 3D Tiles source | — |
-| `path` | lines along positions; a ribbon when it has a width in metres | colour, width |
+| `path` | lines along positions; a ribbon when it has a width in metres | colour, width; `extrude`: a vertical surface from the line down to the ground or to a height, as KML's extruded lines |
 | `trail` | a series up to the clock: the track drawn as it is flown | colour, width |
 | `scatter` | discs at positions | radius, fill, stroke |
 | `icon` | pictures at positions, facing the eye | icon, size, angle |
@@ -1008,6 +1013,49 @@ The engine ships a generic controller. Whatever laws a product gives its
 own camera are written in that product, over the same inputs, and shipped
 with it; none is named or described in this language.
 
+### What the shipped controller offers
+
+The library's interactive cameras are built on the engine's own controller.
+Its options are those every map and globe viewer has; none carries a
+default taken from a product.
+
+| option | does | known from |
+|---|---|---|
+| `drag`, `pinch`, `twist`, `tilt` | hold the ground under the finger, approach, turn, incline; each may be switched off or bounded | every touch map |
+| `heading: free \| north \| course \| compass` | who sets the heading: the person, north up, the subject's direction of travel, the device's compass | the tracking modes of mobile map kits and of road navigation |
+| `idle: { after_s, turn_deg_per_s }` | a slow turn when left alone | the auto-rotation of common orbit controls |
+| `attitude: look` | the eye turns as the device is turned | device-orientation controls of the 3D web |
+| `inertia`, `ease` | how a released gesture dies away | every touch map |
+
+How a gesture takes the heading back from a law, and how it returns, are
+parameters the author sets (`release`, `return`), with no default angle
+written here.
+
+### Keeping a subject in the picture
+
+Two constraints, in their plain form. Both are textbook camera control
+(the surveys of virtual camera control; the composition zones of game
+cameras).
+
+```yaml
+camera:
+  then: [ … ]
+  clear:         { clearance_m: 60 }
+  keep_visible:  { subject: { series: flight } }
+  keep_in_zone:  { subject: { series: flight }, zone: { left: 0.2, right: 0.8, top: 0.15, bottom: 0.7 } }
+```
+
+- `keep_visible` moves the eye the least that keeps the line from the eye
+  to the subject clear of the relief.
+- `keep_in_zone` holds the subject's place on the picture inside a zone,
+  insets honoured.
+- A constraint that cannot be held is reported in `verdicts`; it never
+  fails silently.
+
+How finely the relief is tested, and anything stricter than this (per-eye
+tests, zones that depend on other layers), is a `constraint` an author
+supplies (section 5b), not a law of the language.
+
 ### Moves a host asks for
 
 A person presses a button; the host does not rewrite the scene, it asks the
@@ -1091,6 +1139,15 @@ compute itself. The player gives back, and a host may ask:
 | `verdicts` | per frame: layers not yet at their level, fallbacks drawn | a quality gate before a film is kept |
 | `clock` | shown time, scene time, the chapter | a host's own timeline |
 | `credits` | the attributions in use now | the host's legal line |
+
+The queries every map library offers complete the list:
+
+| query | gives | known from |
+|---|---|---|
+| `visible` | the region of the ground in the picture, insets honoured | a map's "get bounds", a globe's view rectangle |
+| `ready` | whether the picture has reached its level | a map's "loaded", a tileset's "all tiles loaded" |
+| `hidden` | whether the relief hides a place from the eye, asked on demand | a globe's horizon occluder and depth test |
+| `height` along a line | heights sampled along a path, asynchronously, loaded inside the budget | terrain sampling of globes and maps; an elevation profile |
 
 Reports are values, with the same digest discipline as the scene. They are
 the only thing that flows from the player to the host besides the picture.
@@ -1343,6 +1400,24 @@ the device. It configures none of the engine.
   the device, never set by the host.
 - **Credentials** reach providers through a resolver the host registers
   (section 6); nothing else of fetching is the host's.
+
+### Drawing less when frames run late
+
+Section 13 says a host never silently draws something else. An interactive
+device must still be allowed to draw less when frames run late — dynamic
+resolution and adaptive detail are what every real-time engine does. The
+two are reconciled by the scene saying what may be given up:
+
+```yaml
+atmosphere: { accept: [full, reduced, off] }
+layers:
+  - { name: city, kind: tileset, accept: [full, coarse, hidden] }
+```
+
+The player moves along `accept` by a continuous law, never on a threshold
+that flickers, and reports where it stands in `verdicts`. A film render
+never steps down. A part with no `accept` is drawn whole. What `reduced`
+means for each part is the engine's to define and document, part by part.
 
 ## 14. What the language does not do
 
