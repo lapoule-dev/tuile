@@ -335,9 +335,9 @@ fn what_the_local_tone_holds_is_counted() {
     assert_eq!(one.local_tone_bytes(), 0);
     let local = FrameTargets::new(&gpu, TEXTURE_FORMAT, SIZE).with_scene(&gpu, gpu.scene_format());
     let pixels = u64::from(SIZE.0 * SIZE.1);
-    let (qw, qh) = tone::quarter_size(SIZE);
+    let (fw, fh) = tone::fine_size(SIZE);
     let (cols, rows) = tone::grid_size(SIZE);
-    let grid = u64::from(qw * qh) * 4 + 3 * u64::from(cols * tone::TEXELS_PER_CELL * rows) * 16;
+    let grid = u64::from(fw * fh) * 4 + 3 * u64::from(cols * rows * tone::TILES) * 8;
     // Native backends make the multisampled scene transient.
     assert_eq!(local.local_tone_bytes(), pixels * 8 + grid);
 }
@@ -345,4 +345,93 @@ fn what_the_local_tone_holds_is_counted() {
 /// `v` as a half float holds it.
 fn half_round(v: f32) -> f32 {
     half::f16::from_f32(v).to_f32()
+}
+
+/// **What the local tone costs**, on this machine's adapter: a frame with
+/// the local tone against the frame's one pass, at 1600 × 1200 and at
+/// 3840 × 2160, a hundred frames each, queued and waited on at the end. Run
+/// by hand (`--ignored --nocapture`); it prints and asserts nothing about
+/// speed.
+#[test]
+#[ignore = "a measurement, printed"]
+fn what_the_local_tone_costs() {
+    // The device as the viewer makes it: the scene's format and its feature
+    // as the adapter offers them.
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        return;
+    };
+    let scene = tuile_wgpu::scene_format(&adapter);
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: tuile_wgpu::scene_features(&adapter),
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .expect("device");
+    let gpu = GpuContext::new(device, queue).with_scene_format(scene);
+    println!(
+        "{}: the scene in {scene:?}",
+        tuile_wgpu::adapter_summary(&adapter.get_info())
+    );
+    for size in [(1600u32, 1200u32), (3840, 2160)] {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("local tone cost"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TEXTURE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let one = FrameTargets::new(&gpu, TEXTURE_FORMAT, size);
+        let mut local =
+            FrameTargets::new(&gpu, TEXTURE_FORMAT, size).with_scene(&gpu, gpu.scene_format());
+        local.set_local_tone(&gpu, tuile_atmosphere::tuning::DEFAULT_LOCAL_TONE, KNEE);
+        let one_scene = scene_pipeline(&gpu, TEXTURE_FORMAT, true);
+        let local_scene = scene_pipeline(&gpu, gpu.scene_format().expect("a scene format"), false);
+        let time = |targets: &FrameTargets, scene: &wgpu::RenderPipeline| {
+            let frames = 100;
+            let run = |n: u32| {
+                for _ in 0..n {
+                    draw_to_texture(
+                        FrameOnTexture {
+                            gpu: &gpu,
+                            texture: &texture,
+                            targets,
+                            clear: wgpu::Color::BLACK,
+                            capture: None,
+                        },
+                        |pass: &mut wgpu::RenderPass<'_>| {
+                            pass.set_pipeline(scene);
+                            pass.draw(0..3, 0..1);
+                        },
+                        NOTHING_OVER,
+                        NOTHING_AFTER,
+                    );
+                }
+                gpu.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .expect("poll");
+            };
+            run(10);
+            let start = std::time::Instant::now();
+            run(frames);
+            start.elapsed().as_secs_f64() * 1e3 / f64::from(frames)
+        };
+        let a = time(&one, &one_scene);
+        let b = time(&local, &local_scene);
+        println!(
+            "{}x{}: one pass {a:.3} ms a frame, with the local tone {b:.3} ms: {:.3} ms more; \
+             {:.1} MB held",
+            size.0,
+            size.1,
+            b - a,
+            local.local_tone_bytes() as f64 / 1e6
+        );
+    }
 }

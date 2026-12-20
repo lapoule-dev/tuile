@@ -12,7 +12,7 @@
 //! Everything the grid holds is reported by [`ToneGrid::bytes`], for the
 //! graphics budget.
 
-use crate::tone::{grid_size, quarter_size, LocalTone, TEXELS_PER_CELL};
+use crate::tone::{fine_size, grid_size, LocalTone, TILES};
 use wgpu::util::DeviceExt;
 
 /// The shared functions: `tone_apply` and what it reads. A renderer's own
@@ -22,10 +22,11 @@ pub const WGSL: &str = include_str!("tone.wgsl");
 /// The grid's four passes, after [`WGSL`].
 pub const PASSES_WGSL: &str = include_str!("tone_passes.wgsl");
 
-/// The quarter picture's format: one 32-bit float, the log luminance.
-pub const QUARTER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
-/// The grid's format: two bins a texel, each a weight and a mean.
-pub const GRID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// The fine picture's format: one 32-bit float, the log luminance.
+pub const FINE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+/// The grid's format: two bins a texel, each a weight and a sum; half
+/// floats, so that a tile is read between cells by one filtered sample.
+pub const GRID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// `tone.wgsl`'s `ToneFrame`.
 #[repr(C)]
@@ -33,7 +34,7 @@ pub const GRID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 pub struct ToneFrame {
     /// Strength, clamp, latitude, the highlight knee.
     pub tone: [f32; 4],
-    /// The picture's size, then the quarter picture's.
+    /// The picture's size, then the fine picture's.
     pub picture: [f32; 4],
     /// The grid's columns and rows.
     pub grid: [f32; 4],
@@ -43,32 +44,40 @@ impl ToneFrame {
     /// The uniform for a picture of `size` under `tone`, rolling highlights
     /// off at `knee` (one or more: none).
     pub fn new(size: (u32, u32), tone: LocalTone, knee: f32) -> Self {
-        let (qw, qh) = quarter_size(size);
+        let (fw, fh) = fine_size(size);
         let (cols, rows) = grid_size(size);
         Self {
             tone: [tone.strength, tone.clamp, tone.latitude, knee],
-            picture: [size.0 as f32, size.1 as f32, qw as f32, qh as f32],
+            picture: [size.0 as f32, size.1 as f32, fw as f32, fh as f32],
             grid: [cols as f32, rows as f32, 0.0, 0.0],
         }
     }
 }
 
 /// Whether a device can build the grid: its two float formats as render
-/// targets. WebGL2 without `EXT_color_buffer_float` cannot.
+/// targets, the grid's filtered. WebGL2 without `EXT_color_buffer_float`
+/// cannot.
 pub fn device_can_build(adapter: &wgpu::Adapter) -> bool {
-    [QUARTER_FORMAT, GRID_FORMAT].iter().all(|f| {
+    let target = |f: wgpu::TextureFormat| {
         adapter
-            .get_texture_format_features(*f)
+            .get_texture_format_features(f)
             .allowed_usages
             .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
-    })
+    };
+    target(FINE_FORMAT)
+        && target(GRID_FORMAT)
+        && adapter
+            .get_texture_format_features(GRID_FORMAT)
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
 }
 
 /// The grid of one picture size, its passes and its uniform.
 pub struct ToneGrid {
     size: (u32, u32),
     uniform: wgpu::Buffer,
-    quarter: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    fine: wgpu::TextureView,
     /// The grid once built and blurred down: what `tone_apply` reads.
     grid: wgpu::TextureView,
     /// The grid as built, before its blur.
@@ -93,7 +102,7 @@ impl ToneGrid {
             contents: bytemuck::bytes_of(&ToneFrame::new(size, LocalTone::NONE, 1.0)),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let (qw, qh) = quarter_size(size);
+        let (fw, fh) = fine_size(size);
         let (cols, rows) = grid_size(size);
         let texture = |label, format, (w, h): (u32, u32)| {
             device
@@ -114,8 +123,8 @@ impl ToneGrid {
                 })
                 .create_view(&Default::default())
         };
-        let grid_texels = (cols * TEXELS_PER_CELL, rows);
-        let quarter = texture("tuile local tone quarter", QUARTER_FORMAT, (qw, qh));
+        let grid_texels = (cols, rows * TILES);
+        let fine = texture("tuile local tone fine", FINE_FORMAT, (fw, fh));
         let across = texture("tuile local tone across", GRID_FORMAT, grid_texels);
         let built = texture("tuile local tone built", GRID_FORMAT, grid_texels);
         let grid = texture("tuile local tone grid", GRID_FORMAT, grid_texels);
@@ -192,16 +201,25 @@ impl ToneGrid {
             (pipeline, group, entry)
         };
         let passes = [
-            pass("fs_quarter", QUARTER_FORMAT, source),
-            pass("fs_build", GRID_FORMAT, &quarter),
+            pass("fs_fine", FINE_FORMAT, source),
+            pass("fs_build", GRID_FORMAT, &fine),
             pass("fs_across", GRID_FORMAT, &built),
             pass("fs_down", GRID_FORMAT, &across),
         ];
-        let bytes = u64::from(qw * qh) * 4 + 3 * u64::from(grid_texels.0 * grid_texels.1) * 16;
+        let bytes = u64::from(fw * fh) * 4 + 3 * u64::from(grid_texels.0 * grid_texels.1) * 8;
+        // Between cells, linear; never past a tile's edge, which a read
+        // clamps to its cells' centres.
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tuile local tone grid"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         Self {
             size,
             uniform,
-            quarter,
+            sampler,
+            fine,
             grid,
             built,
             across,
@@ -225,6 +243,11 @@ impl ToneGrid {
         &self.grid
     }
 
+    /// The filtering sampler `tone_apply` reads the grid with.
+    pub fn sampler(&self) -> &wgpu::Sampler {
+        &self.sampler
+    }
+
     /// Writes the tone's values for the next frames.
     pub fn set(&self, queue: &wgpu::Queue, tone: LocalTone, knee: f32) {
         queue.write_buffer(
@@ -234,14 +257,14 @@ impl ToneGrid {
         );
     }
 
-    /// The GPU bytes the grid holds: the quarter picture and three grids.
+    /// The GPU bytes the grid holds: the fine picture and three grids.
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
 
     /// Records the four passes, from the source to the grid.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder) {
-        let targets = [&self.quarter, &self.built, &self.across, &self.grid];
+        let targets = [&self.fine, &self.built, &self.across, &self.grid];
         for ((pipeline, group, label), target) in self.passes.iter().zip(targets) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),

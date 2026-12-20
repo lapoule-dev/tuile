@@ -15,6 +15,7 @@ const PROBE: &str = r"
 @group(0) @binding(0) var<uniform> frame: ToneFrame;
 @group(0) @binding(1) var grid: texture_2d<f32>;
 @group(0) @binding(2) var picture: texture_2d<f32>;
+@group(0) @binding(3) var grid_sampler: sampler;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -29,8 +30,8 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let p = vec2u(at.xy);
     let rgb = textureLoad(picture, p, 0).rgb;
     let own = tone_log_luma(rgb);
-    let local = tone_local(grid, frame, p, own);
-    let toned = tone_apply(grid, frame, p, rgb);
+    let local = tone_local(grid, grid_sampler, frame, p, own);
+    let toned = tone_apply(grid, grid_sampler, frame, p, rgb);
     return vec4f(tone_stops(frame, local), local, dot(toned, vec3f(0.2126, 0.7152, 0.0722)), 0.0);
 }
 ";
@@ -139,6 +140,10 @@ fn run(
                 binding: 2,
                 resource: wgpu::BindingResource::TextureView(&source_view),
             },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(grid.sampler()),
+            },
         ],
     });
     let row = (size.0 * 16).div_ceil(256) * 256;
@@ -233,8 +238,9 @@ fn picture(size: (u32, u32)) -> Vec<[f32; 3]> {
 }
 
 /// **The shader's local tone is the CPU's**: the stops added at every pixel
-/// within a thousandth of a stop, over a picture of every regime, at three
-/// tones and two sizes.
+/// within a hundredth of a stop, over a picture of every regime, at three
+/// tones and two sizes. The GPU's grid is in half floats and read through a
+/// filtering sampler, whose weights have a few bits fewer than an f32's.
 #[test]
 fn the_shaders_local_tone_is_the_cpus() {
     let Some(gpu) = gpu() else {
@@ -272,13 +278,13 @@ fn the_shaders_local_tone_is_the_cpus() {
                 }
                 let want = 0.2126 * toned[i][0] + 0.7152 * toned[i][1] + 0.0722 * toned[i][2];
                 assert!(
-                    (g[2] - want).abs() <= 2e-3 * want.max(1e-3),
+                    (g[2] - want).abs() <= 7e-3 * want.max(1e-3),
                     "{size:?} {tone:?}: pixel {i} toned to {} on the GPU, {want} on the CPU",
                     g[2]
                 );
             }
             assert!(
-                worst.0 <= 1e-3,
+                worst.0 <= 1e-2,
                 "{size:?} {tone:?}: pixel {} at {} stops on the GPU, {} on the CPU",
                 worst.1,
                 out[worst.1][0],

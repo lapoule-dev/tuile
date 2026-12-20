@@ -8,12 +8,15 @@
 // (`tone_gpu::ToneGrid`), and its own last pass reads it (`tone_local`,
 // `tone_stops`).
 //
-// The grid's texture: per cell, TONE_TEXELS texels in a row, two bins a
-// texel (weight, mean, weight, mean), then the cell's whole (weight, mean).
-// Every quantity in 32-bit floats, as the twin's.
+// The grid's texture: its bins as TONE_TILES tiles one above the other,
+// each the grid's columns by its rows; a tile holds two bins (weight, sum,
+// weight, sum), the last the cells' whole (weight, sum). A sum is weight
+// times the mean log luminance over TONE_MID. Half floats, filterable: a
+// tile is read between four cells by one filtered sample.
 
 const TONE_BINS: u32 = 16u;
-const TONE_TEXELS: u32 = 9u;
+const TONE_TILES: u32 = 9u;
+const TONE_FINE: u32 = 4u;
 const TONE_BIN_STOPS: f32 = 1.0;
 const TONE_MID: f32 = -2.4739312;
 const TONE_LOWEST: f32 = -10.4739312;
@@ -21,13 +24,12 @@ const TONE_SPREAD_CELLS: f32 = 2.0;
 const TONE_SPREAD_REACH: i32 = 4;
 const TONE_STAND_IN: f32 = 0.01;
 const TONE_FLOOR: f32 = 1.0e-6;
-const TONE_QUARTER: u32 = 4u;
 
 struct ToneFrame {
     // x: strength, y: clamp (stops), z: latitude (stops), w: the highlight
     // knee the tone pass rolls off at (one or more: none).
     tone: vec4f,
-    // The picture's size, then the quarter picture's.
+    // The picture's size, then the fine picture's.
     picture: vec4f,
     // The grid's columns and rows.
     grid: vec4f,
@@ -51,55 +53,36 @@ fn tone_spread(offset: i32) -> f32 {
     return exp(-0.5 * x * x);
 }
 
-// One bin of one cell, from the grid's texture: (weight, mean).
-fn tone_bin(grid: texture_2d<f32>, col: u32, row: u32, bin: u32) -> vec2f {
-    if (bin == TONE_BINS) {
-        return textureLoad(grid, vec2u(col * TONE_TEXELS + TONE_TEXELS - 1u, row), 0).xy;
-    }
-    let t = textureLoad(grid, vec2u(col * TONE_TEXELS + bin / 2u, row), 0);
-    return select(t.xy, t.zw, (bin & 1u) == 1u);
+// One bin of one cell, from the grid's texture: (weight, sum).
+fn tone_bin(grid: texture_2d<f32>, rows: u32, col: u32, row: u32, bin: u32) -> vec2f {
+    let t = textureLoad(grid, vec2u(col, (bin / 2u) * rows + row), 0);
+    return select(t.xy, t.zw, (bin & 1u) == 1u && bin != TONE_BINS);
+}
+
+// One bin read between the four cells about grid point (gx, gy): a
+// filtered sample of its tile.
+fn tone_read(grid: texture_2d<f32>, smp: sampler, f: ToneFrame, g: vec2f, bin: u32) -> vec2f {
+    let tile = f32(bin / 2u);
+    let uv = vec2f((g.x + 0.5) / f.grid.x, (tile * f.grid.y + g.y + 0.5) / (f.grid.y * f32(TONE_TILES)));
+    let t = textureSampleLevel(grid, smp, uv, 0.0);
+    return select(t.xy, t.zw, (bin & 1u) == 1u && bin != TONE_BINS);
 }
 
 // The neighbourhood's mean log luminance at pixel `pixel` (its integer
 // coordinates), among the light of about `own`: `tone::local`.
-fn tone_local(grid: texture_2d<f32>, f: ToneFrame, pixel: vec2u, own: f32) -> f32 {
-    let cols = u32(f.grid.x);
-    let rows = u32(f.grid.y);
-    let gx = clamp((f32(pixel.x) + 0.5) / f.picture.x * f.grid.x - 0.5, 0.0, f32(cols - 1u));
-    let gy = clamp((f32(pixel.y) + 0.5) / f.picture.y * f.grid.y - 0.5, 0.0, f32(rows - 1u));
-    let c0 = u32(floor(gx));
-    let r0 = u32(floor(gy));
-    let c1 = min(c0 + 1u, cols - 1u);
-    let r1 = min(r0 + 1u, rows - 1u);
-    let fx = gx - f32(c0);
-    let fy = gy - f32(r0);
+fn tone_local(grid: texture_2d<f32>, smp: sampler, f: ToneFrame, pixel: vec2u, own: f32) -> f32 {
+    let gx = clamp((f32(pixel.x) + 0.5) / f.picture.x * f.grid.x - 0.5, 0.0, f.grid.x - 1.0);
+    let gy = clamp((f32(pixel.y) + 0.5) / f.picture.y * f.grid.y - 0.5, 0.0, f.grid.y - 1.0);
+    let g = vec2f(gx, gy);
     let b = tone_bin_of(own);
-    let b0 = u32(b.x);
-    let b1 = u32(b.y);
-    var w = 0.0;
-    var s = 0.0;
-    var wt = 0.0;
-    var st = 0.0;
-    let cs = array<u32, 4>(c0, c1, c0, c1);
-    let rs = array<u32, 4>(r0, r0, r1, r1);
-    let ks = array<f32, 4>((1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy);
-    for (var i = 0u; i < 4u; i++) {
-        let k = ks[i];
-        let lo = tone_bin(grid, cs[i], rs[i], b0);
-        let hi = tone_bin(grid, cs[i], rs[i], b1);
-        w += k * (1.0 - b.z) * lo.x;
-        s += k * (1.0 - b.z) * lo.x * lo.y;
-        w += k * b.z * hi.x;
-        s += k * b.z * hi.x * hi.y;
-        let whole = tone_bin(grid, cs[i], rs[i], TONE_BINS);
-        wt += k * whole.x;
-        st += k * whole.x * whole.y;
-    }
+    let bins = (1.0 - b.z) * tone_read(grid, smp, f, g, u32(b.x)) + b.z * tone_read(grid, smp, f, g, u32(b.y));
+    let all = tone_read(grid, smp, f, g, TONE_BINS);
     var whole = own;
-    if (wt > 0.0) { whole = st / wt; }
+    if (all.x > 0.0) { whole = TONE_MID + all.y / all.x; }
+    let w = bins.x;
     if (w <= 0.0) { return whole; }
     let share = w * w / (w * w + TONE_STAND_IN * TONE_STAND_IN);
-    return share * (s / w) + (1.0 - share) * whole;
+    return share * (TONE_MID + bins.y / w) + (1.0 - share) * whole;
 }
 
 // The stops added where the neighbourhood's mean is `local`:
@@ -122,8 +105,8 @@ fn tone_roll_off(linear: vec3f, knee: f32) -> vec3f {
 
 // A picture's pixel under the local tone: what the last pass writes before
 // the display's curve.
-fn tone_apply(grid: texture_2d<f32>, f: ToneFrame, pixel: vec2u, rgb: vec3f) -> vec3f {
+fn tone_apply(grid: texture_2d<f32>, smp: sampler, f: ToneFrame, pixel: vec2u, rgb: vec3f) -> vec3f {
     let own = tone_log_luma(rgb);
-    let ev = tone_stops(f, tone_local(grid, f, pixel, own));
+    let ev = tone_stops(f, tone_local(grid, smp, f, pixel, own));
     return tone_roll_off(rgb * exp2(ev), f.tone.w);
 }

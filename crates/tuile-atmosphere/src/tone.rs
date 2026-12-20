@@ -75,12 +75,15 @@ pub const SPREAD_REACH: i32 = 4;
 pub const STAND_IN: f32 = 0.01;
 /// The darkest light the grid takes the logarithm of.
 pub const FLOOR: f32 = 1.0e-6;
-/// Texels a cell takes in the grid's texture: two bins a texel, then the
-/// cell's mean over every bin.
-pub const TEXELS_PER_CELL: u32 = BINS / 2 + 1;
-/// The quarter-resolution step: the grid is built from the picture's log
-/// luminance averaged over blocks of this many pixels a side.
-pub const QUARTER: u32 = 4;
+/// The grid's texture holds its bins as tiles, one above the other, each
+/// the grid's columns by its rows: two bins a tile, then the cells' whole.
+/// A tile is read between four cells by one filtered sample.
+pub const TILES: u32 = BINS / 2 + 1;
+/// The fine picture the grid is built from: this many texels a cell, a
+/// side, each the mean log luminance of the pixels it covers. Tied to the
+/// grid and not to the picture's size, so building the grid costs the same
+/// at every resolution and draws the same picture at every one.
+pub const FINE: u32 = 4;
 
 /// The local tone's three values. See the module.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,12 +130,18 @@ pub fn grid_size(size: (u32, u32)) -> (u32, u32) {
     (cols, GRID_ROWS)
 }
 
-/// The quarter-resolution picture's size.
-pub fn quarter_size(size: (u32, u32)) -> (u32, u32) {
-    (
-        size.0.div_ceil(QUARTER).max(1),
-        size.1.div_ceil(QUARTER).max(1),
-    )
+/// The fine picture's size: [`FINE`] texels a cell, a side.
+pub fn fine_size(size: (u32, u32)) -> (u32, u32) {
+    let (cols, rows) = grid_size(size);
+    (cols * FINE, rows * FINE)
+}
+
+/// The pixels fine texel `i` of `n` covers along a side of `len` pixels:
+/// at least one.
+pub fn covered(i: u32, n: u32, len: u32) -> (u32, u32) {
+    let lo = (i * len / n).min(len - 1);
+    let hi = ((i + 1) * len / n).clamp(lo + 1, len);
+    (lo, hi)
 }
 
 /// The two bins a log luminance falls between and the share of the upper:
@@ -145,11 +154,29 @@ pub fn bin_of(y: f32) -> (u32, u32, f32) {
 }
 
 /// One bin of one cell: how much fell in it (normalised to the cell's
-/// area) and its mean log luminance.
+/// area) and that times its mean log luminance over [`MID`]. Both mix
+/// linearly, so a filtered read between cells is the weighted mean; taken
+/// over middle grey, the sum stays small enough for half floats.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Bin {
     pub weight: f32,
-    pub mean: f32,
+    pub sum: f32,
+}
+
+impl Bin {
+    fn scaled(self, k: f32) -> Self {
+        Self {
+            weight: k * self.weight,
+            sum: k * self.sum,
+        }
+    }
+
+    fn plus(self, o: Self) -> Self {
+        Self {
+            weight: self.weight + o.weight,
+            sum: self.sum + o.sum,
+        }
+    }
 }
 
 /// The bilateral grid: per cell, [`BINS`] bins then the cell's whole.
@@ -165,88 +192,85 @@ impl Grid {
     fn at(&self, col: u32, row: u32, bin: u32) -> Bin {
         self.bins[((row * self.cols + col) * (BINS + 1) + bin) as usize]
     }
+
+    fn set(&mut self, col: u32, row: u32, bin: u32, b: Bin) {
+        self.bins[((row * self.cols + col) * (BINS + 1) + bin) as usize] = b;
+    }
 }
 
-/// The quarter-resolution log luminance of a picture: each texel the mean
-/// of the log luminance over its block of [`QUARTER`]² pixels, those past
-/// the picture's edge clamped to it. `picture` is row-major linear RGB.
-pub fn quarter(picture: &[[f32; 3]], size: (u32, u32)) -> Vec<f32> {
-    let (w, h) = size;
-    let (qw, qh) = quarter_size(size);
-    let mut out = vec![0.0; (qw * qh) as usize];
-    for qy in 0..qh {
-        for qx in 0..qw {
+/// The fine picture's log luminance: each texel the mean of the log
+/// luminance of the pixels it covers ([`covered`]). `picture` is row-major
+/// linear RGB.
+pub fn fine(picture: &[[f32; 3]], size: (u32, u32)) -> Vec<f32> {
+    let (w, h) = (size.0.max(1), size.1.max(1));
+    let (fw, fh) = fine_size(size);
+    let mut out = vec![0.0; (fw * fh) as usize];
+    for j in 0..fh {
+        let (y0, y1) = covered(j, fh, h);
+        for i in 0..fw {
+            let (x0, x1) = covered(i, fw, w);
             let mut s = 0.0;
-            for dy in 0..QUARTER {
-                for dx in 0..QUARTER {
-                    let x = (qx * QUARTER + dx).min(w - 1);
-                    let y = (qy * QUARTER + dy).min(h - 1);
+            for y in y0..y1 {
+                for x in x0..x1 {
                     s += log_luma(picture[(y * w + x) as usize]);
                 }
             }
-            out[(qy * qw + qx) as usize] = s / (QUARTER * QUARTER) as f32;
+            out[(j * fw + i) as usize] = s / ((x1 - x0) * (y1 - y0)) as f32;
         }
     }
     out
 }
 
-/// The grid built from the quarter picture, before its blur: each cell
-/// gathers the quarter texels within one cell of its centre, weighted by a
+/// The tent weight of fine texel `i` for the cell `c`: one at the cell's
+/// centre, nought a cell away.
+pub fn tent(i: i32, c: u32) -> f32 {
+    let centre = (c * FINE) as f32 + FINE as f32 * 0.5;
+    (1.0 - ((i as f32 + 0.5) - centre).abs() / FINE as f32).max(0.0)
+}
+
+/// The grid built from the fine picture, before its blur: each cell
+/// gathers the fine texels within one cell of its centre, weighted by a
 /// tent in each direction, and splits each between its two bins.
-pub fn build(quarter: &[f32], size: (u32, u32)) -> Grid {
-    let (qw, qh) = quarter_size(size);
+pub fn build(fine: &[f32], size: (u32, u32)) -> Grid {
     let (cols, rows) = grid_size(size);
-    let cw = qw as f32 / cols as f32;
-    let ch = qh as f32 / rows as f32;
-    let area = cw * ch;
-    let mut bins = vec![Bin::default(); (cols * rows * (BINS + 1)) as usize];
+    let (fw, fh) = fine_size(size);
+    let area = (FINE * FINE) as f32;
+    let mut grid = Grid {
+        cols,
+        rows,
+        bins: vec![Bin::default(); (cols * rows * (BINS + 1)) as usize],
+    };
+    let reach = FINE as i32 / 2;
     for row in 0..rows {
         for col in 0..cols {
-            let cx = (col as f32 + 0.5) * cw;
-            let cy = (row as f32 + 0.5) * ch;
-            let mut w = [0.0f32; BINS as usize + 1];
-            let mut s = [0.0f32; BINS as usize + 1];
-            let (x0, x1) = footprint(cx, cw, qw);
-            let (y0, y1) = footprint(cy, ch, qh);
-            for qy in y0..y1 {
-                let ty = 1.0 - ((qy as f32 + 0.5 - cy).abs() / ch);
-                if ty <= 0.0 {
+            let mut acc = [Bin::default(); BINS as usize + 1];
+            for j in (row * FINE) as i32 - reach..((row + 1) * FINE) as i32 + reach {
+                if j < 0 || j >= fh as i32 {
                     continue;
                 }
-                for qx in x0..x1 {
-                    let tx = 1.0 - ((qx as f32 + 0.5 - cx).abs() / cw);
-                    if tx <= 0.0 {
+                let ty = tent(j, row);
+                for i in (col * FINE) as i32 - reach..((col + 1) * FINE) as i32 + reach {
+                    if i < 0 || i >= fw as i32 {
                         continue;
                     }
-                    let ws = tx * ty;
-                    let y = quarter[(qy * qw + qx) as usize];
+                    let ws = tent(i, col) * ty;
+                    let y = fine[(j as u32 * fw + i as u32) as usize];
                     let (b0, b1, t) = bin_of(y);
-                    w[b0 as usize] += ws * (1.0 - t);
-                    s[b0 as usize] += ws * (1.0 - t) * y;
-                    w[b1 as usize] += ws * t;
-                    s[b1 as usize] += ws * t * y;
-                    w[BINS as usize] += ws;
-                    s[BINS as usize] += ws * y;
+                    let one = Bin {
+                        weight: ws,
+                        sum: ws * (y - MID),
+                    };
+                    acc[b0 as usize] = acc[b0 as usize].plus(one.scaled(1.0 - t));
+                    acc[b1 as usize] = acc[b1 as usize].plus(one.scaled(t));
+                    acc[BINS as usize] = acc[BINS as usize].plus(one);
                 }
             }
-            let base = ((row * cols + col) * (BINS + 1)) as usize;
-            for b in 0..=BINS as usize {
-                bins[base + b] = Bin {
-                    weight: w[b] / area,
-                    mean: if w[b] > 0.0 { s[b] / w[b] } else { 0.0 },
-                };
+            for (b, bin) in acc.iter().enumerate() {
+                grid.set(col, row, b as u32, bin.scaled(1.0 / area));
             }
         }
     }
-    Grid { cols, rows, bins }
-}
-
-/// The quarter texels a cell centred at `c`, `size` wide, gathers from: those
-/// whose centre is within one cell of it.
-pub fn footprint(c: f32, size: f32, len: u32) -> (u32, u32) {
-    let lo = (c - size - 0.5).ceil().max(0.0) as u32;
-    let hi = ((c + size - 0.5).floor() as i64 + 1).clamp(0, len as i64) as u32;
-    (lo, hi.max(lo))
+    grid
 }
 
 /// The Gaussian weight `offset` cells away.
@@ -255,27 +279,22 @@ pub fn spread(offset: i32) -> f32 {
     (-0.5 * x * x).exp()
 }
 
-/// Combines bins by weights, in the grid's linear quantities (weight, and
-/// weight times mean); the weights `g` sum to `norm`.
-fn mix(parts: impl Iterator<Item = (f32, Bin)>) -> (f32, f32, f32) {
-    let (mut gs, mut w, mut s) = (0.0, 0.0, 0.0);
+/// The weights' mean of the parts.
+fn mean(parts: impl Iterator<Item = (f32, Bin)>) -> Bin {
+    let (mut gs, mut acc) = (0.0, Bin::default());
     for (g, b) in parts {
         gs += g;
-        w += g * b.weight;
-        s += g * b.weight * b.mean;
+        acc = acc.plus(b.scaled(g));
     }
-    (gs, w, s)
-}
-
-fn normalised((gs, w, s): (f32, f32, f32)) -> Bin {
-    Bin {
-        weight: if gs > 0.0 { w / gs } else { 0.0 },
-        mean: if w > 0.0 { s / w } else { 0.0 },
+    if gs > 0.0 {
+        acc.scaled(1.0 / gs)
+    } else {
+        acc
     }
 }
 
 /// The blur across columns, and across neighbouring bins (1, 2, 1): the
-/// first of the grid's two blur passes. The cell's whole is blurred in
+/// first of the grid's two blur passes. The cells' whole is blurred in
 /// space only.
 pub fn blur_across(grid: &Grid) -> Grid {
     let mut out = grid.clone();
@@ -285,19 +304,17 @@ pub fn blur_across(grid: &Grid) -> Grid {
                 let parts = (-SPREAD_REACH..=SPREAD_REACH).flat_map(|o| {
                     let c = col as i32 + o;
                     let inside = c >= 0 && c < grid.cols as i32;
-                    let lo = if bin == BINS { 0 } else { -1 };
-                    let hi = if bin == BINS { 0 } else { 1 };
-                    (lo..=hi).filter_map(move |db: i32| {
+                    let reach = if bin == BINS { 0 } else { 1 };
+                    (-reach..=reach).filter_map(move |db: i32| {
                         let b = bin as i32 + db;
-                        if !inside || b < 0 || b >= BINS as i32 && bin != BINS {
+                        if !inside || b < 0 || (bin != BINS && b >= BINS as i32) {
                             return None;
                         }
                         let tap = if db == 0 && bin != BINS { 2.0 } else { 1.0 };
                         Some((spread(o) * tap, grid.at(c as u32, row, b as u32)))
                     })
                 });
-                out.bins[((row * grid.cols + col) * (BINS + 1) + bin) as usize] =
-                    normalised(mix(parts));
+                out.set(col, row, bin, mean(parts));
             }
         }
     }
@@ -315,17 +332,16 @@ pub fn blur_down(grid: &Grid) -> Grid {
                     (r >= 0 && r < grid.rows as i32)
                         .then(|| (spread(o), grid.at(col, r as u32, bin)))
                 });
-                out.bins[((row * grid.cols + col) * (BINS + 1) + bin) as usize] =
-                    normalised(mix(parts));
+                out.set(col, row, bin, mean(parts));
             }
         }
     }
     out
 }
 
-/// The grid of a picture: quarter, build, both blurs.
+/// The grid of a picture: fine picture, build, both blurs.
 pub fn grid_of(picture: &[[f32; 3]], size: (u32, u32)) -> Grid {
-    blur_down(&blur_across(&build(&quarter(picture, size), size)))
+    blur_down(&blur_across(&build(&fine(picture, size), size)))
 }
 
 /// The neighbourhood's mean log luminance at pixel `(x, y)` of a picture of
@@ -339,29 +355,27 @@ pub fn local(grid: &Grid, size: (u32, u32), x: u32, y: u32, own: f32) -> f32 {
     let (c0, r0) = (gx.floor() as u32, gy.floor() as u32);
     let (c1, r1) = ((c0 + 1).min(grid.cols - 1), (r0 + 1).min(grid.rows - 1));
     let (fx, fy) = (gx - c0 as f32, gy - r0 as f32);
+    let read = |bin: u32| {
+        let a = grid.at(c0, r0, bin).scaled((1.0 - fx) * (1.0 - fy));
+        let b = grid.at(c1, r0, bin).scaled(fx * (1.0 - fy));
+        let c = grid.at(c0, r1, bin).scaled((1.0 - fx) * fy);
+        let d = grid.at(c1, r1, bin).scaled(fx * fy);
+        a.plus(b).plus(c).plus(d)
+    };
     let (b0, b1, t) = bin_of(own);
-    let (mut w, mut s, mut wt, mut st) = (0.0, 0.0, 0.0, 0.0);
-    for (c, r, k) in [
-        (c0, r0, (1.0 - fx) * (1.0 - fy)),
-        (c1, r0, fx * (1.0 - fy)),
-        (c0, r1, (1.0 - fx) * fy),
-        (c1, r1, fx * fy),
-    ] {
-        for (b, kb) in [(b0, 1.0 - t), (b1, t)] {
-            let bin = grid.at(c, r, b);
-            w += k * kb * bin.weight;
-            s += k * kb * bin.weight * bin.mean;
-        }
-        let whole = grid.at(c, r, BINS);
-        wt += k * whole.weight;
-        st += k * whole.weight * whole.mean;
-    }
-    let whole = if wt > 0.0 { st / wt } else { own };
+    let own_bins = read(b0).scaled(1.0 - t).plus(read(b1).scaled(t));
+    let whole = read(BINS);
+    let whole = if whole.weight > 0.0 {
+        MID + whole.sum / whole.weight
+    } else {
+        own
+    };
+    let w = own_bins.weight;
     if w <= 0.0 {
         return whole;
     }
     let share = w * w / (w * w + STAND_IN * STAND_IN);
-    share * (s / w) + (1.0 - share) * whole
+    share * (MID + own_bins.sum / w) + (1.0 - share) * whole
 }
 
 /// The stops the local tone adds at every pixel of a picture.

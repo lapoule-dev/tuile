@@ -25,8 +25,9 @@
 //! # What it holds
 //!
 //! The float texture the scene resolves into (4 bytes a pixel in
-//! `Rg11b10Ufloat`, 8 in `Rgba16Float`) and the grid (a quarter picture of
-//! 32-bit floats and three grids of 64 rows). The multisampled float target
+//! `Rg11b10Ufloat`, 8 in `Rgba16Float`) and the grid (a fine picture of four
+//! texels a cell a side, in 32-bit floats, and three grids of 64 rows in half
+//! floats: under a megabyte at any size). The multisampled float target
 //! is transient where the device allows it, as the frame's own colour is:
 //! on a tiled GPU (Apple's, a phone's) it lives in tile memory and holds
 //! nothing; elsewhere it holds four samples a pixel. [`ToneTargets::bytes`]
@@ -217,6 +218,10 @@ impl ToneTargets {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&scene),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(grid.sampler()),
+                },
             ],
         });
         Self {
@@ -294,6 +299,7 @@ pub(crate) const PICTURE: &str = r"
 @group(0) @binding(0) var<uniform> frame: ToneFrame;
 @group(0) @binding(1) var grid: texture_2d<f32>;
 @group(0) @binding(2) var scene: texture_2d<f32>;
+@group(0) @binding(3) var grid_sampler: sampler;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -304,6 +310,6 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 @fragment
 fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let p = vec2u(at.xy);
-    return vec4f(tone_apply(grid, frame, p, textureLoad(scene, p, 0).rgb), 1.0);
+    return vec4f(tone_apply(grid, grid_sampler, frame, p, textureLoad(scene, p, 0).rgb), 1.0);
 }
 ";
