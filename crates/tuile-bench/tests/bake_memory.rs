@@ -14,7 +14,7 @@
 mod common;
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use common::tiff_writer::{write, Compression, Geo, Layout, Pixels, Predictor};
@@ -111,11 +111,20 @@ inputs = ["ortho.tif"]
     u64::from(w) * u64::from(rows) * 3 * 4
 }
 
+/// The `tuile-bench` binary this test drives: where nextest says it is when
+/// the test runs from a test archive, on a machine that did not build it, and
+/// the path cargo fixed at compile time otherwise.
+fn bench_binary() -> PathBuf {
+    std::env::var_os("NEXTEST_BIN_EXE_tuile-bench")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_tuile-bench")))
+}
+
 /// Runs the bake as the command; returns the largest resident size seen
 /// while it ran (`ps`, every 10 ms: a sample, so a peak shorter than that can
 /// slip between two), bytes, and what it printed.
 fn bake(dir: &Path, out: &Path, memory: u64) -> (u64, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tuile-bench"))
+    let mut child = Command::new(bench_binary())
         .args(["corridor"])
         .arg(dir.join("corridor.toml"))
         .arg(out)

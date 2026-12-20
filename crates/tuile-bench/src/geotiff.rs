@@ -407,8 +407,10 @@ impl GeoTiff {
             .map_err(|e| format!("{}: chunk {index}: {e}", self.name))?;
         let samples: Vec<f32> = match decoded {
             DecodingResult::U8(v) if self.ycbcr => v
-                .chunks_exact(3)
-                .flat_map(|p| ycbcr_to_rgb(p[0], p[1], p[2]))
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|&[y, cb, cr]| ycbcr_to_rgb(y, cb, cr))
                 .collect(),
             DecodingResult::U8(v) => v.into_iter().map(f32::from).collect(),
             DecodingResult::U16(v) => v.into_iter().map(f32::from).collect(),
