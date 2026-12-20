@@ -6,7 +6,13 @@
 A proposal. Nothing here is implemented, and the order is not decided. It
 turns `scene-document-and-camera-algebra.md` into lots, each a pull request on
 this stack, and adds what that document leaves out: the TypeScript package,
-a tool server for a model, and the first stable version of the interface.
+a tool server for a model, the first stable version of the interface, and
+above all what each lot **removes**.
+
+The scene document is not a layer added over today's interface. It replaces
+it. Every way a host states a scene today — steering commands, the
+configuration file, the options of the web package, sources by asset number,
+the glide, the driven camera — ends as either the document or nothing.
 
 ## What the work is for
 
@@ -16,7 +22,14 @@ calls a tool server. All three produce the same document; every host plays
 it. The measure of each lot is what an author can do after it that they could
 not do before.
 
-## Three rules that fix the order
+## Four rules that fix the order
+
+- **A lot lands with its removal.** The pull request that makes the document
+  say something deletes the older way of saying it, in the same change, with
+  the tests moved over. No period where both are accepted, no switch between
+  them, no deprecated alias kept "for a release". What an older surface could
+  express and the document cannot is listed in the lot and decided there:
+  added to the document, or dropped on purpose.
 
 - **One model, in Rust, with serde.** The document is its JSON. Python,
   TypeScript and the tool server are thin: they build the model's expressions
@@ -29,6 +42,33 @@ not do before.
   when the browser plays it too; the handheld apps follow through the same
   host contract.
 
+## What the document replaces
+
+What exists today, what takes its place, and the lot that removes it. The
+public interface breaks at each of these lots; each is a minor release of the
+0.x line with its entry in the changelog, until version 1 (S16).
+
+| today | where | replaced by | removed in |
+|---|---|---|---|
+| `GlobeCamera` as the interchange pose, `predict::Pose` | camera crate | one `Pose`; `GlobeCamera` stays inside renderers only | S1 |
+| path functions over slices as the public camera vocabulary | camera crate `path` | signals; `path` becomes the private numeric kernel | S3 |
+| the configuration file (terrain asset, imagery layers, substitute layer) | viewer `config_file`, TOML | the scene's sources, ground and imagery | S5 |
+| sources by asset number in the host contract | `ViewerHost`, planetary `Sources` | sources named by the document, resolved by the host; the host keeps credentials only | S5 |
+| the glide between two views | viewer `app/flight` | `keys` on a great circle, a signal | S6 |
+| the driven camera and the tape replay's driver | viewer `app/tape`, `control` | `play` of a signal; a tape is a `series` | S6 |
+| steering commands that state the scene: goto, north, imagery layer, tileset on or off, scene clock | viewer `steer`, URLs | "open this document" and the passages' closed actions | S6, S10 |
+| the web package's scene options: `sources`, `view`, `time`, `timeOffset`, `timeRate`, `lighting`, `tilesets`, `tilesetFilter` | `ViewerOptions` | one `scene` option | S9 |
+| the handheld apps' launch arguments and plist keys that state a scene | viewer bundle | a document handed to the host | S11 |
+| the overlay vocabulary of each host | overlay crate, film, head-up elements | the document's overlay elements | S13 |
+| the film's camera, look and per-frame order as its own input | film crates, pack | a scene, sampled; the pack stays as the baked form | S14 |
+| tilesets offered by asset and switched by a command | `TilesetOffer`, steer | the document's tilesets | S15 |
+
+What a host keeps, because the document must never hold it: credentials and
+tokens, the device and its backend, the graphics budget's envelope, the
+host's own interface, diagnostics and display switches, telemetry. Steering
+commands and options of that kind stay, and are the whole of what is left of
+those surfaces.
+
 ## The lots
 
 Each lot states what an author gains. A lot starts when the ones it names are
@@ -37,22 +77,22 @@ merged.
 | lot | what | needs | an author can then |
 |---|---|---|---|
 | S0 | The open decisions settled: where the model lives, whether a pose carries roll, the versioning rule, references between documents, host actions | — | — |
-| S1 | `Angle` and one `Pose` in the camera crate | S0 | — |
+| S1 | `Angle` and one `Pose` in the camera crate; every public signature that exchanged a `GlobeCamera` or a `predict::Pose` takes `Pose` | S0 | — |
 | S2 | Signals over scalars, angles and points; the operators that lift the existing path functions | S1 | — |
-| S3 | Pose signals: follow, look at, clear, then, blend, retime | S2 | describe a camera in Rust |
+| S3 | Pose signals: follow, look at, clear, then, blend, retime; `path` leaves the public interface | S2 | describe a camera in Rust |
 | S4 | The expression as data: serde, a digest, refusals that name the node and the bound; the emitted schema | S3 | write a camera as JSON and be told what is wrong with it |
-| S5 | The scene model: sources, ground, imagery, environment, camera and time; validate, capability, resolve | S4 | write a whole scene without overlays |
-| S6 | The controller plays a signal and yields to a hand; the viewer plays a scene, desktop and browser; its three planners become signals, recorded goldens unmoved | S5 | open a scene in the viewer and in a page |
+| S5 | The scene model: sources, ground, imagery, environment, camera and time; validate, capability, resolve. The configuration file and sources by asset number are removed; an importer turns an existing configuration file into a document once | S4 | write a whole scene without overlays |
+| S6 | The controller plays a signal and yields to a hand; the viewer plays a scene, desktop and browser. The glide, the driven camera and the tape's driver are removed for signals, recorded goldens unmoved; the steering commands that state a scene are removed for "open this document" | S5 | open a scene in the viewer and in a page |
 | S7 | Measures: rates and jerk of a compiled camera against a stated bound; a still of a scene at a time | S6 | judge a camera before a frame is drawn, and see one picture |
 | S8 | The Python package: operators, `compile`, the report, the still | S7 | write a scene in a notebook |
-| S9 | The TypeScript package: generated types, a builder, `play` in the page's worker | S6 | write and embed a scene in a web page |
+| S9 | The TypeScript package: generated types, a builder, `play` in the page's worker. `ViewerOptions` loses its scene options for one `scene`; the package's major version moves | S6 | write and embed a scene in a web page |
 | S10 | Passages and targets: when a hand may take the camera, what a tap does, the clock that runs, holds or follows | S6 | make a scene interactive |
-| S11 | The handheld apps play a scene, passages included | S10 | ship an interactive scene to a phone |
+| S11 | The handheld apps play a scene, passages included; their scene-stating launch arguments and plist keys are removed | S10 | ship an interactive scene to a phone |
 | S12 | The tool server: validate, compile, measures and still as tools, the schema as their inputs | S7 | have a model write a scene and correct it from the refusals and the picture |
-| S13 | Overlays: tracks, markers, labels, the head-up elements | S5 | draw over the ground |
-| S14 | The film plays a scene, sampled; the budget's film specification derived from it | S6, S13 | render the same scene as a film |
-| S15 | Tilesets, after a fresh compatibility audit | S5 | place 3D Tiles content in a scene |
-| S16 | Version 1: the document's version 1 frozen with a conformance suite every host and binding passes; the model crate and both packages at 1.0 | all above | rely on a document being played the same next year |
+| S13 | Overlays: tracks, markers, labels, the head-up elements; each host's own overlay vocabulary is removed | S5 | draw over the ground |
+| S14 | The film plays a scene, sampled; the budget's film specification derived from it. The film's own camera and order input is removed; frozen film digests must not move, or the lot stops for a decision | S6, S13 | render the same scene as a film |
+| S15 | Tilesets, after a fresh compatibility audit; `TilesetOffer` and the tileset commands are removed | S5 | place 3D Tiles content in a scene |
+| S16 | Version 1: the document's version 1 frozen with a conformance suite every host and binding passes; a census of the public interface showing no scene-stating surface left outside the document; the workspace, the model crate and both packages at 1.0 | all above | rely on a document being played the same next year |
 
 ## Why this order
 
@@ -71,6 +111,14 @@ merged.
 - **The tool server (S12) after the still.** A model corrects a scene from
   two things: a refusal that names the node, and a picture. Before both
   exist the server would only pass JSON along.
+- **Removal with each lot, not at the end.** A surface kept beside the
+  document is a second truth that every later lot must keep in step. Removing
+  it at once is also the proof: the viewer's own menus, tests and examples
+  must then be written against the document, or they do not compile.
+- **Downstream hosts break at S5, S6, S9, S11 and S14.** Each of those lots
+  carries a migration note: the old call, the document that says the same,
+  and what has no equivalent. A host pins the release before a lot until it
+  has moved.
 - **Version 1 last (S16).** Freezing before the film and the handheld apps
   have played the document would freeze guesses. Until then the document
   carries version 0 and a host refuses what it does not know.
@@ -81,6 +129,12 @@ Three tracks after S6: authoring (S7, S8, S12), the page (S9), and the hand
 (S10, S11). Overlays (S13) depend only on S5 and can start with S6.
 
 ## What this plan does not cover
+
+- The census behind the replacement table comes from the proposal's reading
+  and from the web package's declared options. The steering vocabulary, the
+  game-engine plugin, the stage export and the C interface of the stage
+  plugin have not been read line by line: S0 begins with a full census of
+  the public interface, each item marked "document", "host" or "removed".
 
 - The bodies of the path functions, the overlay crate's types, the tape's
   session format and the film's look have not been read for this plan; S2,
