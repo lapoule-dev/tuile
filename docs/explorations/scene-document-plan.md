@@ -4,7 +4,8 @@
 # The scene document: an order of work
 
 A proposal. Nothing here is implemented, and the order is not decided. It
-turns `scene-document-and-camera-algebra.md` into lots, each a pull request on
+turns `scene-document-and-camera-algebra.md` and the language's design
+(`scene-language-design.md`) into lots, each a pull request on
 this stack, and adds what that document leaves out: the TypeScript package,
 a tool server for a model, the first stable version of the interface, and
 above all what each lot **removes**.
@@ -89,7 +90,10 @@ merged.
 | S10 | Passages and targets: when a hand may take the camera, what a tap does, the clock that runs, holds or follows | S6 | make a scene interactive |
 | S11 | The handheld apps play a scene, passages included; their scene-stating launch arguments and plist keys are removed | S10 | ship an interactive scene to a phone |
 | S12 | The tool server: validate, compile, measures and still as tools, the schema as their inputs | S7 | have a model write a scene and correct it from the refusals and the picture |
-| S13 | Overlays: tracks, markers, labels, the head-up elements; each host's own overlay vocabulary is removed | S5 | draw over the ground |
+| S13 | Layers, first kinds: `path`, `trail`, `scatter`, `icon`, `text`, `polygon`, `mesh`; data-driven properties (`get`, `scale`); draping and height above ground by the engine; each host's own overlay vocabulary is removed | S5 | draw data over the ground |
+| S13b | Layers, the 3D kinds: `column`, `arc`, `grid`, and `model` (a glTF object placed, oriented and animated), each registered in the budget | S13 | raise data in 3D and place objects in a scene |
+| S13c | Patches: a running scene changed by a path and a value, on every surface; picking reported to the host | S6, S13 | change a scene while it plays |
+| S13d | The connector for a layer framework of the web: its layer list translated into a document's layers, and the browser-only path where the framework draws beside the engine | S9, S13b | bring an existing data visualisation onto the globe |
 | S14 | The film plays a scene, sampled; the budget's film specification derived from it. The film's own camera and order input is removed; frozen film digests must not move, or the lot stops for a decision | S6, S13 | render the same scene as a film |
 | S15 | Tilesets, after a fresh compatibility audit; `TilesetOffer` and the tileset commands are removed | S5 | place 3D Tiles content in a scene |
 | S16 | Version 1: the document's version 1 frozen with a conformance suite every host and binding passes; a census of the public interface showing no scene-stating surface left outside the document; the workspace, the model crate and both packages at 1.0 | all above | rely on a document being played the same next year |

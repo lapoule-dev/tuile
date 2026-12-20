@@ -1,0 +1,529 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Copyright (c) lapoule.dev -->
+
+# The scene language: a design
+
+A design, before any implementation. It takes the proposal of
+`scene-document-and-camera-algebra.md` and settles the shape of the language
+itself: how its parts are written, how they compose, and how four authoring
+surfaces — Rust, Python, TypeScript and a tool server for a model — say the
+same thing. `scene-document-plan.md` orders the work.
+
+Nothing here is implemented. Each section ends with what is still open.
+
+## 1. What the language is for
+
+Someone who wants a scene — interactive on a phone or in a page, or a film —
+describes it and does not program the engine. Everything they would otherwise
+ask the engine for by a call is said in the language:
+
+- where the ground and its pictures come from;
+- how the scene is lit and what the air does;
+- where the camera goes, and at what pace;
+- what is drawn over the ground: tracks, markers, extruded shapes, 3D
+  objects, and the layers of a data visualisation;
+- when a person may take the camera and what a tap does.
+
+The language replaces the interface that says these things today. It does not
+sit beside it.
+
+## 2. Five rules
+
+1. **Data, never code.** A document is a JSON value. A handheld store forbids
+   downloaded code and a stranger's document must run nothing. A function —
+   an accessor, a formatter, a callback — is always an *expression*: a small
+   tree of named operators, evaluated by the engine.
+2. **Intents, never volumes.** Nothing about memory, caches or loads in
+   flight is written. The graphics budget reads the compiled scene.
+3. **One vocabulary of expressions for everything that varies.** The camera's
+   path, a layer's opacity, the sun's exposure, a column's height by a data
+   attribute: all are expressions of the same algebra. Learning it once is
+   learning the language.
+4. **Everything has a name, and names compose.** A source, a series, a shot,
+   a colour scale, a look: each is defined once under a name and referred to.
+   A scene is assembled from named parts, and a part can come from another
+   document.
+5. **A closed set, and a host's registry.** The language knows a fixed list
+   of operators, layer kinds and actions, so every host can say whether it
+   plays a document before playing it. What the list lacks, a host registers
+   under a name; a host that does not know the name refuses with a sentence.
+
+## 3. The shape of a document
+
+```yaml
+scene: 0                       # the language's version
+needs: [tilesets, models]      # capabilities the document requires
+
+define:   { … }                # named expressions and parts (section 5)
+sources:  { … }                # where bytes come from (section 6)
+light:    { … }                # clock, sun, air, look (section 7)
+layers:   [ … ]                # everything drawn, in order (section 8)
+camera:   { … }                # a pose expression (section 9)
+pace:     { … }                # scene time for each instant shown
+passages: [ … ]                # where a hand may take over (section 10)
+```
+
+Seven parts, each optional but `scene`. An empty document is a lit globe
+seen from far with the host's default sources. YAML is used in this text for
+reading; the document is JSON, and a host accepts nothing else.
+
+## 4. Expressions
+
+### Values
+
+| type | what | example |
+|---|---|---|
+| `number` | f64, with an optional unit suffix in its key (`_m`, `_deg`, `_s`, `_px`) | `width_m: 12` |
+| `angle` | wrapped, interpolated the short way | `heading_deg: 350` |
+| `point` | a place: longitude, latitude, height above the ellipsoid or the ground | `{ lon: 6.86, lat: 45.83, above_ground_m: 50 }` |
+| `pose` | an eye and where it looks | section 9 |
+| `colour` | linear RGB with alpha; written as a hex string or four numbers | `"#ffb000"` |
+| `text` | a string with bound fields | `"{altitude} m"` |
+| `bool` | | |
+
+Geospatial values are f64 in the document and in the model, to the local
+frame of each drawn chunk.
+
+### The one encoding
+
+A literal is itself. Everything else is an object with **one key, the
+operator**, whose value is its arguments:
+
+```yaml
+opacity: 0.8                                   # a constant
+opacity: { keys: [[40, 0], [42, 1]] }          # a function of time
+opacity: { ref: fade-in }                      # a named expression
+height_m: { scale: { of: { get: floors }, by: 3.2 } }   # a function of data
+```
+
+An expression has a **domain**: what it may depend on.
+
+| domain | depends on | where it is allowed |
+|---|---|---|
+| constant | nothing | everywhere |
+| time | the scene clock | any animated property; the camera; the light |
+| feature | one row of a layer's data (`get`) | a layer's per-feature properties |
+| feature × time | both | per-feature properties of an animated layer |
+| view | the camera (distance, zoom, lines of the picture) | sizes and visibility only |
+
+The validator computes an expression's domain and refuses one used where its
+domain is not allowed, naming the node. That single check is what keeps the
+language closed: a camera cannot depend on a feature, a source cannot depend
+on time.
+
+### Operators
+
+Four families. The table gives the families, not the full list; the full
+list is the emitted schema.
+
+| family | operators | notes |
+|---|---|---|
+| time | `keys`, `series`, `smooth`, `envelope`, `leash`, `pursue`, `shift`, `velocity`, `retime`, `then`, `blend`, `clear` | the camera algebra of the proposal, unchanged |
+| arithmetic | `add`, `mul`, `lerp`, `clamp`, `min`, `max`, `select` | on numbers, angles, points and colours where it has a meaning |
+| data | `get`, `scale` (linear, log, quantile, threshold, ordinal), `format`, `match` | a feature's attribute to a number, a colour or a text |
+| place | `place`, `bearing`, `centre`, `diagonal`, `offset`, `on_ground` | points from points |
+
+No loop, no recursion, no user function. What needs a loop is the author's
+program, which emits the document.
+
+Open: whether `select` (a conditional) is worth its cost in the validator, or
+`match` over a closed list of cases is enough.
+
+## 5. Composition
+
+Three mechanisms, in rising power, and nothing beyond them.
+
+**Names.** `define` holds named expressions and parts; `{ ref: name }` uses
+one. A reference is checked for type and for cycles when the document is
+validated.
+
+```yaml
+define:
+  subject:   { smooth: [ { series: flight }, 1.5 ] }
+  fade-in:   { keys: [[40, 0], [42, 1]] }
+  by-climb:  { scale: { of: { get: climb_ms }, domain: [-3, 0, 3],
+                        range: ["#2060ff", "#ffffff", "#ff4020"] } }
+```
+
+**Parts with parameters.** A definition may take parameters and be used with
+arguments. It is substitution, done once at validation; a part cannot refer
+to itself.
+
+```yaml
+define:
+  orbit:
+    params: { about: point, radius_m: number, turns: number, over_s: number }
+    is: { follow: { subject: { param: about },
+                    heading: { keys: [[0, 0], [{ param: over_s }, { mul: [360, { param: turns }] }]] },
+                    pitch_deg: 30, distance_m: { param: radius_m } } }
+
+camera:
+  then:
+    - { use: orbit, with: { about: { ref: summit }, radius_m: 1200, turns: 1, over_s: 20 } }
+    - { blend: { over_s: 3 } }
+    - { use: orbit, with: { about: { ref: lake }, radius_m: 600, turns: 0.5, over_s: 12 } }
+```
+
+This is what makes a library of shots, looks and layer styles possible: a
+library is a document with only `define`.
+
+**Imports.** A document may import the `define` of another by address and
+digest. The digest is mandatory: a scene's meaning must not change because a
+library did.
+
+```yaml
+import:
+  - { from: "https://scenes.example/shots.json", digest: "sha256:…", as: shots }
+camera: { use: shots.orbit, with: { … } }
+```
+
+Open: whether imports are resolved by the host at load, or flattened by the
+authoring tool so that a played document is always whole. Flattening keeps
+hosts simpler and offline play trivial; it is this design's leaning.
+
+## 6. Sources
+
+A source is where bytes come from, and what protocol they speak. It never
+holds a credential; it may name one, which the host resolves.
+
+| kind | gives | notes |
+|---|---|---|
+| `terrain` | a relief | quantized-mesh, or a height raster |
+| `raster` | pictures by tile | a URL template or a tile archive; a tiling scheme and a level range |
+| `tileset` | 3D Tiles content | bounded by what the decoder supports |
+| `features` | vector features with attributes | a feature collection, or a columnar table |
+| `series` | rows over time: a track, with named channels | a session record, or a table with a time column |
+| `model` | one 3D object | a binary glTF |
+| `inline` | a small value written in the document | a few points, a short table |
+| `host` | whatever the host registered under the name | |
+
+```yaml
+sources:
+  relief:  { terrain: { url: "https://tiles.example/terrain" } }
+  aerial:  { raster: { template: "https://tiles.example/{z}/{x}/{y}.webp",
+                       levels: [0, 19], attribution: "© Example" } }
+  flight:  { series: { url: "https://store.example/flight.mcap", time: t,
+                       channels: [lon, lat, altitude, speed, climb_ms] } }
+  towns:   { features: { url: "https://store.example/towns.arrow", credential: store } }
+  glider:  { model: { url: "https://store.example/glider.glb" } }
+  summit:  { inline: { point: { lon: 6.865, lat: 45.833, above_ground_m: 0 } } }
+```
+
+`features` and `series` are what a data layer reads, and what `get` reads
+from. Their columns are declared, so an expression over a column that does
+not exist is refused before anything is fetched.
+
+Open: the columnar encoding accepted (one, chosen for its readers on every
+target, wasm included), and a size above which a source must be tiled.
+
+## 7. Light
+
+Everything that makes the picture's light is one part, and each of its
+numbers is an expression of time.
+
+```yaml
+light:
+  clock:  { at: "2026-06-21T19:42:00Z", rate: 30 }
+  sun:    real                       # from the clock; or { azimuth_deg, elevation_deg }
+  moon:   real
+  stars:  on
+  air:    { use: looks.alpine-evening }        # or its numbers: turbidity, haze…
+  sea:    on
+  look:
+    exposure_ev: { keys: [[0, 0], [60, -1.5]] }
+    contrast: 1.05
+    saturation: 0.95
+    white_balance: daylight
+  ground: lit                        # lit, or flat as the pictures are
+```
+
+- **The clock is the only cause.** The sun's and the Moon's places, the
+  sky's colours and the stars follow it. A document that sets the sun by hand
+  says so and loses the Moon's phase with it.
+- **`air` and `look` are the two things an author tunes.** `air` is physical
+  (how clear, how hazy, how high the haze); `look` is the picture's rendering
+  (exposure, contrast, saturation, white balance). Both accept a named preset
+  and overrides.
+- **What stays the renderer's**: the number of march steps, table sizes, the
+  camera's response curve. They are quality, set by the host and its budget.
+- **A layer says whether it takes the scene's light** (section 8): a data
+  layer's colours are data and are not dimmed at dusk unless asked.
+
+Open: which of the look's numbers a film may set that an interactive host
+may ignore, stated as capabilities.
+
+## 8. Layers
+
+**Everything drawn is a layer, and a scene is their ordered list.** The
+ground's pictures, a tileset, a track, a field of columns, a 3D object: one
+notion, one way to show, hide, fade, order and pick.
+
+### What every layer has
+
+```yaml
+- name: towns              # what actions and hosts refer to
+  kind: column             # below
+  data: towns              # a features or series source, where the kind reads one
+  visible: true            # bool expression of time
+  opacity: 1               # number expression of time
+  lit: false               # takes the scene's light, or keeps its colours
+  depth: scene             # scene (hidden by relief), always, or ground (draped)
+  blend: over              # over, add
+  pick: true               # a tap on it is reported, with the feature
+  zoom: [6, 14]            # view-domain visibility
+  … the kind's own properties
+```
+
+### The kinds
+
+| kind | draws | per-feature properties (expressions over `get`) |
+|---|---|---|
+| `imagery` | a raster source on the ground | — |
+| `tileset` | a 3D Tiles source | — |
+| `path` | lines along positions; a ribbon when it has a width in metres | colour, width |
+| `trail` | a series up to the clock: the track drawn as it is flown | colour, width |
+| `scatter` | discs at positions | radius, fill, stroke |
+| `icon` | pictures at positions, facing the eye | icon, size, angle |
+| `text` | labels at positions | text, size, colour |
+| `polygon` | filled areas, draped or extruded | fill, stroke, height |
+| `column` | extruded prisms at positions | radius, height, fill |
+| `arc` | curves between two positions | colours at both ends, width, height |
+| `grid` | features gathered into cells, drawn as cells or columns | the aggregate to colour and to raise by |
+| `model` | one 3D object at each position | orientation, scale, colour, animation clock |
+| `mesh` | geometry brought whole | — |
+| `host` | what the host registered under a name | the host's |
+
+Three choices hold the catalogue together.
+
+- **Positions are f64 and layers are drawn relative to the eye.** A layer's
+  geometry is cut into chunks, each with an f64 origin and f32 offsets, as
+  the overlay mesh is today. No layer is ever given raw f32 ECEF.
+- **Sizes say their unit.** `width_m` is on the ground; `width_px` is on the
+  picture and is tessellated for the camera. A property accepts one or the
+  other, and the key says which.
+- **Height says its reference.** A position is on the ellipsoid, above the
+  ground, or draped on it. Draping and "above ground" are the engine's work,
+  against the ground contract; today they are each host's.
+
+A `model` is the 3D object of this language: a binary glTF, placed at one
+position or at every feature, with an orientation (a heading, pitch and roll,
+or "along the series"), a scale, and the clock that runs its animation. A
+glider following its track is:
+
+```yaml
+- name: glider
+  kind: model
+  model: glider
+  data: flight
+  at: clock                              # one instance, at the series' row for the clock
+  orientation: { along: flight, bank: { get: bank_deg } }
+  scale: 4
+  lit: true
+```
+
+### Data-driven properties
+
+A per-feature property is an expression in the feature domain. This is where
+a data visualisation is written:
+
+```yaml
+- name: population
+  kind: column
+  data: towns
+  position: { place: [ { get: lon }, { get: lat } ] }
+  radius_m: 800
+  height_m: { scale: { of: { get: inhabitants }, kind: sqrt, domain: [0, 2e6], range: [0, 40000] } }
+  fill:     { scale: { of: { get: growth }, kind: threshold,
+                       domain: [-0.01, 0.01], range: ["#3060c0", "#e0e0e0", "#c04030"] } }
+  opacity:  { ref: fade-in }
+```
+
+The engine evaluates these once per feature when the data or the expression
+changes, into typed arrays; nothing is evaluated per frame unless the
+expression is in the time or view domain.
+
+### Working with a layer framework of the web
+
+Many data visualisations of the web are already written as a list of layers:
+a kind, a data set, and properties that are constants or accessors. This
+language is deliberately close to that shape, so that one can be turned into
+the other. There are three ways to work together, from the lightest.
+
+1. **Translate.** A connector package (named for the framework it speaks,
+   as connector crates are) turns such a layer list into a document's
+   `layers`. A constant maps to a constant. An accessor written as a function
+   cannot be data: the connector evaluates it over the rows and emits a
+   column, or maps a recognised scale to `scale`. What has no kind here is
+   reported, layer by layer, never dropped in silence.
+2. **Draw in the engine.** The translated layers are drawn by this engine,
+   with its depth against the relief, its light and its budget. This is the
+   path that works on every host: a phone, a film, a headset.
+3. **Draw beside the engine.** In a browser, the framework keeps drawing its
+   own layers on the same page. The engine gives it, each frame, the view as
+   that framework expects it (an eye in f64, a relative-to-eye view and
+   projection, the viewport) and takes a `host` layer in its order, so the
+   framework's picture is composed at the right depth. Occlusion by the
+   relief needs the engine's depth, which it exposes for that purpose. This
+   path is a browser's only, and a document that needs it says so in `needs`.
+
+The catalogue above is chosen so that the layer kinds most used in such
+frameworks have a counterpart; the gap is listed and kept in the connector's
+documentation. The engine itself, its crates and its documents name no
+framework.
+
+Open: the aggregation layers (`grid`) on the GPU or once on the CPU; the
+`model` layer's cost in the budget; whether `host` layers may ask for the
+depth buffer on handheld hosts.
+
+## 9. The camera
+
+A camera is a pose expression of time, as the proposal describes; the pace is
+a clock. Two additions make it easy to compose.
+
+- **A camera may look at a layer.** `{ subject: { centre: towns } }`,
+  `{ frame: [flight, summit] }`: the eye and the distance that hold named
+  things in the picture, with a margin in lines. This is how an author who
+  does not think in metres writes a shot.
+- **Shots are parts.** `orbit`, `fly-along`, `reveal`, `top-down` ship as a
+  library document (section 5), written in the language itself. They are
+  examples an author can read and copy, not engine features.
+
+A person's hand is section 10.
+
+## 10. Interaction
+
+As in the proposal: a scene is a film by default; a **passage** is a span
+where a person has a hand; a **target** names a layer (and optionally a
+feature) and an action from a closed set. Two additions.
+
+- **Picking reports, the host decides.** A tap on a layer with `pick: true`
+  is reported to the host as `{ layer, feature, position }`. A closed action
+  may be attached in the document (`go`, `show`, `hide`, `toggle`, `hold`,
+  `continue`, `frame`); anything else is the host's own code, outside the
+  document.
+- **A scene is changed by patches.** A running scene is not driven by calls;
+  it is given a patch: a path into the document and a new value.
+  `scene.patch("layers/towns/opacity", 0.4)`,
+  `scene.patch("light/clock/rate", 0)`. The engine validates the patched
+  document and applies the difference. Every surface — Rust, Python,
+  TypeScript, the tool server — speaks patches, so a change made anywhere is
+  the same change, recorded and replayable.
+
+The law of the proposal stands: with every passage ignored and no patch, a
+scene is a whole film.
+
+## 11. Four surfaces, one model
+
+The model is Rust types with serde; the JSON Schema is emitted from them.
+Each surface is the model plus the idiom of its language.
+
+| surface | what it is | how it is kept true |
+|---|---|---|
+| Rust | the model's types and a builder | it is the model |
+| Python | a package: expressions with operators, layers as objects, `compile`, `still`, a table source from a data frame | bound to the Rust model; no rule re-implemented |
+| TypeScript | a package: types generated from the schema, a builder, `play` and `patch` in a page | generated; the engine validates in the page's worker |
+| tool server | tools a model calls | its inputs are the schema; its work is the model's |
+
+The same scene in three of them:
+
+```python
+flight  = series("flight")
+subject = flight.smooth(1.5)
+scene = Scene(
+    light  = Light(clock=at("2026-06-21T19:42:00Z"), air=looks.alpine_evening),
+    layers = [imagery("aerial"),
+              trail(flight, width_px=3, colour=scale(get("climb_ms"), [-3, 0, 3], BLUE_WHITE_RED)),
+              model("glider", along=flight)],
+    camera = follow(subject, heading=bearing(subject, centre(flight)).pursue(60, 30),
+                    pitch_deg=45, distance_m=3500).clear(60),
+)
+report = scene.compile()        # refusals, measures
+image  = scene.still(at=42)
+```
+
+```ts
+const flight = series("flight");
+const scene = defineScene({
+  light:  { clock: { at: "2026-06-21T19:42:00Z" }, air: looks.alpineEvening },
+  layers: [imagery("aerial"), trail(flight, { width_px: 3 }), model("glider", { along: flight })],
+  camera: follow(smooth(flight, 1.5), { pitch_deg: 45, distance_m: 3500 }),
+});
+const view = await play(canvas, scene);
+view.patch("layers/glider/visible", false);
+```
+
+**The tool server.** A model writes a scene the way an author does: it emits
+a document, is told what is wrong, and looks at a picture.
+
+| tool | gives |
+|---|---|
+| `describe` | the catalogue: operators, layer kinds, actions, each with its arguments and one example |
+| `validate` | refusals, each naming the node, the rule and the bound |
+| `compile` | the measures of the camera, what the scene needs of a host, an estimate of what it loads |
+| `still` | one picture at a time |
+| `patch` | the same change a host would make, with the refusals of the result |
+| `examples` | the library documents, as resources |
+
+A refusal is written to be acted on: *"layers/population/height_m: `get:
+inhabitant` — the source `towns` has no column `inhabitant`; it has
+`inhabitants`."* That sentence is the same on every surface, because it comes
+from the model.
+
+Open: where the tool server runs (beside a viewer, or headless with the
+film's renderer for `still`), and how it is given sources it may read.
+
+## 12. What a host does with a document
+
+`validate → resolve → compile → play`, as in the proposal, with three
+precisions.
+
+- **Capabilities.** A document lists what it needs; a host lists what it
+  has. A host that lacks something refuses, and names it. It never draws
+  something else instead.
+- **The budget.** The compiled scene tells the budget what may be asked for
+  (its sources and layers), the views to come (the camera at `now + τ`), and
+  what else holds memory (a layer's typed arrays, a model's meshes and
+  textures). A layer registers what it holds; none is outside the budget.
+- **Determinism.** The same document, the same sources and the same instant
+  give the same compiled values on every target, wasm included. A document
+  has a digest; a film names itself by it.
+
+**Versions.** `scene: 0` until the language is frozen: a host accepts exactly
+the versions it knows and refuses others. From version 1, a minor version
+only adds; a host plays a document of its major version whose `needs` it
+meets, and a document never relies on a host ignoring what it does not know.
+
+## 13. What the language does not do
+
+- Run code, in any form, from any source.
+- Hold credentials.
+- Address the graphics budget.
+- Describe the host's own interface: its menus, its buttons, its pages.
+- Replace the baked forms: a pack and a tape stay what a film and a recorder
+  write. A document is what they are made from.
+
+## 14. Open decisions, gathered
+
+1. Where the model lives: a new crate above the camera and planetary crates.
+2. Imports resolved by the host, or flattened by the authoring tool.
+3. `select` as an operator, or `match` only.
+4. The columnar encoding of `features` and `series`, and the tiling threshold.
+5. Environment parts (sea, sky) as layers, or apart in `light`. This design
+   keeps them in `light`: they are not ordered among drawn things.
+6. Several imagery layers drawn together, with an order and an opacity.
+7. Aggregation layers on the GPU or the CPU.
+8. The depth buffer offered to a `host` layer, and on which hosts.
+9. Where the tool server runs.
+10. Whether a pose carries roll.
+
+## 15. What this design rests on, and what it has not read
+
+Read: the proposal; the overlay crate's public types (`OverlayMesh` and its
+four settings); the film's `Look` fields; the planetary `Sources` contract;
+the web package's declared options.
+
+Not read: the bodies of the camera's path functions; the overlay
+tessellation each host does today; the 3D Tiles decoder; the tape's session
+format; the handheld hosts. The layer catalogue has not been checked kind by
+kind against the engine's renderers: `grid`, `arc` and `model` are new work
+in full, and their cost is unknown.
