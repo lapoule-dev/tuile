@@ -75,12 +75,17 @@ fn run(args: &[String]) -> Result<String, String> {
             serde_json::to_string_pretty(&observe(params)).map_err(|e| e.to_string())
         }
         Some("fetch") => {
-            let cache = flag(args, "--cache").ok_or("fetch --cache <dir outside the repository>")?;
+            let cache =
+                flag(args, "--cache").ok_or("fetch --cache <dir outside the repository>")?;
             let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
             let only = flag(args, "--only");
             let m = Manifest::committed()?;
             let mut out = Vec::new();
-            for d in m.datasets.iter().filter(|d| d.fetch_agreed && !d.files.is_empty()) {
+            for d in m
+                .datasets
+                .iter()
+                .filter(|d| d.fetch_agreed && !d.files.is_empty())
+            {
                 if only.as_deref().is_some_and(|o| o != d.id) {
                     continue;
                 }
@@ -98,7 +103,11 @@ fn run(args: &[String]) -> Result<String, String> {
             let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
             let into = flag(args, "--into").ok_or("unpack --into <new dir>")?;
             let into = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&into))?;
-            if std::fs::read_dir(&into).map_err(|e| e.to_string())?.next().is_some() {
+            if std::fs::read_dir(&into)
+                .map_err(|e| e.to_string())?
+                .next()
+                .is_some()
+            {
                 return Err(format!("{}: not empty", into.display()));
             }
             let m = Manifest::committed()?;
@@ -128,7 +137,8 @@ fn run(args: &[String]) -> Result<String, String> {
                 .map_err(|e| e.to_string())
         }
         Some("fit") => {
-            let cache = flag(args, "--cache").ok_or("fit --cache <dir> --captures <dir> --out <file>")?;
+            let cache =
+                flag(args, "--cache").ok_or("fit --cache <dir> --captures <dir> --out <file>")?;
             let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
             let captures = flag(args, "--captures").ok_or("fit --captures <dir>")?;
             let threads: usize = flag(args, "--threads")
