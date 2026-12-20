@@ -340,6 +340,9 @@ language's own values.
 | `constraint` | a pose, the scene's queries | a corrected pose and a verdict | `keep_in_sight` and its kin |
 | `hand` | the gesture stream, the current pose, bounds | a pose | a way to steer |
 | `layer` | the layer's data, parameters, and — if it asks — the view | geometry: positions, colours, the layer's settings | a layer kind |
+| `surface` | at a point of a layer: its position, normal, the light reaching it, the layer's values | a colour | how a layer's surface looks |
+| `medium` | a height, a wavelength band, parameters | what the air does there: scattering, absorption, the shape of the scattering | the atmosphere's composition |
+| `sky` | a direction, the bodies, the eye's height, parameters | radiance, and the transmittance along a ray | the atmosphere as a whole |
 | `format` | a value, a locale | text | a number or date format |
 | `provider` | a request for a tile, a feature set, rows | bytes or rows | a place content comes from |
 | `scale` | a value | a number or a colour | a data mapping |
@@ -350,6 +353,63 @@ keeps a custom layer correct on every host and inside the memory envelope,
 and it is the line this design holds: an author may replace what is
 computed, never how the engine draws or what it loads.
 
+### Your own layer
+
+By any of the three roads, and the roads combine.
+
+- **Traced**: a function from the layer's data (and the clock) to geometry
+  in the language's shapes — points, paths, surfaces, instances of a model.
+  `@layer def wind_barbs(stations, t): …` becomes an expression and plays
+  everywhere. Most custom layers are this: an existing kind fed by an
+  author's own arithmetic.
+- **Sampled**: a mesh or a set of them, computed at authoring, by digest.
+- **A module** implementing `layer`, when the geometry must be rebuilt at
+  play time by logic the algebra cannot say.
+
+How its surface **looks** is a separate, optional piece, the `surface`
+interface: a traced function evaluated at each point drawn. Because it runs
+for every pixel, it is traced only — the engine compiles the expression
+into its own shading, for each graphics backend — never a module. The
+engine still owns depth, the air between the eye and the layer, the
+budget and the precision rules.
+
+### Your own atmosphere
+
+The atmosphere that ships is one model. An author may bring another, at one
+of three depths.
+
+1. **Its numbers** — `atmosphere.physical`: the profiles and coefficients of
+   the shipped model, each an expression. A dusty planet, a denser haze
+   layer, a different ozone column. No code.
+2. **Its composition** — the `medium` interface: what the air scatters and
+   absorbs at each height, as a traced function. The engine keeps its
+   integration, its tables and its refraction, and computes them from the
+   author's medium. This is how one writes Mars, a volcanic veil, or a
+   medium fitted to measurements, and everything that depends on the air —
+   the colour of the sun at the horizon, the aerial perspective on the
+   ground, the twilight — follows consistently.
+3. **The whole thing** — the `sky` interface: the author's own model gives
+   radiance and transmittance for a direction. Traced, the engine compiles
+   it and evaluates it per pixel; as a module or sampled, it fills tables
+   the engine reads (so it is refreshed as the sun moves, not per pixel).
+   The engine then lights the ground and fades distant layers from the
+   same answers, so the scene stays one picture.
+
+```yaml
+atmosphere:
+  use: my-air                       # defined by tracing, sampling or a module
+  with: { dust: 0.3 }
+```
+
+The fence is the same as for a layer: an author's atmosphere answers
+questions the engine asks, in the language's values; it does not draw. And
+`atmosphere: off` remains a model too — the one that answers nothing.
+
+Open: what a `sky` at depth 3 must also answer for the engine to light the
+ground and place the refracted bodies consistently (irradiance at the
+ground, the apparent elevation), and how much of the shipped model's
+calibration tests a replacement must pass to be called conforming.
+
 ### Which road, when
 
 | need | road |
@@ -357,6 +417,7 @@ computed, never how the engine draws or what it loads.
 | a camera or a law that is arithmetic over the scene's values | 1 |
 | a result of heavy or exotic computation, fixed once computed | 2 |
 | logic that must react at play time and that the algebra cannot say | 3 |
+| anything evaluated for every pixel: a surface's look, a sky | 1 only |
 
 The authoring packages try road 1 first and say why when it fails, naming
 the line. They never fall to road 3 silently: a module is a capability a

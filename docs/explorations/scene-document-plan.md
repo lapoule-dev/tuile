@@ -96,6 +96,7 @@ merged.
 | S8 | The Python package: operators, `compile`, the report, the still | S7 | write a scene in a notebook |
 | S8b | Tracing: a function written over the language's values in Python, TypeScript or Rust becomes an expression; the algebra widened (trigonometry, `select`, `integrate`, `filter`, `solve`) until today's cameras are expressible; sampled results as data | S8, S9 | write their own camera in their own language and have it play everywhere |
 | S8c | Modules: the extension interfaces, the sandboxed runtime in each host, fuel and determinism, digests | S8b | ship logic the algebra cannot say |
+| S8d | Traced expressions compiled into the engine's shading: a layer's `surface`, the air's `medium`, a whole `sky`; the shipped atmosphere re-expressed as the default `medium` with unchanged pictures | S8b | bring their own layer look and their own atmosphere |
 | S9 | The TypeScript package: generated types, a builder, `play` in the page's worker. `ViewerOptions` loses its scene options for one `scene`; the package's major version moves | S6 | write and embed a scene in a web page |
 | S10 | The camera's spans left to a hand (`look`, `orbit`, `free`, `scrub`), each with its planned fallback; chapters; a layer's tap and its closed actions | S6 | make a scene interactive |
 | S11 | The handheld apps play a scene, hand spans included; their scene-stating launch arguments and plist keys are removed | S10 | ship an interactive scene to a phone |
