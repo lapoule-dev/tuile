@@ -58,8 +58,7 @@ sit beside it.
 scene: 0                       # the language's version
 needs: [tilesets, models]      # capabilities the document requires
 
-define:     { … }              # named expressions and parts (section 5)
-sources:    { … }              # where bytes come from (section 6)
+define:     { … }              # named expressions, parts and sources (sections 5, 6)
 time:       { … }              # the date, and how fast it runs (section 7)
 sky:        { … }              # the sun, the Moon, the stars (section 7)
 atmosphere: { … }              # the air: what it scatters, hides and tints (section 7)
@@ -69,7 +68,7 @@ camera:     { … }              # a pose expression (section 9)
 passages:   [ … ]              # where a hand may take over (section 10)
 ```
 
-Nine parts, each optional but `scene`. An empty document is a globe under
+Eight parts, each optional but `scene`. An empty document is a globe under
 today's sky, seen from far, with the host's default sources.
 
 ### Two notations, one document
@@ -219,10 +218,54 @@ hosts simpler and offline play trivial; it is this design's leaning.
 
 ## 6. Sources
 
-A scene says where each of its sources comes from, **source by source**. One
-scene may take its relief from an asset service, its aerial pictures from a
-third party's tiles, and its fine imagery from the host's own tile service.
-Nothing about sources is global to a session.
+A source is where content comes from. It is **not a part of the document**:
+a part of its own would say twice what a layer already says. An `imagery`
+layer that names a raster source which exists only for that layer is one
+thing written in two places.
+
+So a source is written **where it is used**, and named only when it is
+shared.
+
+```yaml
+layers:
+  - name: aerial
+    kind: imagery
+    from: { tiles: { template: "https://tiles.example/{z}/{x}/{y}.webp", levels: [0, 19] } }
+    attribution: "© Example"
+```
+
+A source is named, in `define`, in the three cases where it is more than
+one layer's business:
+
+- **several things read it**: a flight's series feeds a trail, a 3D object
+  and the camera;
+- **nothing drawn reads it**: the relief feeds the ground, the camera's
+  clearance and every draped layer, and is no layer itself;
+- **a library provides it**: a set of sources shared by many scenes.
+
+```yaml
+define:
+  relief: { source: { gives: terrain, from: { asset-service: { service: main, asset: 1 } } } }
+  flight: { source: { gives: series, from: { url: "https://store.example/flight.mcap" },
+                      time: t, channels: [lon, lat, altitude, speed, climb_ms] } }
+ground: { ref: relief }
+layers:
+  - { name: track,  kind: trail, from: { ref: flight }, width_px: 3 }
+  - { name: glider, kind: model, model: { url: "https://store.example/glider.glb" },
+      from: { ref: flight }, at: clock }
+camera: { follow: { subject: { series: flight }, pitch_deg: 45, distance_m: 3500 } }
+```
+
+`ground` is the one place outside `layers` that takes a source: the relief
+is what everything stands on, and it is not ordered among drawn things.
+
+A scene still says where each of its contents comes from, **one by one**:
+one scene may take its relief from an asset service, its aerial pictures
+from a third party's tiles, and its fine imagery from the host's own tile
+service. Nothing about sources is global to a session.
+
+The longer example below writes every source as a definition, to show the
+forms side by side.
 
 A source has two independent sides.
 
@@ -232,7 +275,7 @@ A source has two independent sides.
   of naming the thing.
 
 ```yaml
-sources:
+define:            # each entry below is `name: { source: { … } }`, shortened here
   relief:
     gives: terrain
     from: { asset-service: { service: main, asset: 1 } }
@@ -268,7 +311,7 @@ sources:
 
 | `gives` | content | read by |
 |---|---|---|
-| `terrain` | a relief | the ground |
+| `terrain` | a relief | `ground` |
 | `raster` | pictures by tile | an `imagery` layer |
 | `tileset` | 3D Tiles content | a `tileset` layer |
 | `features` | vector features with declared attributes | data layers, `get` |
@@ -430,7 +473,7 @@ notion, one way to show, hide, fade, order and pick.
 ```yaml
 - name: towns              # what actions and hosts refer to
   kind: column             # below
-  data: towns              # a features or series source, where the kind reads one
+  from: { ref: towns }     # the layer's source: written here, or a named one
   visible: true            # bool expression of time
   opacity: 1               # number expression of time
   lit: false               # takes the sky's light, or keeps its colours
@@ -483,7 +526,7 @@ glider following its track is:
 - name: glider
   kind: model
   model: glider
-  data: flight
+  from: { ref: flight }
   at: clock                              # one instance, at the series' row for the clock
   orientation: { along: flight, bank: { get: bank_deg } }
   scale: 4
@@ -498,7 +541,7 @@ a data visualisation is written:
 ```yaml
 - name: population
   kind: column
-  data: towns
+  from: { ref: towns }
   position: { place: [ { get: lon }, { get: lat } ] }
   radius_m: 800
   height_m: { scale: { of: { get: inhabitants }, kind: sqrt, domain: [0, 2e6], range: [0, 40000] } }
