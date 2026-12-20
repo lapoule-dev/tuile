@@ -74,7 +74,102 @@ fn run(args: &[String]) -> Result<String, String> {
             };
             serde_json::to_string_pretty(&observe(params)).map_err(|e| e.to_string())
         }
-        Some(other) => Err(format!("unknown command {other:?}: manifest, observe")),
+        Some("fetch") => {
+            let cache = flag(args, "--cache").ok_or("fetch --cache <dir outside the repository>")?;
+            let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
+            let only = flag(args, "--only");
+            let m = Manifest::committed()?;
+            let mut out = Vec::new();
+            for d in m.datasets.iter().filter(|d| d.fetch_agreed && !d.files.is_empty()) {
+                if only.as_deref().is_some_and(|o| o != d.id) {
+                    continue;
+                }
+                out.extend(tuile_air_calibration::fetch::fetch(&cache, d)?);
+            }
+            if let Some(o) = &only {
+                if !m.datasets.iter().any(|d| &d.id == o && d.fetch_agreed) {
+                    return Err(format!("{o}: the owner has not agreed to fetch it"));
+                }
+            }
+            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())
+        }
+        Some("unpack") => {
+            let cache = flag(args, "--cache").ok_or("unpack --cache <dir> --into <new dir>")?;
+            let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
+            let into = flag(args, "--into").ok_or("unpack --into <new dir>")?;
+            let into = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&into))?;
+            if std::fs::read_dir(&into).map_err(|e| e.to_string())?.next().is_some() {
+                return Err(format!("{}: not empty", into.display()));
+            }
+            let m = Manifest::committed()?;
+            let sky = m.dataset("sky-measurements-2014")?;
+            let mut n = 0;
+            for f in sky.files.iter().filter(|f| f.name.ends_with(".7z")) {
+                let path = tuile_air_calibration::fetch::verified(&cache, sky, &f.name)?;
+                let ok = std::process::Command::new("bsdtar")
+                    .arg("-xf")
+                    .arg(&path)
+                    .arg("-C")
+                    .arg(&into)
+                    .status()
+                    .map_err(|e| format!("bsdtar: {e}"))?
+                    .success();
+                if !ok {
+                    return Err(format!("bsdtar failed on {}", f.name));
+                }
+                n += 1;
+            }
+            json(serde_json::json!({ "unpacked": n, "into": into }))
+        }
+        Some("derive") => {
+            let cache = flag(args, "--cache").ok_or("derive --cache <dir>")?;
+            let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
+            serde_json::to_string_pretty(&tuile_air_calibration::program::derive(&cache)?)
+                .map_err(|e| e.to_string())
+        }
+        Some("fit") => {
+            let cache = flag(args, "--cache").ok_or("fit --cache <dir> --captures <dir> --out <file>")?;
+            let cache = tuile_air_calibration::fetch::check_cache(std::path::Path::new(&cache))?;
+            let captures = flag(args, "--captures").ok_or("fit --captures <dir>")?;
+            let threads: usize = flag(args, "--threads")
+                .map(|t| t.parse().map_err(|_| "--threads takes a count"))
+                .transpose()?
+                .unwrap_or(4)
+                .clamp(1, 8);
+            let measure_only = args.iter().any(|a| a == "--measure");
+            let out = flag(args, "--out");
+            if !measure_only && out.is_none() && flag(args, "--fit-on").is_none() {
+                return Err("fit --out <candidate file outside the repository>".into());
+            }
+            let report = tuile_air_calibration::program::fit(
+                &cache,
+                std::path::Path::new(&captures),
+                threads,
+                measure_only,
+                out.as_deref().map(std::path::Path::new),
+                flag(args, "--fit-on").as_deref(),
+                flag(args, "--anisotropy")
+                    .map(|g| {
+                        g.parse::<f64>()
+                            .ok()
+                            .filter(|g| (0.0..0.99).contains(g))
+                            .ok_or("--anisotropy takes a number in [0, 0.99)")
+                    })
+                    .transpose()?,
+            )?;
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+        }
+        Some(other) => Err(format!(
+            "unknown command {other:?}: manifest, observe, fetch, unpack, derive, fit"
+        )),
         None => Err("a command: manifest, observe".into()),
     }
+}
+
+/// The value after `name` in `args`.
+fn flag(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }

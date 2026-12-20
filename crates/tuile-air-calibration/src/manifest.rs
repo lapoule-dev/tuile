@@ -58,9 +58,15 @@ pub struct Dataset {
     /// What it constrains.
     pub pins: Vec<String>,
     pub citation: String,
-    /// The SHA-256 of the file, once fetched with the owner's agreement.
-    pub sha256: String,
+    /// Its files, each with the SHA-256 recorded when it was first fetched
+    /// with the owner's agreement.
+    #[serde(default)]
+    pub files: Vec<DataFile>,
     /// The owner agreed to fetch it.
+    #[serde(default)]
+    pub fetch_agreed: bool,
+    /// Its digests are recorded and it may feed the defaults: fetched with
+    /// the owner's agreement.
     pub approved: bool,
     /// When its terms were read, `YYYY-MM-DD`.
     pub terms_read: String,
@@ -68,6 +74,16 @@ pub struct Dataset {
     pub note: String,
     /// What its own documentation states about its quality.
     pub quality: Quality,
+}
+
+/// One file of a dataset: where it is fetched from, the name it is kept
+/// under, and its SHA-256 (empty until first fetched).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DataFile {
+    pub name: String,
+    pub url: String,
+    pub sha256: String,
 }
 
 /// What a dataset's documentation states about its quality, each field
@@ -144,6 +160,14 @@ impl Manifest {
         Self::parse(MANIFEST)
     }
 
+    /// The entry `id`.
+    pub fn dataset(&self, id: &str) -> Result<&Dataset, String> {
+        self.datasets
+            .iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| format!("no dataset {id:?} in the manifest"))
+    }
+
     pub fn parse(text: &str) -> Result<Self, String> {
         let m: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         m.check()?;
@@ -200,7 +224,19 @@ impl Manifest {
                     d.id
                 ));
             }
-            if d.approved && d.sha256.len() != 64 {
+            if d.files.iter().any(|f| !f.sha256.is_empty()) && !d.fetch_agreed {
+                return Err(format!(
+                    "{}: a digest recorded without the owner's agreement to fetch",
+                    d.id
+                ));
+            }
+            if d.approved && !d.fetch_agreed {
+                return Err(format!(
+                    "{}: approved without the owner's agreement to fetch",
+                    d.id
+                ));
+            }
+            if d.approved && (d.files.is_empty() || d.files.iter().any(|f| f.sha256.len() != 64)) {
                 return Err(format!(
                     "{}: approved without the SHA-256 of what was agreed",
                     d.id
@@ -280,16 +316,50 @@ impl Sources {
 mod tests {
     use super::*;
 
+    /// Approved, with one file and its digest.
+    fn agree(d: &mut Dataset) {
+        d.fetch_agreed = true;
+        d.approved = true;
+        d.files = vec![DataFile {
+            name: "a".into(),
+            url: "https://example.org/a".into(),
+            sha256: "0".repeat(64),
+        }];
+    }
+
     #[test]
-    fn the_committed_manifest_holds_and_nothing_is_fetched_yet() {
+    fn the_committed_manifest_holds_and_only_what_the_owner_agreed_is_fetched() {
         let m = Manifest::committed().unwrap_or_else(|e| panic!("{e}"));
         assert!(m.datasets.len() >= 20);
-        // Until the owner agrees, nothing may feed the defaults.
+        // What feeds the defaults has a digest for every file.
         assert!(m
             .datasets
             .iter()
-            .all(|d| !d.approved && d.sha256.is_empty()));
-        assert!(m.datasets.iter().all(|d| !d.may_feed_the_defaults()));
+            .all(|d| !d.may_feed_the_defaults() || d.files.iter().all(|f| f.sha256.len() == 64)));
+        // The owner agreed to fetch seven entries (20 Dec.); six were
+        // fetched (Bucholtz 1995 is behind a paywall) and only they feed.
+        let mut feeding: Vec<&str> = m
+            .datasets
+            .iter()
+            .filter(|d| d.may_feed_the_defaults())
+            .map(|d| d.id.as_str())
+            .collect();
+        feeding.sort();
+        assert_eq!(
+            feeding,
+            [
+                "bodhaine-1999",
+                "opac-4",
+                "ozone-cross-sections-serdyuchenko",
+                "rolo-lunar-model",
+                "sky-measurements-2014",
+                "us-standard-atmosphere-1976",
+            ]
+        );
+        let agreed = m.datasets.iter().filter(|d| d.fetch_agreed).count();
+        assert_eq!(agreed, 7);
+        // Nothing needing an account was agreed.
+        assert!(m.datasets.iter().all(|d| !(d.fetch_agreed && d.account)));
     }
 
     #[test]
@@ -305,17 +375,28 @@ mod tests {
         assert!(with(&|d| {
             d.owner = true;
             d.approved = true;
-            d.sha256 = "0".repeat(64);
+            agree(d);
         })
         .is_err());
         assert!(with(&|d| {
             d.verdict = Verdict::X;
             d.approved = true;
-            d.sha256 = "0".repeat(64);
+            agree(d);
         })
         .is_err());
-        // Approved means a digest of what was agreed.
-        assert!(with(&|d| d.approved = true).is_err());
+        // Approved means a digest of what was agreed, and a digest means
+        // the owner agreed to the fetch.
+        assert!(with(&|d| {
+            d.files.clear();
+            d.approved = true;
+        })
+        .is_err());
+        assert!(with(&|d| d.fetch_agreed = false).is_err());
+        assert!(with(&|d| {
+            d.fetch_agreed = false;
+            d.approved = false;
+        })
+        .is_err());
         assert!(with(&|d| d.licence = String::new()).is_err());
         let mut twice = base.clone();
         twice.datasets.push(twice.datasets[0].clone());
@@ -326,7 +407,7 @@ mod tests {
         assert_eq!(d.verdict, Verdict::C);
         d.owner = false;
         d.approved = true;
-        d.sha256 = "0".repeat(64);
+        agree(d);
         assert!(ok.check().is_ok());
         assert!(ok.datasets[0].may_feed_the_defaults());
     }
@@ -349,7 +430,7 @@ mod tests {
         d.owner = false;
         d.account = false;
         d.approved = true;
-        d.sha256 = "0".repeat(64);
+        agree(d);
         assert!(m.check().is_ok());
         let d = &m.datasets[i];
         assert!(d.may_feed_the_defaults());

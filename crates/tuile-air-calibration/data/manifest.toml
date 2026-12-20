@@ -44,11 +44,16 @@ owner = false
 account = false
 pins = ["rayleigh column and scale height", "refractivity profile"]
 citation = "NOAA, NASA, USAF, U.S. Standard Atmosphere, 1976, U.S. Government Printing Office, Washington D.C."
-sha256 = ""
-approved = false
+fetch_agreed = true
+approved = true
 terms_read = "2026-12-20"
 note = ""
 quality = { uncertainty = "not documented", traceability = "a defined model atmosphere, not a measurement", resolution = "tables to 1000 km; a different model above 86 km", coverage = "one mid-latitude mean atmosphere", years = "1976", url = "https://ntrs.nasa.gov/citations/19770009539" }
+
+[[dataset.files]]
+name = "19770009539.pdf"
+url = "https://ntrs.nasa.gov/api/citations/19770009539/downloads/19770009539.pdf"
+sha256 = "23eb6b68346d4abc6071fc598872d51c40cf8c613d1a5d1006c6261bcd09dcea"
 
 [[dataset]]
 id = "bodhaine-1999"
@@ -61,11 +66,16 @@ owner = false
 account = false
 pins = ["rayleigh optical depth by wavelength and pressure"]
 citation = "Bodhaine, B. A., Wood, N. B., Dutton, E. G., Slusser, J. R., J. Atmos. Oceanic Technol. 16 (1999) 1854-1861."
-sha256 = ""
-approved = false
+fetch_agreed = true
+approved = true
 terms_read = "2026-12-20"
 note = ""
 quality = { uncertainty = "no figure in the abstract; errors stated to rival aerosol depth in the UV for older formulas", traceability = "first principles, refractive index of air, current physical constants", resolution = "any wavelength, pressure, CO2", coverage = "any standard atmosphere", years = "1999", url = "https://doi.org/10.1175/1520-0426(1999)016<1854:ORODC>2.0.CO;2" }
+
+[[dataset.files]]
+name = "rayleighOpticalDepth.pdf"
+url = "https://reef.atmos.colostate.edu/~odell/at721/resources/rayleighOpticalDepth.pdf"
+sha256 = "e81ff2a075595a094f34e651d879c71a4aa63eac55969a009aaee88a65a4e835"
 
 [[dataset]]
 id = "bucholtz-1995"
@@ -78,7 +88,7 @@ owner = false
 account = false
 pins = ["rayleigh optical depth and depolarisation, cross-check"]
 citation = "Bucholtz, A., Appl. Opt. 34 (1995) 2765-2773."
-sha256 = ""
+fetch_agreed = true
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -95,11 +105,16 @@ owner = false
 account = false
 pins = ["ozone absorption ratios between the three channels"]
 citation = "Gorshelev et al. and Serdyuchenko et al., Atmos. Meas. Tech. 7 (2014) 609-624 and 625-636."
-sha256 = ""
-approved = false
+fetch_agreed = true
+approved = true
 terms_read = "2026-12-20"
 note = ""
 quality = { uncertainty = "absolute better than 3 % over most of the range; wavelength better than 0.005 nm", traceability = "laboratory Fourier-transform and echelle spectroscopy", resolution = "0.02 to 0.06 nm UV-visible, 0.12 to 0.24 nm IR; sampled at 0.01 nm", coverage = "213 to 1100 nm, 193 to 293 K in 10 K steps", years = "2014", url = "https://amt.copernicus.org/articles/7/609/2014/" }
+
+[[dataset.files]]
+name = "SerdyuchenkoGorshelev5digits_latest.dat"
+url = "https://zenodo.org/api/records/5793207/files/SerdyuchenkoGorshelev5digits_latest.dat/content"
+sha256 = "b5001c303b8cd74e92b906e443f30b7141432d9f5ff2071e248351f77db51fdb"
 
 [[dataset]]
 id = "ozone-column-climatology"
@@ -112,7 +127,6 @@ owner = true
 account = true
 pins = ["ozone column by season"]
 citation = ""
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -129,11 +143,16 @@ owner = false
 account = false
 pins = ["aerosol single-scattering albedo, asymmetry and Angstrom exponent by type"]
 citation = "Hess, Koepke & Schult, BAMS 79 (1998) 831-844; Koepke, Gasteiger & Hess, ACP 15 (2015) 5947-5956."
-sha256 = ""
-approved = false
+fetch_agreed = true
+approved = true
 terms_read = "2026-12-20"
 note = ""
 quality = { uncertainty = "no error bars; spheroid against sphere: phase function up to 60 %, asymmetry under 2 %", traceability = "a compiled model of aerosol components, not a measurement", resolution = "not documented", coverage = "component mixtures by type and humidity", years = "1998, mineral shapes 2015, repacked 2022", url = "https://acp.copernicus.org/articles/15/5947/2015/" }
+
+[[dataset.files]]
+name = "opac_40b.zip"
+url = "https://zenodo.org/api/records/7275005/files/opac_40b.zip/content"
+sha256 = "561d95f60e7151861f0114f7e654b85fb763ed367263ba76255780fc735d110d"
 
 [[dataset]]
 id = "aeronet-v3"
@@ -146,7 +165,6 @@ owner = true
 account = false
 pins = ["aerosol optical depth at 550 nm", "aerosol single-scattering albedo and asymmetry at sites", "almucantar sky radiance"]
 citation = "Giles et al., AMT 12 (2019); Sinyuk et al., AMT 13 (2020); Dubovik et al., J. Atmos. Sci. 59 (2002)."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -163,7 +181,6 @@ owner = true
 account = false
 pins = ["the Sun's spectral weights at the three wavelengths"]
 citation = "Coddington et al., Geophys. Res. Lett. 48 (2021), doi:10.1029/2020GL091709."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -180,7 +197,6 @@ owner = true
 account = false
 pins = ["ground irradiance end to end in one defined atmosphere"]
 citation = "ASTM G173-03, Standard Tables for Reference Solar Spectral Irradiances."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -197,11 +213,216 @@ owner = false
 account = false
 pins = ["sky radiance over the whole dome"]
 citation = "Kider et al., A Framework for the Experimental Comparison of Solar and Skydome Illumination, ACM TOG 33 (2014)."
-sha256 = ""
-approved = false
+fetch_agreed = true
+approved = true
 terms_read = "2026-12-20"
 note = ""
 quality = { uncertainty = "not documented", traceability = "not documented", resolution = "not documented", coverage = "one rooftop site (42.44 N); 20 captures over two days", years = "2013", url = "https://github.com/spectralskylight/sky-measurements-2014" }
+
+[[dataset.files]]
+name = "README.md"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/README.md"
+sha256 = "e267435335555f49fdcaabdabfb7c7a48c5e9c42b064f4714b6d5635b521394e"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.09.30.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.09.30.00.txt"
+sha256 = "a424f5b217d07aa5a8099b1bffdf1bdce81aa8a862569a3309f354bfe53073e9"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.09.45.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.09.45.00.txt"
+sha256 = "4b74ea4ff80666c70030ea9543b3ee9a8166d8fe412cc68651a1f6729ba5e68c"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.10.00.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.10.00.00.txt"
+sha256 = "9cf0c6cdaec4cbfa9b9b52457df69481f5061dc6d520d8d43ceb43775b1a5749"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.10.15.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.10.15.00.txt"
+sha256 = "e580abe190a200237e75ddf3d9d79195c7764aafbd985bc53e020b6b286f9b28"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.10.30.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.10.30.00.txt"
+sha256 = "fdc1082235e2019c0cc1c40afde3d3148c75845ee7077ec529f365c49d1d80ba"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.10.45.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.10.45.00.txt"
+sha256 = "ccfa0401b36cfbd0a4c98ad3f5aca75b4bc20d76e800c2e0fece3dd7f66d2084"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.11.00.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.11.00.00.txt"
+sha256 = "3500e5d0f46b9c370d7d03fba10c7d2387174be9ebcefc80a2bbb3af0d242328"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.11.15.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.11.15.00.txt"
+sha256 = "9366c9681aa057cf27132fa70999c0e5769d2054ee6db466e19f2564f97e7d90"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.11.30.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.11.30.00.txt"
+sha256 = "feb4bfefbc8595e57291d763cd2b4a2d946db3e7da4f2aebf137a6ba25e1832a"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.11.45.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.11.45.00.txt"
+sha256 = "f1e8f9540b69321ca0f2e929c9bc49e300041e6261c711b7b3622bfd9b0385de"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.12.00.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.12.00.00.txt"
+sha256 = "625b0f0b0e947ec12298be0e7990d49771232dcb9b65d7755e0a0e2f72c97327"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.12.15.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.12.15.00.txt"
+sha256 = "6165759245be16ef06fc4368edc564794795904d4fb2f301aab723b6eef5e77d"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.12.30.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.12.30.00.txt"
+sha256 = "d044f2b314435cac6dc67626344800e513ec0a203b562871f23b69acbcb4f3fb"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.12.45.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.12.45.00.txt"
+sha256 = "3b8bf3a1fad0af269e7f419bf18b22adaec4c6a1aa91308c3e1ebe4f899abaa9"
+
+[[dataset.files]]
+name = "data__2013-05-27__IRRADIANCE__2013.05.27.13.00.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/IRRADIANCE/2013.05.27.13.00.00.txt"
+sha256 = "fde2a54fc361d721df6135a0f22233812ff8d5cab84cc3d82300198218ab8ea6"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___09.30.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___09.30.00.7z"
+sha256 = "7d14e0e1667a33e956031f1b77eca97938272e7b42c4c15dcdc99aaad53bdd3a"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___09.45.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___09.45.00.7z"
+sha256 = "e950564cd015a48beedc08438ea7322aad3ce37c55f5f2c62373fd0c8962f510"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___10.00.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___10.00.00.7z"
+sha256 = "67f6795db4aeb47929ae4f681efbf9ca041733581a153c1f73bfe9a1e03040c8"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___10.15.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___10.15.00.7z"
+sha256 = "f05f4800981157af91aa9a7f285353a09516e726803bb0297c955bb35a759d27"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___10.30.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___10.30.00.7z"
+sha256 = "d91ab7c575984fba2c571dacfd891f857c8e57b6a62f2828165b09fac6ece894"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___10.45.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___10.45.00.7z"
+sha256 = "ba1c87ca833ce7308f1b32c5174c29efa0b61e3fe08daae4d226604424aafba8"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___11.00.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___11.00.00.7z"
+sha256 = "4045cb93fd1d6595ba8de720f54669b73e456b936b89c51ca2be1a261a628088"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___11.15.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___11.15.00.7z"
+sha256 = "b35bab9e28d08695a313915d3a853d221f60ed90b54e19cbd794c03251673337"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___11.30.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___11.30.00.7z"
+sha256 = "9fe37d2a262753f24d6cd133db779a7e0f8d6b694a5ec030c447dff37aad1fdb"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___11.45.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___11.45.00.7z"
+sha256 = "14a43c74a8a4c33f91030d9726d8ab298055daa9bbe4fd37c02e49bb0513455f"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___12.00.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___12.00.00.7z"
+sha256 = "05ccb29ca34a054cf8018c71cd05a3440e74d2f9620c929987a75642a0bcf378"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___12.15.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___12.15.00.7z"
+sha256 = "3a9e26a5d366c978dca1f94924679b0e3c0101de553d147ce60c7b8647a97543"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___12.30.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___12.30.00.7z"
+sha256 = "627489da4f4941956186f4d3e10f3defbe41408a310f0fe7b312bf5473caa665"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___12.45.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___12.45.00.7z"
+sha256 = "8172248a39f87a6f12c137ac1c0d154575aa58706a303b31ab2d0ca0c0ac4539"
+
+[[dataset.files]]
+name = "data__2013-05-27__RADIANCE__2013-05-27___13.30.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-05-27/RADIANCE/2013-05-27___13.30.00.7z"
+sha256 = "2869ab8abfc2e85aedda095e10f0db24b901b747e1cd13d9e6dea716c72b4cde"
+
+[[dataset.files]]
+name = "data__2013-09-24__IRRADIANCE__2013.09.24.07.50.03.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/IRRADIANCE/2013.09.24.07.50.03.txt"
+sha256 = "aa3107a5bd02f1fc25cbc4e9c32a219932ef0c6c6757db844b434b48fb489a8f"
+
+[[dataset.files]]
+name = "data__2013-09-24__IRRADIANCE__2013.09.24.13.10.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/IRRADIANCE/2013.09.24.13.10.00.txt"
+sha256 = "9ec880684a377b6f0e9723ca99f998cd18adea4aeb01855e2df9638c83ccfe0c"
+
+[[dataset.files]]
+name = "data__2013-09-24__IRRADIANCE__2013.09.24.13.20.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/IRRADIANCE/2013.09.24.13.20.00.txt"
+sha256 = "727457dc9c26f015ef8c28cdbfc58a9c2012af9dc6b4ffb8c8e1aad35275a9a5"
+
+[[dataset.files]]
+name = "data__2013-09-24__IRRADIANCE__2013.09.24.13.30.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/IRRADIANCE/2013.09.24.13.30.00.txt"
+sha256 = "773d890406ca525eb717e66e2ac191a06770fab82210ea119151f6ad6c521445"
+
+[[dataset.files]]
+name = "data__2013-09-24__IRRADIANCE__2013.09.24.13.40.00.txt"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/IRRADIANCE/2013.09.24.13.40.00.txt"
+sha256 = "eda8992eab5d927aeb1b155cc1b4da7dd5c8d2864a048e0c4840fb116a7fef86"
+
+[[dataset.files]]
+name = "data__2013-09-24__RADIANCE__2013-09-24___07.50.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/RADIANCE/2013-09-24___07.50.00.7z"
+sha256 = "9f85d51fe8f4587f4cddd9377abeb5183fc271225333d45e172a50fd8462149e"
+
+[[dataset.files]]
+name = "data__2013-09-24__RADIANCE__2013-09-24___13.10.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/RADIANCE/2013-09-24___13.10.00.7z"
+sha256 = "93ceb9a8445f9961745f4d772f8c1de73e06c4d8070c6fd0fe9b16f1853842a1"
+
+[[dataset.files]]
+name = "data__2013-09-24__RADIANCE__2013-09-24___13.20.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/RADIANCE/2013-09-24___13.20.00.7z"
+sha256 = "123458e034ca3e0be3bb67d19c9ef148c216a3c1a23df490e6348e4e3af4e540"
+
+[[dataset.files]]
+name = "data__2013-09-24__RADIANCE__2013-09-24___13.30.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/RADIANCE/2013-09-24___13.30.00.7z"
+sha256 = "f74de1925f489caa42d1002b59876fc0888430093033a7568512fa6a2f5eea3a"
+
+[[dataset.files]]
+name = "data__2013-09-24__RADIANCE__2013-09-24___13.40.00.7z"
+url = "https://raw.githubusercontent.com/spectralskylight/sky-measurements-2014/master/data/2013-09-24/RADIANCE/2013-09-24___13.40.00.7z"
+sha256 = "90c01b2a0067466a568f5037cf472555dc5c6ea3b5cbe05d7e54ddf0a5f27c57"
 
 [[dataset]]
 id = "fitted-sky-model-2021"
@@ -214,7 +435,6 @@ owner = true
 account = false
 pins = ["sky radiance and transmittance at any geometry (an oracle)"]
 citation = "Wilkie et al., ACM TOG 40 (2021)."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = "The data's licence is not stated: a case of no licence, not of restrictive terms, as the analytic model of 2012; left for the owner."
@@ -231,7 +451,6 @@ owner = false
 account = false
 pins = ["sky radiance by direction (a model, cross-check)"]
 citation = "Hosek & Wilkie, ACM TOG 31 (2012)."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = "Owner's decision (2026-12-20): no licence is stated; the files may feed the fit and are never shipped."
@@ -248,7 +467,6 @@ owner = true
 account = false
 pins = ["radiance in spherical geometry, limb and deep twilight (an oracle)"]
 citation = "Mayer & Kylling, ACP 5 (2005); Emde et al., GMD 9 (2016)."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -265,7 +483,6 @@ owner = true
 account = true
 pins = ["ground irradiance, direct and diffuse, by sun elevation"]
 citation = "Driemel et al., ESSD 10 (2018)."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = "Owner's decision (2026-12-20): what ships is the fit's result, not the data; the data may feed the fit and never leaves the machine that fits. Still waits on the owner for the account."
@@ -282,11 +499,16 @@ owner = false
 account = false
 pins = ["the Moon's disc-integrated irradiance by phase"]
 citation = "Kieffer & Stone, The spectral irradiance of the Moon, AJ 129 (2005)."
-sha256 = ""
-approved = false
+fetch_agreed = true
+approved = true
 terms_read = "2026-12-20"
 note = ""
 quality = { uncertainty = "relative under 1 %; absolute 5 to 10 % from a summary, not confirmed in the paper", traceability = "absolute scale on Vega and returned lunar samples", resolution = "32 bands, 350 to 2450 nm", coverage = "phase and libration over years of imaging", years = "2005", url = "https://www.usgs.gov/publications/spectral-irradiance-moon" }
+
+[[dataset.files]]
+name = "kieffer-stone-2005.pdf"
+url = "https://iopscience.iop.org/article/10.1086/430185/pdf"
+sha256 = "1666a5414916c2e38fcf34097aad3794cc1aae9d4a7d090bef2a049219316e96"
 
 [[dataset]]
 id = "published-laws"
@@ -299,7 +521,6 @@ owner = false
 account = false
 pins = ["the Moon's phase law", "the Sun's limb darkening"]
 citation = "Allen's Astrophysical Quantities; Hestroffer & Magnan, A&A 333 (1998)."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -316,7 +537,6 @@ owner = true
 account = true
 pins = ["ground albedo by place", "aerosol optical depth climatology", "aerosol extinction profiles"]
 citation = ""
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -333,7 +553,6 @@ owner = true
 account = true
 pins = ["aerosol optical depth and species, 3-D extinction"]
 citation = ""
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -350,7 +569,6 @@ owner = true
 account = false
 pins = ["aerosol extinction at the ground (Koschmieder: 3.912 / visual range)"]
 citation = ""
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -367,7 +585,6 @@ owner = true
 account = false
 pins = ["the limb seen from orbit"]
 citation = ""
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""
@@ -384,7 +601,6 @@ owner = true
 account = false
 pins = ["the shape of the sky's luminance"]
 citation = "CIE S 011/E:2003, ISO 15469:2004."
-sha256 = ""
 approved = false
 terms_read = "2026-12-20"
 note = ""

@@ -18,5 +18,7 @@ workspace = true
 glam = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The datasets' digests, checked on every fetch and every read.
+sha2 = "0.11"
 toml = "1.1"
 tuile-atmosphere = { version = "0.19.0", path = "../tuile-atmosphere" }
