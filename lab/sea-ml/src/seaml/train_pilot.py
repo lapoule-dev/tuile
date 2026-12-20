@@ -143,6 +143,7 @@ def main() -> None:
     ap.add_argument("--every-min", type=float, default=10.0)
     ap.add_argument("--until", default=None)
     ap.add_argument("--labels", type=Path, default=None, help="depth labels tree (seaml.labels)")
+    ap.add_argument("--widths", default="16,32,48,64", help="the U-Net's channels at each level")
     a = ap.parse_args()
 
     end = deadline(a.until)
@@ -160,7 +161,8 @@ def main() -> None:
         drop_last=sh,
     )
     train, val = mk(sets["train"], True), mk(sets["val"], False)
-    net = UNet(cin=3).to(dev)
+    widths = tuple(int(x) for x in a.widths.split(","))
+    net = UNet(cin=3, widths=widths).to(dev)
     opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=1e-4)
     steps_total = a.epochs * max(1, len(train))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps_total)

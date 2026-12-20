@@ -153,6 +153,18 @@ def main() -> None:
     ap.add_argument("--per-site", type=int, default=500)
     ap.add_argument("--until", default=None, help="local HH:MM to stop at")
     ap.add_argument("--sites", default=",".join(PILOT))
+    ap.add_argument(
+        "--min-water",
+        type=float,
+        default=0.0,
+        help="skip a window whose water share (JRC >= 50 %% or CWT water) is below this",
+    )
+    ap.add_argument(
+        "--keep",
+        type=int,
+        default=None,
+        help="stop a site once this many windows are on disk (default: every candidate)",
+    )
     a = ap.parse_args()
 
     import aerial.bing as ab
@@ -166,23 +178,38 @@ def main() -> None:
     journal = a.out / "journal.jsonl"
     a.out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
+    dry_path = a.out / "dry.txt"
+    dry = set(dry_path.read_text().split()) if dry_path.exists() else set()
     for name in a.sites.split(","):
         site = by_name[name]
-        made = skipped = holes = 0
+        made = skipped = holes = dried = 0
         for w in block(site.lon, site.lat, a.per_site):
             if time.time() > end:
                 print(f"deadline reached at {name}", flush=True)
                 return
+            if a.keep is not None and made + skipped >= a.keep:
+                break
             p = sample_path(a.out, name, w)
             if p.exists():
                 skipped += 1
+                continue
+            key = f"{name}/{p.stem}"
+            if key in dry:
+                dried += 1
+                continue
+            # The masks first: a dry window costs no imagery request.
+            mask = cwt_mask(w, ter)
+            occ = jrc_occurrence(w)
+            if float((((occ >= 50) & (occ <= 100)) | (mask == 1)).mean()) < a.min_water:
+                dry.add(key)
+                with dry_path.open("a") as f:
+                    f.write(key + "\n")
+                dried += 1
                 continue
             img = imagery(w, bing, a.cache / "bing")
             if img is None:
                 holes += 1
                 continue
-            mask = cwt_mask(w, ter)
-            occ = jrc_occurrence(w)
             write_once(
                 p,
                 imagery=img,
@@ -214,7 +241,7 @@ def main() -> None:
                     f"{time.time() - t0:.0f}s",
                     flush=True,
                 )
-        print(f"{name} done: {made} new, {skipped} kept, {holes} holes", flush=True)
+        print(f"{name} done: {made} new, {skipped} kept, {holes} holes, {dried} dry", flush=True)
 
 
 if __name__ == "__main__":
