@@ -468,8 +468,11 @@ mod tests {
         let air = AerialPerspective::new(eye_at(0.0, 0.0, 0.0), DVec3::ZERO, &noon(), 1.0);
         let whole_column: Vec<f64> = (0..3)
             .map(|c| {
-                (-f64::from(RAYLEIGH_SCATTERING[c] * RAYLEIGH_SCALE_HEIGHT)
-                    - f64::from(MIE_SCATTERING * MIE_SCALE_HEIGHT))
+                // In f64 as `transmittance` works, each constant widened
+                // before the product: a product rounded in f32 is off by
+                // more than the bound below allows.
+                (-f64::from(RAYLEIGH_SCATTERING[c]) * f64::from(RAYLEIGH_SCALE_HEIGHT)
+                    - f64::from(MIE_SCATTERING) * f64::from(MIE_SCALE_HEIGHT))
                 .exp()
             })
             .collect();
