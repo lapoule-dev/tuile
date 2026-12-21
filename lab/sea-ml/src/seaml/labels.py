@@ -12,6 +12,10 @@ request and cached, then sampled at the footprint grid's cell centres (bilinear,
 - swissBATHY3D (`swissbathy3d`): the Swiss lakes' beds, 2 m in LV95 with LN02 heights, swisstopo (open
   data, attribution); depth is the lake's mean level less the bed. It takes precedence where it has data.
 
+The marine products give heights above the sea, so a lake never takes its depth from them (Michigan's surface
+stands at 176 m: its bed at -5 m is 181 m of water, not 5). Nor does ground known to be dry: a polder lies
+below the sea without being under water.
+
     python -m seaml.labels --data data/pilot --out data/pilot-labels --cache cache/labels
 """
 
@@ -27,6 +31,7 @@ import requests
 
 from .harvest import footprint_grid, write_once
 from .mercator import Window
+from .sites import SITES
 
 UA = "tuile-sea-lab/0.1 (research dataset)"
 EMODNET = "https://ows.emodnet-bathymetry.eu/wcs"
@@ -34,6 +39,9 @@ SOURCES = {"none": 0, "emodnet": 1, "swissbathy3d": 2, "gebco": 3}
 
 # Site -> (swissBATHY3D lake directory under the cache, the lake's mean level in metres LN02).
 LAKES = {"leman-lavaux": ("swissbathy3d/lacleman", 372.0)}
+# Where the marine products say nothing true: the lakes, and the Loire at Saumur, where EMODnet still answers
+# (0.2 m in the median, far from any sea).
+INLAND = {s.name for s in SITES if s.kind == "lake"} | {"loire-saumur"}
 _MOSAICS: dict[str, tuple[np.ndarray, float, float, float]] = {}
 
 
@@ -166,6 +174,12 @@ def depth_of(elevation: np.ndarray) -> np.ndarray:
     return np.where(elevation < 0, -elevation, np.nan)
 
 
+def dry(jrc: np.ndarray, cwt: np.ndarray) -> np.ndarray:
+    """Where the sample knows the ground and neither source calls it water (as `train_pilot` reads them)."""
+    water = ((jrc >= 50) & (jrc <= 100)) | (cwt == 1)
+    return ((jrc <= 100) | (cwt != 255)) & ~water
+
+
 def windows_of(site_dir: Path) -> list[tuple[Path, Window]]:
     out = []
     for f in sorted(site_dir.glob("*.npz")):
@@ -191,8 +205,9 @@ def main() -> None:
         east = max(float(g[0].max()) for g in grids) + 0.01
         south = min(float(g[1].min()) for g in grids) - 0.01
         north = max(float(g[1].max()) for g in grids) + 0.01
-        src = emodnet(west, south, east, north, a.cache)
-        world = gebco(site_dir.name, a.cache)
+        inland = site_dir.name in INLAND
+        src = None if inland else emodnet(west, south, east, north, a.cache)
+        world = None if inland else gebco(site_dir.name, a.cache)
         made = labelled = 0
         for (f, _w), (lon, lat) in zip(wins, grids):
             p = a.out / site_dir.name / f.name
@@ -212,6 +227,9 @@ def main() -> None:
             if lake is not None:
                 hit = np.isfinite(lake)
                 depth[hit], source[hit] = lake[hit], SOURCES["swissbathy3d"]
+            with np.load(f) as d:
+                land = dry(d["jrc"], d["cwt"])
+            depth[land], source[land] = np.nan, SOURCES["none"]
             write_once(p, depth=depth.astype(np.float16), source=source)
             made += 1
             labelled += int(np.isfinite(depth).any())

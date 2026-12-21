@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import struct
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -272,3 +273,20 @@ def test_the_review_config_is_well_formed():
     root = ET.fromstring(CONFIG)
     names = {e.get("name") for e in root.iter() if e.get("name")}
     assert {"input", "manual", "dl", "prefer", "score_manual", "score_dl", "input_quality"} <= names
+
+
+def test_no_marine_depth_for_a_lake_nor_for_dry_ground():
+    from seaml.labels import INLAND, dry
+
+    assert {"lake-michigan-sleeping-bear", "lake-baikal-listvyanka"} <= INLAND
+    assert "maldives-north-male" not in INLAND
+    jrc = np.array([0, 90, 255, 255, 0], np.uint8)
+    cwt = np.array([0, 0, 1, 255, 1], np.uint8)
+    assert dry(jrc, cwt).tolist() == [True, False, False, False, False]
+
+
+def test_an_excluded_window_takes_its_neighbours_along():
+    from seaml.assemble import ring
+
+    gone = ring([Path("review/a/13_10_20.npz")])
+    assert len(gone) == 9 and (13, 11, 19) in gone and (13, 12, 20) not in gone
