@@ -904,44 +904,15 @@ fn check_cases() -> Vec<Case> {
 /// degrees.
 const UNDER: [f64; 2] = [5.0, 10.0];
 
-/// The ground under the horizon as it was drawn under the veil's bound of
-/// six, before it let go where the air hides the ground (`the_ground_under_the_horizon`,
-/// on the commit before it): case, degrees under the horizon, mean linear
-/// luminance. Recorded once, never re-recorded: it is what the fix is held
-/// against.
-const DRAWN_BEFORE: [(&str, f64, f64); 28] = [
-    ("plain-2m-sun-5", 5.0, 1.213617e-1),
-    ("plain-2m-sun-5", 10.0, 1.214401e-1),
-    ("plain-300m-sun-5", 5.0, 1.032128e-1),
-    ("plain-300m-sun-5", 10.0, 1.099130e-1),
-    ("plain-1000m-sun-5", 5.0, 9.084264e-2),
-    ("plain-1000m-sun-5", 10.0, 9.980660e-2),
-    ("plain-3500m-sun-5", 5.0, 7.207293e-2),
-    ("plain-3500m-sun-5", 10.0, 8.533454e-2),
-    ("plain-10000m-sun-5", 5.0, 5.506637e-2),
-    ("plain-10000m-sun-5", 10.0, 6.923952e-2),
-    ("plain-30000m-sun-5", 5.0, 5.054202e-2),
-    ("plain-30000m-sun-5", 10.0, 6.257730e-2),
-    ("plain-100000m-sun-5", 5.0, 5.553520e-2),
-    ("plain-100000m-sun-5", 10.0, 6.776052e-2),
-    ("plain-500000m-sun-5", 5.0, 6.449324e-2),
-    ("plain-500000m-sun-5", 10.0, 7.704181e-2),
-    ("plain-10000m-sun-30", 5.0, 1.479638e-1),
-    ("plain-10000m-sun-30", 10.0, 1.603909e-1),
-    ("plain-10000m-sun-10", 5.0, 8.856247e-2),
-    ("plain-10000m-sun-10", 10.0, 1.032490e-1),
-    ("plain-10000m-sun-2", 5.0, 3.719510e-2),
-    ("plain-10000m-sun-2", 10.0, 4.896164e-2),
-    ("plain-10000m-sun-0", 5.0, 3.251759e-2),
-    ("plain-10000m-sun-0", 10.0, 4.220757e-2),
-    ("plain-10000m-sun--2", 5.0, 3.314804e-2),
-    ("plain-10000m-sun--2", 10.0, 4.277835e-2),
-    ("plain-10000m-sun--4", 5.0, 2.998029e-2),
-    ("plain-10000m-sun--4", 10.0, 3.392685e-2),
-];
+/// The veil's former bound: the ground under the horizon drawn under it is
+/// what the ground with the air's whole veil is held against, drawn in the
+/// same run on the same device.
+const FORMER_BOUND: f32 = 6.0;
 
-/// What one GPU's light may stand from another's for the same frame.
-const DEVICES: f64 = 0.01;
+/// How far two drawings of one frame on one device may stand apart where
+/// they should be equal: f32's rounding through the frame's passes, a few
+/// parts in a hundred thousand.
+const ROUNDING: f64 = 1e-4;
 
 /// How far the drawn jump across the horizon may stand from the model's.
 /// At sea level the two agree to 0.07 (the night's floor lifts twilight
@@ -990,26 +961,30 @@ fn the_horizon_is_as_hard_as_the_air_leaves_it() {
             ));
         }
     }
-    // Under the horizon, the ground is the ground it was with the air's
-    // whole veil given back: never darker than the bound left it, and no
-    // brighter than the veil can make it — over ground drawn `before` with
-    // a bounded veil, the air's whole veil `v` (a share `s` of the light
-    // the model sends along the line) brings it to at most before/(1 − s).
+    // Under the horizon, the ground is the ground drawn under the former
+    // bound with the air's whole veil given back: never darker than the
+    // bound left it, and no brighter than the veil can make it — over ground
+    // drawn `before` with a bounded veil, the air's whole veil `v` (a share
+    // `s` of the light the model sends along the line) brings it to at most
+    // before/(1 − s). Both drawn here, on this device, by this air.
+    let bounded = Variant {
+        name: "former-bound",
+        veil_bound: Some(FORMER_BOUND),
+        ..AS_IT_IS
+    };
     for case in &cases {
         let m = meshes(case);
         for below in UNDER {
-            let Some((drawn, t, share)) = under_the_horizon(case, below, &m) else {
+            let Some((drawn, t, share)) = under_the_horizon(case, AS_IT_IS, below, &m) else {
                 return;
             };
-            let before = DRAWN_BEFORE
-                .iter()
-                .find(|(n, b, _)| *n == case.name && *b == below)
-                .expect("a recorded value for every case")
-                .2;
-            let low = before * (1.0 - DEVICES);
-            let high = before / (1.0 - share).max(1e-6) * (1.0 + DEVICES);
+            let Some((before, _, _)) = under_the_horizon(case, bounded, below, &m) else {
+                return;
+            };
+            let low = before * (1.0 - ROUNDING);
+            let high = before / (1.0 - share).max(1e-6) * (1.0 + ROUNDING);
             println!(
-                "{:<28} {below:>4}° under: drawn {drawn:.4e} (before {before:.4e}, at most {high:.4e}; T {t:.3}, air's share {share:.3})",
+                "{:<28} {below:>4}° under: drawn {drawn:.4e} (under the former bound {before:.4e}, at most {high:.4e}; T {t:.3}, air's share {share:.3})",
                 case.name
             );
             if drawn < low || drawn > high {
@@ -1032,11 +1007,12 @@ fn the_horizon_is_as_hard_as_the_air_leaves_it() {
 /// (luminance-weighted) and veil's share of the light along that line.
 fn under_the_horizon(
     case: &Case,
+    variant: Variant,
     below: f64,
     meshes: &[(TileCoord, Mesh)],
 ) -> Option<(f64, f64, f64)> {
     let size = (WIDTH, HEIGHT);
-    let (mut film, keys) = film_of(case, AS_IT_IS, size, meshes)?;
+    let (mut film, keys) = film_of(case, variant, size, meshes)?;
     let view = view_of(case, size, -below * 60.0 / PIXEL_ARCMIN);
     let (lin, _) = draw(&mut film, &keys, &view);
     let mut sum = 0.0;
@@ -1099,7 +1075,7 @@ fn the_ground_under_the_horizon() {
     for case in check_cases() {
         let m = meshes(&case);
         for below in UNDER {
-            let Some((drawn, t, share)) = under_the_horizon(&case, below, &m) else {
+            let Some((drawn, t, share)) = under_the_horizon(&case, AS_IT_IS, below, &m) else {
                 eprintln!("SKIP: no adapter");
                 return;
             };

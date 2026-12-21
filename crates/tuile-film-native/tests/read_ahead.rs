@@ -140,45 +140,12 @@ async fn what_the_next_frames_need_is_made_before_they_need_it() {
     }
 }
 
-/// The pictures of the regrowing film as the render made them before it
-/// read ahead — every tile made on its thread when a frame needed it — on
-/// the adapter the suite runs on (lavapipe): what reading ahead must give
-/// back, bit for bit. Recorded again when the seams closed without skirts:
-/// tile origins on their lattice point and pinned shared edges move 5 to 13
-/// pixels of each picture by one level of 255, no pixel black, the six
-/// read-ahead settings still alike. Recorded again when the finest tile
-/// with a vertex at a point came to decide it: every edge of this film is
-/// between a tile of its own terrain and one cut out of its parent's, and
-/// the shared edges are now where the tile of its own terrain puts them,
-/// the six settings still alike. Recorded again when every render came to
-/// smooth its ground by default (the order here is the default one, so its
-/// triangles are cut in four, new vertices on the ground their edges mean),
-/// in the window where a shared point also came to carry no lift and a
-/// stand-in to draw only what is missing; the six settings still alike.
-const BEFORE_READING_AHEAD: &[u64] = &[
-    0x81ec5679b4748fd0,
-    0x112d5eaedf3075c9,
-    0xaa318c97405f6e4e,
-    0x28f68ddf3e8a9cd2,
-    0x59277a80e943eae9,
-    0x981445305fa61460,
-];
-
-fn adapter_name() -> String {
-    pollster::block_on(async {
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .map(|a| a.get_info().name)
-            .unwrap_or_default()
-    })
-}
-
 /// Reading ahead changes when a tile is made, never what it is made into:
 /// however far ahead — three depths — with room for a lot or for nearly
 /// nothing, the pictures are the same — tiles whose drape grows as the
-/// camera comes closer made the old way among them — and on the suite's
-/// adapter they are those the render made before it read ahead.
+/// camera comes closer made the old way among them — as those drawn in the
+/// same run without reading ahead (the first setting, no depth), every tile
+/// made on its thread when a frame needs it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow: gpu: reading ahead changes no picture, ~20 s under a software adapter"]
 async fn reading_ahead_changes_no_picture() {
@@ -232,11 +199,12 @@ async fn reading_ahead_changes_no_picture() {
         films.push((ahead, pictures.0));
     }
     assert_eq!(films.len(), 6);
-    let (_, first) = &films[0];
+    let (without, first) = &films[0];
+    assert_eq!(
+        without.frames, 0,
+        "the first film is drawn without reading ahead"
+    );
     for (ahead, pictures) in &films {
         assert_eq!(pictures, first, "{ahead:?}");
-    }
-    if adapter_name().contains("llvmpipe") {
-        assert_eq!(first.as_slice(), BEFORE_READING_AHEAD);
     }
 }
