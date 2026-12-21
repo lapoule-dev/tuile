@@ -1121,8 +1121,13 @@ mod tests {
         ] {
             assert!(!text.contains(gone), "{gone} in {text}");
         }
+        // The air itself is in the name, as the medium's values: today's
+        // default is the calibration's (`air-defaults.toml`, aerosols of
+        // anisotropy 0.574 where it was 0.8), so a film under it is named
+        // for that air — a film made under the former air does not share
+        // its name, nor its pictures.
         assert!(
-            text.contains("mie_anisotropy: 0.8, ozone_absorption"),
+            text.contains("mie_anisotropy: 0.5739159591621354, ozone_absorption"),
             "{text}"
         );
     }
