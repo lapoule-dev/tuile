@@ -258,7 +258,7 @@ fn the_frames_picture_is_the_twins() {
     // The scene as the float target holds it: half floats.
     let picture: Vec<[f32; 3]> = (0..SIZE.1)
         .flat_map(|y| (0..SIZE.0).map(move |x| (x, y)))
-        .map(|(x, y)| scene_light(x as f32 + 0.5, y as f32 + 0.5).map(|v| half_round(v)))
+        .map(|(x, y)| scene_light(x as f32 + 0.5, y as f32 + 0.5).map(half_round))
         .collect();
     let toned = tone::toned(&tone_values, &picture, SIZE, KNEE);
     let want: Vec<u8> = toned
