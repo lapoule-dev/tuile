@@ -137,31 +137,6 @@ colour_b_v = 0.92
 colour_v_r = 0.48
 earth_geometric_albedo = 0.434
 
-# Frozen: the atmosphere the renderer's units are defined by. It does not
-# move with the default medium; only the owner moves it.
-[reference.medium.rayleigh]
-scattering_per_m = [5.802e-6, 13.558e-6, 33.1e-6]
-scale_height_m = 8000.0
-
-[reference.medium.aerosol]
-turbidity = 2.0
-scale_height_m = 1200.0
-single_scattering_albedo = 0.8999999999999999
-anisotropy = 0.8
-
-[reference.medium.ozone]
-absorption_per_m = [0.650e-6, 1.881e-6, 0.085e-6]
-centre_m = 25000.0
-half_width_m = 15000.0
-
-[reference.medium.refraction]
-refractivity = 2.87e-4
-scale_height_m = 9600.0
-
-[reference.planet]
-thickness_m = 100000.0
-ground_albedo = 0.3
-
 # The interactive viewer's closed form: f32 in the engine. Its molecules are
 # the medium's.
 [viewer]

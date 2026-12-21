@@ -340,12 +340,14 @@ the closed form no longer drawn, the section is dropped instead.
 
 ### 4.6 The reference atmosphere
 
-The renderer's units are defined by a *reference* atmosphere — "a clear day's
-at today's constants … does not move with the tuning" [code: docs/19 §8].
-Calibrating the default medium must not silently change the units every
-imagery calibration was made in. The TOML therefore keeps a `[reference]`
-section, transcribed in lot (a) and **frozen**: the default medium may change,
-the reference stays until the owner moves it (§11).
+The renderer's units were defined by a *reference* atmosphere — "a clear
+day's at today's constants … does not move with the tuning" [code: docs/19
+§8] — and lot (a) kept a frozen `[reference]` section for it. **Decided by
+the owner on 21 Dec. 2026: the reference is the default air.** The
+calibration built the air the renderer's units are worth defining by, so the
+units follow the default medium: the baked tables (`today.tables`) are its,
+`frame_light::reference_physical` reads them, and `[reference]` is gone.
+Every re-fit of the air moves the units with it.
 
 ---
 
@@ -513,9 +515,6 @@ sun_magnitude       = -26.74
 phase_law           = { linear_per_deg = 0.026, quartic_per_deg4 = 4e-9 }
 colour_b_v          = 0.92
 earth_geometric_albedo = 0.434
-
-[reference]                              # frozen: defines the renderer's units
-# a full copy of [medium.*] and [planet] as of the transcription
 
 [viewer]                                 # model-to-model; f32 in the engine
 mie_scattering_per_m = 21e-6
@@ -1080,13 +1079,10 @@ under the calibrated air, −0.82 under the former).
 ### 13.5 Still red, and why
 
 - `air_defaults::the_reference_atmosphere_is_todays_and_the_baked_tables_are_its`:
-  the baked tables (`LutAtmosphere::today`) are the default medium's,
-  rebaked with it, while the file says the renderer's units are defined
-  by a frozen reference that does not move with the default. Since the
-  calibration they differ. Either the units follow the default medium
-  (the test and the file's comment change), or a reference table is baked
-  apart and `frame_light::reference_physical` reads it. A decision for
-  the owner; nothing restated.
+  the baked tables were the default medium's while the file kept a frozen
+  reference. Settled by the owner (§4.6): the units follow the default
+  medium, `[reference]` is gone, and the test is now
+  `the_renderers_units_are_the_default_airs_and_the_baked_tables_are_its`.
 - `horizon::the_air_softens_the_horizon_from_a_height`: under the
   calibrated air the transition from 10 km is 42.5′ (87′ before) and
   from 2 m it is 83.5′ — wider from the ground than from a height, the

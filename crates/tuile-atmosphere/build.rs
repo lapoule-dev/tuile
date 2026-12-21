@@ -28,8 +28,8 @@ enum Kind {
     U32x2,
 }
 
-/// The medium and the planet, as `[medium.*]`, `[planet]` and their frozen
-/// copy under `[reference]` both spell them.
+/// The medium and the planet, `[medium.*]` and `[planet]`: the default air,
+/// which the renderer's units follow too (its baked tables, `today.tables`).
 const MEDIUM: [(&str, Kind); 13] = [
     ("medium.rayleigh.scattering_per_m", Kind::F64x3),
     ("medium.rayleigh.scale_height_m", Kind::F64),
@@ -115,16 +115,11 @@ fn generate(file: &toml::Table) -> Result<String, String> {
             _ => flatten(key, value, &mut values),
         }
     }
-    let mut schema: Vec<(String, Kind)> = MEDIUM
+    let schema: Vec<(String, Kind)> = MEDIUM
         .iter()
         .chain(OTHERS.iter())
         .map(|(k, kind)| (k.to_string(), *kind))
         .collect();
-    schema.extend(
-        MEDIUM
-            .iter()
-            .map(|(k, kind)| (format!("reference.{k}"), *kind)),
-    );
     for key in values.keys() {
         if !schema.iter().any(|(k, _)| k == key) {
             return Err(format!("{key}: no such key in {SCHEMA}"));

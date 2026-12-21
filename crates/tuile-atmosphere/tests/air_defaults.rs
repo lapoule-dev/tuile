@@ -91,26 +91,6 @@ fn calibrated() -> [(&'static str, Vec<u64>); 13] {
     ]
 }
 
-/// The medium and the planet as `params.rs` and `refraction.rs` wrote them
-/// before the calibration: the frozen reference's.
-fn before() -> [(&'static str, Vec<u64>); 13] {
-    [
-        ("rayleigh scattering", [5.802e-6, 13.558e-6, 33.1e-6].bits()),
-        ("rayleigh scale height", 8_000.0f64.bits()),
-        ("aerosol turbidity", 2.0f64.bits()),
-        ("aerosol scale height", 1_200.0f64.bits()),
-        ("aerosol albedo", (3.996f64 / 4.440).bits()),
-        ("aerosol anisotropy", 0.8f64.bits()),
-        ("ozone absorption", [0.650e-6, 1.881e-6, 0.085e-6].bits()),
-        ("ozone centre", 25_000.0f64.bits()),
-        ("ozone half width", 15_000.0f64.bits()),
-        ("refractivity", 2.87e-4f64.bits()),
-        ("refractivity scale height", 9_600.0f64.bits()),
-        ("thickness", 100_000.0f64.bits()),
-        ("ground albedo", 0.3f64.bits()),
-    ]
-}
-
 fn medium(prefix: &str, m: [(&str, Vec<u64>); 13], today: [(&str, Vec<u64>); 13]) {
     for ((name, built), (today_name, bits)) in m.into_iter().zip(today) {
         assert_eq!(name, today_name);
@@ -206,74 +186,38 @@ fn the_presets_are_todays_to_the_bit() {
 }
 
 #[test]
-fn the_reference_atmosphere_is_todays_and_the_baked_tables_are_its() {
-    medium(
-        "reference",
-        [
-            (
-                "rayleigh scattering",
-                d::REFERENCE_MEDIUM_RAYLEIGH_SCATTERING_PER_M.bits(),
-            ),
-            (
-                "rayleigh scale height",
-                d::REFERENCE_MEDIUM_RAYLEIGH_SCALE_HEIGHT_M.bits(),
-            ),
-            (
-                "aerosol turbidity",
-                d::REFERENCE_MEDIUM_AEROSOL_TURBIDITY.bits(),
-            ),
-            (
-                "aerosol scale height",
-                d::REFERENCE_MEDIUM_AEROSOL_SCALE_HEIGHT_M.bits(),
-            ),
-            (
-                "aerosol albedo",
-                d::REFERENCE_MEDIUM_AEROSOL_SINGLE_SCATTERING_ALBEDO.bits(),
-            ),
-            (
-                "aerosol anisotropy",
-                d::REFERENCE_MEDIUM_AEROSOL_ANISOTROPY.bits(),
-            ),
-            (
-                "ozone absorption",
-                d::REFERENCE_MEDIUM_OZONE_ABSORPTION_PER_M.bits(),
-            ),
-            ("ozone centre", d::REFERENCE_MEDIUM_OZONE_CENTRE_M.bits()),
-            (
-                "ozone half width",
-                d::REFERENCE_MEDIUM_OZONE_HALF_WIDTH_M.bits(),
-            ),
-            (
-                "refractivity",
-                d::REFERENCE_MEDIUM_REFRACTION_REFRACTIVITY.bits(),
-            ),
-            (
-                "refractivity scale height",
-                d::REFERENCE_MEDIUM_REFRACTION_SCALE_HEIGHT_M.bits(),
-            ),
-            ("thickness", d::REFERENCE_PLANET_THICKNESS_M.bits()),
-            ("ground albedo", d::REFERENCE_PLANET_GROUND_ALBEDO.bits()),
-        ],
-        before(),
-    );
+fn the_renderers_units_are_the_default_airs_and_the_baked_tables_are_its() {
     // The renderer's units are calibrated against the baked tables'
-    // atmosphere: it is the reference's.
-    let baked = *LutAtmosphere::today().params();
-    let mut reference = AtmosphereParams::default();
-    reference.rayleigh_scattering = d::REFERENCE_MEDIUM_RAYLEIGH_SCATTERING_PER_M;
-    reference.rayleigh_scale_height = d::REFERENCE_MEDIUM_RAYLEIGH_SCALE_HEIGHT_M;
-    reference.mie_scale_height = d::REFERENCE_MEDIUM_AEROSOL_SCALE_HEIGHT_M;
-    reference.mie_anisotropy = d::REFERENCE_MEDIUM_AEROSOL_ANISOTROPY;
-    reference.mie_albedo = d::REFERENCE_MEDIUM_AEROSOL_SINGLE_SCATTERING_ALBEDO;
-    reference.ozone_absorption = d::REFERENCE_MEDIUM_OZONE_ABSORPTION_PER_M;
-    reference.ozone_centre = d::REFERENCE_MEDIUM_OZONE_CENTRE_M;
-    reference.ozone_half_width = d::REFERENCE_MEDIUM_OZONE_HALF_WIDTH_M;
-    reference.thickness = d::REFERENCE_PLANET_THICKNESS_M;
-    reference.ground_albedo = d::REFERENCE_PLANET_GROUND_ALBEDO;
-    reference.refractivity = d::REFERENCE_MEDIUM_REFRACTION_REFRACTIVITY;
-    reference.refractivity_scale_height = d::REFERENCE_MEDIUM_REFRACTION_SCALE_HEIGHT_M;
-    let reference = reference.with_turbidity(d::REFERENCE_MEDIUM_AEROSOL_TURBIDITY);
-    assert_eq!(baked, reference);
+    // atmosphere (`frame_light::reference_physical`): it is the default air,
+    // the calibration's, and moves with it — no reference air apart. The
+    // tables read are the default air's as the model computes them, to the
+    // 32-bit float they are stored in.
+    let read = LutAtmosphere::today();
+    let made = LutAtmosphere::new(AtmosphereParams::default());
+    for (name, a, b) in [
+        (
+            "transmittance",
+            read.transmittance_table(),
+            made.transmittance_table(),
+        ),
+        (
+            "irradiance",
+            read.irradiance_table(),
+            made.irradiance_table(),
+        ),
+    ] {
+        assert_eq!(a.len(), b.len(), "{name}");
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            for c in 0..3 {
+                assert!(
+                    (a[c] - b[c]).abs() <= 3e-7 * b[c].abs() + 1e-30,
+                    "{name} texel {i} channel {c}: baked {} for the default air's {}",
+                    a[c],
+                    b[c]
+                );
+            }
+        }
+    }
 }
 
 #[test]
