@@ -160,6 +160,12 @@ def main() -> None:
         help="skip a window whose water share (JRC >= 50 %% or CWT water) is below this",
     )
     ap.add_argument(
+        "--exclude",
+        type=Path,
+        default=None,
+        help="a harvest whose windows are never taken here (the review set stays unseen)",
+    )
+    ap.add_argument(
         "--max-water",
         type=float,
         default=1.0,
@@ -200,6 +206,8 @@ def main() -> None:
                 skipped += 1
                 continue
             key = f"{name}/{p.stem}"
+            if a.exclude is not None and (a.exclude / name / p.name).exists():
+                continue
             if key in dry:
                 dried += 1
                 continue
