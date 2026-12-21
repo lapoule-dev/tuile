@@ -120,7 +120,8 @@ def render(a: argparse.Namespace) -> None:
     net = UNet(cin=3, widths=tuple(int(x) for x in a.widths.split(",")))
     net.load_state_dict(torch.load(a.net, map_location="cpu"))
     net.eval()
-    trained = set(a.trained.split(","))
+    tree = Path(a.trained) if Path(a.trained).is_dir() else None
+    trained = {d.name for d in tree.iterdir() if d.is_dir()} if tree else set(a.trained.split(","))
     by_name = {s.name: s for s in SITES}
     gpu = scene.Gpu()
     look = scene.Look()
@@ -155,7 +156,11 @@ def render(a: argparse.Namespace) -> None:
             seen = (
                 "site vu à l'entraînement" if f.parent.name in trained else "site jamais vu à l'entraînement"
             )
-            if f.parent.name in trained and split_of(fx, fy) == "train":
+            if (
+                (tree / f.parent.name / f.name).exists()
+                if tree
+                else f.parent.name in trained and split_of(fx, fy) == "train"
+            ):
                 seen = "fenêtre vue à l'entraînement"
             task = {
                 "data": {
@@ -235,6 +240,8 @@ def main() -> None:
     r.add_argument("--out", type=Path, required=True)
     r.add_argument(
         "--trained",
+        help="the sites trained on, comma-separated (a window of the train split counts as seen), "
+        "or the training tree itself (a window counts as seen when it is in it)",
         default="mauritius-le-morne,leman-lavaux,rhone-avignon,wadden-ameland,svalbard-isfjorden,azores-faial",
     )
     p = sub.add_parser("push")
