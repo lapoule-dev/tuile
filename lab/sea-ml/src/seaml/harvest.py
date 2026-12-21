@@ -160,6 +160,12 @@ def main() -> None:
         help="skip a window whose water share (JRC >= 50 %% or CWT water) is below this",
     )
     ap.add_argument(
+        "--max-water",
+        type=float,
+        default=1.0,
+        help="skip a window whose water share is above this (open water, for a shore set)",
+    )
+    ap.add_argument(
         "--keep",
         type=int,
         default=None,
@@ -200,7 +206,8 @@ def main() -> None:
             # The masks first: a dry window costs no imagery request.
             mask = cwt_mask(w, ter)
             occ = jrc_occurrence(w)
-            if float((((occ >= 50) & (occ <= 100)) | (mask == 1)).mean()) < a.min_water:
+            share = float((((occ >= 50) & (occ <= 100)) | (mask == 1)).mean())
+            if not a.min_water <= share <= a.max_water:
                 dry.add(key)
                 with dry_path.open("a") as f:
                     f.write(key + "\n")

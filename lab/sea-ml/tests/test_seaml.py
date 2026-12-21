@@ -243,3 +243,32 @@ def test_grid_sample_is_bilinear_and_nan_outside():
     v = g.sample(np.array([1.0, 5.0]), np.array([1.0, 1.0]))
     assert abs(v[0] - 15.0) < 1e-5 and np.isnan(v[1])
     assert np.isnan(depth_of(np.array([3.0]))[0]) and depth_of(np.array([-4.0]))[0] == 4.0
+
+
+def test_the_depth_ladder_round_trips_within_a_step():
+    from seaml import scene
+
+    d = np.array([0.1, 0.5, 3.0, 25.0, 150.0, 200.0])
+    back = scene.depth_of_byte(scene.depth_byte(d))
+    assert np.all(np.abs(np.log(back / d)) <= 0.016)  # half a step of the ~3 % ladder
+    assert scene.depth_of_byte(np.array([0]))[0] == 0.0
+
+
+def test_the_wave_table_follows_the_crate():
+    from seaml import scene
+
+    t = scene.wave_table(1.0, 0.0)
+    lengths = 2 * np.pi / t["waves"][:, 2]
+    assert 80.0 * 0.78 <= lengths[0] <= 80.0 * 1.22 and 2.4 * 0.78 <= lengths[-1] <= 2.4 * 1.22
+    assert np.allclose(np.hypot(t["waves"][:, 0], t["waves"][:, 1]), 1.0)
+    assert t["chop"] <= 1.0 and t["foam_th"] == 0.56
+
+
+def test_the_review_config_is_well_formed():
+    import xml.etree.ElementTree as ET
+
+    from seaml.review import CONFIG
+
+    root = ET.fromstring(CONFIG)
+    names = {e.get("name") for e in root.iter() if e.get("name")}
+    assert {"input", "manual", "dl", "prefer", "score_manual", "score_dl", "input_quality"} <= names
