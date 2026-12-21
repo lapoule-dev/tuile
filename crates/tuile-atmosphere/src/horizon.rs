@@ -151,6 +151,26 @@ impl HorizonProfile {
         Some((first90 - last10).abs())
     }
 
+    /// The share of the change of light within `±reach` radians of the
+    /// horizon that is made across it, within `±across`: the step between
+    /// the light at the last line under `−across` and the first line over
+    /// `across`, over the whole variation of the light from `−reach` to
+    /// `reach` (the sum of the changes from line to line). One where the
+    /// horizon is a sharp edge on flat light, nought where it is no edge at
+    /// all. `None` when the samples do not span it or nothing changes.
+    pub fn step_share(&self, across: f64, reach: f64) -> Option<f64> {
+        let inside: Vec<(f64, f64)> = self
+            .samples
+            .iter()
+            .filter(|s| s.elevation.abs() <= reach)
+            .map(|s| (s.elevation, luma(s.light)))
+            .collect();
+        let under = inside.iter().rev().find(|(e, _)| *e <= -across)?.1;
+        let over = inside.iter().find(|(e, _)| *e >= across)?.1;
+        let variation: f64 = inside.windows(2).map(|w| (w[1].1 - w[0].1).abs()).sum();
+        (variation > 0.0).then(|| (over - under).abs() / variation)
+    }
+
     /// How much brighter the sky is just over the horizon than the ground
     /// just under it: `log10` of the ratio of the mean luminance over
     /// `(0, reach]` to the mean over `[−reach, 0)`.
@@ -210,19 +230,23 @@ mod tests {
         let air = LutAtmosphere::today();
         let sun = sun_at(270.0, 30.0);
         let elevations: Vec<f64> = (-600..=600).map(|i| arcmin(i as f64 * 0.25)).collect();
-        let reach = arcmin(120.0);
+        let (across, reach) = (arcmin(0.5), arcmin(120.0));
         let low = horizon_profile(&air, 2.0, sun, &elevations, 512);
         let high = horizon_profile(&air, 10_000.0, sun, &elevations, 512);
-        let (w_low, w_high) = (low.width(reach).unwrap(), high.width(reach).unwrap());
-        // From 10 km the far ground is all veil and the change takes over a
-        // degree (87′ today); from 2 m, some 20′ — today's model, measured
-        // when this was written, the bound at twice.
-        assert!(
-            w_high > arcmin(60.0),
-            "{} arcmin",
-            w_high.to_degrees() * 60.0
+        let (s_low, s_high) = (
+            low.step_share(across, reach).unwrap(),
+            high.step_share(across, reach).unwrap(),
         );
-        assert!(w_high > 2.0 * w_low, "{w_low} {w_high}");
+        // From 2 m the line just under the horizon ends on ground a few
+        // kilometres off and the line just over it crosses the whole air:
+        // the horizon is an edge, a fifth of the whole variation of the
+        // light within 2° made across a minute of arc (0.195 under the
+        // calibrated air, 0.181 under the former). From 10 km both lines
+        // cross hundreds of kilometres of air and the ground there is all
+        // veil: no edge left (0.0046 and 0.0049). The bounds sit twice
+        // inside either side, twenty times apart.
+        assert!(s_low > 0.1, "from 2 m: {s_low}");
+        assert!(s_high < 0.01, "from 10 km: {s_high}");
         // Defined both ways: the sign is the medium's and the sun's (from
         // 2 m under a sun 30° up, the near ground is brighter than the sky
         // at the horizon).
