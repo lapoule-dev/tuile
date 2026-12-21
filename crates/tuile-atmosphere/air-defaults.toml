@@ -15,18 +15,21 @@
 # 3.996/4.440, not 0.9; the calibration sky's red is the f32 product
 # 0.9 × 0.8, not the f32 nearest 0.72.
 #
-# This version is calibrated: written by `tuile-air-calibration fit` and
-# committed as the defaults on a branch, for the owner's eyes. See
-# [provenance] for what fed each value fitted, and which rest on a weak
-# source. The aerosols' two values are the one-air fit of both days of the
-# 2013 sky scans; their diagnosis is not finished.
+# This version is calibrated. The molecules and the ozone are derived from
+# their sources; the aerosols' two values are those of the hypothesis the
+# sky scans of 2013 support best among those whose values stay inside their
+# priors (H6: depth and anisotropy per day, the scanner's azimuth per day;
+# `tuile-air-calibration hypotheses`, sun aureole 8 degrees, 800
+# evaluations), taken as the mean of the two days. See [provenance] for
+# what fed each value and which rest on a weak source, and
+# docs/explorations/atmosphere-calibration.md section 13 for the verdict.
 
 schema = "tuile-air-defaults/1"
 
 [provenance]
 written_by = "fit"
-program = "tuile-air-calibration fit (both days, one air, sun aureole 8 degrees)"
-date = "2026-12-20"
+program = "tuile-air-calibration hypotheses --only H6 --aureole 8 --evaluations 800 --threads 2 (seed 20261220); the aerosols: the mean of the two days' values"
+date = "2026-12-21"
 inputs = [
   "bodhaine-1999/rayleighOpticalDepth.pdf sha256:e81ff2a075595a094f34e651d879c71a4aa63eac55969a009aaee88a65a4e835",
   "ozone-cross-sections-serdyuchenko/SerdyuchenkoGorshelev5digits_latest.dat sha256:b5001c303b8cd74e92b906e443f30b7141432d9f5ff2071e248351f77db51fdb",
@@ -85,8 +88,8 @@ inputs = [
 
 [provenance.weak]
 "medium.ozone.absorption_per_m" = "the column is the committed one: the column climatology is not fetched; only the channels' ratios are the cross-sections'"
-"medium.aerosol.turbidity" = "the aerosols' reference (AERONET) is not fetched: fitted on the sky measurements of 2014 alone, a cross-check source (two days, one site, the shape of the sky only)"
-"medium.aerosol.anisotropy" = "the aerosols' reference (AERONET) is not fetched: fitted on the sky measurements of 2014 alone, a cross-check source (two days, one site, the shape of the sky only)"
+"medium.aerosol.turbidity" = "the aerosols' reference (AERONET) is not fetched: fitted on the sky measurements of 2014 alone (two days, one site, the shape of the sky only); the two days differ (0.112 and 0.057 in the green), so the default is their mean, a placeholder until the air's state is given by date, hour and place"
+"medium.aerosol.anisotropy" = "the aerosols' reference (AERONET) is not fetched: fitted on the sky measurements of 2014 alone; moves from 0.61 to 0.54 as the cut around the sun goes from 5 to 20 degrees, far past its statistical sigma (0.003): one Henyey-Greenstein lobe does not hold the aureole and the rest of the sky"
 
 # The channels' wavelengths: the model's three channels are monochromatic at
 # these (Bruneton 2017).
@@ -100,10 +103,10 @@ scale_height_m = 8453.986219618873
 
 # Aerosols: the condition. The default's load is a turbidity.
 [medium.aerosol]
-turbidity = 1.9652460783050514
+turbidity = 1.8708709106343004
 scale_height_m = 1200.0
 single_scattering_albedo = 0.8999999999999999
-anisotropy = 0.5875
+anisotropy = 0.5739159591621354
 
 [medium.ozone]
 absorption_per_m = [7.592101418462987e-7, 1.881e-6, 7.312499732432274e-8]

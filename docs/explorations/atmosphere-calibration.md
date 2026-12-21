@@ -986,6 +986,125 @@ That is the one hourly term, written as a smooth function of the hour.
 
 ---
 
+## 13. The verdict (21 Dec. 2026)
+
+The criterion is fidelity to the measurements, held-out included; no
+aesthetic adjustment sits on top. Every hypothesis was fitted by
+`tuile-air-calibration hypotheses` (CMA-ES, seed 20261220, 2 threads) on
+the sky scans of 2013 (two days, 27 May and 24 Sep., one site), shape only:
+log radiance with each capture's and channel's mean taken out, directions
+within the aureole cut of the sun left out. Code at
+`feat/air-calibration-fit` 2bd4f390 (the fitted crates are byte-identical
+to 809abdc4, where the binary was built).
+
+### 13.1 The table, aureole 8°, 200 evaluations, held-out refits
+
+| hyp | what is free | k | BIC | ΔBIC | fit rms | held captures | held day Sep / May |
+|---|---|---|---|---|---|---|---|
+| H7 | H6 + albedo, molecules, ozone (priors) | 9 | −20594 | 0 | 0.1166 | 0.1185 | 0.135 / 0.106 |
+| H6 | H3 + scanner azimuth per day | 6 | −20465 | 129 | 0.1191 | 0.1204 | 0.133 / 0.113 |
+| H5 | H3 + albedo shared | 5 | −20052 | 542 | 0.1246 | 0.1273 | 0.155 / 0.114 |
+| H5d | H3 + albedo per day | 6 | −19977 | 617 | 0.1254 | 0.1280 | 0.156 / 0.113 |
+| H3 | depth and anisotropy per day | 4 | −19760 | 833 | 0.1285 | 0.1313 | 0.155 / 0.118 |
+| H2 | depth per day, anisotropy shared | 3 | −19744 | 850 | 0.1288 | 0.1317 | 0.156 / 0.122 |
+| H1 | one air | 2 | −19081 | 1512 | 0.1382 | 0.1397 | 0.193 / 0.170 |
+
+Rms in natural log of radiance (0.12 ≈ 12 %). Every fit stopped at the
+evaluation cap. Two did not converge: H7 (its objective still falling,
+its Hessian not positive definite: no σ) and H5d (a superset of H5 that
+fits worse). The two leaders were run again to 800 evaluations, without
+held-out:
+
+| hyp | BIC (800) | fit rms | values (May / Sep) |
+|---|---|---|---|
+| H7 | −21035 | 0.1116 | depth 0.0851 ± 0.0020 / 0.0431 ± 0.0017; g 0.566 ± 0.004 / 0.539 ± 0.008; azimuth +3.19° / −8.34°; albedo 0.152 ± 0.009; Rayleigh × 0.906 ± 0.013 (prior 0.9–1.1); ozone × 1.46 ± 0.10 (prior 0.5–1.5) |
+| H6 | −20564 | 0.1180 | depth 0.1118 ± 0.0016 / 0.0574 ± 0.0019; g 0.590 ± 0.003 / 0.558 ± 0.007; azimuth +3.26° ± 0.13 / −8.37° ± 0.14 |
+
+H6's objective moved by 0.8 over its last forty generations: converged.
+H7's was still falling by 84.
+
+### 13.2 The aureole sweep (200 evaluations, no held-out)
+
+| cut | H1 depth | H1 g | H3 depth May / Sep | H3 g May / Sep |
+|---|---|---|---|---|
+| 5° | 0.0949 | 0.606 | 0.1114 / 0.0611 | 0.619 / 0.558 |
+| 8° | 0.0972 | 0.583 | 0.1129 / 0.0563 | 0.593 / 0.562 |
+| 12° | 0.0998 | 0.554 | 0.1096 / 0.0505 | 0.580 / 0.536 |
+| 20° | 0.0997 | 0.535 | 0.1157 / 0.0614 | 0.546 / 0.501 |
+
+The depth holds to ±5 % whatever the cut. The anisotropy falls by 0.07 as
+the cut widens, twenty times its σ: a single Henyey–Greenstein lobe cannot
+fit the aureole and the rest of the sky together. The residual maps say the
+same (H6 at 8°): measured over model +0.26 to +0.36 between 8° and 10° from
+the sun, +0.05 to +0.12 past 140°, −0.1 near 95°.
+
+### 13.3 What the data supports
+
+- **The aerosols differ from day to day** (H1 → H2: 663 of BIC): depth
+  0.112 on 27 May, 0.057 on 24 Sep. in the green. There is no single
+  clear-day air in these data; the default can only be a placeholder for
+  the air's state by date, hour and place (§12).
+- **The anisotropy is between 0.54 and 0.61**, never near the former 0.8,
+  but its value depends on the cut by more than its σ: identified as a
+  range, not a number, by this phase function. A two-lobe phase function
+  (or a measured one) is owed before it is pinned.
+- **The scanner's azimuth is off** by +3.3° (May) and −8.4° (Sep.)
+  (H3 → H6: ~800 of BIC). A fact about the captures' geometry, not the air;
+  fitting it moves the aerosols' values by up to 0.006 in depth.
+- **Molecules and ozone stay as derived.** Freeing them (H7) improves the
+  fit, but they run to the edges of their derivations' priors (Rayleigh
+  × 0.906 against a 0.9 floor, ozone × 1.46 against a 1.5 ceiling). A
+  measured column does not move 9 % and 46 %: this is the model absorbing
+  what it lacks (the scanner's channel responses are not modelled; the
+  three channels are monochromatic at 680/550/440 nm). Not adopted.
+- **The ground's albedo is not identified**: 0.12 shared (H5), 0.19 and
+  0.26 per day (H5d, not converged), 0.15 in H7. It stays at 0.3, today's.
+
+### 13.4 What went into the defaults
+
+| value | before | after | from |
+|---|---|---|---|
+| aerosol depth, green | 0.0937 (turbidity 1.965) | 0.0846 (turbidity 1.871) | H6 at 8°, 800 evaluations: the two days' mean |
+| aerosol anisotropy | 0.5875 | 0.5739 | H6 at 8°, 800 evaluations: the two days' mean; systematic ±0.035 from the cut |
+| molecules, ozone | derived | derived | unchanged (§13.3) |
+| ground albedo | 0.3 | 0.3 | not identified |
+
+Tests restated with these values and their sources: `air_defaults` (the
+default medium, the viewer's copy, the Moon's fitted phase law),
+`hillaire::the_molecules_straight_up_are_a_tenth_deep_in_the_green`
+(τ = 0.0971, Bodhaine 1999 over the standard atmosphere),
+`params::an_aerosol_depth_is_turbidity_in_other_units`, and the slow
+`meter_laws::the_glow_about_a_low_sun_takes_most_of_a_stop…` (−0.68 EV
+under the calibrated air, −0.82 under the former).
+
+### 13.5 Still red, and why
+
+- `air_defaults::the_reference_atmosphere_is_todays_and_the_baked_tables_are_its`:
+  the baked tables (`LutAtmosphere::today`) are the default medium's,
+  rebaked with it, while the file says the renderer's units are defined
+  by a frozen reference that does not move with the default. Since the
+  calibration they differ. Either the units follow the default medium
+  (the test and the file's comment change), or a reference table is baked
+  apart and `frame_light::reference_physical` reads it. A decision for
+  the owner; nothing restated.
+- `horizon::the_air_softens_the_horizon_from_a_height`: under the
+  calibrated air the transition from 10 km is 42.5′ (87′ before) and
+  from 2 m it is 83.5′ — wider from the ground than from a height, the
+  opposite of what the test states. Not restated: diagnosed first.
+- GPU, slow: `aerial_table::the_ground_through_the_table_is_the_ground_through_the_march`
+  and `stars_seen::the_sun_the_moon_and_the_planet_hide_the_stars_behind_them`
+  fail already on #661's head before this change (2bd4f390, the derived
+  air); not caused by the aerosols' values. Owed: diagnosed next.
+
+### 13.6 Physics and choice
+
+Physics, fitted or derived: the medium above. Choice, never fitted
+(§4.4): exposure, contrast, saturation, highlight knee, white adaptation,
+night depth, exposure follows, the calibration lights' scale, metering
+reflectance 0.18 and EV100 15, the veil law's bound (none) and release,
+the glare, the disc scales, the local tone (off). The display mapping is
+a choice today; the eye's model (owed, after this) would make it physics.
+
 ## Sources
 
 Code: `crates/tuile-atmosphere` (`params.rs`, `tuning.rs`, `hillaire.rs`,

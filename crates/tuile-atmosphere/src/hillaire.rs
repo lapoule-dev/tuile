@@ -1736,7 +1736,10 @@ mod tests {
         };
         let air = LutAtmosphere::new(params);
         let depth = -air.transmittance(LUT_RADIUS, 1.0)[1].ln();
-        assert!((depth - 0.108).abs() < 0.005, "τ = {depth}");
+        // Bodhaine et al. 1999's cross-section at 550 nm over the U.S.
+        // Standard Atmosphere 1976's column, as the medium derives it:
+        // σ·H = 0.09713 (the table, read on a sphere: 0.09713 too).
+        assert!((depth - 0.09713).abs() < 0.0005, "τ = {depth}");
         // And through all the air, blue loses most.
         let t = air.transmittance(LUT_RADIUS, 1.0);
         assert!(t[0] > t[1] && t[1] > t[2], "{t:?}");

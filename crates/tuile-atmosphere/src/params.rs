@@ -288,9 +288,13 @@ mod tests {
     #[test]
     fn an_aerosol_depth_is_turbidity_in_other_units() {
         let p = AtmosphereParams::default();
-        // Today's clear day: turbidity 2, aerosols as deep as the molecules.
-        assert!((p.aerosol_depth() - p.rayleigh_depth()).abs() < 1e-15);
-        assert!((p.rayleigh_depth() - 0.108_464).abs() < 1e-9);
+        // The default air: the molecules' depth derived (Bodhaine et al.
+        // 1999 over the U.S. Standard Atmosphere 1976), the aerosols' the
+        // sky scans' fit (H6, the two days' mean: 0.08458 in the green),
+        // carried by the file as a turbidity.
+        assert!((p.rayleigh_depth() - 0.097_125_491_734).abs() < 1e-12);
+        assert!((p.aerosol_depth() - 0.084_583_765_432).abs() < 1e-12);
+        assert!((p.aerosol_depth() - (p.turbidity() - 1.0) * p.rayleigh_depth()).abs() < 1e-15);
         let clear = p.with_aerosol_depth(0.06);
         assert!((clear.aerosol_depth() - 0.06).abs() < 1e-15);
         assert!((clear.turbidity() - (1.0 + 0.06 / p.rayleigh_depth())).abs() < 1e-12);

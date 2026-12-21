@@ -869,8 +869,11 @@ fn the_glow_about_a_low_sun_takes_most_of_a_stop_from_the_sunlit_ground() {
     };
     let (frame, ground_alone) = (exposure(&rays), exposure(&on_ground));
     let taken = frame - ground_alone;
+    // −0.68 EV under the calibrated air (aerosol depth 0.085, anisotropy
+    // 0.57: a glow less forward than the former air's 0.8, which took
+    // −0.82), measured on 21 Dec. 2026.
     assert!(
-        (taken + 0.82).abs() < 0.1,
+        (taken + 0.68).abs() < 0.1,
         "the glow takes {taken:+.2} EV: the frame {frame:+.2} EV, its ground alone {ground_alone:+.2} EV"
     );
 }
