@@ -55,20 +55,6 @@ fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     found
 }
 
-/// The adapter the tests run on, as `(backend, name)`: the same default
-/// adapter [`device`] asks for.
-fn adapter() -> Option<(wgpu::Backend, String)> {
-    pollster::block_on(async {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .ok()?;
-        let info = adapter.get_info();
-        Some((info.backend, info.name))
-    })
-}
-
 fn le<T: Copy + bytemuck::Pod>(v: &[T]) -> Vec<u8> {
     bytemuck::cast_slice(v).to_vec()
 }
@@ -84,12 +70,6 @@ struct Size {
 const ORBIT: Size = Size {
     width: 256,
     height: 192,
-};
-
-/// The near ground's: small, as the frozen pictures they are held to.
-const NEAR: Size = Size {
-    width: 128,
-    height: 96,
 };
 
 fn film(look: Look, size: Size) -> Option<FilmGpu> {
@@ -173,63 +153,6 @@ fn grid_triangles(cells: u32) -> Vec<u32> {
     i
 }
 
-/// A hill 2 500 m high on ground meshed a kilometre apart, around null
-/// island: fine relief, whose flat triangles lie at most four centimetres
-/// under the ground their vertices mean. Its own facets light it (no
-/// normals), and its texture is a ramp, so that a pixel moved shows.
-fn hill(film: &mut FilmGpu) -> TileKey {
-    let cells = 40u32;
-    let step = 0.009f64; // degrees: a kilometre
-    let origin = geodetic_to_ecef(Geodetic {
-        lon: 0.0,
-        lat: 0.0,
-        height: 0.0,
-    });
-    let (mut p, mut uv) = (Vec::new(), Vec::new());
-    for row in 0..=cells {
-        for column in 0..=cells {
-            let east = f64::from(column) - f64::from(cells) / 2.0;
-            let north = f64::from(row) - f64::from(cells) / 2.0;
-            let height = 2_500.0 * (-(east * east + north * north) / 64.0).exp();
-            let g = Geodetic {
-                lon: (east * step).to_radians(),
-                lat: (north * step).to_radians(),
-                height,
-            };
-            p.extend((geodetic_to_ecef(g) - origin).as_vec3().to_array());
-            uv.extend([
-                column as f32 / cells as f32,
-                1.0 - row as f32 / cells as f32,
-            ]);
-        }
-    }
-    let mut texels = Vec::new();
-    for y in 0..16u8 {
-        for x in 0..16u8 {
-            texels.extend([40 + 8 * x, 60 + 6 * y, 30, 255]);
-        }
-    }
-    let texture = film.create_albedo(16, 16);
-    film.write_rgba(&texture, &texels);
-    let key = TileKey { id: 8, drape: 0 };
-    let i = grid_triangles(cells);
-    film.enter(
-        key,
-        &TileMesh {
-            origin_ecef: origin.to_array(),
-            positions: &le(&p),
-            normals: &[],
-            uvs: &le(&uv),
-            indices: &le(&i),
-            index_count: i.len() as u32,
-            base_color_factor: [1.0; 4],
-        },
-        Some(texture),
-    )
-    .expect("enter");
-    key
-}
-
 /// Straight down on null island from `height` metres, north up.
 fn overhead(height: f64, fovy: f64, size: Size) -> BakedView {
     BakedView {
@@ -238,23 +161,6 @@ fn overhead(height: f64, fovy: f64, size: Size) -> BakedView {
         up: [0.0, 0.0, 1.0],
         viewport_px: [f64::from(size.width), f64::from(size.height)],
         fovy_rad: fovy,
-    }
-}
-
-/// 5 km up, 30 km south of the hill, looking north and 8° down at it.
-fn towards_the_hill(size: Size) -> BakedView {
-    let down = 8f64.to_radians();
-    let eye = geodetic_to_ecef(Geodetic {
-        lon: 0.0,
-        lat: (-0.27f64).to_radians(),
-        height: 5_000.0,
-    });
-    BakedView {
-        position: eye.to_array(),
-        direction: [-down.sin(), 0.0, down.cos()],
-        up: [down.cos(), 0.0, down.sin()],
-        viewport_px: [f64::from(size.width), f64::from(size.height)],
-        fovy_rad: 0.7,
     }
 }
 
@@ -426,98 +332,4 @@ fn a_sea_of_coarse_facets_under_the_looks_haze_shows_none_of_them() {
         spread < 0.8,
         "the facets show through the haze: a pattern of {spread:.3} levels"
     );
-}
-
-/// Near ground and relief are drawn as they were before the air read the
-/// ground the triangles mean: the hill in a clear noon, under a low sun,
-/// in twilight through the physical atmosphere, and through the look's
-/// haze — each held to its picture drawn by main before the change
-/// (7b0ac83), frozen in `tests/frozen/`.
-///
-/// Within a level, on at most one pixel in two hundred. The ground the
-/// hill's triangles mean is at most four centimetres over the triangles,
-/// and the air over four centimetres differs by a few hundred-thousandths
-/// of itself — a thousandth of a level: only a value at the edge of a level
-/// may round the other way, by one. Measured: 1 level, on 1 to 14 pixels
-/// of 12 288 (0.01 to 0.11 %). Relief flattened under the air (the air
-/// read on the sphere, under the hill) moved a third of the noon's pixels,
-/// by up to 30 levels.
-///
-/// Frozen on an Apple M2 through Metal: a picture holds for the adapter it
-/// was drawn on only — on any other, the differences are printed and the
-/// comparison is skipped, saying so.
-///
-/// Slow, so ignored everywhere and run by the GPU workflow (Linux). On
-/// macOS its three atmosphere pictures are still to be frozen again under
-/// the per-frame GPU light (#149): noon, low sun and twilight moved by up
-/// to 3, 12 and 8 levels; the haze, without the atmosphere, did not. One
-/// `ignore` serves both: a second, macOS-only one was never read.
-#[test]
-#[ignore = "slow: gpu: near ground and relief as they were, ~30 s in debug"]
-fn near_ground_and_relief_are_drawn_as_they_were() {
-    let looks = [
-        ("noon", sun_at(60.0), None),
-        ("low-sun", sun_at(6.0), None),
-        ("twilight", sun_at(-3.0), None),
-        (
-            "haze",
-            sun_at(30.0),
-            Some(Haze {
-                density: 6.0e-5,
-                ..Haze::default()
-            }),
-        ),
-    ];
-    // All drawn and written first, to be looked at whatever the comparison.
-    let mut pictures = Vec::new();
-    for (what, to_sun, haze) in looks {
-        let look = Look {
-            to_sun,
-            haze,
-            atmosphere: haze.is_none().then(AtmosphereParams::default),
-            ..Look::default()
-        };
-        let Some(mut film) = film(look, NEAR) else {
-            return;
-        };
-        let key = hill(&mut film);
-        let drawn = picture(&draw(&mut film, &towards_the_hill(NEAR), &[key]), NEAR);
-        save(&drawn, &format!("film-hill-{what}.png"));
-        let (_, level) = pattern(&drawn, 4.0);
-        assert!(level > 20.0, "{what}: the hill is drawn, mean luma {level}");
-        pictures.push((what, drawn));
-    }
-    let (backend, name) = adapter().unwrap_or((wgpu::Backend::Noop, String::new()));
-    let frozen_here = backend == wgpu::Backend::Metal && name.starts_with("Apple");
-    // Every look compared before any fails: what moved is read in one run.
-    let mut failed = Vec::new();
-    for (what, drawn) in pictures {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("tests/frozen/hill-{what}.png"));
-        let frozen = image::open(&path).expect("frozen picture").to_rgba8();
-        let (mut moved, mut most) = (0usize, 0u8);
-        for (now, then) in drawn.pixels().zip(frozen.pixels()) {
-            let apart = (0..3)
-                .map(|c| now.0[c].abs_diff(then.0[c]))
-                .max()
-                .unwrap_or(0);
-            moved += usize::from(apart > 0);
-            most = most.max(apart);
-        }
-        let share = moved as f64 / f64::from(NEAR.width * NEAR.height);
-        eprintln!(
-            "{what}: {moved} pixels moved ({:.3} %), by at most {most} on {backend:?} {name}",
-            100.0 * share
-        );
-        if frozen_here && !(most <= 1 && share <= 0.005) {
-            failed.push(format!(
-                "{what}: {moved} pixels moved ({:.3} %), by up to {most} levels",
-                100.0 * share
-            ));
-        }
-    }
-    assert!(failed.is_empty(), "{}", failed.join("; "));
-    if !frozen_here {
-        eprintln!("SKIP: the near ground is frozen on an Apple GPU, not on {backend:?} {name}");
-    }
 }

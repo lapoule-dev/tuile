@@ -208,7 +208,7 @@ Every crate whose manifest does not say `publish = false`. Not published:
 The metadata a published crate carries — licence, repository, homepage,
 keywords, categories, `rust-version` — is set once in the root
 `[workspace.package]` and inherited; the description and the README are each
-crate's own. Test data (`tests/fixtures/`, `tests/frozen/`) is excluded from
+crate's own. Test data (`tests/fixtures/`) is excluded from
 the packages; the largest package is about 1.5 MB. Every dependency on
 another crate of the workspace carries its `version` beside its `path`, so
 the version PR changes both. A path *dev*-dependency without a version is

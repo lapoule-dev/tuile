@@ -762,9 +762,9 @@ not identified; the default is the air's whole veil. Ridge tops then follow
 
 ## 9. Effects on what is recorded
 
-Frozen film digests (`a_default_films_pictures_are_the_same_to_the_byte`,
-`an_atmosphere_films_pictures_are_the_same_to_the_byte`, frozen on one GPU
-[code: docs/19 §8]), `today.tables`, the GPU tests' goldens, the stars and
+Frozen film digests (removed on 21 Dec. by the owner's decision: the
+pictures are now held by the interval tests of
+`crates/tuile-film-gpu/tests/picture_intervals.rs`), `today.tables`, the GPU tests' goldens, the stars and
 discs pictures, and the film names (`engine::film_prefix` carries the look
 [code: docs/19 §8]) **all move when a default moves.**
 

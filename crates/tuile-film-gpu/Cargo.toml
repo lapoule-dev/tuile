@@ -10,8 +10,6 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# Test data stays in the repository: the tests that read it run there.
-exclude = ["tests/frozen/"]
 
 [dependencies]
 bytemuck = { workspace = true }

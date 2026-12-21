@@ -509,10 +509,10 @@ environment by a native host (`tuile-film-render`, `tuile-film-produce` and
 the farm through `RenderSpec`, the desktop viewer), validated in one place —
 `tuile_atmosphere::tuning::AirTuning::from_env` — and handed to the shaders
 through their uniforms. Unset, each is today's constant: with no variable
-set, the film's name and its pictures are those of before, to the byte
-(`tests/atmosphere.rs`, `an_atmosphere_films_pictures_are_the_same_to_the_byte`
-and `a_default_films_pictures_are_the_same_to_the_byte`, on the Apple GPU they
-were frozen on). None is a switch: drawing the physical atmosphere at all is
+set, the film's name is that of before, and its pictures are held by what
+they measure (`tests/picture_intervals.rs`: radiance ratios, fitted
+extinction, the discs' place and size, held within stated bounds on every
+adapter). None is a switch: drawing the physical atmosphere at all is
 still `--atmosphere` / `--turbidity`. A value that is not a finite number in
 its range is refused, naming the variable, its value and the range. The
 look's flags (`--exposure`, `--turbidity`, …) are applied after the
