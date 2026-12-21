@@ -107,6 +107,7 @@ class Terrain:
     session: requests.Session
     cache: Path
     masks: dict[tuple[int, int, int], np.ndarray | None] = field(default_factory=dict)
+    env: Path | None = None  # kept to renew the access token, which ion issues for about an hour
 
     @classmethod
     def connect(cls, cache: Path, env: Path) -> Terrain:
@@ -125,7 +126,26 @@ class Terrain:
         if not base or not access:
             raise TerrainError("ion terrain endpoint has no url or access token")
         s.headers["Authorization"] = f"Bearer {access}"
-        return cls(base if base.endswith("/") else base + "/", s, cache)
+        return cls(base if base.endswith("/") else base + "/", s, cache, env=env)
+
+    def renew(self) -> None:
+        """A fresh access token from ion, on the same session (the old one expired)."""
+        if self.env is None:
+            raise TerrainError("terrain access expired and no env to renew it from")
+        fresh = Terrain.connect(self.cache, self.env)
+        self.base = fresh.base
+        self.session.headers["Authorization"] = fresh.session.headers["Authorization"]
+
+    def _get(self, z: int, x: int, y: int) -> requests.Response:
+        try:
+            return self.session.get(
+                f"{self.base}{z}/{x}/{y}.terrain",
+                params={"v": "1.2.0", "extensions": "watermask"},
+                headers={"Accept": "application/vnd.quantized-mesh;extensions=watermask"},
+                timeout=60,
+            )
+        except requests.RequestException:
+            raise TerrainError(f"terrain tile {z}/{x}/{y} request failed") from None
 
     def tile(self, z: int, x: int, y: int) -> bytes | None:
         p = self.cache / str(z) / str(x) / f"{y}.terrain"
@@ -134,15 +154,10 @@ class Terrain:
             return p.read_bytes()
         if none.exists():
             return None
-        try:
-            r = self.session.get(
-                f"{self.base}{z}/{x}/{y}.terrain",
-                params={"v": "1.2.0", "extensions": "watermask"},
-                headers={"Accept": "application/vnd.quantized-mesh;extensions=watermask"},
-                timeout=60,
-            )
-        except requests.RequestException:
-            raise TerrainError(f"terrain tile {z}/{x}/{y} request failed") from None
+        r = self._get(z, x, y)
+        if r.status_code == 401:  # the access token ion issued has expired: renew it once
+            self.renew()
+            r = self._get(z, x, y)
         p.parent.mkdir(parents=True, exist_ok=True)
         if r.status_code == 404:
             none.touch()
