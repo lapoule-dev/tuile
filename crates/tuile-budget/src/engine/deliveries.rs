@@ -143,12 +143,15 @@ impl Budget {
         };
         // A floor mesh and its drapes are one swap group (D-A1): none
         // goes until every one is loaded, then they go together.
+        // A member's copy the decoded gate refused waits, and the group
+        // with it (`deliver_one`).
         let a = &self.arena;
         let ready = group.clone().all(|m| {
             a.find(m).is_some_and(|s| {
                 a.has_gpu(s)
                     || a.has_transit(s)
-                    || a.fresh_cpu(s, self.epoch(m, a.class(s))).is_some()
+                    || (a.fresh_cpu(s, self.epoch(m, a.class(s))).is_some()
+                        && (eff.batch || !a.is_claim(s)))
             })
         });
         if ready {
@@ -221,6 +224,15 @@ impl Budget {
         let Some((s, c)) = self.deliverable(r) else {
             return Tried::Own;
         };
+        // A copy the present need wants that the decoded gate has not
+        // admitted (`claim`) waits, decoded, a copy the tier may release:
+        // in transit it would be held whatever the gate said, and a tier
+        // that refused it would hold it beside the copies it admitted.
+        // It asks the gate again at the next step, and goes once admitted;
+        // with nothing held, the gate admits one copy whatever its size.
+        if !eff.batch && self.arena.is_claim(s) {
+            return Tried::Own;
+        }
         let class = self.arena.class(s);
         let credit_ok = |b: &Budget| {
             b.ledger.in_transit == Bytes::ZERO

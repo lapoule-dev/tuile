@@ -1172,3 +1172,40 @@ fn a_claim_delivered_into_transit_is_counted_apart_from_the_decoded_tier() {
         assert!(within_the_decoded_tier(rec), "{}", decoded_overrun(rec));
     }
 }
+
+/// #484, the same script as the case above, against the bound without the
+/// copies in transit: the gate refuses the first drape's claim (the second
+/// holds the room), and a claim the gate has not admitted is not delivered,
+/// so the tier never holds two copies over a target smaller than one.
+#[test]
+fn the_decoded_tier_holds_its_target_after_two_landings_and_a_still_step() {
+    let ops = [
+        Op::Step(0),
+        Op::Fail(1443572618267882568),
+        Op::Step(0),
+        Op::Fail(173951777336051317),
+        Op::Step(1404016386473352632),
+        Op::Wait(467),
+        Op::Step(7642892251649169759),
+        Op::Fail(819724592483206189),
+        Op::Step(0),
+        Op::Load(4299885529868051758),
+        Op::Step(9913938083975147423),
+        Op::Step(0),
+    ];
+    let mut cfg = interactive();
+    cfg.decoded_target = Bytes(MESH.0 * 2);
+    let one = est(dr(t(0, 0, 0), 0)).gpu.max(MESH);
+    let tr = trace(cfg.clone(), &ops);
+    for rec in &tr {
+        let bound = cfg.decoded_target.plus(rec.landed).plus(one);
+        assert!(
+            rec.d.stats.decoded <= bound,
+            "decoded {:?} over the target {:?} + landed {:?} + one copy {:?}",
+            rec.d.stats.decoded,
+            cfg.decoded_target,
+            rec.landed,
+            one
+        );
+    }
+}
