@@ -968,10 +968,17 @@ fn behind_a_disc(n: vec3f) -> bool {
 // the same transmittance the sun's light comes through. Never switched
 // off: by day a star is a few millionths of the sky's light in its pixel
 // and the camera's response alone decides whether it shows. Hidden by the
-// sun's and the Moon's discs; the planet hides it in `sky_seen`, the
-// terrain by being drawn over it.
+// sun's and the Moon's discs; by the planet, along a line of sight that
+// meets it as `sky_seen` has it — the transmittance table is not nought under
+// the horizon, where it reads its grazing row — and by the terrain by
+// being drawn over it.
 fn stars_seen(n: vec3f, sight: vec3f, sigma: f32) -> vec3f {
     if (sigma <= 0.0 || behind_a_disc(n)) { return vec3f(0.0); }
+    let h = max(atmosphere.sun.w, 0.0);
+    let up = atmosphere.up.xyz;
+    if (ground_distance(LUT_RADIUS + h, dot(lut_direction(sight, up, h), up), h) >= 0.0) {
+        return vec3f(0.0);
+    }
     let c = vec3f(dot(atmosphere.stars_x.xyz, n), dot(atmosphere.stars_y.xyz, n), dot(atmosphere.stars_z.xyz, n));
     let cell = star_texel(star_cell(c));
     let first = STAR_ENTRY_FIRST + u32(cell.x);
