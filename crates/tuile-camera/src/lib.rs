@@ -168,7 +168,11 @@ impl GlobeCamera {
         // for byte.
         let horizontal = north * libm::cos(heading) + east * libm::sin(heading);
         let direction = horizontal * libm::cos(pitch) - up * libm::sin(pitch);
-        Self::from_dir(position, direction, up, fovy)
+        // Straight down the vertical is no hint of the way up the screen: the
+        // heading is all there is to say it.
+        let straight_down = pitch > 0.0 && direction.cross(up).length_squared() < 1e-12;
+        let hint = if straight_down { horizontal } else { up };
+        Self::from_dir(position, direction, hint, fovy)
     }
 
     pub fn right(&self) -> DVec3 {
@@ -1797,6 +1801,8 @@ mod tests {
     fn heading_and_pitch_round_trip_through_from_geodetic() {
         let cases = [
             (0.0, std::f64::consts::FRAC_PI_2),
+            (1.2, std::f64::consts::FRAC_PI_2),
+            (4.0, std::f64::consts::FRAC_PI_2 - 1e-7),
             (std::f64::consts::FRAC_PI_2, 0.3),
             (std::f64::consts::PI, 0.8),
             (4.0, 0.1),
@@ -1815,14 +1821,12 @@ mod tests {
                 "pitch {pitch} read back as {}",
                 cam.pitch()
             );
-            // Straight down has no meaningful heading to compare against.
-            if (pitch - std::f64::consts::FRAC_PI_2).abs() > 1e-6 {
-                assert!(
-                    (cam.heading() - heading).abs() < 1e-6,
-                    "heading {heading} read back as {}",
-                    cam.heading()
-                );
-            }
+            let off = (cam.heading() - heading).rem_euclid(std::f64::consts::TAU);
+            assert!(
+                off.min(std::f64::consts::TAU - off) < 1e-6,
+                "heading {heading} at pitch {pitch} read back as {}",
+                cam.heading()
+            );
         }
     }
 
