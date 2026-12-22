@@ -147,6 +147,23 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
 
+  # The Python labs (`lab/*`, never shipped): ruff's lint and format, mypy
+  # and the tests, on what the lab declares in its pyproject. The `twin`
+  # extra (torch, a GPU) is not installed here: those tests skip themselves.
+  lab-python:
+    runs-on: tuile-linux
+    steps:
+      - uses: actions/checkout@v4
+      - name: lab/sea-ml
+        working-directory: lab/sea-ml
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lab"
+          "$RUNNER_TEMP/lab/bin/pip" install --quiet --editable . ruff mypy pytest pandas-stubs types-requests
+          "$RUNNER_TEMP/lab/bin/ruff" check src tests
+          "$RUNNER_TEMP/lab/bin/ruff" format --check src tests
+          "$RUNNER_TEMP/lab/bin/mypy"
+          "$RUNNER_TEMP/lab/bin/pytest" -q
+
   # The one build of the tests (`ci-test` profile, Cargo.toml), archived in
   # the runner's object store for `test` and `gpu-tests`; then the doc tests, which nextest cannot archive,
   # on the libraries this build has just compiled. On a push to main it also
