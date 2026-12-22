@@ -39,9 +39,9 @@ pub const CASTING_RELIEF_M: f64 = 9_000.0;
 /// sine of the sun's elevation at the eye, and never past `reach`. What
 /// the casting view reaches toward the sun
 /// ([`crate::traversal::ViewState::casting`]), and what the sun's map
-/// reaches past the camera's own box ([`SunView::fitted`]): the two agree,
-/// so that a caster selected is a caster drawn. Zero with the sun at or
-/// below the eye's horizon.
+/// reaches past the camera's own box ([`SunView::fitted_with_casters`]):
+/// the two agree, so that a caster selected is a caster drawn. Zero with
+/// the sun at or below the eye's horizon.
 pub fn casting_extension(to_sun: DVec3, eye: DVec3, reach: f64) -> f64 {
     let elevation = to_sun.dot(eye.normalize_or_zero());
     if elevation <= 0.0 || !(reach.is_finite() && reach > 0.0) {
@@ -76,6 +76,41 @@ impl SunView {
         side: u32,
     ) -> Option<Self> {
         let to_sun = to_sun.as_dvec3().try_normalize()?;
+        Self::fit(to_sun, eye, spheres, rays, reach, 0.0, side)
+    }
+
+    /// [`Self::fitted`], for a frame whose tiles were selected with the
+    /// view that adds what casts a shadow into it
+    /// ([`crate::traversal::ViewState::casting`]): the map's box reaches
+    /// past the camera's own toward the sun, as far as that view does
+    /// ([`casting_extension`]), so that the relief it selected off screen
+    /// is held between the map's planes and not only flattened onto the
+    /// near one. A frame selected by its camera alone keeps
+    /// [`Self::fitted`]: its map is the one it always drew.
+    pub fn fitted_with_casters(
+        to_sun: Vec3,
+        eye: DVec3,
+        spheres: impl Iterator<Item = (DVec3, f64)>,
+        rays: &[Vec3],
+        reach: f64,
+        side: u32,
+    ) -> Option<Self> {
+        let to_sun = to_sun.as_dvec3().try_normalize()?;
+        let toward_sun = casting_extension(to_sun, eye, reach);
+        Self::fit(to_sun, eye, spheres, rays, reach, toward_sun, side)
+    }
+
+    /// The fit itself, `to_sun` a unit vector: the camera's box reaching
+    /// `toward_sun` metres past its own up the sun's rays.
+    fn fit(
+        to_sun: DVec3,
+        eye: DVec3,
+        spheres: impl Iterator<Item = (DVec3, f64)>,
+        rays: &[Vec3],
+        reach: f64,
+        toward_sun: f64,
+        side: u32,
+    ) -> Option<Self> {
         // A rotation only: the eye stays the origin, as for the camera.
         let view = glam::dcamera::rh::view::look_to_mat4(
             DVec3::ZERO,
@@ -91,14 +126,16 @@ impl SunView {
         // What the camera sees within reach: the eye, and the end of each
         // ray. Ground that shows a shadow is in both boxes — and what
         // shades it stands up the sun's rays from that ground, off screen
-        // as often as not: the box reaches that far toward the sun
-        // (`casting_extension`), as the view that selects casters does.
+        // as often as not: with casters selected the box reaches that far
+        // toward the sun, as the view that selects them does.
         let (mut near, mut far) = (DVec3::ZERO, DVec3::ZERO);
         for ray in rays {
             let end = view.transform_vector3(ray.as_dvec3() * reach);
             (near, far) = (near.min(end), far.max(end));
         }
-        far.z += casting_extension(to_sun, eye, reach);
+        if toward_sun > 0.0 {
+            far.z += toward_sun;
+        }
         let (low, high) = (low.max(near), high.min(far));
         if !(low.is_finite() && high.is_finite()) || low.cmpgt(high).any() {
             return None;
@@ -221,12 +258,18 @@ mod tests {
         let ground = (DVec3::new(-1000.0, 0.0, 0.0), 300.0);
         // Three kilometres up the sun's ray from that ground.
         let caster = (ground.0 + to_sun.as_dvec3() * 3000.0, 300.0);
-        let sun = SunView::fitted(to_sun, EYE, [ground, caster].into_iter(), &down, FAR, 1024)
-            .expect("a view");
+        let seen = || [ground, caster].into_iter();
+        let sun =
+            SunView::fitted_with_casters(to_sun, EYE, seen(), &down, FAR, 1024).expect("a view");
         for (centre, _) in [ground, caster] {
             let clip = sun.view_proj.project_point3(centre.as_vec3());
             assert!((-1e-4..=1.0 + 1e-4).contains(&clip.z), "{centre}: {clip}");
         }
+        // Fitted to what the camera sees alone, the map stops at the
+        // camera's box: the caster is before its near plane, where the
+        // raster flattens it.
+        let alone = SunView::fitted(to_sun, EYE, seen(), &down, FAR, 1024).expect("a view");
+        assert!(alone.view_proj.project_point3(caster.0.as_vec3()).z < 0.0);
         // The reach agrees with the view that selects casters.
         let eye = EYE;
         let extension = casting_extension(to_sun.as_dvec3(), eye, FAR);
