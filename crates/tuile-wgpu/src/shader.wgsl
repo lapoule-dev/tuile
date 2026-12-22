@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 //
+// A photograph's shading: how much of its own facing it takes, the most its
+// light may gain on a slope facing the sun, how much of the shade's colour
+// comes with it, and the least a reference ground is turned to the sun (the
+// cosine: a low sun lights slopes, not the level).
+const PHOTO_SHADE: f32 = 0.5;
+const PHOTO_SHADE_MOST: f32 = 1.5;
+const PHOTO_SHADE_TINT: f32 = 0.8;
+const PHOTO_SUNLIT_TINT: f32 = 0.25;
+const PHOTO_LIGHT_COLOUR: f32 = 0.5;
+const PHOTO_REFERENCE_FACING: f32 = 0.5;
+
 // Minimal PBR-ish tile shader: base color texture × factor, lambert + ambient.
 
 struct ViewUniform {
@@ -733,8 +744,45 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         if (material.flags.y > 0.5) {
             radiance = baked_seen_through(base, ground, ambient, veil_graded(air.veil), air.through);
         } else {
-            radiance = ground_seen_through(
-                base, p, ground, facing, ambient, sun_share, veil_graded(air.veil), air.through,
+            // The imagery is a photograph too, though no dataset says so:
+            // lit as a reflectance it is lit twice, its snow burnt and its
+            // shadows blue. So it is its own picture under a reference
+            // light — the sky and the sun on ground turned fairly towards
+            // it, so that a low sun still lights the picture — and of that
+            // light what is left where it stands: all of a cast shadow,
+            // and part of its own facing (`PHOTO_SHADE`), for the
+            // photograph carries its day's relief already.
+            let lights = lights_at(ground);
+            let up = normalize(ground - atmosphere.centre.xyz);
+            let luma = vec3f(0.2126, 0.7152, 0.0722);
+            let toward = max(max(dot(up, atmosphere.sun.xyz), 0.0), PHOTO_REFERENCE_FACING);
+            let sky_level = ground_light_of(lights, up, ambient, 0.0);
+            let sky_facing = ground_light_of(lights, facing, ambient, 0.0);
+            let beams = lights.sun * toward;
+            let reference = sky_level + beams;
+            let facing_sun = max(dot(facing, atmosphere.sun.xyz), 0.0);
+            // Ground turned away from the sun is in its own shadow, whatever
+            // the map says of what stands before it.
+            let flat = sky_level + beams * (sun_share * smoothstep(0.0, 0.25, facing_sun));
+            let slope = sky_facing + lights.sun * (facing_sun * sun_share);
+            let own = mix(flat, slope, PHOTO_SHADE);
+            var left = own / max(reference, vec3f(1e-30));
+            let most = dot(left, luma);
+            if (most > PHOTO_SHADE_MOST) { left *= PHOTO_SHADE_MOST / most; }
+            // The shade takes the sky's colour, most of it; a slope the sun
+            // lights more than the reference takes little of the sun's: a
+            // camera's highlights go to white, not to the sun's yellow.
+            let gained = dot(left, luma);
+            let shade = mix(
+                vec3f(gained), left,
+                mix(PHOTO_SHADE_TINT, PHOTO_SUNLIT_TINT, smoothstep(0.7, 1.1, gained)),
+            );
+            radiance = through_the_air(
+                // Half of the light's own colour: a low sun warms the
+                // picture, it does not dye it.
+                baked_light(base, mix(vec3f(dot(reference, luma)), reference, PHOTO_LIGHT_COLOUR), beams) * shade,
+                base, lights, up, ambient,
+                veil_graded(air.veil), air.through,
             );
         }
         var seen = graded(radiance);
