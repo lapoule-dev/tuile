@@ -176,17 +176,22 @@ impl TileRenderer {
         //
         // Order matters: WGSL wants a declaration before its use, and the
         // plumbing calls into both fragments.
+        let with_atmosphere = !gpu.ground_without_atmosphere;
         let shader = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("tuile ground"),
-                source: wgpu::ShaderSource::Wgsl(ground_wgsl(gpu.imagery_slots, true).into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    ground_wgsl(gpu.imagery_slots, true, with_atmosphere).into(),
+                ),
             });
         let dry_shader = gpu.ground_without_sea.then(|| {
             gpu.device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("tuile ground, no sea"),
-                    source: wgpu::ShaderSource::Wgsl(ground_wgsl(gpu.imagery_slots, false).into()),
+                    source: wgpu::ShaderSource::Wgsl(
+                        ground_wgsl(gpu.imagery_slots, false, with_atmosphere).into(),
+                    ),
                 })
         });
         // The physical atmosphere: the ground reads its tables (group 3),
@@ -1109,7 +1114,11 @@ impl TileRenderer {
 /// is not in the fragment stage at all: what a renderer draws with while no
 /// sea is set ([`GpuContext::with_ground_without_sea`]). The bindings are
 /// the same, so are the pipeline layouts.
-pub fn ground_wgsl(slots: u32, with_sea: bool) -> String {
+///
+/// Without the atmosphere, every test for a physical atmosphere answers no
+/// ([`GpuContext::with_ground_without_atmosphere`]); bindings and layouts are
+/// again the same.
+pub fn ground_wgsl(slots: u32, with_sea: bool, with_atmosphere: bool) -> String {
     let air = format!(
         "{}{}\n{}\n{}",
         tuile_atmosphere::hillaire::wgsl_bindings(3),
@@ -1169,6 +1178,14 @@ pub fn ground_wgsl(slots: u32, with_sea: bool) -> String {
                     ""
                 } else {
                     "if (true) { return vec4f(0.0); }"
+                }
+            )
+            .replace(
+                "if (atmosphere.shape.w != 0.0)",
+                if with_atmosphere {
+                    "if (atmosphere.shape.w != 0.0)"
+                } else {
+                    "if (false)"
                 }
             ),
     )

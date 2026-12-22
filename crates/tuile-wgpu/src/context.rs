@@ -271,6 +271,9 @@ pub struct GpuContext {
     /// Whether renderers hold ground pipelines without the sea's code. See
     /// [`Self::with_ground_without_sea`].
     pub(crate) ground_without_sea: bool,
+    /// Whether the ground shader leaves the physical atmosphere out. See
+    /// [`Self::with_ground_without_atmosphere`].
+    pub(crate) ground_without_atmosphere: bool,
     /// How this context holds imagery: the consumer's plan, RGBA8 unless it
     /// chose otherwise. See [`Self::with_imagery_plan`].
     imagery_plan: ImageryPlan,
@@ -502,6 +505,7 @@ impl GpuContext {
             imagery: Mutex::new(ImageryTextures::default()),
             imagery_slots,
             ground_without_sea: false,
+            ground_without_atmosphere: false,
             imagery_plan: ImageryPlan::RGBA8,
             texture_caps: GpuTextureCaps::default(),
             compressor: None,
@@ -554,6 +558,16 @@ impl GpuContext {
     /// pipelines; off, the default, changes nothing.
     pub fn with_ground_without_sea(mut self) -> Self {
         self.ground_without_sea = true;
+        self
+    }
+
+    /// Has the renderers made on this context compile their ground shader
+    /// without the physical atmosphere's code, for a host that sets no
+    /// atmosphere: some GPUs pay for that code at every pixel although its
+    /// result is never used. The ground is then drawn as with no atmosphere,
+    /// even if one is set. Off, the default, changes nothing.
+    pub fn with_ground_without_atmosphere(mut self) -> Self {
+        self.ground_without_atmosphere = true;
         self
     }
 
@@ -894,7 +908,7 @@ mod tests {
     /// The assembled source for a given budget, which is what the backend
     /// actually compiles.
     fn ground(slots: u32) -> String {
-        crate::renderer::ground_wgsl(slots, true)
+        crate::renderer::ground_wgsl(slots, true, true)
     }
 
     /// **The ground without the sea is the ground, but for `sea_here`
@@ -903,7 +917,7 @@ mod tests {
     #[test]
     fn the_ground_without_the_sea_differs_by_one_line() {
         let wet = ground(tuile_core::raster::MIN_IMAGERY_SLOTS);
-        let dry = crate::renderer::ground_wgsl(tuile_core::raster::MIN_IMAGERY_SLOTS, false);
+        let dry = crate::renderer::ground_wgsl(tuile_core::raster::MIN_IMAGERY_SLOTS, false, true);
         let differing: Vec<(&str, &str)> = wet
             .lines()
             .zip(dry.lines())
@@ -916,6 +930,28 @@ mod tests {
         // The line is the first of `sea_here`.
         let at = dry.find("if (true) { return vec4f(0.0); }").unwrap();
         assert!(dry[..at].trim_end().ends_with("fp: f32) -> vec4f {"));
+    }
+
+    /// **The ground without the atmosphere never asks whether there is one**,
+    /// still compiles, and with it the ground is untouched.
+    #[test]
+    fn the_ground_without_the_atmosphere_answers_its_three_tests_with_no() {
+        const ASKED: &str = "if (atmosphere.shape.w != 0.0)";
+        let slots = tuile_core::raster::MIN_IMAGERY_SLOTS;
+        for with_sea in [true, false] {
+            let lit = crate::renderer::ground_wgsl(slots, with_sea, true);
+            let airless = crate::renderer::ground_wgsl(slots, with_sea, false);
+            assert_eq!(lit.matches(ASKED).count(), 3);
+            assert!(!airless.contains("atmosphere.shape.w != 0.0"));
+            assert_eq!(airless, lit.replace(ASKED, "if (false)"));
+            let module = naga::front::wgsl::parse_str(&airless).expect("WGSL");
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .expect("a valid module");
+        }
     }
 
     /// **Every slot the budget allows is declared, and every declared slot is
