@@ -21,7 +21,13 @@ pub struct ViewUniform {
     pub sun_dir: [f32; 4],
     /// x = ambient term; y = the diagnostic view (0 the real picture); z =
     /// the tiles' outlines over the real picture when 1 (the levels written
-    /// on the tiles are read against them); w unused.
+    /// on the tiles are read against them); w = the brightness by day.
+    ///
+    /// With w at 0 the ground's light is the ambient term and the sun's
+    /// height over it. Above 0 the ground has one brightness by day, w, and
+    /// one by night, x, either of which may be more than 1; it goes from one
+    /// to the other between sunset and the sun six degrees down. The
+    /// physical atmosphere, when set, lights the ground instead of both.
     pub params: [f32; 4],
     /// The air between the eye and the ground. Off by default — a scene that is
     /// not a planet has no air in it, and the model is

@@ -319,6 +319,65 @@ fn an_unlit_material_is_not_shaded_by_its_facets() {
     );
 }
 
+/// What level ground of 0.1 comes back as, 0 to 255, with the sun `degrees`
+/// above the horizon: the light depends on that angle alone.
+fn ground_under_a_sun(params: [f32; 4], degrees: [f32; 4]) -> Option<[u8; 4]> {
+    let gpu = gpu()?;
+    let renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut content = quad_content(DVec3::ZERO);
+    content.meshes[0].material.base_color_texture = None;
+    content.meshes[0].material.base_color_factor = [0.1, 0.1, 0.1, 1.0];
+    let tile = prepare(&gpu, &content, DVec3::ZERO);
+    Some(degrees.map(|degrees| {
+        let (up, along) = degrees.to_radians().sin_cos();
+        let view = ViewUniform {
+            sun_dir: [-along, 0.0, -up, 0.0],
+            params,
+            ..looking_down_z(2.5)
+        };
+        render_frame(&gpu, &renderer, &[&tile], &view).px(SIZE / 2, SIZE / 2)[0]
+    }))
+}
+
+/// Linear light, 0 to 1, as an sRGB target stores it.
+fn stored(linear: f32) -> u8 {
+    (255.0 * (1.055 * linear.powf(1.0 / 2.4) - 0.055)).round() as u8
+}
+
+/// With a brightness by day the ground has that one from sunrise on, however
+/// high the sun; the one by night from six degrees under; and between them
+/// half-way at three.
+#[test]
+fn day_and_night_have_a_brightness_each() {
+    let degrees = [10.0, 0.0, -3.0, -10.0];
+    let Some(seen) = ground_under_a_sun([0.5, 0.0, 0.0, 1.5], degrees) else {
+        return;
+    };
+    for ((seen, linear), degrees) in seen.into_iter().zip([0.15, 0.15, 0.10, 0.05]).zip(degrees) {
+        let expected = stored(linear);
+        assert!(
+            seen.abs_diff(expected) <= 1,
+            "sun at {degrees}: {seen}, not {expected}"
+        );
+    }
+}
+
+/// Without one, the light is the ambient and the sun's height over it.
+#[test]
+fn without_a_brightness_by_day_the_light_follows_the_sun() {
+    let degrees = [90.0, 30.0, 0.0, -10.0];
+    let Some(seen) = ground_under_a_sun([0.5, 0.0, 0.0, 0.0], degrees) else {
+        return;
+    };
+    for ((seen, linear), degrees) in seen.into_iter().zip([0.1, 0.075, 0.05, 0.05]).zip(degrees) {
+        let expected = stored(linear);
+        assert!(
+            seen.abs_diff(expected) <= 1,
+            "sun at {degrees}: {seen}, not {expected}"
+        );
+    }
+}
+
 #[test]
 fn depth_test_orders_overlapping_quads() {
     let Some(gpu) = gpu() else { return };
