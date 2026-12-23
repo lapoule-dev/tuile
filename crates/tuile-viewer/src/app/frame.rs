@@ -822,7 +822,11 @@ impl App {
         // `sun_of`), and drawn before the frame's pass, which reads it. The
         // render origin is the eye (`view_uniforms`), so the spheres and the
         // view are from it; the reach is the film's rule, from the eye's
-        // height over the ellipsoid, so that the two pictures agree.
+        // height over the ground under it: over the ellipsoid, an eye
+        // 400 m above a 3 800 m summit got a map 60 km wide, 16 m a texel,
+        // and a summit's shadow redrawn differently as each frame's camera
+        // refitted it. The map reaches past the camera's box toward the sun, for the casters
+        // this frame selected off screen (`ViewState::casting`).
         let sun_fit = self
             .shadows
             .filter(|shadows| shadows.strength > 0.0)
@@ -831,7 +835,7 @@ impl App {
                 let to_sun = -glam::Vec3::from_slice(&view.sun_dir[..3]);
                 let casters = drawn.exact.iter().chain(drawn.fallback.iter());
                 let spheres = casters.map(|tile| tile.bounding_sphere_from(eye));
-                let height = tuile_core::geo::ecef_to_geodetic(eye).height;
+                let height = self.controller.height_above_ground().max(1.0);
                 tuile_wgpu::SunView::fitted(
                     to_sun,
                     eye,
