@@ -32,6 +32,22 @@ fn blend_layer(
     placement: vec4f,
     opacity: f32,
 ) -> vec4f {
+    return blend_layer_biased(dst, tex, samp, uv, coverage, placement, opacity, 0.0);
+}
+
+/// [`blend_layer`], the layer read `bias` mip levels coarser than the
+/// footprint asks: a host blurs what a photograph taken from above cannot
+/// show, a cliff it saw edge on.
+fn blend_layer_biased(
+    dst: vec4f,
+    tex: texture_2d<f32>,
+    samp: sampler,
+    uv: vec2f,
+    coverage: vec4f,
+    placement: vec4f,
+    opacity: f32,
+    bias: f32,
+) -> vec4f {
     // The fragment is the tile's, so its place is in the tile's own uv
     // square, edges included, whatever the rasteriser hands over.
     //
@@ -53,7 +69,7 @@ fn blend_layer(
     // Outside the coverage rectangle this reads past the layer's own edge and
     // the clamping sampler smears it — which never shows, because that is
     // exactly where the mask is zero.
-    let texel = textureSample(tex, samp, inside * placement.zw + placement.xy);
+    let texel = textureSampleBias(tex, samp, inside * placement.zw + placement.xy, bias);
     // `opacity` is the layer's crossfade weight (`tuile_core::fade::weight`):
     // 1 for every layer but a drape fading in over the one it replaces, on
     // the same surface. At 1 the arithmetic is the one this function always

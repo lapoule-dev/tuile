@@ -139,6 +139,12 @@ impl SceneLight {
 /// `view` is the shader's view (`view.params.y`): [`VIEW_REAL`] for the real
 /// picture, a diagnostic otherwise. With the lighting off the real picture
 /// is drawn as [`VIEW_UNLIT`]; every other view is drawn as asked.
+/// `params.w` for a host that reads the imagery of a steep face blurred,
+/// with a grain (`STEEP_*` in `shader.wgsl`): an aerial photograph saw a
+/// cliff edge on and stretched its few pixels down the face. Off (0) unless
+/// a host sets it.
+pub const STEEP_FACES_ON: f32 = 1.0;
+
 pub fn ground_params(lighting: Lighting, view: usize, outlines: bool) -> [f32; 4] {
     let drawn = if view == VIEW_REAL && !lighting.is_on() {
         VIEW_UNLIT

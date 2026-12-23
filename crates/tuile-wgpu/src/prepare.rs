@@ -1461,10 +1461,26 @@ fn sea_texture(
 }
 
 /// The remainder every tile adds after its model, as the uniform holds it:
-/// from the lattice point of `render_origin` to it.
+/// from the lattice point of `render_origin` to it; and in `w`, that
+/// lattice point modulo [`GROUND_PERIOD_M`] (`ground_anchor`), what the
+/// shader adds to a tile's model to place a fragment on the ground itself.
 fn fine_row(render_origin: DVec3) -> [f32; 4] {
     let (_, fine) = tuile_core::stitch::placed(DVec3::ZERO, render_origin);
-    [fine.x, fine.y, fine.z, 0.0]
+    let anchor = ground_anchor(tuile_core::stitch::on_lattice(render_origin));
+    [fine.x, fine.y, fine.z, f32::from_bits(anchor)]
+}
+
+/// The period, metres, of a place on the ground as the shader knows it
+/// (`fixed` in `shader.wgsl`): whatever is drawn from it (a grain) repeats
+/// no more often.
+pub(crate) const GROUND_PERIOD_M: f64 = 4096.0;
+
+/// A lattice point modulo [`GROUND_PERIOD_M`], in lattice steps, ten bits
+/// an axis: x, y, z from the lowest bits up.
+fn ground_anchor(lattice: DVec3) -> u32 {
+    let steps = (GROUND_PERIOD_M / tuile_core::stitch::LATTICE) as i64;
+    let axis = |v: f64| ((v / tuile_core::stitch::LATTICE).round() as i64).rem_euclid(steps) as u32;
+    axis(lattice.x) | (axis(lattice.y) << 10) | (axis(lattice.z) << 20)
 }
 
 /// One imagery tile of a drape on the GPU: where it sits in its tile, and
@@ -2285,6 +2301,39 @@ fn compute_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ground's place the shader rebuilds (`ground_anchor` in
+    /// `shader.wgsl`) is the lattice point modulo the period, whatever the
+    /// render origin's sign, and the same for two origins a period apart.
+    #[test]
+    fn the_ground_anchor_is_the_lattice_point_modulo_the_period() {
+        let unpack = |a: u32| {
+            DVec3::new(
+                f64::from(a & 1023),
+                f64::from((a >> 10) & 1023),
+                f64::from((a >> 20) & 1023),
+            ) * tuile_core::stitch::LATTICE
+        };
+        for at in [
+            DVec3::new(4_395_141.3, 501_211.9, 4_588_310.2),
+            DVec3::new(-4_395_141.3, -501_211.9, -4_588_310.2),
+        ] {
+            let lattice = tuile_core::stitch::on_lattice(at);
+            let anchor = unpack(ground_anchor(lattice));
+            let wrapped = (lattice - anchor) / GROUND_PERIOD_M;
+            assert_eq!(wrapped, wrapped.round(), "{at} {anchor}");
+            assert!(anchor.max_element() < GROUND_PERIOD_M && anchor.min_element() >= 0.0);
+            let further = lattice + DVec3::splat(GROUND_PERIOD_M);
+            assert_eq!(ground_anchor(further), ground_anchor(lattice));
+        }
+        // The fine row carries it, bit for bit.
+        let at = DVec3::new(4_395_141.3, 501_211.9, 4_588_310.2);
+        assert_eq!(
+            fine_row(at)[3].to_bits(),
+            ground_anchor(tuile_core::stitch::on_lattice(at))
+        );
+    }
+
     /// **A vertex is 28 bytes**, its normal folded to two floats, and a
     /// mesh's bytes — what the budget is charged — are its vertices and its
     /// indices.
