@@ -1041,7 +1041,8 @@ impl App {
             self.shadows.filter(|shadows| shadows.strength > 0.0),
             views.first().copied(),
         ) {
-            let height = tuile_core::geo::ecef_to_geodetic(first.position()).height;
+            // Over the ground, as the sun's map is fitted (`frame.rs`).
+            let height = self.controller.height_above_ground().max(1.0);
             views.push(first.casting(tuile_core::traversal::Casting {
                 to_sun: self.sun.direction_ecef,
                 reach: tuile_core::sun_map::shadow_reach(height),

@@ -21,8 +21,9 @@ pub struct SunView {
     pub reach: f32,
 }
 
-/// How far shadows reach for an eye `height` metres over the ellipsoid:
-/// this many times its height, and four kilometres at the least. A film's
+/// How far shadows reach for an eye `height` metres over the ground (the
+/// viewer) or the ellipsoid (a film, which does not know its ground): this
+/// many times its height, and four kilometres at the least. A film's
 /// frame draws tiles all the way round the Earth, coarser with distance;
 /// a map that held them all would spend a texel on kilometres of ground.
 /// Shadows are drawn where they can be seen for what they are.
@@ -33,6 +34,10 @@ pub fn shadow_reach(height: f64) -> f64 {
 /// The relief a shadow can be cast from, metres: the Earth's highest
 /// ground over its lowest.
 pub const CASTING_RELIEF_M: f64 = 9_000.0;
+
+/// The lattice the sun map's grid is anchored on, metres: the anchor
+/// nearest the eye.
+const GRID_ANCHOR_STEP_M: f64 = 2_000.0;
 
 /// How far up the sun's rays, from the ground a camera at `eye` sees,
 /// stands the relief that can shade it: [`CASTING_RELIEF_M`] over the
@@ -144,9 +149,14 @@ impl SunView {
         let wanted = (high - low).truncate().max_element().max(1.0) * 1.01;
         let width = ((wanted.log2() * 4.0).ceil() / 4.0).exp2();
         let texel = width / f64::from(side);
-        // Where the eye is along the sun's axes: what turns a place from
-        // the eye into a place on the Earth, which is where the grid is.
-        let eye = view.transform_vector3(eye);
+        // Where the eye is along the sun's axes, from an anchor fixed on
+        // the Earth near it: what turns a place from the eye into a place
+        // on the Earth, which is where the grid is. Anchored at the Earth's
+        // centre, the grid turned with the sun about a point 6 400 km
+        // away: a sun turning a few thousandths of a radian a frame moved
+        // it by kilometres at the ground, a phase of its own every frame.
+        let anchor = (eye / GRID_ANCHOR_STEP_M).round() * GRID_ANCHOR_STEP_M;
+        let eye = view.transform_vector3(eye - anchor);
         let snapped = |from_eye: f64, eye: f64| ((from_eye + eye) / texel).floor() * texel - eye;
         let (x, y) = (snapped(low.x, eye.x), snapped(low.y, eye.y));
         // The view looks down −z: what is nearest the sun has the greatest z.
@@ -214,6 +224,41 @@ mod tests {
         assert!(near.z < far.z);
         // And no wider than a rung of the ladder past what they span.
         assert!(sun.texel * 1024.0 < 7600.0 * 1.25, "{}", sun.texel);
+    }
+
+    /// As the sun turns over a still eye, a place near it moves on the
+    /// map by what the turn moves it, a small part of a texel, and by
+    /// whole texels as the window slides: the grid is not thrown to a new
+    /// phase each frame.
+    #[test]
+    fn a_turning_sun_does_not_throw_the_grid_of_a_still_eye() {
+        let side = 1024;
+        let around = [sphere(-2000.0), sphere(0.0), sphere(3000.0)];
+        let place = DVec3::new(-1000.0, 400.0, 150.0);
+        let at = |turn: f32| {
+            let to_sun = Vec3::new(1.0, 0.4 + turn, 0.3);
+            let sun = SunView::fitted(to_sun, EYE, around.into_iter(), &ALL_ROUND, FAR, side)
+                .expect("a view");
+            let clip = sun.view_proj.project_point3(place.as_vec3());
+            (
+                (f64::from(clip.x) + 1.0) / 2.0 * f64::from(side),
+                (f64::from(clip.y) + 1.0) / 2.0 * f64::from(side),
+                sun.texel,
+            )
+        };
+        let mut was = at(0.0);
+        for step in 1..40 {
+            let now = at(step as f32 * 0.0003);
+            // The same rung of the ladder, so the same texel.
+            if now.2 == was.2 {
+                // The window slides by whole texels; the grid's phase is
+                // what is left over.
+                let phase = |d: f64| d - d.round();
+                let moved = phase(now.0 - was.0).hypot(phase(now.1 - was.1));
+                assert!(moved < 0.2, "step {step}: {moved} of a texel");
+            }
+            was = now;
+        }
     }
 
     /// As the eye moves, a place on the ground stays on the map's grid: its
