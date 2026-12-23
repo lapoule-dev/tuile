@@ -248,6 +248,22 @@ struct VsOut {
     @location(3) height: f32,
     // Where it is in the opening a surface leaves in the ground.
     @location(4) opening: vec4f,
+    // Where the fragment is on the ground itself, modulo `GROUND_PERIOD_M`
+    // on each ECEF axis: the same place whatever the render origin, for
+    // what is drawn fixed to the ground (a steep face's grain).
+    @location(5) fixed: vec3f,
+}
+
+// `prepare::GROUND_PERIOD_M`, and the lattice step it is counted in
+// (`tuile_core::stitch::LATTICE`).
+const GROUND_PERIOD_M: f32 = 4096.0;
+const GROUND_LATTICE_M: f32 = 4.0;
+
+/// The lattice point the tile's model is placed against, modulo
+/// `GROUND_PERIOD_M` (`prepare::ground_anchor`, in the fine row's `w`).
+fn ground_anchor() -> vec3f {
+    let a = bitcast<u32>(tile.fine.w);
+    return vec3f(f32(a & 1023u), f32((a >> 10u) & 1023u), f32((a >> 20u) & 1023u)) * GROUND_LATTICE_M;
 }
 
 @vertex
@@ -257,8 +273,10 @@ fn vs_main(in: VsIn) -> VsOut {
     // origin: a point two tiles share is the same bits from both.
     let own = stitched(in.position, in.uv);
     out.opening = opening_at(own);
-    let world = vec4f((tile.model * vec4f(own, 1.0)).xyz + tile.fine.xyz, 1.0);
+    let placed = (tile.model * vec4f(own, 1.0)).xyz;
+    let world = vec4f(placed + tile.fine.xyz, 1.0);
     out.clip = view.view_proj * world;
+    out.fixed = placed + ground_anchor();
     out.normal = (tile.model * vec4f(unfolded_normal(in.normal), 0.0)).xyz;
     out.uv = in.uv;
     out.world = world.xyz;
@@ -332,6 +350,59 @@ fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32, bias: f32) -> v
         imagery.fade[slot / 4u][slot % 4u],
         bias,
     );
+}
+
+// A face steeper than this many degrees from level is read blurred...
+const STEEP_FROM: f32 = 0.42;
+// ...wholly from this one: the cosines of 65° and 83°.
+const STEEP_AT: f32 = 0.12;
+// How many mip levels coarser a wholly steep face reads the imagery: an
+// aerial photograph saw a cliff edge on, its few pixels stretched down
+// the face into streaks; eight times coarser they are a tone.
+const STEEP_BLUR: f32 = 3.0;
+// The tonal grain given back to a steep face, a fraction of its brightness
+// each way: rock is not a smooth wash.
+const STEEP_GRAIN: f32 = 0.16;
+// The grain's cells, metres: a coarse one and a fine one at half its weight.
+// Both divide `GROUND_PERIOD_M`, so the grain is seamless where the ground's
+// place wraps.
+const STEEP_GRAIN_CELL: f32 = 4.0;
+const STEEP_GRAIN_FINE: f32 = 1.0;
+
+/// How steep a face is, 0 (up to 65°) to 1 (83° and steeper), from its
+/// normal and the local vertical.
+fn steepness(n: vec3f, up: vec3f) -> f32 {
+    return smoothstep(STEEP_FROM, STEEP_AT, abs(dot(n, up)));
+}
+
+/// 0..1 for an integer cell, wrapped on `cells` a side.
+fn grain_hash(cell: vec3f, cells: f32) -> f32 {
+    let w = cell - cells * floor(cell / cells);
+    let h = vec3u(w) * vec3u(1597334677u, 3812015801u, 2798796415u);
+    var n = h.x ^ h.y ^ h.z;
+    n = (n ^ (n >> 15u)) * 2246822519u;
+    n = n ^ (n >> 13u);
+    return f32(n) / 4294967295.0;
+}
+
+/// Value noise in -1..1 at a ground place `p` (`VsOut::fixed`), in cells of
+/// `size` metres, seamless over `GROUND_PERIOD_M`.
+fn grain_at(p: vec3f, size: f32) -> f32 {
+    let cells = GROUND_PERIOD_M / size;
+    let c = p / size;
+    let i = floor(c);
+    let f = c - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let x00 = mix(grain_hash(i, cells), grain_hash(i + vec3f(1.0, 0.0, 0.0), cells), u.x);
+    let x10 = mix(grain_hash(i + vec3f(0.0, 1.0, 0.0), cells), grain_hash(i + vec3f(1.0, 1.0, 0.0), cells), u.x);
+    let x01 = mix(grain_hash(i + vec3f(0.0, 0.0, 1.0), cells), grain_hash(i + vec3f(1.0, 0.0, 1.0), cells), u.x);
+    let x11 = mix(grain_hash(i + vec3f(0.0, 1.0, 1.0), cells), grain_hash(i + vec3f(1.0, 1.0, 1.0), cells), u.x);
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 2.0 - 1.0;
+}
+
+/// A steep face's grain at `p`, about -1..1.
+fn grain(p: vec3f) -> f32 {
+    return (grain_at(p, STEEP_GRAIN_CELL) + 0.5 * grain_at(p, STEEP_GRAIN_FINE)) / 1.5;
 }
 
 // The mip bias the imagery is read with here: coarser under the water
@@ -547,8 +618,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // The footprint of the pixel on the ground, metres: taken here, in
     // uniform control flow, for the sea bed's reading and the sea's own.
     let fp = max(length(dpdx(in.world)), length(dpdy(in.world)));
-    let under = sea_bed_bias_at(in.uv, fp);
+    // A steep face reads the imagery blurred and takes a grain instead
+    // (`STEEP_*`). A scene that is no planet has no vertical.
+    var earth = view.air.earth;
+    if (atmosphere.shape.w != 0.0) {
+        earth = vec4f(atmosphere.centre.xyz + atmosphere.eye.xyz, atmosphere.centre.w);
+    }
+    var steep = 0.0;
+    if (earth.w > 0.0 && view.params.w > 0.5) {
+        steep = steepness(normalize(in.normal), normalize(in.world - earth.xyz));
+    }
+    let under = sea_bed_bias_at(in.uv, fp) + STEEP_BLUR * steep;
     //#IMAGERY_SAMPLES
+    if (steep > 0.0 && ground.w > 0.0 && material.flags.y < 0.5) {
+        ground = vec4f(ground.rgb * (1.0 + STEEP_GRAIN * steep * grain(in.fixed)), ground.w);
+    }
     let layers = ground.w;
     // On the first pass the surface is opaque, whatever its layers did — the
     // base colour is behind them and there is nothing underneath to reveal. On a

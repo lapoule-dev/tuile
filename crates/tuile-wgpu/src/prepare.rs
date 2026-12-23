@@ -1579,7 +1579,16 @@ fn sea_texture(
 /// from the lattice point of `render_origin` to it.
 fn fine_row(render_origin: DVec3) -> [f32; 4] {
     let (_, fine) = tuile_core::stitch::placed(DVec3::ZERO, render_origin);
-    [fine.x, fine.y, fine.z, 0.0]
+    let anchor = ground_anchor(tuile_core::stitch::on_lattice(render_origin));
+    [fine.x, fine.y, fine.z, f32::from_bits(anchor)]
+}
+
+pub(crate) const GROUND_PERIOD_M: f64 = 4096.0;
+
+fn ground_anchor(lattice: DVec3) -> u32 {
+    let steps = (GROUND_PERIOD_M / tuile_core::stitch::LATTICE) as i64;
+    let axis = |v: f64| ((v / tuile_core::stitch::LATTICE).round() as i64).rem_euclid(steps) as u32;
+    axis(lattice.x) | (axis(lattice.y) << 10) | (axis(lattice.z) << 20)
 }
 
 /// One imagery tile of a drape on the GPU: where it sits in its tile, and

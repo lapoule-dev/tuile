@@ -1441,7 +1441,10 @@ pub(super) fn view_params(
     labels: bool,
 ) -> [f32; 4] {
     let outlines = labels && !super::tile_labels::WITH_LEVEL_VIEWS.contains(&diagnostic);
-    tuile_wgpu::ground_params(lighting, diagnostic, outlines)
+    let mut params = tuile_wgpu::ground_params(lighting, diagnostic, outlines);
+    // The viewer reads a steep face's photograph blurred, with a grain.
+    params[3] = tuile_wgpu::STEEP_FACES_ON;
+    params
 }
 
 /// The budget's signals in one clause of the status line: what the GPU holds
