@@ -106,6 +106,11 @@ pub(crate) struct Options {
     /// [`TelemetryOptions`]. Nothing is sent without it.
     #[serde(default)]
     pub telemetry: Option<TelemetryOptions>,
+    /// Aerial lifts to draw over the globe: the text of a GeoJSON document,
+    /// as `--aerialways` reads it. The package fetches `{ url }` and
+    /// serialises `{ geojson }` into this; see [`Options::aerialways`].
+    #[serde(default)]
+    pub aerialways: Option<String>,
 }
 
 /// `telemetry: { endpoint, headers, attributes, intervalSeconds,
@@ -223,6 +228,16 @@ impl TilesetSpec {
 impl Options {
     /// The tilesets' filter, as `--tileset-filter` reads it: each number
     /// given above zero, the law's for the others.
+    /// The aerial lifts these options state, or the sentence that says what
+    /// is wrong with their document.
+    pub(crate) fn aerialways(&self) -> Result<Option<tuile_aerialways::Aerialways>, String> {
+        self.aerialways
+            .as_deref()
+            .map(tuile_aerialways::Aerialways::from_geojson)
+            .transpose()
+            .map_err(|e| e.to_string())
+    }
+
     pub(crate) fn tileset_filter(&self) -> Result<tuile_atmosphere::baked::BakedFilter, String> {
         let spec = self.tileset_filter.unwrap_or_default();
         crate::start::tileset_filter_of(spec.brightness, spec.contrast, spec.pivot)
@@ -998,6 +1013,29 @@ mod tests {
     }
 
     /// A page's `tilesetFilter` states the tilesets' filter as
+    /// A page's lifts are the document `--aerialways` reads; a document that
+    /// is not one refuses the options, saying where.
+    #[test]
+    fn the_aerialways_are_a_document_s_text() {
+        let with = |extra: &str| {
+            options(&CATALOG.replacen(
+                r#""name": "Atlas","#,
+                &format!(r#""name": "Atlas", {extra}"#),
+                1,
+            ))
+            .expect("valid")
+            .aerialways()
+        };
+        assert_eq!(options(CATALOG).expect("valid").aerialways(), Ok(None));
+        let doc = r#"{\"type\": \"Feature\", \"properties\": {\"aerialway\": \"gondola\"}, \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[6.0, 45.0], [6.0, 45.01]]}}"#;
+        let read = with(&format!(r#""aerialways": "{doc}","#))
+            .expect("a document")
+            .expect("lifts");
+        assert_eq!(read.lines.len(), 1);
+        let refused = with(r#""aerialways": "{\"type\": \"Topology\"}","#);
+        assert!(refused.is_err_and(|e| e.contains("type")));
+    }
+
     /// `--tileset-filter` does: the law's for what it leaves out, and
     /// refused, in the option's own name, when a number is not above zero.
     #[test]

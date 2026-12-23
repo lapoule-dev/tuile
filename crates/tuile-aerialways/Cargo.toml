@@ -1,0 +1,29 @@
+[package]
+name = "tuile-aerialways"
+description = "Aerial lifts — cable cars, gondolas, chairlifts, drag lifts — read from a GeoJSON document and laid on the ground as overlay geometry: pylons, stations and ropes hanging in catenaries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+# Data and arithmetic: no GPU, no I/O. The document comes in as text the host
+# read, the ground as a function the host answers, and what goes out is
+# `tuile_overlay::OverlayMesh`, which every renderer of overlays draws. So
+# the viewer, a film and a host's own renderer build the same lifts.
+[dependencies]
+glam = { workspace = true }
+# The document is GeoJSON: read into a tree and checked node by node, so an
+# error names the feature it is in.
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# Geodetic to ECEF and the local east-north-up frame.
+tuile-core = { version = "0.19.0", path = "../tuile-core" }
+tuile-overlay = { version = "0.19.0", path = "../tuile-overlay" }

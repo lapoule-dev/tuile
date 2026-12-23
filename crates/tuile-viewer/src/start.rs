@@ -122,6 +122,15 @@ SOURCES BY ADDRESS (no catalog, no token; each replaces the host's own):
                                  brightness, contrast and pivot, each a number
                                  above zero, the law's where left out — the
                                  film's filter (`brightness=0.8,contrast=1.1`)
+
+OVER THE GROUND:
+    --aerialways <path|url>      aerial lifts to draw — cable cars, gondolas,
+                                 chairlifts, drag lifts — from a GeoJSON
+                                 document (the format: the tuile-aerialways
+                                 crate's README): pylons stood on the ground
+                                 drawn, stations at the lines' ends, ropes
+                                 hanging between them. A document that cannot
+                                 be read is said in the log and not drawn
     -h, --help         print this and exit
 ";
 
@@ -338,6 +347,9 @@ pub(crate) enum Invocation {
         /// `--scene`: a scene document the session opens on (see
         /// `crate::scene`); a flag wins over what it says.
         scene: Option<std::path::PathBuf>,
+        /// `--aerialways`: where the document of aerial lifts to draw is, a
+        /// path or a URL (see `crate::aerialways`).
+        aerialways: Option<String>,
         /// `--tileset`: the host's 3D Tiles tilesets to draw over the globe,
         /// by asset number, when the flag was given.
         tilesets: Option<Vec<i64>>,
@@ -550,7 +562,7 @@ where
     let mut here = false;
     let mut imagery: Option<String> = None;
     // The flags that take text: each at most once.
-    let mut texts: [(&str, Option<String>); 21] = [
+    let mut texts: [(&str, Option<String>); 22] = [
         ("--terrain-url", None),
         ("--imagery-template", None),
         ("--imagery-scheme", None),
@@ -572,6 +584,7 @@ where
         ("--tileset-filter", None),
         ("--scene", None),
         ("--catalogue", None),
+        ("--aerialways", None),
     ];
     let mut compression: Option<tuile_wgpu::ImageryCompression> = None;
     let mut seen = [false; FLAGS.len()];
@@ -658,7 +671,7 @@ where
     if here && (seen[0] || seen[1]) {
         return Err("--here and --lon/--lat both say where to start; give one".to_owned());
     }
-    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, replay), (_, replay_period), (_, config), (_, tileset), (_, encode_level), (_, lighting), (_, tileset_filter), (_, scene), (_, catalogue)] =
+    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, replay), (_, replay_period), (_, config), (_, tileset), (_, encode_level), (_, lighting), (_, tileset_filter), (_, scene), (_, catalogue), (_, aerialways)] =
         texts;
     let tileset_filter = tileset_filter
         .map(|text| tileset_filter_named(&text))
@@ -723,6 +736,7 @@ where
         },
         config: config.map(std::path::PathBuf::from),
         scene: scene.map(std::path::PathBuf::from),
+        aerialways,
     })
 }
 
@@ -924,6 +938,7 @@ mod tests {
             tilesets: None,
             lighting: None,
             tileset_filter: _,
+            aerialways: None,
         }) = parsed
         else {
             unreachable!("{args:?} should start a session, got {parsed:?}");
@@ -1424,6 +1439,27 @@ mod tests {
     }
 
     #[test]
+    fn aerialways_name_a_document_once() {
+        match parse(["--aerialways", "lifts.geojson"]) {
+            Ok(Invocation::Run { aerialways, .. }) => {
+                assert_eq!(aerialways.as_deref(), Some("lifts.geojson"));
+            }
+            other => unreachable!("{other:?}"),
+        }
+        match parse(["--aerialways=https://tiles.example/lifts.geojson"]) {
+            Ok(Invocation::Run { aerialways, .. }) => {
+                assert_eq!(
+                    aerialways.as_deref(),
+                    Some("https://tiles.example/lifts.geojson")
+                );
+            }
+            other => unreachable!("{other:?}"),
+        }
+        assert!(parse(["--aerialways=a.geojson", "--aerialways", "b.geojson"]).is_err());
+        assert!(parse(["--aerialways"]).is_err());
+    }
+
+    #[test]
     fn here_replaces_the_position_and_refuses_to_share_it() {
         assert_eq!(
             parse(["--here", "--altitude", "3000", "--pitch", "40"]),
@@ -1446,6 +1482,7 @@ mod tests {
                 tilesets: None,
                 lighting: None,
                 tileset_filter: Default::default(),
+                aerialways: None,
             })
         );
         // Either order, either coordinate.

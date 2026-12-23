@@ -29,6 +29,8 @@ tuile-camera = { version = "0.19.0", path = "../tuile-camera" }
 tuile-core = { version = "0.19.0", path = "../tuile-core" }
 # The shapes a host hands over, for `HostFrame::overlays`.
 tuile-overlay = { version = "0.19.0", path = "../tuile-overlay" }
+# Aerial lifts from a document the session is started with (`aerialways`).
+tuile-aerialways = { version = "0.19.0", path = "../tuile-aerialways" }
 tuile-planetary = { version = "0.19.0", path = "../tuile-planetary" }
 # A catalogue of map sources, listed beside the host's layers (`catalogue`).
 tuile-catalogue = { version = "0.19.0", path = "../tuile-catalogue" }

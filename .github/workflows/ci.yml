@@ -301,6 +301,7 @@ jobs:
           -p tuile-catalogue
           -p tuile-datasets
           -p tuile-sea
+          -p tuile-aerialways
           -p tuile-web
           -p tuile-wgpu
           -p tuile-planetary

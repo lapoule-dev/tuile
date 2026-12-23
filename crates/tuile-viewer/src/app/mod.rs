@@ -146,6 +146,9 @@ pub struct ViewerConfig {
     /// each number the law's unless stated — the film's filter, the same
     /// numbers ([`tuile_atmosphere::baked`]).
     pub(crate) tileset_filter: tuile_atmosphere::baked::BakedFilter,
+    /// Aerial lifts to draw over the globe (`--aerialways`, a page's
+    /// `aerialways`): see `crate::aerialways`.
+    pub(crate) aerialways: Option<tuile_aerialways::Aerialways>,
     /// Whether a switch — a tileset, the imagery compression — is kept for
     /// the next session; not by a headless run, which must leave the
     /// person's choice alone.
@@ -499,6 +502,9 @@ pub struct App {
     /// The shapes the host added to the scene, by layer. **Kept** between
     /// frames: a layer is drawn until it is set again or cleared.
     overlays: crate::frame_host::OverlayLayers,
+    /// The session's aerial lifts, drawn as one of `overlays`' layers
+    /// (`crate::aerialways::LAYER`).
+    aerialways: Option<crate::aerialways::Lifts>,
     /// The shape the picture is held to, letterboxed, when the host asked for
     /// one: see `HostCamera::set_aspect`.
     fixed_aspect: Option<f64>,
@@ -576,6 +582,7 @@ impl App {
             frame_host: config.frame_host.take(),
             preload: Vec::new(),
             overlays: crate::frame_host::OverlayLayers::default(),
+            aerialways: config.aerialways.take().map(crate::aerialways::Lifts::new),
             fixed_aspect: None,
             drawn: (0, false),
             notice: None,

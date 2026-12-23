@@ -60,6 +60,7 @@ impl App {
         }
         self.take_this_frames_share_of_the_stream();
         self.render_split.stream = super::RenderSplit::lap(&mut last);
+        self.lay_the_aerialways();
         // After the eye has moved for this frame — the host's drive, the
         // ease, a glide, a tape — so the packing origin is where it is drawn.
         self.upload_the_world_overlays();
@@ -308,6 +309,24 @@ impl App {
             world.rebase(&active.gpu, eye);
             self.shapes_revision += 1;
         }
+    }
+
+    /// Stands the session's lifts on the ground the pump holds and makes them
+    /// for this frame's eye, when either has changed enough to show: see
+    /// `crate::aerialways`.
+    fn lay_the_aerialways(&mut self) {
+        let camera = self.controller.camera;
+        let height = f64::from(self.picture().height);
+        let (Some(lifts), Some(active)) = (self.aerialways.as_mut(), self.active.as_ref()) else {
+            return;
+        };
+        let pixel_angle = 2.0 * (camera.fovy / 2.0).tan() / height.max(1.0);
+        lifts.frame(
+            &active.pump,
+            camera.position,
+            pixel_angle,
+            &mut self.overlays,
+        );
     }
 
     /// Moves the eye toward where the gestures have put it, and watches how it

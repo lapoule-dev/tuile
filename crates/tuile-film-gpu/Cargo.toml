@@ -42,6 +42,8 @@ pollster = { workspace = true }
 tempfile = { workspace = true }
 # The climb of tests/continuous.rs traced to MCAP, as every tape is.
 tuile-tape = { version = "0.19.0", path = "../tuile-tape" }
+# The lifts of tests/aerialways.rs.
+tuile-aerialways = { version = "0.19.0", path = "../tuile-aerialways" }
 
 [lints]
 workspace = true

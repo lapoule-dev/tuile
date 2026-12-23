@@ -62,12 +62,7 @@ impl Catalogued {
 /// The catalogue at `at`, a URL or a path; its refusals logged by entry and
 /// field.
 fn read(at: &str) -> Result<Catalogue, String> {
-    let bytes = match url::Url::parse(at) {
-        Ok(url) if url.scheme() != "file" => fetch(url)?,
-        Ok(url) => std::fs::read(url.to_file_path().map_err(|()| "not a path".to_owned())?)
-            .map_err(|e| e.to_string())?,
-        Err(_) => std::fs::read(at).map_err(|e| e.to_string())?,
-    };
+    let bytes = bytes_at(at)?;
     let loaded = Catalogue::read(&bytes).map_err(|e| e.to_string())?;
     for refusal in &loaded.refusals {
         tracing::warn!("catalogue entry refused: {refusal}");
@@ -80,6 +75,17 @@ fn read(at: &str) -> Result<Catalogue, String> {
         "catalogue read"
     );
     Ok(loaded.catalogue)
+}
+
+/// The document at `at`, a URL or a path: what a source the command line
+/// names by either is read with, before the application is up.
+pub(crate) fn bytes_at(at: &str) -> Result<Vec<u8>, String> {
+    match url::Url::parse(at) {
+        Ok(url) if url.scheme() != "file" => fetch(url),
+        Ok(url) => std::fs::read(url.to_file_path().map_err(|()| "not a path".to_owned())?)
+            .map_err(|e| e.to_string()),
+        Err(_) => std::fs::read(at).map_err(|e| e.to_string()),
+    }
 }
 
 /// The document at `url`, on a runtime of its own: the application's is not

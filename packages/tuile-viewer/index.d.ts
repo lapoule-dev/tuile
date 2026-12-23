@@ -131,6 +131,16 @@ export interface ViewerOptions {
    */
   tilesetFilter?: { brightness?: number; contrast?: number; pivot?: number };
   /**
+   * Aerial lifts drawn over the globe — cable cars, gondolas, chairlifts,
+   * drag lifts — from a GeoJSON document: `{ url }` (relative to the page;
+   * the server must answer with `Access-Control-Allow-Origin`) or
+   * `{ geojson }`, the document itself, as an object or as text. Lines with
+   * an `aerialway` property; their ends are stations, their other vertices
+   * pylons (or only those a `"aerialway": "pylon"` Point stands on). The
+   * format is the `tuile-aerialways` crate's README.
+   */
+  aerialways?: { url: string } | { geojson: object | string };
+  /**
    * The instant the scene is lit for — where the sun, the Moon and the stars
    * stand: `"now"` (the default), `"sunset"` or `"sunrise"` (the next one over
    * the opening view), or an RFC 3339 instant (`"2026-06-21T19:42:00Z"`).

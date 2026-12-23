@@ -1519,6 +1519,12 @@ pub async fn render(
             // The frame's overlays, once for every picture of it: made for
             // the frame's own camera, drawn into each eye through its own.
             shapes.clear();
+            // The ground the frame draws, for a host that stands shapes on
+            // it: its terrain tiles as stitched for this frame.
+            if overlays.wants_ground(diff.frame) {
+                let ground = tuile_film::ground::Ground::of(&stitching, &diff.selection);
+                overlays.ground(diff.frame, &ground);
+            }
             let seen = OverlayCamera {
                 view: diff.view,
                 camera,

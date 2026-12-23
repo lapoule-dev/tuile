@@ -86,6 +86,22 @@ pub trait Overlays {
         None
     }
 
+    /// Whether the host wants to be told the ground `frame` draws
+    /// ([`Self::ground`]) before its overlays are asked for. `false`, the
+    /// default: the ground is not gathered for it.
+    fn wants_ground(&self, frame: u32) -> bool {
+        let _ = frame;
+        false
+    }
+
+    /// The ground `frame` draws — its tiles as drawn, stitched — told once a
+    /// frame before [`Self::frame`] when [`Self::wants_ground`] says so: what
+    /// a host stands a shape on, so that it meets the ground on screen and
+    /// not another idea of it (`crate::ground`).
+    fn ground(&mut self, frame: u32, ground: &crate::ground::Ground) {
+        let _ = (frame, ground);
+    }
+
     /// The sea `frame` shows where the ground is water ([`tuile_sea`]): a
     /// stated field, whose anchor is the shot's and whose time is the
     /// frame's over the film's rate — so that two chunks rendered apart
@@ -125,6 +141,11 @@ mod tests {
     #[test]
     fn a_host_that_says_nothing_of_the_light_leaves_it_to_the_look() {
         assert_eq!(().light(7), None);
+    }
+
+    #[test]
+    fn a_host_that_says_nothing_of_the_ground_is_not_told_it() {
+        assert!(!().wants_ground(7));
     }
 
     #[test]

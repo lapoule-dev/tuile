@@ -3,6 +3,7 @@
 
 #![doc = include_str!("../README.md")]
 
+mod aerialways;
 mod app;
 mod backdrop;
 // Shared by every front end; the page does not list catalogues yet, so on
