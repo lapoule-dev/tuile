@@ -380,7 +380,7 @@ mod tests {
         let unpacked = decode(&file, false, StoredPlan::OFF).expect("unpacks");
         let p = unpacked.rgba8().expect("RGBA8");
         let mark = [p[0], p[1], p[2]];
-        let tone = crate::tone::Tone::through([mark; 2], &[(0, 77), (255, 77)]);
+        let tone = crate::tone::Tone::through([mark; 4], &[(0, 77), (255, 77)]);
         let of = |tones: &[_]| {
             raster::decode_imagery(&file, &scheme, coord, StoredPlan::OFF, tones).expect("decodes")
         };

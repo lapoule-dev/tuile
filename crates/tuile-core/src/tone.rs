@@ -10,15 +10,17 @@
 /// Another lightness for a map that comes in a known style.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tone {
-    /// Colours only this style has, exactly.
-    pub marks: [[u8; 3]; 2],
+    /// Colours that tell this style, exactly; one given twice counts once. A
+    /// colour another style has too is given for both, and then decides
+    /// nothing between them.
+    pub marks: [[u8; 3]; 4],
     /// From the green of a pixel to the grey it is shown in.
     pub curve: [u8; 256],
 }
 
 impl Tone {
     /// Straight lines between these, which start at 0, end at 255 and rise.
-    pub fn through(marks: [[u8; 3]; 2], points: &[(u8, u8)]) -> Self {
+    pub fn through(marks: [[u8; 3]; 4], points: &[(u8, u8)]) -> Self {
         debug_assert!(
             points.first().is_some_and(|p| p.0 == 0)
                 && points.last().is_some_and(|p| p.0 == 255)
@@ -58,15 +60,15 @@ pub fn apply(tones: &[Tone], rgba: &mut [u8]) {
 }
 
 /// How many of `pixels` have one of `marks`, whatever their alpha.
-fn marked(marks: &[[u8; 3]; 2], pixels: &[[u8; 4]]) -> usize {
+fn marked(marks: &[[u8; 3]; 4], pixels: &[[u8; 4]]) -> usize {
     // As one number each: compared many at a time.
     let colour = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
-    let [first, second] = marks.map(colour);
+    let [m, n, o, p] = marks.map(colour);
     pixels
         .iter()
         .filter(|[r, g, b, _]| {
             let c = colour([*r, *g, *b]);
-            (c == first) | (c == second)
+            (c == m) | (c == n) | (c == o) | (c == p)
         })
         .count()
 }
@@ -75,8 +77,8 @@ fn marked(marks: &[[u8; 3]; 2], pixels: &[[u8; 4]]) -> usize {
 mod tests {
     use super::*;
 
-    const A: [[u8; 3]; 2] = [[9, 9, 9], [38, 38, 38]];
-    const B: [[u8; 3]; 2] = [[14, 14, 14], [44, 53, 60]];
+    const A: [[u8; 3]; 4] = [[9, 9, 9], [38, 38, 38], [9, 9, 9], [9, 9, 9]];
+    const B: [[u8; 3]; 4] = [[14, 14, 14], [44, 53, 60], [9, 9, 9], [65, 71, 88]];
 
     /// One tone per style, told apart by the grey they give.
     fn tones() -> [Tone; 2] {
@@ -126,6 +128,16 @@ mod tests {
             let mut rgba = pixels(&colours);
             apply(&tones(), &mut rgba);
             assert_eq!(rgba, pixels(&[[grey; 3]; 3]), "{colours:?}");
+        }
+    }
+
+    /// The third mark of the second style is the first of the first's.
+    #[test]
+    fn a_colour_of_both_styles_does_not_decide() {
+        for (last, grey) in [(B[3], 200), (A[1], 100)] {
+            let mut rgba = pixels(&[[9; 3], [9; 3], [9; 3], last]);
+            apply(&tones(), &mut rgba);
+            assert_eq!(rgba, pixels(&[[grey; 3]; 4]), "{last:?}");
         }
     }
 

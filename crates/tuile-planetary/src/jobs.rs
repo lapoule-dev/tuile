@@ -84,7 +84,7 @@ pub type ImageryDecoded = Result<(DecodedTexture, bool), String>;
 const IMAGERY_TRAILER: usize = 1 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 3 + 2 + 1;
 
 /// One tone: its marks, then its curve.
-const TONE: usize = 2 * 3 + 256;
+const TONE: usize = 4 * 3 + 256;
 
 /// The form of an imagery answer's texels, before its outcome byte.
 const FORM_RGBA8: u8 = 0;
@@ -221,7 +221,7 @@ impl Portable for ImageryDecode {
         let mut tones = Vec::new();
         while !r.rest().is_empty() {
             tones.push(Tone {
-                marks: [r.take()?, r.take()?],
+                marks: [r.take()?, r.take()?, r.take()?, r.take()?],
                 curve: r.take()?,
             });
         }
@@ -721,9 +721,12 @@ mod tests {
 
     fn two_tones() -> Arc<[Tone]> {
         Arc::new([
-            Tone::through([[9, 9, 9], [38, 38, 38]], &[(0, 30), (255, 150)]),
+            Tone::through([[9; 3], [38; 3], [10; 3], [11; 3]], &[(0, 30), (255, 150)]),
             // The second mark is the picture's first pixel.
-            Tone::through([[1, 2, 3], [0, 0, 7]], &[(0, 160), (255, 31)]),
+            Tone::through(
+                [[1, 2, 3], [0, 0, 7], [4; 3], [5; 3]],
+                &[(0, 160), (255, 31)],
+            ),
         ])
     }
 
