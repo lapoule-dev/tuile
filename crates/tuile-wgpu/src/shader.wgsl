@@ -422,23 +422,25 @@ fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32, bias: f32) -> v
 }
 
 // A face steeper than this many degrees from level is read blurred...
-const STEEP_FROM: f32 = 0.42;
-// ...wholly from this one: the cosines of 65° and 83°.
-const STEEP_AT: f32 = 0.12;
-// How many mip levels coarser a wholly steep face reads the imagery: an
-// aerial photograph saw a cliff edge on, its few pixels stretched down
-// the face into streaks; eight times coarser they are a tone.
-const STEEP_BLUR: f32 = 3.0;
-// The tonal grain given back to a steep face, a fraction of its brightness
-// each way: rock is not a smooth wash.
-const STEEP_GRAIN: f32 = 0.16;
-// The grain's cells, metres: a coarse one and a fine one at half its weight.
-// Both divide `GROUND_PERIOD_M`, so the grain is seamless where the ground's
-// place wraps.
-const STEEP_GRAIN_CELL: f32 = 4.0;
-const STEEP_GRAIN_FINE: f32 = 1.0;
+const STEEP_FROM: f32 = 0.6;
+// ...wholly from this one: the cosines of 53° and 70°.
+const STEEP_AT: f32 = 0.34;
+// The ground, metres, one reading of the imagery covers on a wholly steep
+// face: an aerial photograph saw a cliff edge on, its few pixels stretched
+// down the face into streaks; read this wide they are a tone. A length on
+// the ground and not a number of mip levels: near the face, where a pixel is
+// a fraction of a texel, a few levels coarser are still the texel itself.
+const STEEP_BLUR_M: f32 = 5.0;
+// What a steep face is given back, for rock is no smooth wash: a relief of
+// its own, fixed to the ground, that its light then falls on — the slope of
+// each of its grains — and a tone, a fraction of its brightness each way.
+const STEEP_RELIEF: f32 = 0.5;
+const STEEP_TONE: f32 = 0.35;
+// The grains, metres. They divide `GROUND_PERIOD_M`, so the relief is
+// seamless where the ground's place wraps.
+const STEEP_GRAINS: vec4f = vec4f(16.0, 4.0, 2.0, 1.0);
 
-/// How steep a face is, 0 (up to 65°) to 1 (83° and steeper), from its
+/// How steep a face is, 0 (up to 53°) to 1 (70° and steeper), from its
 /// normal and the local vertical.
 fn steepness(n: vec3f, up: vec3f) -> f32 {
     return smoothstep(STEEP_FROM, STEEP_AT, abs(dot(n, up)));
@@ -454,24 +456,43 @@ fn grain_hash(cell: vec3f, cells: f32) -> f32 {
     return f32(n) / 4294967295.0;
 }
 
-/// Value noise in -1..1 at a ground place `p` (`VsOut::fixed`), in cells of
-/// `size` metres, seamless over `GROUND_PERIOD_M`.
-fn grain_at(p: vec3f, size: f32) -> f32 {
+/// Value noise at a ground place `p` (`VsOut::fixed`), in cells of `size`
+/// metres, seamless over `GROUND_PERIOD_M`: its slope along each axis, a
+/// cell, and in `w` its value in -1..1.
+fn grain_at(p: vec3f, size: f32) -> vec4f {
     let cells = GROUND_PERIOD_M / size;
     let c = p / size;
     let i = floor(c);
     let f = c - i;
     let u = f * f * (3.0 - 2.0 * f);
-    let x00 = mix(grain_hash(i, cells), grain_hash(i + vec3f(1.0, 0.0, 0.0), cells), u.x);
-    let x10 = mix(grain_hash(i + vec3f(0.0, 1.0, 0.0), cells), grain_hash(i + vec3f(1.0, 1.0, 0.0), cells), u.x);
-    let x01 = mix(grain_hash(i + vec3f(0.0, 0.0, 1.0), cells), grain_hash(i + vec3f(1.0, 0.0, 1.0), cells), u.x);
-    let x11 = mix(grain_hash(i + vec3f(0.0, 1.0, 1.0), cells), grain_hash(i + vec3f(1.0, 1.0, 1.0), cells), u.x);
-    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 2.0 - 1.0;
+    let du = 6.0 * f * (1.0 - f);
+    let a = grain_hash(i, cells);
+    let b = grain_hash(i + vec3f(1.0, 0.0, 0.0), cells);
+    let d = grain_hash(i + vec3f(0.0, 1.0, 0.0), cells);
+    let e = grain_hash(i + vec3f(1.0, 1.0, 0.0), cells);
+    let g = grain_hash(i + vec3f(0.0, 0.0, 1.0), cells);
+    let h = grain_hash(i + vec3f(1.0, 0.0, 1.0), cells);
+    let k = grain_hash(i + vec3f(0.0, 1.0, 1.0), cells);
+    let l = grain_hash(i + vec3f(1.0, 1.0, 1.0), cells);
+    let low = vec2f(mix(mix(a, b, u.x), mix(d, e, u.x), u.y), mix(mix(g, h, u.x), mix(k, l, u.x), u.y));
+    let along_x = mix(mix(b - a, e - d, u.y), mix(h - g, l - k, u.y), u.z);
+    let along_y = mix(mix(d - a, e - b, u.x), mix(k - g, l - h, u.x), u.z);
+    return vec4f(2.0 * du * vec3f(along_x, along_y, low.y - low.x), mix(low.x, low.y, u.z) * 2.0 - 1.0);
 }
 
-/// A steep face's grain at `p`, about -1..1.
-fn grain(p: vec3f) -> f32 {
-    return (grain_at(p, STEEP_GRAIN_CELL) + 0.5 * grain_at(p, STEEP_GRAIN_FINE)) / 1.5;
+/// A steep face's grains at `p`, all of them, seen by a pixel `fp` metres
+/// wide: a grain the pixel is as wide as is left out before it shimmers.
+fn grain(p: vec3f, fp: f32) -> vec4f {
+    var all = vec4f(0.0);
+    for (var i = 0; i < 4; i++) {
+        let size = STEEP_GRAINS[i];
+        // Folded at zero: blocks between sharp creases, as rock breaks, and
+        // not the round bumps of the noise itself. A third is its mean.
+        let g = grain_at(p, size);
+        let folded = vec4f(g.xyz * sign(g.w), 2.0 * (abs(g.w) - 0.33));
+        all += folded * (1.0 - smoothstep(0.2, 0.6, fp / size));
+    }
+    return all * 0.5;
 }
 
 // The mip bias the imagery is read with here: coarser under the water
@@ -694,13 +715,29 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         earth = vec4f(atmosphere.centre.xyz + atmosphere.eye.xyz, atmosphere.centre.w);
     }
     var steep = 0.0;
-    if (earth.w > 0.0 && view.params.w > 0.5) {
-        steep = steepness(normalize(in.normal), normalize(in.world - earth.xyz));
+    var blur = 0.0;
+    let across = dpdx(in.world);
+    let down = dpdy(in.world);
+    var rock = vec4f(0.0);
+    if (earth.w > 0.0 && (u32(view.params.w) & 1u) != 0u) {
+        let up = normalize(in.world - earth.xyz);
+        steep = steepness(normalize(in.normal), up);
+        // What one reading covers without the blur: the narrow side of the
+        // pixel laid on the imagery, which is level — an anisotropic sampler
+        // reads as finely as that side, and on a cliff it is a sliver.
+        let a = across - up * dot(across, up);
+        let b = down - up * dot(down, up);
+        let wide = max(max(length(a), length(b)), 1e-4);
+        let narrow = max(length(cross(a, b)) / wide, wide / 16.0);
+        blur = steep * max(log2(STEEP_BLUR_M / narrow), 0.0);
     }
-    let under = sea_bed_bias_at(in.uv, fp) + STEEP_BLUR * steep;
+    let under = sea_bed_bias_at(in.uv, fp) + blur;
     //#IMAGERY_SAMPLES
     if (steep > 0.0 && ground.w > 0.0 && material.flags.y < 0.5) {
-        ground = vec4f(ground.rgb * (1.0 + STEEP_GRAIN * steep * grain(in.fixed)), ground.w);
+        // Snow and ice lie smoother than the rock they cover.
+        let bright = dot(ground.rgb / ground.w, vec3f(0.2126, 0.7152, 0.0722));
+        rock = grain(in.fixed, fp) * steep * mix(1.0, 0.5, smoothstep(0.4, 0.75, bright));
+        ground = vec4f(ground.rgb * (1.0 + STEEP_TONE * rock.w), ground.w);
     }
     let layers = ground.w;
     // On the first pass the surface is opaque, whatever its layers did — the
@@ -739,12 +776,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         }
         n = normalize(in.world - centre);
     }
+    // The rock's own relief takes the light; the shadows stay the ground's.
+    let drawn = n;
+    if (steep > 0.0) {
+        n = normalize(n - STEEP_RELIEF * (rock.xyz - n * dot(rock.xyz, n)));
+    }
     var lambert = max(dot(n, -view.sun_dir.xyz), 0.0);
     // What the sun's map takes from the sun, where the frame has shadows:
     // nothing is read, and nothing changes, without them.
     var sun_share = 1.0;
     if (sun_map.shadow.x > 0.0 && lambert > 0.0) {
-        sun_share = 1.0 - sun_map.shadow.x * (1.0 - sunlit(in.world, n));
+        sun_share = 1.0 - sun_map.shadow.x * (1.0 - sunlit(in.world, drawn));
         lambert *= sun_share;
     }
     let ambient = view.params.x;
@@ -811,7 +853,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         }
         if (map < 0) { return vec4f(0.6, 0.0, 0.0, first); }
         let which = select(select(vec3f(0.8, 1.0, 0.8), vec3f(0.8, 0.85, 1.0), map == 1), vec3f(1.0), map == 0);
-        let reached = 0.1 + 0.9 * sunlit(in.world, n);
+        let reached = 0.1 + 0.9 * sunlit(in.world, drawn);
         let tint = which * select(vec3f(1.0), vec3f(1.0, 0.85, 0.5), dot(n, -view.sun_dir.xyz) <= 0.0);
         return vec4f(vec3f(reached) * tint, first);
     }
