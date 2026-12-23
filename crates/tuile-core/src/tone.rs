@@ -14,7 +14,8 @@ pub struct Tone {
     /// colour another style has too is given for both, and then decides
     /// nothing between them.
     pub marks: [[u8; 3]; 4],
-    /// From the green of a pixel to the grey it is shown in.
+    /// From the red of a pixel to the grey it is shown in: of the three, the
+    /// one that sets blue water apart from a grey as light.
     pub curve: [u8; 256],
 }
 
@@ -54,7 +55,7 @@ pub fn apply(tones: &[Tone], rgba: &mut [u8]) {
         return;
     };
     for [r, g, b, _] in pixels {
-        let grey = tone.curve[usize::from(*g)];
+        let grey = tone.curve[usize::from(*r)];
         [*r, *g, *b] = [grey; 3];
     }
 }
@@ -110,9 +111,9 @@ mod tests {
     }
 
     #[test]
-    fn the_green_of_a_pixel_picks_its_grey() {
-        let tone = Tone::through(B, &[(0, 90), (53, 16), (255, 255)]);
-        let mut rgba = pixels(&[[44, 53, 60], [200, 0, 100]]);
+    fn the_red_of_a_pixel_picks_its_grey() {
+        let tone = Tone::through(B, &[(0, 90), (44, 16), (255, 255)]);
+        let mut rgba = pixels(&[[44, 53, 60], [0, 200, 100]]);
         apply(&[tone], &mut rgba);
         assert_eq!(rgba, pixels(&[[16; 3], [90; 3]]));
     }
