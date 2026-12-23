@@ -600,6 +600,12 @@ pub struct GlobeOptions {
     /// unpacks UASTC to RGBA8 and holds nothing as blocks. A JPEG or PNG
     /// tile ignores it.
     pub stored_imagery: tuile_core::texels::StoredPlan,
+    /// The styles of map this host knows, and the greys it shows each in: a
+    /// JPEG or PNG tile is given the tone whose marks most of its pixels
+    /// have, as it is decoded. A tile with no mark, and one stored already
+    /// compressed, is drawn as it came. At most 255; empty by default, and
+    /// nothing changes.
+    pub tones: Arc<[tuile_core::tone::Tone]>,
     /// Whether a terrain tile's normals are decoded and handed over with
     /// its mesh. True by default: a consumer that lights the ground needs
     /// them.
@@ -645,6 +651,7 @@ impl Default for GlobeOptions {
             imagery_by_stamp: false,
             imagery_plan: ImageryPlanHandle::default(),
             stored_imagery: tuile_core::texels::StoredPlan::default(),
+            tones: Arc::default(),
             decode_normals: true,
             substitute: None,
             night: None,
@@ -1449,6 +1456,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                     coord: c,
                     stored: self.opts.imagery_plan.stored_or(self.opts.stored_imagery),
                     plan: self.opts.imagery_plan.get(),
+                    tones: Arc::clone(&self.opts.tones),
                 };
                 let (tex, black) = offload::run_portable(off.as_ref(), job)
                     .await
@@ -3372,6 +3380,18 @@ mod tests {
             ImageryFormat::Rgba8,
             "what was decoded before keeps its mark"
         );
+    }
+
+    /// The tones of the options are the ones a tile is decoded with.
+    #[test]
+    fn decoded_imagery_is_in_the_hosts_tone() {
+        use tuile_core::tone::Tone;
+        let mut loader = gated_loader(Arc::default());
+        loader.opts.tones = Arc::new([Tone::through([[40; 3]; 2], &[(0, 16), (255, 16)])]);
+        let tex = futures_executor::block_on(loader.fetch_imagery(SHARED))
+            .expect("a texture")
+            .1;
+        assert_eq!(tex.rgba8().expect("RGBA8")[..4], [16, 16, 16, 255]);
     }
 
     /// **The asker that fetches may be cancelled; the others are not left

@@ -37,6 +37,7 @@ pub mod texels;
 pub mod tilejson;
 pub mod tiles3d;
 pub mod tileset;
+pub mod tone;
 pub mod traversal;
 pub mod wms;
 
