@@ -10,18 +10,19 @@
 /// Another lightness for a map that comes in a known style.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tone {
-    /// Colours that tell this style, exactly; one given twice counts once. A
+    /// Colours that tell this style, exactly, and the grey each is shown in. A
     /// colour another style has too is given for both, and then decides
-    /// nothing between them.
-    pub marks: [[u8; 3]; 4],
-    /// From the red of a pixel to the grey it is shown in: of the three, the
-    /// one that sets blue water apart from a grey as light.
+    /// nothing between them. None is given twice.
+    pub marks: Vec<([u8; 3], u8)>,
+    /// Every other colour, by its red, to the grey it is shown in: of the
+    /// three, the one that sets blue water apart from a grey as light.
     pub curve: [u8; 256],
 }
 
 impl Tone {
-    /// Straight lines between these, which start at 0, end at 255 and rise.
-    pub fn through(marks: [[u8; 3]; 4], points: &[(u8, u8)]) -> Self {
+    /// The curve is straight lines between `points`, which start at 0, end at
+    /// 255 and rise.
+    pub fn through(marks: impl Into<Vec<([u8; 3], u8)>>, points: &[(u8, u8)]) -> Self {
         debug_assert!(
             points.first().is_some_and(|p| p.0 == 0)
                 && points.last().is_some_and(|p| p.0 == 255)
@@ -36,17 +37,48 @@ impl Tone {
                 curve[usize::from(x)] = y.round() as u8;
             }
         }
+        let marks = marks.into();
         Self { marks, curve }
     }
+
+    /// How many of these colours are marks.
+    fn marked(&self, colours: &[u32]) -> usize {
+        let of = |mark| colours.iter().filter(|c| **c == mark).count();
+        self.marks.iter().map(|(mark, _)| of(number(*mark))).sum()
+    }
+}
+
+/// A colour as one number: compared many at a time.
+fn number([r, g, b]: [u8; 3]) -> u32 {
+    u32::from_le_bytes([r, g, b, 0])
+}
+
+/// So many pixels at a time stay close by for all the marks.
+const CHUNK: usize = 1024;
+
+/// The colours of up to [`CHUNK`] pixels, whatever their alpha.
+fn numbers<'a>(pixels: &[[u8; 4]], room: &'a mut [u32; CHUNK]) -> &'a [u32] {
+    let room = &mut room[..pixels.len()];
+    for (number, pixel) in room.iter_mut().zip(pixels) {
+        *number = u32::from_le_bytes(*pixel) & 0x00ff_ffff;
+    }
+    room
 }
 
 /// Of the tones, applies the one whose marks the most pixels have. None have:
 /// nothing.
 pub fn apply(tones: &[Tone], rgba: &mut [u8]) {
     let pixels = rgba.as_chunks_mut::<4>().0;
+    let mut room = [0; CHUNK];
+    let mut counts = vec![0; tones.len()];
+    for pixels in pixels.chunks(CHUNK) {
+        let colours = numbers(pixels, &mut room);
+        for (count, tone) in counts.iter_mut().zip(tones) {
+            *count += tone.marked(colours);
+        }
+    }
     let mut best: Option<(&Tone, usize)> = None;
-    for tone in tones {
-        let count = marked(&tone.marks, pixels);
+    for (tone, count) in tones.iter().zip(counts) {
         if count > best.map_or(0, |(_, most)| most) {
             best = Some((tone, count));
         }
@@ -54,39 +86,41 @@ pub fn apply(tones: &[Tone], rgba: &mut [u8]) {
     let Some((tone, _)) = best else {
         return;
     };
-    for [r, g, b, _] in pixels {
-        let grey = tone.curve[usize::from(*r)];
-        [*r, *g, *b] = [grey; 3];
+    let mut greys = [0; CHUNK];
+    for pixels in pixels.chunks_mut(CHUNK) {
+        let colours = numbers(pixels, &mut room);
+        let greys = &mut greys[..pixels.len()];
+        for (grey, [red, ..]) in greys.iter_mut().zip(&*pixels) {
+            *grey = u32::from(tone.curve[usize::from(*red)]);
+        }
+        for &(mark, own) in &tone.marks {
+            let (mark, own) = (number(mark), u32::from(own));
+            for (grey, colour) in greys.iter_mut().zip(colours) {
+                *grey = if *colour == mark { own } else { *grey };
+            }
+        }
+        for ([r, g, b, _], grey) in pixels.iter_mut().zip(greys) {
+            [*r, *g, *b] = [*grey as u8; 3];
+        }
     }
-}
-
-/// How many of `pixels` have one of `marks`, whatever their alpha.
-fn marked(marks: &[[u8; 3]; 4], pixels: &[[u8; 4]]) -> usize {
-    // As one number each: compared many at a time.
-    let colour = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
-    let [m, n, o, p] = marks.map(colour);
-    pixels
-        .iter()
-        .filter(|[r, g, b, _]| {
-            let c = colour([*r, *g, *b]);
-            (c == m) | (c == n) | (c == o) | (c == p)
-        })
-        .count()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const A: [[u8; 3]; 4] = [[9, 9, 9], [38, 38, 38], [9, 9, 9], [9, 9, 9]];
+    const A: [[u8; 3]; 2] = [[9, 9, 9], [38, 38, 38]];
     const B: [[u8; 3]; 4] = [[14, 14, 14], [44, 53, 60], [9, 9, 9], [65, 71, 88]];
+
+    /// Of one grey, whatever the pixel.
+    fn all(marks: &[[u8; 3]], grey: u8) -> Tone {
+        let marks: Vec<_> = marks.iter().map(|&m| (m, grey)).collect();
+        Tone::through(marks, &[(0, grey), (255, grey)])
+    }
 
     /// One tone per style, told apart by the grey they give.
     fn tones() -> [Tone; 2] {
-        [
-            Tone::through(A, &[(0, 100), (255, 100)]),
-            Tone::through(B, &[(0, 200), (255, 200)]),
-        ]
+        [all(&A, 100), all(&B, 200)]
     }
 
     fn pixels(colours: &[[u8; 3]]) -> Vec<u8> {
@@ -98,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_curve_meets_its_points_and_is_straight_between() {
-        let curve = Tone::through(A, &[(0, 30), (10, 20), (20, 40), (255, 150)]).curve;
+        let curve = Tone::through([], &[(0, 30), (10, 20), (20, 40), (255, 150)]).curve;
         assert_eq!(
             [curve[0], curve[10], curve[20], curve[255]],
             [30, 20, 40, 150]
@@ -112,10 +146,31 @@ mod tests {
 
     #[test]
     fn the_red_of_a_pixel_picks_its_grey() {
-        let tone = Tone::through(B, &[(0, 90), (44, 16), (255, 255)]);
-        let mut rgba = pixels(&[[44, 53, 60], [0, 200, 100]]);
+        let tone = Tone::through([(B[1], 16)], &[(0, 90), (44, 16), (255, 255)]);
+        let mut rgba = pixels(&[B[1], [0, 200, 100]]);
         apply(&[tone], &mut rgba);
         assert_eq!(rgba, pixels(&[[16; 3], [90; 3]]));
+    }
+
+    /// Two colours as red, or nearly, may be far apart on the map.
+    #[test]
+    fn a_mark_has_a_grey_of_its_own() {
+        let marks = [([57; 3], 33), ([58; 3], 60)];
+        let tone = Tone::through(marks, &[(0, 0), (255, 255)]);
+        let mut rgba = pixels(&[[57; 3], [57; 3], [57, 58, 58], [58; 3], [57; 3]]);
+        apply(&[tone], &mut rgba);
+        assert_eq!(rgba, pixels(&[[33; 3], [33; 3], [57; 3], [60; 3], [33; 3]]));
+    }
+
+    /// More pixels than are looked at together, and not a whole number of times.
+    #[test]
+    fn a_large_picture_is_one_picture() {
+        let half = 2 * CHUNK + 7;
+        let mut colours = vec![A[1]; half];
+        colours.extend(vec![B[1]; half + 1]);
+        let mut rgba = pixels(&colours);
+        apply(&tones(), &mut rgba);
+        assert_eq!(rgba, pixels(&vec![[200; 3]; 2 * half + 1]));
     }
 
     #[test]

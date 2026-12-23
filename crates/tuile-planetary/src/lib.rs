@@ -3387,7 +3387,7 @@ mod tests {
     fn decoded_imagery_is_in_the_hosts_tone() {
         use tuile_core::tone::Tone;
         let mut loader = gated_loader(Arc::default());
-        loader.opts.tones = Arc::new([Tone::through([[40; 3]; 4], &[(0, 16), (255, 16)])]);
+        loader.opts.tones = Arc::new([Tone::through([([40; 3], 16)], &[(0, 16), (255, 16)])]);
         let tex = futures_executor::block_on(loader.fetch_imagery(SHARED))
             .expect("a texture")
             .1;

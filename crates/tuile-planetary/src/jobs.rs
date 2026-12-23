@@ -70,7 +70,7 @@ pub struct ImageryDecode {
     /// crosses as RGBA8. Every other plan leaves the RGBA8 as it is.
     pub plan: ImageryPlan,
     /// The tones a JPEG or PNG tile may be given ([`tuile_core::tone`]);
-    /// at most 255 cross to a worker.
+    /// at most 255 cross to a worker, with at most 255 marks each.
     pub tones: Arc<[Tone]>,
 }
 
@@ -83,8 +83,11 @@ pub type ImageryDecoded = Result<(DecodedTexture, bool), String>;
 /// after the image and the tones: 29 + 20 + 3 + 2 + 1 bytes.
 const IMAGERY_TRAILER: usize = 1 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 3 + 2 + 1;
 
-/// One tone: its marks, then its curve.
-const TONE: usize = 4 * 3 + 256;
+/// One mark of a tone: its colour and its grey.
+const MARK: usize = 3 + 1;
+
+/// After the marks of a tone: its curve and their number.
+const TONE_TRAILER: usize = 256 + 1;
 
 /// The form of an imagery answer's texels, before its outcome byte.
 const FORM_RGBA8: u8 = 0;
@@ -153,11 +156,20 @@ impl Portable for ImageryDecode {
     /// the end and keeps the image where it lies: no copy of the bulk.
     fn encode(&self) -> Vec<u8> {
         let tones = &self.tones[..self.tones.len().min(usize::from(u8::MAX))];
-        let mut out = Vec::with_capacity(self.bytes.len() + tones.len() * TONE + IMAGERY_TRAILER);
+        let marks = |tone: &Tone| tone.marks.len().min(usize::from(u8::MAX));
+        let sizes = tones.iter().map(|t| marks(t) * MARK + TONE_TRAILER);
+        let size = self.bytes.len() + sizes.sum::<usize>() + IMAGERY_TRAILER;
+        let mut out = Vec::with_capacity(size);
         out.extend_from_slice(&self.bytes);
-        for tone in tones {
-            out.extend_from_slice(tone.marks.as_flattened());
+        // Read from the end, so the last goes first.
+        for tone in tones.iter().rev() {
+            let marks = &tone.marks[..marks(tone)];
+            for (colour, grey) in marks {
+                out.extend_from_slice(colour);
+                out.push(*grey);
+            }
             out.extend_from_slice(&tone.curve);
+            out.push(marks.len() as u8);
         }
         let s = &self.scheme;
         out.push(match s.projection {
@@ -214,14 +226,19 @@ impl Portable for ImageryDecode {
             target: tag_format(r.u8()?)?,
             encode: tag_encode(r.u8()?)?,
         };
-        let start = start
-            .checked_sub(usize::from(r.u8()?) * TONE)
-            .ok_or("an imagery job shorter than its tones")?;
-        let mut r = Reader::new(&bytes[start..bytes.len() - IMAGERY_TRAILER]);
+        let mut start = start;
         let mut tones = Vec::new();
-        while !r.rest().is_empty() {
+        for _ in 0..r.u8()? {
+            let short = "an imagery job shorter than its tones";
+            let end = start;
+            let count = *bytes[..end].last().ok_or(short)?;
+            start = end
+                .checked_sub(usize::from(count) * MARK + TONE_TRAILER)
+                .ok_or(short)?;
+            let mut r = Reader::new(&bytes[start..end]);
+            let marks = (0..count).map(|_| Ok((r.take()?, r.u8()?)));
             tones.push(Tone {
-                marks: [r.take()?, r.take()?, r.take()?, r.take()?],
+                marks: marks.collect::<Result<_, String>>()?,
                 curve: r.take()?,
             });
         }
@@ -719,14 +736,16 @@ mod tests {
         }
     }
 
-    fn two_tones() -> Arc<[Tone]> {
+    fn some_tones() -> Arc<[Tone]> {
         Arc::new([
-            Tone::through([[9; 3], [38; 3], [10; 3], [11; 3]], &[(0, 30), (255, 150)]),
+            Tone::through([([9; 3], 27), ([38; 3], 16)], &[(0, 30), (255, 150)]),
             // The second mark is the picture's first pixel.
             Tone::through(
-                [[1, 2, 3], [0, 0, 7], [4; 3], [5; 3]],
-                &[(0, 160), (255, 31)],
+                [([1, 2, 3], 4), ([0, 0, 7], 160), ([5; 3], 6)],
+                &[(0, 90), (255, 31)],
             ),
+            // No tile is given this one.
+            Tone::through([], &[(0, 1), (255, 2)]),
         ])
     }
 
@@ -763,10 +782,10 @@ mod tests {
         assert!(ImageryDecode::decode(vec![0; 10]).is_err());
     }
 
-    /// Two tones, or none, arrive as they left, and the image with them.
+    /// Tones, or none, arrive as they left, and the image with them.
     #[test]
     fn tones_cross_with_their_job() {
-        for tones in [two_tones(), Arc::default()] {
+        for tones in [some_tones(), Arc::default()] {
             let job = ImageryDecode {
                 tones,
                 ..geographic_job()
@@ -783,7 +802,7 @@ mod tests {
     #[test]
     fn a_tone_is_applied_on_the_far_side() {
         let job = ImageryDecode {
-            tones: two_tones(),
+            tones: some_tones(),
             ..geographic_job()
         };
         let here = job.clone().run().expect("decodes").0;
@@ -801,7 +820,7 @@ mod tests {
     #[test]
     fn a_job_cut_short_is_an_error() {
         let whole = ImageryDecode {
-            tones: two_tones(),
+            tones: some_tones(),
             ..geographic_job()
         }
         .encode();
