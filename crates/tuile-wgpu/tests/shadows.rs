@@ -8,8 +8,10 @@
 
 use glam::{DVec3, Mat4, Vec3};
 use tuile_core::content::{DecodedMesh, DecodedTexture, DecodedTileContent, MaterialDesc};
+use tuile_overlay::{OverlayBlend, OverlayDepth, OverlayMesh};
 use tuile_wgpu::{
-    prepare, GpuContext, ShadowFrame, SunView, TileRenderer, ViewUniform, DEPTH_FORMAT, SAMPLES,
+    prepare, GpuContext, ShadowFrame, SunView, TileRenderer, ViewUniform, WorldOverlayRenderer,
+    WorldOverlayView, DEPTH_FORMAT, SAMPLES,
 };
 
 const SIZE: u32 = 128;
@@ -123,7 +125,27 @@ fn render(
     tile: &tuile_wgpu::PreparedTile,
     strength: Option<f32>,
 ) -> Vec<u8> {
-    renderer.set_view(&gpu.queue, &view());
+    render_with(gpu, renderer, tile, strength, view(), &[])
+}
+
+/// As [`render`], through `view`, with a host's `shapes` in the scene.
+fn render_with(
+    gpu: &GpuContext,
+    renderer: &TileRenderer,
+    tile: &tuile_wgpu::PreparedTile,
+    strength: Option<f32>,
+    view: ViewUniform,
+    shapes: &[OverlayMesh],
+) -> Vec<u8> {
+    let mut overlay = WorldOverlayRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    overlay
+        .set_meshes(gpu, shapes, ORIGIN, None)
+        .expect("sound shapes");
+    overlay.set_view(
+        &gpu.queue,
+        &WorldOverlayView::new(Mat4::from_cols_array(&view.view_proj), Vec3::X, Vec3::Y),
+    );
+    renderer.set_view(&gpu.queue, &view);
     // The sun's view is from the render origin, what the tile's positions
     // and the shader's `world` are from: here the scene's origin, not the
     // eye above it (the viewer draws from its eye, and fits from it).
@@ -141,7 +163,7 @@ fn render(
     });
     renderer.set_shadows(&gpu.queue, fit.as_ref());
     if let Some(frame) = &fit {
-        renderer.render_shadows(gpu, frame, ORIGIN, [tile].into_iter());
+        renderer.render_shadows(gpu, frame, ORIGIN, [tile].into_iter(), Some(&overlay));
     }
 
     let texture = |label, samples, format, usage| {
@@ -209,6 +231,7 @@ fn render(
             ..Default::default()
         });
         renderer.render(&mut pass, [tile].into_iter(), false);
+        overlay.render_in_scene(renderer, &mut pass);
     }
     let bytes_per_row = SIZE * 4;
     let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -319,4 +342,56 @@ fn a_floor_alone_casts_nothing_on_itself() {
         let (a, b) = (floor_at(&shaded, x), floor_at(&without, x));
         assert!(a.abs_diff(b) <= 2, "at {x}: {a} with shadows, {b} without");
     }
+}
+
+/// A host's plate standing in the scene, level, one metre over the floor's
+/// east side, grey.
+fn plate() -> OverlayMesh {
+    OverlayMesh {
+        origin_ecef: ORIGIN.to_array(),
+        positions: vec![
+            [1.0, -4.0, 1.0],
+            [2.0, -4.0, 1.0],
+            [2.0, 4.0, 1.0],
+            [1.0, 4.0, 1.0],
+        ],
+        colors: vec![[0.5, 0.5, 0.5, 1.0]; 4],
+        normals: vec![[0.0, 0.0, 1.0]; 4],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        depth: OverlayDepth::Scene,
+        blend: OverlayBlend::Opaque,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_shape_in_the_scene_shades_the_ground_and_goes_dark_with_it() {
+    let Some(gpu) = gpu() else { return };
+    let renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let floor = prepare(&gpu, &scene(false), ORIGIN);
+    let draw = |view, shapes: &[OverlayMesh]| {
+        render_with(&gpu, &renderer, &floor, Some(1.0), view, shapes)
+    };
+    let bare = draw(view(), &[]);
+    let day = draw(view(), &[plate()]);
+    save(&day, "shape_in_scene.png");
+    // The sun is at 0.6 up for 1 east: a metre up, the plate shades the
+    // floor 1.67 m west of itself, from -0.67 to 0.33.
+    assert!(
+        floor_at(&day, -0.2) + 40 < floor_at(&bare, -0.2),
+        "under the plate's shadow {} vs {}",
+        floor_at(&day, -0.2),
+        floor_at(&bare, -0.2)
+    );
+    assert!(floor_at(&day, -2.5).abs_diff(floor_at(&bare, -2.5)) <= 2);
+    // The sun under the floor: the plate keeps the ambient light alone.
+    let mut night = view();
+    night.sun_dir = [0.0, 0.0, 1.0, 0.0];
+    let night = draw(night, &[plate()]);
+    assert!(
+        floor_at(&night, 1.6) + 40 < floor_at(&day, 1.6),
+        "the plate by night {} vs by day {}",
+        floor_at(&night, 1.6),
+        floor_at(&day, 1.6)
+    );
 }

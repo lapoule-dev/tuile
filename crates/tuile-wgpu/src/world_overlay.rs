@@ -51,9 +51,16 @@
 //!
 //! # Shadows
 //!
-//! None. `OverlayShadow` is read and ignored: the viewer draws no map of the
-//! sun, so a shape neither casts nor receives. The field keeps its meaning
-//! for the film.
+//! `OverlayShadow` is read and ignored: it keeps its meaning for the film.
+//!
+//! # Shapes that stand in the scene
+//!
+//! A mesh standing in the scene ([`OverlayDepth::Scene`]) is drawn by the ground's
+//! own shader, under its sun, sky, night and air, and shaded by the sun's
+//! maps ([`WorldOverlayRenderer::render_in_scene`]); an opaque one stands in
+//! those maps and shades the ground ([`WorldOverlayRenderer::cast`]). Asked
+//! for on a mesh the ground's depth does not test, it is lit by the camera's
+//! light, as every other.
 
 use crate::context::{GpuContext, DEPTH_FORMAT};
 use glam::{DVec3, Mat4, Vec3};
@@ -134,6 +141,9 @@ struct Batch {
 enum Pass {
     /// Drawn in the frame's pass, against the ground's depth.
     InFrame(InFrame),
+    /// Drawn in the frame's pass against the ground's depth, by the ground's
+    /// own shader: [`OverlayDepth::Scene`].
+    InScene,
     /// Drawn in a pass of its own, against a depth buffer of its own.
     OverlaysOnly,
 }
@@ -208,6 +218,7 @@ impl Packed {
                 .extend(mesh.indices.iter().map(|&i| base + i));
             packed.batches.push(Batch {
                 pass: match mesh.depth {
+                    OverlayDepth::Scene => Pass::InScene,
                     OverlayDepth::Terrain => Pass::InFrame(InFrame::Terrain),
                     OverlayDepth::Always => Pass::InFrame(InFrame::Always),
                     OverlayDepth::OverlaysOnly => Pass::OverlaysOnly,
@@ -319,6 +330,38 @@ pub struct WorldOverlayRenderer {
     own_depth: Option<(wgpu::TextureView, (u32, u32))>,
 }
 
+/// The layout of the shapes' view, group 0 of their own shader and group 1
+/// of the ground's.
+pub(crate) fn shape_layout(gpu: &GpuContext) -> wgpu::BindGroupLayout {
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tuile world overlay"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        })
+}
+
+/// How a pipeline that draws shapes reads [`OverlayVertex`].
+pub(crate) const SHAPE_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x3, 3 => Uint32];
+
+/// The vertices of a shape, as every pipeline that draws one takes them.
+pub(crate) fn shape_vertices() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<OverlayVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &SHAPE_ATTRIBUTES,
+    }
+}
+
 impl WorldOverlayRenderer {
     /// `target_format` is the colour format of the pass this draws into.
     ///
@@ -340,21 +383,7 @@ impl WorldOverlayRenderer {
                 label: Some("tuile world overlay"),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             });
-        let bgl = gpu
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("tuile world overlay"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
+        let bgl = shape_layout(gpu);
         let layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -362,13 +391,7 @@ impl WorldOverlayRenderer {
                 bind_group_layouts: &[Some(&bgl)],
                 immediate_size: 0,
             });
-        let attributes =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x3, 3 => Uint32];
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<OverlayVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
-        })];
+        let buffers = [Some(shape_vertices())];
         let pipeline = |label: &str, compare, write: bool, blend: OverlayBlend| {
             gpu.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -741,6 +764,45 @@ impl WorldOverlayRenderer {
         self.draw(&mut pass, wanted);
     }
 
+    /// Whether any mesh is lit by the scene ([`OverlayDepth::Scene`]).
+    pub fn has_in_scene(&self) -> bool {
+        self.packed.batches.iter().any(|b| b.pass == Pass::InScene)
+    }
+
+    /// Draws the meshes lit by the scene, inside the frame's pass and after
+    /// the ground, through `ground`: the renderer that drew it, with the
+    /// view, the air and the sun's maps it was given for this frame.
+    pub fn render_in_scene(&self, ground: &crate::TileRenderer, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.has_in_scene() {
+            return;
+        }
+        for blend in [OverlayBlend::Opaque, OverlayBlend::Translucent] {
+            ground.begin_shapes(pass, blend == OverlayBlend::Translucent, &self.view_bg);
+            self.draw_in_scene(pass, blend);
+        }
+    }
+
+    /// Draws the opaque meshes lit by the scene into one of the sun's maps:
+    /// `pass` has the pipeline and the map's view bound, and group 1 is
+    /// theirs.
+    pub(crate) fn cast(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_bind_group(1, &self.view_bg, &[]);
+        self.draw_in_scene(pass, OverlayBlend::Opaque);
+    }
+
+    fn draw_in_scene(&self, pass: &mut wgpu::RenderPass<'_>, blend: OverlayBlend) {
+        let (Some(vertices), Some(indices)) = (&self.vertices.0, &self.indices.0) else {
+            return;
+        };
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        for batch in &self.packed.batches {
+            if batch.pass == Pass::InScene && batch.blend == blend {
+                pass.draw_indexed(batch.indices.clone(), 0, 0..1);
+            }
+        }
+    }
+
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, wanted: impl Fn(Pass) -> bool) {
         let (Some(vertices), Some(indices)) = (&self.vertices.0, &self.indices.0) else {
             return;
@@ -754,6 +816,8 @@ impl WorldOverlayRenderer {
                 continue;
             }
             let pipelines = match batch.pass {
+                // The ground's shader draws them: `render_in_scene`.
+                Pass::InScene => continue,
                 Pass::InFrame(InFrame::Terrain) => &self.terrain,
                 Pass::InFrame(InFrame::Always) => &self.always,
                 Pass::OverlaysOnly => &self.overlays_only,

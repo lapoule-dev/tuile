@@ -875,6 +875,17 @@ impl App {
                     .to_degrees(),
             ))
         });
+        // The shapes' view, before the sun's maps: those standing in the scene
+        // are drawn into them.
+        active.world_overlay.set_view(
+            &active.gpu.queue,
+            &super::world_overlay_view(
+                self.controller.camera,
+                active.world_overlay.origin(),
+                picture.aspect(),
+                clearance,
+            ),
+        );
         active
             .renderer
             .set_shadows(&active.gpu.queue, sun_fit.as_ref());
@@ -884,6 +895,7 @@ impl App {
                 fit,
                 eye,
                 drawn.exact.iter().chain(drawn.fallback.iter()).copied(),
+                Some(&active.world_overlay),
             );
         }
         // The floor behind the draw set, each tile in its own drape: `resolve`
@@ -907,15 +919,6 @@ impl App {
         // that follows — the overlays' own depth — takes it mutably. The two
         // never run at once, which a cell says and the borrow checker cannot
         // see through two closures.
-        active.world_overlay.set_view(
-            &active.gpu.queue,
-            &super::world_overlay_view(
-                self.controller.camera,
-                active.world_overlay.origin(),
-                picture.aspect(),
-                clearance,
-            ),
-        );
         let world = std::cell::RefCell::new(&mut active.world_overlay);
         let world_gpu = &active.gpu;
         // The mist, when a host stated one this frame: drawn after the
@@ -974,6 +977,7 @@ impl App {
             // follows, which has a depth of its own — and so does what is
             // never hidden, on a frame with mist, to stand in front of it.
             if layers.shapes {
+                world.borrow().render_in_scene(renderer, pass);
                 match mist {
                     Some(_) => world.borrow().render_terrain_only(pass),
                     None => world.borrow().render(pass),

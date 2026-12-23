@@ -54,7 +54,10 @@ pub const BEHIND_GROUND: u32 = 4;
 pub fn flags(mesh: &crate::OverlayMesh) -> u32 {
     u32::from(!mesh.normals.is_empty()) * LIT
         + u32::from(mesh.shadow.receives()) * RECEIVES
-        + u32::from(mesh.depth == crate::OverlayDepth::Terrain) * BEHIND_GROUND
+        + u32::from(matches!(
+            mesh.depth,
+            crate::OverlayDepth::Terrain | crate::OverlayDepth::Scene
+        )) * BEHIND_GROUND
 }
 
 /// The WGSL of an overlay's light, for a renderer to concatenate into its

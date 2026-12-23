@@ -141,6 +141,10 @@ pub struct TileRenderer {
     /// sampler. Each with the view it is drawn through.
     sun_pipeline: wgpu::RenderPipeline,
     sun_passes: [SunPass; SUN_MAPS],
+    /// A host's shapes lit by the scene, opaque then translucent, and drawn
+    /// into the sun's maps ([`crate::WorldOverlayRenderer::render_in_scene`]).
+    shapes: [wgpu::RenderPipeline; 2],
+    sun_shapes: wgpu::RenderPipeline,
     shadow_side: u32,
     line_buf: Option<(wgpu::Buffer, u32)>,
     /// Point clouds: their pipeline and the frame's size law
@@ -568,6 +572,106 @@ impl TileRenderer {
                 multiview_mask: None,
                 cache: None,
             });
+        // A host's shapes lit by the scene: the ground's module, with the
+        // shapes' own view where the ground has its tile, and no material.
+        let shape_bgl = crate::world_overlay::shape_layout(gpu);
+        let shape_buffers = [Some(crate::world_overlay::shape_vertices())];
+        let shape_layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("tuile shapes"),
+                bind_group_layouts: &[
+                    Some(&gpu.view_bgl),
+                    Some(&shape_bgl),
+                    None,
+                    Some(&ground_air_bgl),
+                ],
+                immediate_size: 0,
+            });
+        let shapes = [false, true].map(|translucent| {
+            gpu.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("tuile shapes"),
+                    layout: Some(&shape_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_shape"),
+                        compilation_options: Default::default(),
+                        buffers: &shape_buffers,
+                    },
+                    // Either winding: a host's triangles are not
+                    // consistently wound.
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: depth_format,
+                        depth_write_enabled: Some(!translucent),
+                        depth_compare: Some(direction.nearer()),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_shape"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: target_format,
+                            blend: Some(if translucent {
+                                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                            } else {
+                                wgpu::BlendState::REPLACE
+                            }),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+        });
+        let sun_shape_layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("tuile sun shapes"),
+                bind_group_layouts: &[Some(&gpu.sun_bgl), Some(&shape_bgl)],
+                immediate_size: 0,
+            });
+        let sun_shapes = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("tuile sun shapes"),
+                layout: Some(&sun_shape_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_shape_sun"),
+                    compilation_options: Default::default(),
+                    buffers: &shape_buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: SHADOW_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: Default::default(),
+                fragment: None,
+                multiview_mask: None,
+                cache: None,
+            });
         let shadow_side = SHADOW_SIDE.min(gpu.device.limits().max_texture_dimension_2d);
         let shadow_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("tuile shadow map"),
@@ -833,6 +937,8 @@ impl TileRenderer {
             sun_buf,
             sun_pipeline,
             sun_passes,
+            shapes,
+            sun_shapes,
             shadow_side,
             line_buf: None,
             points,
@@ -896,13 +1002,15 @@ impl TileRenderer {
     /// encoder, submitted here, so that the frame's pass that follows reads
     /// them. Every tile the frame draws as ground belongs in `tiles`: what
     /// is not drawn here casts no shadow. A map is drawn from the tiles that
-    /// can stand in it, `origin` the frame's render origin.
+    /// can stand in it, `origin` the frame's render origin. `shapes` are the
+    /// host's: those lit by the scene stand in the maps too.
     pub fn render_shadows<'t>(
         &self,
         gpu: &GpuContext,
         frame: &ShadowFrame,
         origin: glam::DVec3,
         tiles: impl Iterator<Item = &'t PreparedTile> + Clone,
+        shapes: Option<&crate::WorldOverlayRenderer>,
     ) {
         let mut encoder = gpu
             .device
@@ -937,6 +1045,10 @@ impl TileRenderer {
                     pass.draw_indexed(0..mesh.index_count, 0, 0..1);
                 }
             }
+            if let Some(shapes) = shapes.filter(|shapes| shapes.has_in_scene()) {
+                pass.set_pipeline(&self.sun_shapes);
+                shapes.cast(&mut pass);
+            }
         }
         gpu.queue.submit([encoder.finish()]);
     }
@@ -969,6 +1081,20 @@ impl TileRenderer {
             Some(dry) if !self.sea_set.load(std::sync::atomic::Ordering::Relaxed) => dry,
             _ => &self.ground,
         }
+    }
+
+    /// Binds what the shapes lit by the scene are drawn with: `view`, their
+    /// own view, in the tile's place.
+    pub(crate) fn begin_shapes(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        translucent: bool,
+        view: &wgpu::BindGroup,
+    ) {
+        pass.set_pipeline(&self.shapes[usize::from(translucent)]);
+        pass.set_bind_group(0, &self.view_bg, &[]);
+        pass.set_bind_group(1, view, &[]);
+        pass.set_bind_group(3, &self.ground_air_bg, &[]);
     }
 
     pub fn has_wireframe(&self) -> bool {
