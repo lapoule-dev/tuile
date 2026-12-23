@@ -481,6 +481,11 @@ pub(crate) struct LayerSpec {
     /// default, substitutes nothing.
     #[serde(default)]
     pub substitute: Option<SubstituteSpec>,
+    /// Its pictures are the ground's own colour, with no light in it, and
+    /// not photographs: lit, the ground takes all of its relief's shading
+    /// (`ImageryChoice::albedo`). `false`, the default, is a photograph.
+    #[serde(default)]
+    pub albedo: bool,
 }
 
 /// A value a page gives that is never printed: a `Debug` that withholds it.
@@ -577,12 +582,10 @@ impl SourcesSpec {
             if layers.iter().any(|l: &ImageryChoice| l.key == layer.key) {
                 return Err(format!("imagery {:?} is listed twice", layer.key));
             }
-            layers.push(ImageryChoice::new(
-                &layer.key,
-                &layer.name,
-                asset,
-                &layer.attribution,
-            ));
+            layers.push(
+                ImageryChoice::new(&layer.key, &layer.name, asset, &layer.attribution)
+                    .with_albedo(layer.albedo),
+            );
         }
         // A substitute is another layer of the list, by its key.
         for (i, layer) in self.imagery.iter().enumerate() {
@@ -722,6 +725,16 @@ mod tests {
             ]
         }
     }"#;
+
+    /// A layer is a photograph unless the page says its colours are the
+    /// ground's own.
+    #[test]
+    fn a_layer_says_when_its_colours_are_albedo() {
+        let said = CATALOG.replace("\"scheme\": \"webmercator\"", "\"albedo\": true");
+        let page = options(&said).expect("a page");
+        let albedo: Vec<bool> = page.sources.imagery.iter().map(|l| l.albedo).collect();
+        assert_eq!(albedo, [false, true]);
+    }
 
     /// A template layer takes a token, under the header the page names, as
     /// another layer's substitute; the token is never printed, and goes

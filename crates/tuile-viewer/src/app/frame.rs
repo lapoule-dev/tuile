@@ -532,6 +532,10 @@ impl App {
             self.views.diagnostic,
             self.views.lighting,
             self.tile_labels.forced,
+            self.imagery
+                .layers
+                .get(self.imagery.layer)
+                .is_some_and(|layer| layer.albedo),
         );
         self.eyes()
             .iter()
@@ -1451,11 +1455,16 @@ pub(super) fn view_params(
     diagnostic: usize,
     lighting: crate::lighting::Lighting,
     labels: bool,
+    albedo: bool,
 ) -> [f32; 4] {
     let outlines = labels && !super::tile_labels::WITH_LEVEL_VIEWS.contains(&diagnostic);
     let mut params = tuile_wgpu::ground_params(lighting, diagnostic, outlines);
-    // The viewer reads a steep face's photograph blurred, with a grain.
+    // The viewer reads a steep face's photograph blurred, with a grain, and
+    // is told by the layer shown whether its pictures are photographs.
     params[3] = tuile_wgpu::STEEP_FACES_ON;
+    if albedo {
+        params[3] += tuile_wgpu::GROUND_IS_ALBEDO;
+    }
     params
 }
 
@@ -1677,13 +1686,16 @@ mod tests {
         // draws for the real picture when the lighting is off.
         const UNLIT: usize = tuile_wgpu::VIEW_UNLIT;
         assert_eq!(super::super::DIAGNOSTICS[UNLIT].0, "unlit");
-        assert_eq!(view_params(0, Lighting::Off, false)[1], UNLIT as f32);
-        assert_eq!(view_params(0, Lighting::On, false)[1], 0.0);
+        assert_eq!(view_params(0, Lighting::Off, false, false)[1], UNLIT as f32);
+        assert_eq!(view_params(0, Lighting::On, false, false)[1], 0.0);
         // The viewers' default.
-        assert_eq!(view_params(0, Lighting::default(), false)[1], UNLIT as f32);
+        assert_eq!(
+            view_params(0, Lighting::default(), false, false)[1],
+            UNLIT as f32
+        );
         for view in 1..super::super::DIAGNOSTICS.len() {
             for lighting in [Lighting::Off, Lighting::On] {
-                assert_eq!(view_params(view, lighting, false)[1], view as f32);
+                assert_eq!(view_params(view, lighting, false, false)[1], view as f32);
             }
         }
     }

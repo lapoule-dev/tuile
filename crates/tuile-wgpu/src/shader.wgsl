@@ -12,6 +12,18 @@ const PHOTO_SUNLIT_TINT: f32 = 0.25;
 const PHOTO_LIGHT_COLOUR: f32 = 0.5;
 const PHOTO_REFERENCE_FACING: f32 = 0.5;
 
+// Imagery that is the ground's own colour and no photograph
+// (`GROUND_IS_ALBEDO`) takes all of its facing: its colour as given is what
+// ground square to the sun shows, and everything else is darker by what of
+// that light it has. How much of the light's own colour comes with it, in
+// the shade and in the sun; and the share of that light the ground around
+// sends back into the shade, times its colour: snow lights its shadows.
+const ALBEDO_SHADE_TINT: f32 = 0.6;
+const ALBEDO_SUN_TINT: f32 = 0.5;
+const ALBEDO_BOUNCE: f32 = 0.1;
+// Square to the sun it is this much of white's level: snow keeps its relief.
+const ALBEDO_LEVEL: f32 = 0.85;
+
 // Minimal PBR-ish tile shader: base color texture × factor, lambert + ambient.
 
 struct ViewUniform {
@@ -695,6 +707,35 @@ fn sea_here(uv: vec2f, world: vec3f, albedo: vec3f, pictured: bool, share: f32, 
     return vec4f(out.rgb, out.a * share);
 }
 
+// Ground, or a thing on it, of the colour `base` as a reflectance: its own
+// facing's light over that of ground square to the sun (`ALBEDO_*`), shown
+// as bright as a photograph of the place is under the same sky, so that the
+// two sit side by side.
+fn reflectance_seen(
+    base: vec3f, ground: vec3f, facing: vec3f, ambient: vec3f, sun_share: f32, air: AirSeen,
+) -> vec3f {
+    let luma = vec3f(0.2126, 0.7152, 0.0722);
+    let lights = lights_at(ground);
+    let up = normalize(ground - atmosphere.centre.xyz);
+    let toward = max(max(dot(up, atmosphere.sun.xyz), 0.0), PHOTO_REFERENCE_FACING);
+    let facing_sun = max(dot(facing, atmosphere.sun.xyz), 0.0) * sun_share;
+    let sky_level = ground_light_of(lights, up, ambient, 0.0);
+    let own = ground_light_of(lights, facing, ambient, 0.0) + lights.sun * facing_sun;
+    let beams = lights.sun * toward;
+    let level = dot(sky_level + beams, luma);
+    let share = dot(own, luma) / max(dot(sky_level + lights.sun, luma), 1e-30);
+    // Its own light's colour, and none of the reference's.
+    let own_colour = own / max(dot(own, luma), 1e-30);
+    let tint = mix(ALBEDO_SHADE_TINT, ALBEDO_SUN_TINT, smoothstep(0.3, 0.7, share));
+    let shown = ALBEDO_LEVEL * share * mix(vec3f(1.0), own_colour, tint)
+        + base * (ALBEDO_BOUNCE * (1.0 - facing_sun));
+    return through_the_air(
+        baked_light(base, vec3f(level), beams) * shown,
+        base, lights, up, ambient,
+        veil_graded(air.veil), air.through,
+    );
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4f {
     if (cut_open(in.opening)) { discard; }
@@ -903,6 +944,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         var radiance: vec3f;
         if (material.flags.y > 0.5) {
             radiance = baked_seen_through(base, ground, ambient, veil_graded(air.veil), air.through);
+        } else if ((u32(view.params.w) & 2u) != 0u) {
+            radiance = reflectance_seen(base, ground, facing, ambient, sun_share, air);
         } else {
             // The imagery is a photograph too, though no dataset says so:
             // lit as a reflectance it is lit twice, its snow burnt and its

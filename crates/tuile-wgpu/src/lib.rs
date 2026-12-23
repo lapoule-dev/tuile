@@ -57,8 +57,8 @@ pub use renderer::{
 };
 pub use scene_light::{
     ground_params, ground_view, haze_strength, sky_still, Lighting, SceneLight, GROUND_AMBIENT,
-    HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS, STEEP_FACES_ON, VIEW_REAL,
-    VIEW_UNLIT,
+    GROUND_IS_ALBEDO, HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS, STEEP_FACES_ON,
+    VIEW_REAL, VIEW_UNLIT,
 };
 pub use sky::{ecef_of, Atmosphere, AtmosphereConfig, Bodies, Lights, SkyFrame, SkyView};
 pub use surface::{
