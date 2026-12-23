@@ -19,7 +19,14 @@ pub struct SunView {
     /// How far from the eye shadows are drawn, in metres: past it the
     /// ground is lit, and they fade out towards it.
     pub reach: f32,
+    /// From the map's near plane to its far one, down the sun's rays, in
+    /// metres: what turns a difference of depth into a distance.
+    pub depth: f32,
 }
+
+/// How many maps of the sun a viewer's frame draws, each over more ground
+/// than the one before at the same number of texels ([`map_reaches`]).
+pub const SUN_MAPS: usize = 3;
 
 /// How far shadows reach for an eye `height` metres over the ground (the
 /// viewer) or the ellipsoid (a film, which does not know its ground): this
@@ -29,6 +36,17 @@ pub struct SunView {
 /// Shadows are drawn where they can be seen for what they are.
 pub fn shadow_reach(height: f64) -> f64 {
     (16.0 * height).clamp(4_000.0, 400_000.0)
+}
+
+/// How far each of a frame's [`SUN_MAPS`] reaches, metres, nearest first,
+/// about [`shadow_reach`] for an eye `height` metres over its ground: a
+/// third of it, itself, and ten times it. One map over all of it is a few
+/// metres a texel, and a summit's shadow is redrawn from other texels as the
+/// sun moves; the nearest map is a few decimetres a texel where the picture
+/// is looked at, and the farthest puts the shadow of a range on the next.
+pub fn map_reaches(height: f64) -> [f64; SUN_MAPS] {
+    let reach = shadow_reach(height);
+    [reach / 3.0, reach, (10.0 * reach).min(400_000.0)]
 }
 
 /// The relief a shadow can be cast from, metres: the Earth's highest
@@ -135,7 +153,20 @@ impl SunView {
             view_proj: (projection * view).as_mat4(),
             texel: texel as f32,
             reach: reach as f32,
+            depth: (high.z - low.z) as f32,
         })
+    }
+
+    /// Whether anything of the sphere at `centre`, from the map's origin, can
+    /// be drawn on the map: over its window, and no deeper than its far
+    /// plane. Nearer the sun than its near plane it is: it casts from there.
+    pub fn can_hold(&self, centre: DVec3, radius: f64) -> bool {
+        let at = self.view_proj.project_point3(centre.as_vec3());
+        // The map is square: a texel is as long across as up.
+        let half = f64::from(self.view_proj.row(0).truncate().length());
+        let margin = (radius * half) as f32 + 1e-3;
+        let deep = (radius / f64::from(self.depth.max(1e-3))) as f32 + 1e-3;
+        at.x.abs() <= 1.0 + margin && at.y.abs() <= 1.0 + margin && at.z <= 1.0 + deep
     }
 }
 
@@ -281,6 +312,34 @@ mod tests {
         );
         assert_eq!(casting_extension(-to_sun.as_dvec3(), eye, FAR), 0.0);
         assert!(casting_extension(to_sun.as_dvec3(), eye, 5000.0) <= 5000.0);
+    }
+
+    /// What is over the map's window is drawn on it, however near the sun;
+    /// what is beside it, or under all it holds, is not.
+    #[test]
+    fn a_map_is_drawn_from_what_can_stand_in_it() {
+        let to_sun = Vec3::new(1.0, 0.0, 0.0);
+        let near = [(DVec3::new(-1000.0, 0.0, 0.0), 300.0)];
+        let sun =
+            SunView::fitted(to_sun, EYE, near.into_iter(), &ALL_ROUND, FAR, 1024).expect("a view");
+        let at = |x: f64, y: f64, r: f64| sun.can_hold(DVec3::new(x, y, 0.0), r);
+        assert!(at(-1000.0, 0.0, 300.0));
+        assert!(at(50_000.0, 0.0, 10.0), "up the sun's rays");
+        assert!(at(-1000.0, 5000.0, 4900.0), "reaching in from the side");
+        assert!(!at(-1000.0, 5000.0, 300.0), "beside it");
+        assert!(!at(-9000.0, 0.0, 300.0), "under it");
+    }
+
+    /// Each map reaches farther than the one before.
+    #[test]
+    fn the_maps_reach_in_order() {
+        for height in [2.0, 189.0, 5_000.0, 1e7] {
+            let reaches = map_reaches(height);
+            assert!(
+                reaches[0] < reaches[1] && reaches[1] <= reaches[2],
+                "{reaches:?}"
+            );
+        }
     }
 
     #[test]

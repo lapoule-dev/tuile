@@ -115,6 +115,10 @@ pub const SHADOW_TEXTURES: u32 = 1;
 /// binding and the comparison sampler at the one after.
 pub(crate) const SUN_MAP_BINDING: u32 = 2;
 
+/// The one map a sun pass draws, in that pass's own group (`shader.wgsl`,
+/// `sun_pass`).
+pub(crate) const SUN_PASS_BINDING: u32 = 5;
+
 /// An imagery texture on the GPU, held by every tile that drapes it.
 ///
 /// The view is what a bind group needs; the texture is kept beside it so that
@@ -365,8 +369,8 @@ impl GpuContext {
             },
             count: None,
         };
-        // 0 the view, 1 the sea the frame states, 2 the sun's view, 3 its
-        // map and 4 the comparison it is read through (`shader.wgsl`).
+        // 0 the view, 1 the sea the frame states, 2 the sun's views, 3 their
+        // maps and 4 the comparison it is read through (`shader.wgsl`).
         let view_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile view"),
             entries: &[
@@ -378,7 +382,7 @@ impl GpuContext {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
@@ -395,7 +399,7 @@ impl GpuContext {
         // cannot bind the map it is drawing into.
         let sun_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile sun"),
-            entries: &[uniform_entry(SUN_MAP_BINDING)],
+            entries: &[uniform_entry(SUN_PASS_BINDING)],
         });
         let tile_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile tile"),

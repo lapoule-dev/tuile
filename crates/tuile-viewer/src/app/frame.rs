@@ -817,15 +817,15 @@ impl App {
             tile.open_under(&active.gpu, opening);
         }
         active.renderer.set_ground_cut(opening.is_some());
-        // The sun's map, when a host asked for shadows: fitted to the ground
+        // The sun's maps, when a host asked for shadows: fitted to the ground
         // this frame draws, as the film fits its own (`tuile_film_gpu`'s
-        // `sun_of`), and drawn before the frame's pass, which reads it. The
+        // `sun_of`), and drawn before the frame's pass, which reads them. The
         // render origin is the eye (`view_uniforms`), so the spheres and the
-        // view are from it; the reach is the film's rule, from the eye's
-        // height over the ground under it: over the ellipsoid, an eye
-        // 400 m above a 3 800 m summit got a map 60 km wide, 16 m a texel,
-        // and a summit's shadow redrawn differently as each frame's camera
-        // refitted it. The map reaches past the camera's box toward the sun, for the casters
+        // views are from it; how far they reach goes by the eye's height over
+        // the ground under it: over the ellipsoid, an eye 400 m above a
+        // 3 800 m summit got a map 60 km wide, 16 m a texel, and a summit's
+        // shadow redrawn differently as each frame's camera refitted it. A
+        // map reaches past the camera's box toward the sun, for the casters
         // this frame selected off screen (`ViewState::casting`).
         let sun_fit = self
             .shadows
@@ -833,40 +833,52 @@ impl App {
             .and_then(|shadows| {
                 let view = views.first()?;
                 let to_sun = -glam::Vec3::from_slice(&view.sun_dir[..3]);
-                let casters = drawn.exact.iter().chain(drawn.fallback.iter());
-                let spheres = casters.map(|tile| tile.bounding_sphere_from(eye));
+                let rays = camera_rays(&self.controller.camera, picture.aspect() as f32);
                 let height = self.controller.height_above_ground().max(1.0);
-                tuile_wgpu::SunView::fitted(
-                    to_sun,
-                    eye,
-                    spheres,
-                    &camera_rays(&self.controller.camera, picture.aspect() as f32),
-                    tuile_wgpu::shadow_reach(height),
-                    active.renderer.shadow_side(),
-                )
-                .map(|view| tuile_wgpu::ShadowFrame {
-                    view,
+                let mut views = [None; tuile_core::sun_map::SUN_MAPS];
+                let mut fitted = 0;
+                for reach in tuile_core::sun_map::map_reaches(height) {
+                    let casters = drawn.exact.iter().chain(drawn.fallback.iter());
+                    let spheres = casters.map(|tile| tile.bounding_sphere_from(eye));
+                    // None where nothing drawn stands within its reach: the
+                    // next one is then the finest there is.
+                    if let Some(map) = tuile_wgpu::SunView::fitted(
+                        to_sun,
+                        eye,
+                        spheres,
+                        &rays,
+                        reach,
+                        active.renderer.shadow_side(),
+                    ) {
+                        views[fitted] = Some(map);
+                        fitted += 1;
+                    }
+                }
+                (fitted > 0).then_some(tuile_wgpu::ShadowFrame {
+                    views,
                     strength: shadows.strength,
                 })
             });
-        self.sun_map = sun_fit.map(|fit| {
+        self.sun_map = sun_fit.as_ref().and_then(|fit| {
             let up = eye.normalize().as_vec3();
             let to_sun = -glam::Vec3::from_slice(&views[0].sun_dir[..3]);
-            (
-                fit.view.texel,
-                fit.view.reach,
+            Some((
+                fit.maps().next()?.texel,
+                fit.maps().last()?.reach,
                 up.dot(to_sun.normalize())
                     .clamp(-1.0, 1.0)
                     .asin()
                     .to_degrees(),
-            )
+            ))
         });
         active
             .renderer
             .set_shadows(&active.gpu.queue, sun_fit.as_ref());
-        if sun_fit.is_some() {
+        if let Some(fit) = &sun_fit {
             active.renderer.render_shadows(
                 &active.gpu,
+                fit,
+                eye,
                 drawn.exact.iter().chain(drawn.fallback.iter()).copied(),
             );
         }

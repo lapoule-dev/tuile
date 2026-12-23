@@ -137,11 +137,11 @@ fn render(
             renderer.shadow_side(),
         )
         .expect("a sun view");
-        ShadowFrame { view, strength }
+        ShadowFrame::one(view, strength)
     });
     renderer.set_shadows(&gpu.queue, fit.as_ref());
-    if fit.is_some() {
-        renderer.render_shadows(gpu, [tile].into_iter());
+    if let Some(frame) = &fit {
+        renderer.render_shadows(gpu, frame, ORIGIN, [tile].into_iter());
     }
 
     let texture = |label, samples, format, usage| {

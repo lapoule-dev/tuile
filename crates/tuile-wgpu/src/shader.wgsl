@@ -29,18 +29,28 @@ struct ViewUniform {
 }
 @group(0) @binding(0) var<uniform> view: ViewUniform;
 
-// The sun's view of the frame (`tuile_core::sun_map::SunView`): the
-// orthographic projection its map was drawn through, from the render
-// origin, and what the map is — x how much of the sun a shadow takes, 0
-// for no shadows at all; y a texel of the map on the ground, in metres; z
-// its side, in texels; w how far from the origin shadows reach, in metres.
-struct SunMap {
+// The sun's views of the frame (`tuile_core::sun_map::SunView`), the finest
+// first: each the orthographic projection its map was drawn through, from
+// the render origin, and what the map is — `shape`: x a texel of it on the
+// ground, in metres; y the metres from its near plane to its far one; z how
+// far from the origin its shadows reach, in metres. And for all of them,
+// `shadow`: x how much of the sun a shadow takes, 0 for no shadows at all;
+// y how many maps there are; z their side, in texels.
+struct SunMapView {
     view_proj: mat4x4f,
+    shape: vec4f,
+}
+struct SunMap {
+    maps: array<SunMapView, /*SUN_MAPS*/>,
     shadow: vec4f,
 }
 @group(0) @binding(2) var<uniform> sun_map: SunMap;
-@group(0) @binding(3) var shadow_map: texture_depth_2d;
+@group(0) @binding(3) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(4) var shadow_samp: sampler_comparison;
+
+// The one view the sun's pass is drawing, in that pass's own group: it
+// cannot bind the maps it is drawing into.
+@group(0) @binding(5) var<uniform> sun_pass: mat4x4f;
 
 // How many rows of strips a tile carries for one state of its stitching, and
 // how far into the tile a correction reaches: both set from the Rust side
@@ -303,40 +313,99 @@ fn vs_main(in: VsIn) -> VsOut {
 @vertex
 fn vs_sun(in: VsIn) -> @builtin(position) vec4f {
     let world = vec4f((tile.model * vec4f(stitched(in.position, in.uv), 1.0)).xyz + tile.fine.xyz, 1.0);
-    var clip = sun_map.view_proj * world;
+    var clip = sun_pass * world;
     clip.z = max(clip.z, 0.0);
     return clip;
 }
 
-// How much of the sun reaches `p` (from the render origin, its normal `n`):
-// 1 where nothing in the sun's map is nearer the sun, over 3×3 texels each
-// read through the comparison's own bilinear filter. The film's `sunlit`
-// (`tuile-film-gpu/src/shaders/sunlit.wgsl`), for one map.
-//
-// The point is moved off its surface by two texels before it is looked up,
-// so that ground does not shade itself across the texel it falls in. And
-// what the map does not hold is lit: beyond it nothing is known to stand
-// before the sun, and unknown is never dark.
-fn sunlit(p: vec3f, n: vec3f) -> f32 {
-    let at = sun_map.view_proj * vec4f(p + n * (2.0 * sun_map.shadow.y), 1.0);
-    let uv = vec2f(at.x, -at.y) * 0.5 + 0.5;
-    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || at.z < 0.0 || at.z > 1.0) {
-        return 1.0;
-    }
-    let texel = 1.0 / sun_map.shadow.z;
-    var lit = 0.0;
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            let to = uv + vec2f(f32(i), f32(j)) * texel;
-            lit += textureSampleCompareLevel(shadow_map, shadow_samp, to, at.z);
-        }
-    }
-    // Towards where they stop, shadows fade: no line across the ground
-    // where the map ends.
-    let fade = smoothstep(0.8 * sun_map.shadow.w, sun_map.shadow.w, length(p));
-    return lit / 9.0 * (1.0 - fade) + fade;
+// The sun's half width, as the tangent of the angle: a caster's shadow is
+// soft over this share of its distance, each side of its edge.
+const SUN_HALF_WIDTH: f32 = 0.00465;
+// The widest softness read, in texels of a map: past it the samples would
+// stand apart.
+const PENUMBRA_MOST: f32 = 10.0;
+// And the least: a texel's own square is not seen in the edge.
+const PENUMBRA_LEAST: f32 = 1.25;
+// How far from the edge of a map it hands over to the next, a share of its
+// side.
+const SUN_MAP_HANDOVER: f32 = 0.04;
+const SUN_TAPS: u32 = 16u;
+
+// The `i`th of `n` places spread evenly over a unit disk: a golden angle
+// from one to the next.
+fn sun_tap(i: u32, n: u32) -> vec2f {
+    let r = sqrt((f32(i) + 0.5) / f32(n));
+    let a = f32(i) * 2.399963;
+    return r * vec2f(cos(a), sin(a));
 }
-/// thing left behind.
+
+/*SUN_BLOCKER*/
+
+// How much of the sun reaches a point through map `i`, whose place on it is
+// `uv` and depth `z`, `n_uvz` how these move for a metre along its normal.
+//
+// The edge is as soft as the sun is wide at the distance of what casts it:
+// crisp at the foot of a wall, metres across at the end of a summit's
+// shadow. The point is moved off its surface by as much as the samples
+// spread, so that ground does not shade itself across them.
+fn sunlit_by(i: u32, uv: vec2f, z: f32, n_uvz: vec3f) -> f32 {
+    let shape = sun_map.maps[i].shape;
+    let texel = 1.0 / sun_map.shadow.z;
+    let near = uv + n_uvz.xy * (2.0 * shape.x);
+    let near_z = z + n_uvz.z * (2.0 * shape.x);
+    let soft = clamp(sun_blocker(i, near, near_z, shape) * SUN_HALF_WIDTH / shape.x, PENUMBRA_LEAST, PENUMBRA_MOST);
+    let off = (1.0 + soft) * shape.x;
+    let at = uv + n_uvz.xy * off;
+    let at_z = z + n_uvz.z * off;
+    var lit = 0.0;
+    for (var k = 0u; k < SUN_TAPS; k++) {
+        lit += textureSampleCompareLevel(shadow_map, shadow_samp, at + sun_tap(k, SUN_TAPS) * soft * texel, i, at_z);
+    }
+    return lit / f32(SUN_TAPS);
+}
+
+// Where `p`, from the render origin, falls on map `i`: its place (xy) and its
+// depth (z).
+fn sun_map_place(p: vec3f, i: u32) -> vec3f {
+    let at = sun_map.maps[i].view_proj * vec4f(p, 1.0);
+    return vec3f(vec2f(at.x, -at.y) * 0.5 + 0.5, at.z);
+}
+
+fn sun_map_holds(at: vec3f) -> bool {
+    return all(at.xy > vec2f(0.0)) && all(at.xy < vec2f(1.0)) && at.z > 0.0 && at.z < 1.0;
+}
+
+// How much of the sun reaches `p` (from the render origin, its normal `n`):
+// 1 where nothing in the sun's maps is nearer the sun. Read from the finest
+// map that holds it, handing over to the next towards its edge. What no map
+// holds is lit: beyond them nothing is known to stand before the sun, and
+// unknown is never dark.
+fn sunlit(p: vec3f, n: vec3f) -> f32 {
+    var lit = 0.0;
+    var left = 1.0;
+    let count = u32(sun_map.shadow.y);
+    for (var i = 0u; i < count; i++) {
+        let at = sun_map_place(p, i);
+        if (!sun_map_holds(at)) { continue; }
+        let view = sun_map.maps[i].view_proj;
+        let along = (view * vec4f(n, 0.0)).xyz * vec3f(0.5, -0.5, 1.0);
+        let inside = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
+        var share = smoothstep(0.0, SUN_MAP_HANDOVER, inside);
+        // Towards where they stop, shadows fade: no line across the ground
+        // where the last map ends.
+        if (i + 1u == count) {
+            let reach = sun_map.maps[i].shape.z;
+            share *= 1.0 - smoothstep(0.8 * reach, reach, length(p));
+        }
+        if (share <= 0.0) { continue; }
+        lit += left * share * sunlit_by(i, at.xy, at.z, along);
+        left *= 1.0 - share;
+        if (left < 0.004) { break; }
+    }
+    return lit + left;
+}
+
+// One imagery slot laid over what is there (`blend_layer`).
 fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32, bias: f32) -> vec4f {
     return blend_layer(
         dst,
@@ -735,13 +804,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let outlines = view.params.z > 0.5;
     if (mode == DIAGNOSTIC_SHADOW) {
         if (sun_map.shadow.x <= 0.0) { return vec4f(0.0, 0.0, 0.5, first); }
-        let at = sun_map.view_proj * vec4f(in.world + n * (2.0 * sun_map.shadow.y), 1.0);
-        let uv = vec2f(at.x, -at.y) * 0.5 + 0.5;
-        if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || at.z < 0.0 || at.z > 1.0) {
-            return vec4f(0.6, 0.0, 0.0, first);
+        // The map read, by a tint: none the finest, then blue, then green.
+        var map = -1;
+        for (var i = i32(sun_map.shadow.y) - 1; i >= 0; i--) {
+            if (sun_map_holds(sun_map_place(in.world, u32(i)))) { map = i; }
         }
+        if (map < 0) { return vec4f(0.6, 0.0, 0.0, first); }
+        let which = select(select(vec3f(0.8, 1.0, 0.8), vec3f(0.8, 0.85, 1.0), map == 1), vec3f(1.0), map == 0);
         let reached = 0.1 + 0.9 * sunlit(in.world, n);
-        let tint = select(vec3f(1.0), vec3f(1.0, 0.85, 0.5), dot(n, -view.sun_dir.xyz) <= 0.0);
+        let tint = which * select(vec3f(1.0), vec3f(1.0, 0.85, 0.5), dot(n, -view.sun_dir.xyz) <= 0.0);
         return vec4f(vec3f(reached) * tint, first);
     }
     // Unlit: the imagery exactly as sampled, with lighting and air removed. If
@@ -824,10 +895,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
                 vec3f(gained), left,
                 mix(PHOTO_SHADE_TINT, PHOTO_SUNLIT_TINT, smoothstep(0.7, 1.1, gained)),
             );
+            // Half of the light's own colour: a low sun warms the picture,
+            // it does not dye it.
+            let level = mix(vec3f(dot(reference, luma)), reference, PHOTO_LIGHT_COLOUR);
             radiance = through_the_air(
-                // Half of the light's own colour: a low sun warms the
-                // picture, it does not dye it.
-                baked_light(base, mix(vec3f(dot(reference, luma)), reference, PHOTO_LIGHT_COLOUR), beams) * shade,
+                baked_light(base, level, beams) * shade,
                 base, lights, up, ambient,
                 veil_graded(air.veil), air.through,
             );
