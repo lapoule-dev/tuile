@@ -977,11 +977,9 @@ impl App {
             // follows, which has a depth of its own — and so does what is
             // never hidden, on a frame with mist, to stand in front of it.
             if layers.shapes {
-                world.borrow().render_in_scene(renderer, pass);
-                match mist {
-                    Some(_) => world.borrow().render_terrain_only(pass),
-                    None => world.borrow().render(pass),
-                }
+                let world = world.borrow();
+                world.render_in_scene(renderer, pass);
+                world.render_with_shadows(renderer, pass, mist.is_some());
             }
         };
         // What is drawn over the picture once it is written: the display's

@@ -144,6 +144,10 @@ pub struct TileRenderer {
     /// A host's shapes lit by the scene, opaque then translucent, and drawn
     /// into the sun's maps ([`crate::WorldOverlayRenderer::render_in_scene`]).
     shapes: [wgpu::RenderPipeline; 2],
+    /// Flat shapes that receive shadows, tested against the ground then not,
+    /// each opaque then translucent
+    /// ([`crate::WorldOverlayRenderer::render_with_shadows`]).
+    shaded: [[wgpu::RenderPipeline; 2]; 2],
     sun_shapes: wgpu::RenderPipeline,
     shadow_side: u32,
     line_buf: Option<(wgpu::Buffer, u32)>,
@@ -588,7 +592,7 @@ impl TileRenderer {
                 ],
                 immediate_size: 0,
             });
-        let shapes = [false, true].map(|translucent| {
+        let shape_pipeline = |translucent: bool, entry: &str, compare| {
             gpu.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("tuile shapes"),
@@ -608,7 +612,7 @@ impl TileRenderer {
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: depth_format,
                         depth_write_enabled: Some(!translucent),
-                        depth_compare: Some(direction.nearer()),
+                        depth_compare: Some(compare),
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
@@ -618,7 +622,7 @@ impl TileRenderer {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
-                        entry_point: Some("fs_shape"),
+                        entry_point: Some(entry),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: target_format,
@@ -633,7 +637,10 @@ impl TileRenderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        };
+        let shapes = [false, true].map(|t| shape_pipeline(t, "fs_shape", direction.nearer()));
+        let shaded = [direction.nearer(), wgpu::CompareFunction::Always]
+            .map(|compare| [false, true].map(|t| shape_pipeline(t, "fs_shape_shaded", compare)));
         let sun_shape_layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -938,6 +945,7 @@ impl TileRenderer {
             sun_pipeline,
             sun_passes,
             shapes,
+            shaded,
             sun_shapes,
             shadow_side,
             line_buf: None,
@@ -1003,7 +1011,8 @@ impl TileRenderer {
     /// them. Every tile the frame draws as ground belongs in `tiles`: what
     /// is not drawn here casts no shadow. A map is drawn from the tiles that
     /// can stand in it, `origin` the frame's render origin. `shapes` are the
-    /// host's: those lit by the scene stand in the maps too.
+    /// host's: those lit by the scene, and those that cast, stand in the
+    /// maps too.
     pub fn render_shadows<'t>(
         &self,
         gpu: &GpuContext,
@@ -1045,7 +1054,7 @@ impl TileRenderer {
                     pass.draw_indexed(0..mesh.index_count, 0, 0..1);
                 }
             }
-            if let Some(shapes) = shapes.filter(|shapes| shapes.has_in_scene()) {
+            if let Some(shapes) = shapes.filter(|shapes| shapes.has_casters()) {
                 pass.set_pipeline(&self.sun_shapes);
                 shapes.cast(&mut pass);
             }
@@ -1095,6 +1104,19 @@ impl TileRenderer {
         pass.set_bind_group(0, &self.view_bg, &[]);
         pass.set_bind_group(1, view, &[]);
         pass.set_bind_group(3, &self.ground_air_bg, &[]);
+    }
+
+    /// Binds what flat shapes that receive shadows are drawn with: over the
+    /// ground whatever its depth when `always`.
+    pub(crate) fn begin_shaded(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        always: bool,
+        translucent: bool,
+        view: &wgpu::BindGroup,
+    ) {
+        self.begin_shapes(pass, translucent, view);
+        pass.set_pipeline(&self.shaded[usize::from(always)][usize::from(translucent)]);
     }
 
     pub fn has_wireframe(&self) -> bool {

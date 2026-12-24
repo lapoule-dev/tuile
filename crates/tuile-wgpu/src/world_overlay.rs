@@ -51,7 +51,10 @@
 //!
 //! # Shadows
 //!
-//! `OverlayShadow` is read and ignored: it keeps its meaning for the film.
+//! A mesh that casts ([`tuile_overlay::OverlayShadow`]) stands in the sun's
+//! maps and shades the ground; one that receives, and has no normals, is
+//! shaded by them ([`WorldOverlayRenderer::render_with_shadows`]). A shadow
+//! asked for by projection is the film's alone.
 //!
 //! # Shapes that stand in the scene
 //!
@@ -130,6 +133,12 @@ pub enum WorldOverlayError {
 struct Batch {
     pass: Pass,
     blend: OverlayBlend,
+    /// It receives the sun's shadows and is of its own flat colour: shaded
+    /// by [`WorldOverlayRenderer::render_with_shadows`].
+    shaded: bool,
+    /// It stands in the sun's maps: opaque, and lit by the scene or asked to
+    /// cast.
+    casts: bool,
     /// Indices into the frame's one index buffer. They are absolute — each
     /// mesh's first vertex is added in when it is packed — because a base
     /// vertex on an indexed draw is something WebGL2 cannot do.
@@ -224,6 +233,11 @@ impl Packed {
                     OverlayDepth::OverlaysOnly => Pass::OverlaysOnly,
                 },
                 blend: mesh.blend,
+                shaded: mesh.shadow.receives()
+                    && !lit
+                    && matches!(mesh.depth, OverlayDepth::Terrain | OverlayDepth::Always),
+                casts: mesh.blend == OverlayBlend::Opaque
+                    && (mesh.depth == OverlayDepth::Scene || mesh.shadow.casts()),
                 indices: first..packed.indices.len() as u32,
             });
         }
@@ -589,7 +603,7 @@ impl WorldOverlayRenderer {
     /// may veil. The never-hidden ones ([`OverlayDepth::Always`]) wait for
     /// [`Self::render_after_mist`], so a HUD stands in front of the mist.
     pub fn render_terrain_only(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw(pass, |p| p == Pass::InFrame(InFrame::Terrain));
+        self.draw(pass, |b| b.pass == Pass::InFrame(InFrame::Terrain));
     }
 
     /// Draws what [`Self::render_terrain_only`] left — the never-hidden
@@ -617,8 +631,9 @@ impl WorldOverlayRenderer {
             size,
             picture,
         };
-        self.own_pass(gpu, encoder, target, |p| {
-            (overlays_only && p == Pass::OverlaysOnly) || p == Pass::InFrame(InFrame::Always)
+        self.own_pass(gpu, encoder, target, |b| {
+            (overlays_only && b.pass == Pass::OverlaysOnly)
+                || b.pass == Pass::InFrame(InFrame::Always)
         });
     }
 
@@ -629,7 +644,7 @@ impl WorldOverlayRenderer {
     /// [`OverlayDepth::OverlaysOnly`] is not drawn here: see
     /// [`Self::render_overlays_only`].
     pub fn render(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw(pass, |p| matches!(p, Pass::InFrame(_)));
+        self.draw(pass, |b| matches!(b.pass, Pass::InFrame(_)));
     }
 
     /// Draws every mesh tested against overlays alone, in a pass of its own.
@@ -673,7 +688,7 @@ impl WorldOverlayRenderer {
             size,
             picture,
         };
-        self.own_pass(gpu, encoder, target, |p| p == Pass::OverlaysOnly);
+        self.own_pass(gpu, encoder, target, |b| b.pass == Pass::OverlaysOnly);
     }
 
     /// The pass with a depth of its own, cleared to the far plane, drawing
@@ -683,7 +698,7 @@ impl WorldOverlayRenderer {
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         target: Target<'_>,
-        wanted: impl Fn(Pass) -> bool,
+        wanted: impl Fn(&Batch) -> bool,
     ) {
         let Target {
             colour,
@@ -778,32 +793,66 @@ impl WorldOverlayRenderer {
         }
         for blend in [OverlayBlend::Opaque, OverlayBlend::Translucent] {
             ground.begin_shapes(pass, blend == OverlayBlend::Translucent, &self.view_bg);
-            self.draw_in_scene(pass, blend);
+            self.draw_unbound(pass, |b| b.pass == Pass::InScene && b.blend == blend);
         }
     }
 
-    /// Draws the opaque meshes lit by the scene into one of the sun's maps:
-    /// `pass` has the pipeline and the map's view bound, and group 1 is
+    /// Whether any mesh stands in the sun's maps ([`Self::cast`]).
+    pub fn has_casters(&self) -> bool {
+        self.packed.batches.iter().any(|b| b.casts)
+    }
+
+    /// Draws every mesh tested against the frame's own depth, as
+    /// [`Self::render`] does, those that receive shadows shaded by the sun's
+    /// maps of `ground` (see [`Self::render_in_scene`]). With a `mist` to
+    /// come, the never-hidden ones wait for [`Self::render_after_mist`],
+    /// which has no map to shade them by.
+    pub fn render_with_shadows(
+        &self,
+        ground: &crate::TileRenderer,
+        pass: &mut wgpu::RenderPass<'_>,
+        mist: bool,
+    ) {
+        for depth in [InFrame::Terrain, InFrame::Always] {
+            let always = depth == InFrame::Always;
+            if always && mist {
+                break;
+            }
+            for blend in [OverlayBlend::Opaque, OverlayBlend::Translucent] {
+                let shaded =
+                    |b: &Batch| b.shaded && b.pass == Pass::InFrame(depth) && b.blend == blend;
+                if self.packed.batches.iter().any(shaded) {
+                    let translucent = blend == OverlayBlend::Translucent;
+                    ground.begin_shaded(pass, always, translucent, &self.view_bg);
+                    self.draw_unbound(pass, shaded);
+                }
+            }
+            self.draw(pass, |b| !b.shaded && b.pass == Pass::InFrame(depth));
+        }
+    }
+
+    /// Draws the meshes that cast into one of the sun's maps: `pass` has the pipeline and the map's view bound, and group 1 is
     /// theirs.
     pub(crate) fn cast(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_bind_group(1, &self.view_bg, &[]);
-        self.draw_in_scene(pass, OverlayBlend::Opaque);
+        self.draw_unbound(pass, |b| b.casts);
     }
 
-    fn draw_in_scene(&self, pass: &mut wgpu::RenderPass<'_>, blend: OverlayBlend) {
+    /// The batches `wanted`, with whatever pipeline and groups are bound.
+    fn draw_unbound(&self, pass: &mut wgpu::RenderPass<'_>, wanted: impl Fn(&Batch) -> bool) {
         let (Some(vertices), Some(indices)) = (&self.vertices.0, &self.indices.0) else {
             return;
         };
         pass.set_vertex_buffer(0, vertices.slice(..));
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         for batch in &self.packed.batches {
-            if batch.pass == Pass::InScene && batch.blend == blend {
+            if wanted(batch) {
                 pass.draw_indexed(batch.indices.clone(), 0, 0..1);
             }
         }
     }
 
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, wanted: impl Fn(Pass) -> bool) {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, wanted: impl Fn(&Batch) -> bool) {
         let (Some(vertices), Some(indices)) = (&self.vertices.0, &self.indices.0) else {
             return;
         };
@@ -812,7 +861,7 @@ impl WorldOverlayRenderer {
         pass.set_vertex_buffer(0, vertices.slice(..));
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         for batch in &self.packed.batches {
-            if !wanted(batch.pass) {
+            if !wanted(batch) {
                 continue;
             }
             let pipelines = match batch.pass {
@@ -837,7 +886,7 @@ impl WorldOverlayRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tuile_overlay::{OverlayEyes, OverlayShadow, MIN_SHADOW_TEXELS};
+    use tuile_overlay::{OverlayEyes, OverlayShadow};
 
     fn triangle(origin: [f64; 3], depth: OverlayDepth, blend: OverlayBlend) -> OverlayMesh {
         OverlayMesh {
@@ -985,15 +1034,30 @@ mod tests {
     }
 
     #[test]
-    fn a_shadow_is_read_and_left_alone() {
-        // Phase A draws no map of the sun. A mesh that casts is still drawn,
-        // and `sunk` — which only a sun's map uses — stays zero.
-        let mut mesh = triangle([0.0; 3], OverlayDepth::Terrain, OverlayBlend::Opaque);
-        mesh.shadow = OverlayShadow::CastAndReceive;
-        let packed = Packed::of(&[mesh], DVec3::ZERO, None).expect("a sound mesh");
-        assert_eq!(packed.batches.len(), 1, "a caster is still drawn");
-        assert!(packed.vertices.iter().all(|v| v.sunk == 0.0));
-        let _ = MIN_SHADOW_TEXELS;
+    fn what_asks_for_shadows_casts_and_is_shaded() {
+        let batch = |shadow, depth, blend| {
+            let mut mesh = triangle([0.0; 3], depth, blend);
+            mesh.shadow = shadow;
+            let packed = Packed::of(&[mesh], DVec3::ZERO, None).expect("a sound mesh");
+            (packed.batches[0].casts, packed.batches[0].shaded)
+        };
+        let (opaque, clear) = (OverlayBlend::Opaque, OverlayBlend::Translucent);
+        let both = OverlayShadow::CastAndReceive;
+        assert_eq!(batch(both, OverlayDepth::Always, opaque), (true, true));
+        assert_eq!(batch(both, OverlayDepth::Terrain, clear), (false, true));
+        // Beside the scene, over it: nothing there is in the sun.
+        assert_eq!(
+            batch(OverlayShadow::Receive, OverlayDepth::OverlaysOnly, opaque),
+            (false, false)
+        );
+        assert_eq!(
+            batch(OverlayShadow::None, OverlayDepth::Always, opaque),
+            (false, false)
+        );
+        assert_eq!(
+            batch(OverlayShadow::None, OverlayDepth::Scene, opaque),
+            (true, false)
+        );
     }
 
     #[test]

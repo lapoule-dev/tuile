@@ -18,11 +18,27 @@ const PHOTO_REFERENCE_FACING: f32 = 0.5;
 // that light it has. How much of the light's own colour comes with it, in
 // the shade and in the sun; and the share of that light the ground around
 // sends back into the shade, times its colour: snow lights its shadows.
-const ALBEDO_SHADE_TINT: f32 = 0.6;
-const ALBEDO_SUN_TINT: f32 = 0.5;
-const ALBEDO_BOUNCE: f32 = 0.1;
+const ALBEDO_SHADE_TINT: f32 = 1.0;
+// By day the eye sets its white by the sunlit snow, and sees the shade of it
+// blue, whatever the hour gives the sky: that blue, of luminance 1, and the
+// part of it a shade takes.
+const ALBEDO_SHADE_BLUE: vec3f = vec3f(0.58, 1.04, 1.84);
+const ALBEDO_SHADE_BY_DAY: f32 = 0.8;
+const ALBEDO_SUN_TINT: f32 = 0.38;
+const ALBEDO_BOUNCE: f32 = 0.05;
+// The part of the air's veil kept over ground within a few kilometres.
+// In the shade the sky is no even light: brighter on the sun's side and
+// overhead, it draws the relief there too. How much of that is shown, by day,
+// and the least a face turned from it keeps.
+const ALBEDO_PALE: f32 = 0.8;
+const ALBEDO_SHADE_EVEN: f32 = 0.85;
+const ALBEDO_SKY_SIDE: f32 = 0.9;
+const ALBEDO_SKY_LEAST: f32 = 0.15;
+const ALBEDO_NEAR_VEIL: f32 = 0.25;
 // Square to the sun it is this much of white's level: snow keeps its relief.
-const ALBEDO_LEVEL: f32 = 0.85;
+const ALBEDO_LEVEL: f32 = 0.78;
+// The part of it kept under a sun at the horizon, whose snow is not noon's.
+const ALBEDO_LOW_SUN: f32 = 0.75;
 
 // Minimal PBR-ish tile shader: base color texture × factor, lambert + ambient.
 
@@ -443,6 +459,11 @@ const STEEP_AT: f32 = 0.34;
 // the ground and not a number of mip levels: near the face, where a pixel is
 // a fraction of a texel, a few levels coarser are still the texel itself.
 const STEEP_BLUR_M: f32 = 5.0;
+// Imagery that is the ground's own colour (`GROUND_IS_ALBEDO`) was made from
+// the relief and holds a cliff's detail: read nearly as it is, and given
+// less of a grain than a photograph's wash needs.
+const STEEP_BLUR_ALBEDO_M: f32 = 0.4;
+const STEEP_GRAIN_ALBEDO: f32 = 0.45;
 // What a steep face is given back, for rock is no smooth wash: a relief of
 // its own, fixed to the ground, that its light then falls on — the slope of
 // each of its grains — and a tone, a fraction of its brightness each way.
@@ -726,13 +747,41 @@ fn reflectance_seen(
     let share = dot(own, luma) / max(dot(sky_level + lights.sun, luma), 1e-30);
     // Its own light's colour, and none of the reference's.
     let own_colour = own / max(dot(own, luma), 1e-30);
-    let tint = mix(ALBEDO_SHADE_TINT, ALBEDO_SUN_TINT, smoothstep(0.3, 0.7, share));
-    let shown = ALBEDO_LEVEL * share * mix(vec3f(1.0), own_colour, tint)
-        + base * (ALBEDO_BOUNCE * (1.0 - facing_sun));
+    let height = dot(up, atmosphere.sun.xyz);
+    // From the dusk to the dawn too, until the night is deep.
+    let day = mix(0.5, 1.0, smoothstep(-0.3, -0.12, height));
+    // The part of its light that is the sun's: a slope the sun grazes is lit
+    // by it, and no shade.
+    let sunny = smoothstep(0.0, 0.4, dot(lights.sun * facing_sun, luma) / max(dot(own, luma), 1e-30));
+    let shade = mix(vec3f(1.0), mix(own_colour, ALBEDO_SHADE_BLUE, ALBEDO_SHADE_BY_DAY * day), ALBEDO_SHADE_TINT);
+    let hue = mix(shade, mix(vec3f(1.0), own_colour, ALBEDO_SUN_TINT), sunny);
+    // Over that of level ground, so that a snowfield in the shade is as it was.
+    let side = normalize(atmosphere.sun.xyz - up * height + up * 0.8);
+    let open = clamp((dot(facing, side) + 0.3) / (dot(up, side) + 0.3), ALBEDO_SKY_LEAST, 1.5);
+    let relief = mix(1.0, open, ALBEDO_SKY_SIDE * day * (1.0 - sunny));
+    let shown = relief * ALBEDO_LEVEL * mix(ALBEDO_LOW_SUN, 1.0, smoothstep(0.0, 0.3, height)) * share * hue
+        + base * hue * (ALBEDO_BOUNCE * (1.0 - facing_sun));
+    // How bright, from the photograph's own rule; its colour, warm with the
+    // sun's in the shade too, is the hue's to say here.
+    let baked = baked_light(base, vec3f(level), beams);
+    // That rule's contrast is a sunlit picture's: in the shade it takes dark
+    // rock to black, its detail with it. There rock is under the snow beside
+    // it by what it reflects, and no more.
+    let pale = vec3f(ALBEDO_PALE);
+    let even = dot(base, luma) / ALBEDO_PALE * dot(baked_light(pale, vec3f(level), beams), luma);
+    let shown_luma = mix(dot(baked, luma), even, ALBEDO_SHADE_EVEN * (1.0 - sunny));
+    let lit = base * (shown_luma / max(dot(base, luma), 1e-6));
+    // Towards a low sun a kilometre of air is a warm veil that turns the blue
+    // of a shade to grey: near ground is seen through clearer, bluer air.
+    let hazed = veil_graded(air.veil);
+    let clear = ALBEDO_NEAR_VEIL * dot(hazed, luma) * ALBEDO_SHADE_BLUE;
+    let veil = mix(clear, hazed, smoothstep(2500.0, 15000.0, length(ground)));
     return through_the_air(
-        baked_light(base, vec3f(level), beams) * shown,
-        base, lights, up, ambient,
-        veil_graded(air.veil), air.through,
+        lit * shown,
+        // The night's least light is the night's: by day it lifted every rock
+        // in the shade to one flat tone, its relief and its strata under it.
+        base * (1.0 - smoothstep(-0.12, 0.0, height)), lights, up, ambient,
+        veil, air.through,
     );
 }
 
@@ -770,14 +819,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         let b = down - up * dot(down, up);
         let wide = max(max(length(a), length(b)), 1e-4);
         let narrow = max(length(cross(a, b)) / wide, wide / 16.0);
-        blur = steep * max(log2(STEEP_BLUR_M / narrow), 0.0);
+        let read = select(STEEP_BLUR_M, STEEP_BLUR_ALBEDO_M, (u32(view.params.w) & 2u) != 0u);
+        blur = steep * max(log2(read / narrow), 0.0);
     }
     let under = sea_bed_bias_at(in.uv, fp) + blur;
     //#IMAGERY_SAMPLES
     if (steep > 0.0 && ground.w > 0.0 && material.flags.y < 0.5) {
         // Snow and ice lie smoother than the rock they cover.
         let bright = dot(ground.rgb / ground.w, vec3f(0.2126, 0.7152, 0.0722));
-        rock = grain(in.fixed, fp) * steep * mix(1.0, 0.5, smoothstep(0.4, 0.75, bright));
+        rock = grain(in.fixed, fp) * steep * mix(1.0, 0.5, smoothstep(0.4, 0.75, bright))
+            * select(1.0, STEEP_GRAIN_ALBEDO, (u32(view.params.w) & 2u) != 0u);
         ground = vec4f(ground.rgb * (1.0 + STEEP_TONE * rock.w), ground.w);
     }
     let layers = ground.w;
@@ -1082,3 +1133,29 @@ fn fs_shape(in: ShapeOut) -> @location(0) vec4f {
 /// agree closely and a march costs sixty-four samples a fragment.
 ///
 /// Two things come out of it, and the second is the one people notice. Distant
+
+// The least of its colour a flat shape keeps in the shade: it is read there.
+const SHAPE_SHADE_LEAST: f32 = 0.45;
+
+// A flat shape of its own colour that receives shadows (`OverlayShadow`):
+// what stands before the sun takes the sun's part of its light and leaves
+// the sky's, as an overlay of a film is shaded.
+@fragment
+fn fs_shape_shaded(in: ShapeOut) -> @location(0) vec4f {
+    if (sun_map.shadow.x <= 0.0) { return in.color; }
+    var left = SHAPE_SHADE_LEAST;
+    var to_sun = -view.sun_dir.xyz;
+    if (atmosphere.shape.w != 0.0) {
+        let luma = vec3f(0.2126, 0.7152, 0.0722);
+        let ground = in.world - atmosphere.eye.xyz;
+        let up = normalize(ground - atmosphere.centre.xyz);
+        let lights = lights_at(ground);
+        let sky = dot(ground_light_of(lights, up, atmosphere.ambient.xyz, 0.0), luma);
+        left = clamp(sky / max(sky + dot(lights.sun, luma), 1e-30), SHAPE_SHADE_LEAST, 1.0);
+        to_sun = atmosphere.sun.xyz;
+    }
+    // From a little towards the sun: a shape does not shade itself.
+    let share = sunlit(in.world, to_sun);
+    let kept = 1.0 - sun_map.shadow.x * (1.0 - share) * (1.0 - left);
+    return vec4f(in.color.rgb * kept, in.color.a);
+}
