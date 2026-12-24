@@ -303,6 +303,9 @@ pub(crate) enum Command {
     /// Light the ground, or draw it as sampled: the viewer's setting
     /// (`crate::lighting`), kept for the next session.
     Lighting(crate::lighting::Lighting),
+    /// How finely the ground is chosen, against the profile's own rule: 2 is
+    /// each tile as from half as far.
+    Detail(f64),
     /// Put a link to the present view on the clipboard.
     CopyLink,
     /// Go where the link on the clipboard says, if it holds one.

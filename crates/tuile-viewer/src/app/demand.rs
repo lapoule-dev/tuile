@@ -263,9 +263,26 @@ pub(super) const VIEW_HEARTBEAT: Duration = Duration::from_secs(1);
 pub(super) struct ViewSends {
     sent: Vec<tuile_core::traversal::ViewState>,
     at: Option<Instant>,
+    /// The generation the present views were first sent as.
+    asked: u64,
 }
 
 impl ViewSends {
+    /// Whether `views` are others than the last sent.
+    pub(super) fn moved(&self, views: &[tuile_core::traversal::ViewState]) -> bool {
+        views.len() != self.sent.len() || views.iter().zip(&self.sent).any(|(a, b)| !a.same_as(b))
+    }
+
+    /// The present views went out as `generation`.
+    pub(super) fn asked_as(&mut self, generation: u64) {
+        self.asked = generation;
+    }
+
+    /// Whether a selection made for `generation` answers the present views.
+    pub(super) fn answered_by(&self, generation: u64) -> bool {
+        generation >= self.asked
+    }
+
     /// Whether `views` go to the server this turn: when they moved, while
     /// anything loads — its steps are then as many as before — and once a
     /// [`VIEW_HEARTBEAT`] otherwise.

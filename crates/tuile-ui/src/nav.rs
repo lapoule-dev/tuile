@@ -125,6 +125,8 @@ pub struct NavWidget {
     /// it outlives every press, which is the whole difference between this and
     /// the buttons above it.
     atmosphere: bool,
+    /// The checkbox is left out: a host that has a switch of its own.
+    without_air_toggle: bool,
     /// How far the pointer has travelled since the press, in pixels: what
     /// tells a click on a part from a drag that started on it.
     travelled: f64,
@@ -140,6 +142,13 @@ impl NavWidget {
         }
     }
 
+    /// The same with the atmosphere checkbox, or without: neither drawn nor
+    /// pressed, the air staying as it is.
+    pub fn with_air_toggle(mut self, shown: bool) -> Self {
+        self.without_air_toggle = !shown;
+        self
+    }
+
     /// Whether the atmosphere checkbox is ticked.
     pub fn atmosphere_enabled(&self) -> bool {
         self.atmosphere
@@ -147,7 +156,9 @@ impl NavWidget {
 
     /// The part at a pixel, if any.
     pub fn hit(&self, px: (f64, f64), viewport: (f64, f64)) -> Option<Part> {
-        Layout::for_viewport(viewport).hit(px)
+        Layout::for_viewport(viewport)
+            .hit(px)
+            .filter(|part| !(self.without_air_toggle && *part == Part::Atmosphere))
     }
 
     /// Whether a gesture is in progress on the control.
@@ -258,6 +269,9 @@ impl NavWidget {
         disc(&mut mesh, layout.zoom_out, BUTTON, self.tint(Part::ZoomOut));
         minus(&mut mesh, layout.zoom_out);
 
+        if self.without_air_toggle {
+            return mesh;
+        }
         // The checkbox, and its tick when the air is on.
         square(
             &mut mesh,
@@ -449,6 +463,16 @@ mod tests {
             FRAC_PI_2,
             std::f64::consts::FRAC_PI_3,
         ))
+    }
+
+    #[test]
+    fn without_its_checkbox_the_control_has_none_to_press() {
+        let viewport = (800.0, 600.0);
+        let at = Layout::for_viewport(viewport).atmosphere;
+        assert_eq!(NavWidget::new().hit(at, viewport), Some(Part::Atmosphere));
+        let without = NavWidget::new().with_air_toggle(false);
+        assert_eq!(without.hit(at, viewport), None);
+        assert!(without.atmosphere_enabled());
     }
 
     #[test]
