@@ -1028,7 +1028,8 @@ impl App {
             let height = self.controller.height_above_ground().max(1.0);
             views.push(first.casting(tuile_core::traversal::Casting {
                 to_sun: self.sun.direction_ecef,
-                reach: tuile_core::sun_map::shadow_reach(height),
+                reach: tuile_core::sun_map::casters_reach(height),
+                priced_at: Some(tuile_core::sun_map::casters_priced_at(height)),
             }));
         }
         // A host's preload views join the union: traversed, so their tiles

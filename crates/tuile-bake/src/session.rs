@@ -1286,6 +1286,7 @@ pub fn casting_view(
         tuile_core::traversal::Casting {
             to_sun,
             reach: tuile_core::sun_map::shadow_reach(tuile_core::geo::ecef_to_geodetic(eye).height),
+            priced_at: None,
         }
     });
     view

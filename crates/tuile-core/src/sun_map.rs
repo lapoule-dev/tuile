@@ -49,6 +49,34 @@ pub fn map_reaches(height: f64) -> [f64; SUN_MAPS] {
     [reach / 3.0, reach, (10.0 * reach).min(400_000.0)]
 }
 
+/// How far from the eye, over its ground by `height`, the relief that casts
+/// is selected for a viewer's maps: three times [`shadow_reach`], so that a
+/// valley past the middle map is shaded by a range off screen too — but no
+/// farther than [`CASTERS_REACH_M`] unless the middle map itself is. The
+/// ground to select grows as the square of the reach, and past that a view
+/// from a kilometre up gave its budget to ridges nobody sees.
+pub fn casters_reach(height: f64) -> f64 {
+    let reach = shadow_reach(height);
+    (3.0 * reach).min(reach.max(CASTERS_REACH_M))
+}
+
+/// See [`casters_reach`].
+const CASTERS_REACH_M: f64 = 12_000.0;
+
+/// The depth the relief that casts is priced at for a viewer's maps
+/// ([`crate::traversal::Casting::priced_at`]), for an eye `height` metres
+/// over its ground. A level changed by the eye's approach moves a ridge by
+/// metres, and its shadow, under a low sun, by ten times that in one frame.
+/// Held in steps, each twice as high, so that a climb
+/// changes it at most once a doubling.
+pub fn casters_priced_at(height: f64) -> f64 {
+    let step = libm::floor(libm::log2((height / 2_000.0).max(1.0)));
+    CASTERS_PRICED_AT_M * libm::exp2(step)
+}
+
+/// [`casters_priced_at`], near the ground.
+const CASTERS_PRICED_AT_M: f64 = 12_000.0;
+
 /// The relief a shadow can be cast from, metres: the Earth's highest
 /// ground over its lowest.
 pub const CASTING_RELIEF_M: f64 = 9_000.0;
@@ -331,6 +359,15 @@ mod tests {
     }
 
     /// Each map reaches farther than the one before.
+    #[test]
+    fn casters_are_selected_past_the_middle_map_and_within_the_farthest() {
+        for height in [2.0, 470.0, 5_000.0, 1e6] {
+            let [_, middle, farthest] = map_reaches(height);
+            let casters = casters_reach(height);
+            assert!(casters >= middle && casters <= farthest, "{height}");
+        }
+    }
+
     #[test]
     fn the_maps_reach_in_order() {
         for height in [2.0, 189.0, 5_000.0, 1e7] {
