@@ -31,6 +31,20 @@ pub fn shadow_reach(height: f64) -> f64 {
     (16.0 * height).clamp(4_000.0, 400_000.0)
 }
 
+/// The depth the relief that casts is priced at for a viewer's map
+/// ([`crate::traversal::Casting::priced_at`]), for an eye `height` metres
+/// over its ground. A level changed by the eye's approach moves a ridge by
+/// metres, and its shadow, under a low sun, by ten times that in one frame.
+/// Held in steps, each twice as high, so that a climb
+/// changes it at most once a doubling.
+pub fn casters_priced_at(height: f64) -> f64 {
+    let step = libm::floor(libm::log2((height / 2_000.0).max(1.0)));
+    CASTERS_PRICED_AT_M * libm::exp2(step)
+}
+
+/// [`casters_priced_at`], near the ground.
+const CASTERS_PRICED_AT_M: f64 = 12_000.0;
+
 /// The relief a shadow can be cast from, metres: the Earth's highest
 /// ground over its lowest.
 pub const CASTING_RELIEF_M: f64 = 9_000.0;
@@ -326,6 +340,14 @@ mod tests {
         assert!(casting_extension(to_sun.as_dvec3(), eye, 5000.0) <= 5000.0);
     }
 
+    /// The casters' depth is held while the eye moves near the ground, and
+    /// changes at most once a doubling of its height.
+    #[test]
+    fn the_casters_depth_changes_once_a_doubling() {
+        assert_eq!(casters_priced_at(2.0), casters_priced_at(3_900.0));
+        assert_eq!(casters_priced_at(4_000.0), 2.0 * casters_priced_at(3_900.0));
+        assert_eq!(casters_priced_at(4_000.0), casters_priced_at(7_900.0));
+    }
     #[test]
     fn nothing_drawn_and_no_sun_have_no_view() {
         let none = std::iter::empty();

@@ -131,6 +131,13 @@ pub struct Casting {
     pub to_sun: DVec3,
     /// How far from the eye shadows are drawn, metres.
     pub reach: f64,
+    /// The depth every caster is priced at, metres, wherever it stands: how
+    /// finely relief casts then never depends on where the eye is, and a
+    /// shadow does not jump as the eye nears its ridge. What is on screen is
+    /// priced by the camera's own view too, and is as fine as either asks.
+    /// None: as the camera prices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priced_at: Option<f64>,
 }
 
 pub use crate::sun_map::CASTING_RELIEF_M;
@@ -520,6 +527,14 @@ impl ViewState {
     /// Each view prices with its own depth: a stereo rig's need is the
     /// largest over its eyes (the traversal's `max`).
     pub fn sse_depth(&self, volume: &crate::math::BoundingVolume) -> f64 {
+        // A casting view's own, when it states one.
+        if let Some(at) = self
+            .casting
+            .and_then(|c| c.priced_at)
+            .filter(|at| *at > 0.0)
+        {
+            return at.max(SSE_NEAR_DEPTH);
+        }
         let distance = volume.distance_to_point(self.position);
         let (near, far) = volume.depth_range(self.position, self.direction);
         if far <= 0.0 {
@@ -5426,12 +5441,14 @@ mod casting_tests {
         let casting = view.casting(Casting {
             to_sun,
             reach: 100_000.0,
+            priced_at: None,
         });
         assert_eq!(
             casting.casts(),
             Some(Casting {
                 to_sun,
-                reach: 100_000.0
+                reach: 100_000.0,
+                priced_at: None,
             })
         );
         // Ground on screen, where the view's axis meets it.
@@ -5466,6 +5483,7 @@ mod casting_tests {
         let casting = view.casting(Casting {
             to_sun,
             reach: 100_000.0,
+            priced_at: None,
         });
         let volume = crate::math::BoundingVolume::Sphere(sphere(
             view.position() + view.direction() * 14_000.0 + to_sun * 12_000.0,
@@ -5480,6 +5498,22 @@ mod casting_tests {
     }
 
     #[test]
+    fn a_casters_level_stops_depending_on_the_eye() {
+        let (view, to_sun) = scene();
+        let casting = view.casting(Casting {
+            to_sun,
+            reach: 100_000.0,
+            priced_at: Some(1_500.0),
+        });
+        let at = |d: f64| {
+            crate::math::BoundingVolume::Sphere(sphere(view.position() + view.direction() * d))
+        };
+        assert_eq!(casting.sse_depth(&at(14_000.0)), 1_500.0);
+        assert_eq!(casting.sse_depth(&at(200.0)), 1_500.0);
+        assert!(view.sse_depth(&at(14_000.0)) > 10_000.0);
+    }
+
+    #[test]
     fn without_a_sun_up_a_view_casts_for_nothing() {
         let (view, to_sun) = scene();
         for (to_sun, reach) in [
@@ -5488,7 +5522,11 @@ mod casting_tests {
             (to_sun, 0.0),
             (to_sun, f64::NAN),
         ] {
-            let same = view.casting(Casting { to_sun, reach });
+            let same = view.casting(Casting {
+                to_sun,
+                reach,
+                priced_at: None,
+            });
             assert_eq!(same.casts(), None, "{to_sun} {reach}");
             assert!(same_frustum(same.frustum(), view.frustum()));
         }
@@ -5496,6 +5534,7 @@ mod casting_tests {
         let casting = view.casting(Casting {
             to_sun,
             reach: 100_000.0,
+            priced_at: None,
         });
         assert!(same_frustum(
             casting.widened_by(0.2).frustum(),
@@ -5509,6 +5548,7 @@ mod casting_tests {
         let casting = view.casting(Casting {
             to_sun,
             reach: 100_000.0,
+            priced_at: None,
         });
         let params = ViewStateParams::from(casting);
         assert!(params.casting.is_some());

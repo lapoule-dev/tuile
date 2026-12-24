@@ -1684,6 +1684,7 @@ impl State {
         let mut centrality = 0.0f64;
         let mut footprint: Option<TexelFootprint> = None;
         let reach = host.loader.drapes(tile);
+        let beside_casters = views.iter().any(|v| v.casts().is_some());
         for v in views {
             let d = props.bounding_volume.distance_to_point(v.position());
             distance = distance.min(d);
@@ -1701,7 +1702,12 @@ impl State {
                 1.0
             };
             centrality = centrality.max((1.0 + cos_off) / 2.0);
-            if let Some(reach) = &reach {
+            // What only casts into the view is drawn in the sun's map, which
+            // has no picture: it asks for none past the coarsest. So does
+            // ground a casting view brought in, of the camera beside it.
+            let dressed = v.casts().is_none()
+                && !(beside_casters && !props.bounding_volume.intersects_frustum(v.frustum()));
+            if let Some(reach) = reach.as_ref().filter(|_| dressed) {
                 // A texel seen obliquely covers fewer pixels. The angle is
                 // the view ray's against the globe's up at the tile, eased by
                 // the tile's steepest ground: a slope facing the eye is seen

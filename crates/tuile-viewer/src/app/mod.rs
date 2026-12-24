@@ -1046,6 +1046,7 @@ impl App {
             views.push(first.casting(tuile_core::traversal::Casting {
                 to_sun: self.sun.direction_ecef,
                 reach: tuile_core::sun_map::shadow_reach(height),
+                priced_at: Some(tuile_core::sun_map::casters_priced_at(height)),
             }));
         }
         // A host's preload views join the union: traversed, so their tiles
