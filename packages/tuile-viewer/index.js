@@ -117,6 +117,8 @@ export async function createViewer(container, options) {
     tilesets: o.tilesets ?? [],
     // Left out, each number is the law's: the film's filter as it is.
     tilesetFilter: o.tilesetFilter,
+    // Left out, the engine's own numbers; `false` reads a cliff as it is.
+    steepFaces: o.steepFaces,
     // Off unless the host names a collector: nothing is sent by default.
     telemetry: o.telemetry ?? undefined,
   };

@@ -21,8 +21,7 @@ pub struct ViewUniform {
     pub sun_dir: [f32; 4],
     /// x = ambient term; y = the diagnostic view (0 the real picture); z =
     /// the tiles' outlines over the real picture when 1 (the levels written
-    /// on the tiles are read against them); w = 1 to read a steep face's
-    /// imagery blurred and grained ([`crate::STEEP_FACES_ON`]), 0 not to.
+    /// on the tiles are read against them); w unused.
     pub params: [f32; 4],
     /// The air between the eye and the ground. Off by default — a scene that is
     /// not a planet has no air in it, and the model is
@@ -40,6 +39,16 @@ impl Default for ViewUniform {
             atmosphere: AerialPerspective::default(),
         }
     }
+}
+
+/// The view as the ground's shader reads it: the host's, then what the
+/// renderer was told once ([`TileRenderer::set_steep_faces`]).
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct GroundUniform {
+    view: ViewUniform,
+    /// [`crate::SteepFaces::uniform`]; zeroes read every photograph as it is.
+    steep: [[f32; 4]; 2],
 }
 
 /// Debug line vertex (bounding volumes).
@@ -567,7 +576,7 @@ impl TileRenderer {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("tuile view uniform"),
-                contents: bytemuck::bytes_of(&ViewUniform::default()),
+                contents: bytemuck::bytes_of(&GroundUniform::default()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let sea_buf = gpu
@@ -726,6 +735,16 @@ impl TileRenderer {
         look: tuile_atmosphere::SkyLook,
     ) {
         self.sky.set_air(params, look);
+    }
+
+    /// How the imagery of a steep face is read, from the next frame on:
+    /// [`crate::SteepFaces::OFF`] until a host says.
+    pub fn set_steep_faces(&self, queue: &wgpu::Queue, steep: crate::SteepFaces) {
+        queue.write_buffer(
+            &self.view_buf,
+            std::mem::offset_of!(GroundUniform, steep) as u64,
+            bytemuck::bytes_of(&steep.uniform()),
+        );
     }
 
     /// What the tilesets drawn state of the filter on a surface whose

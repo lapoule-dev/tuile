@@ -131,6 +131,27 @@ export interface ViewerOptions {
    */
   tilesetFilter?: { brightness?: number; contrast?: number; pivot?: number };
   /**
+   * How the imagery of a steep face is read: an aerial photograph sees a
+   * cliff edge on, and is stretched down it into streaks. `false` leaves it
+   * as it is; each number left out is the default's.
+   */
+  steepFaces?:
+    | boolean
+    | {
+        /** The slope the change starts at, degrees from level (65). */
+        from?: number;
+        /** The slope it is whole at, degrees from level (83). */
+        full?: number;
+        /** How many mip levels coarser a face is read (3); 0 for none. */
+        blur?: number;
+        /** The grain given back, a share of the brightness (0.16). */
+        grain?: number;
+        /** The grain's coarse cells, metres (4). */
+        coarse?: number;
+        /** The grain's fine cells, metres (1). */
+        fine?: number;
+      };
+  /**
    * The instant the scene is lit for — where the sun, the Moon and the stars
    * stand: `"now"` (the default), `"sunset"` or `"sunrise"` (the next one over
    * the opening view), or an RFC 3339 instant (`"2026-06-21T19:42:00Z"`).

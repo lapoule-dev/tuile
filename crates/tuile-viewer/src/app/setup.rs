@@ -459,6 +459,7 @@ impl App {
         );
         let mut renderer = TileRenderer::new(&gpu, surface_format);
         renderer.set_baked_filter(self.tileset_filter);
+        renderer.set_steep_faces(&gpu.queue, self.steep_faces);
         // The viewer's pass carries depth, so the overlay must declare it too.
         let overlay = OverlayRenderer::new(&gpu, surface_format, Some(DEPTH_FORMAT));
         let overlay_on_top = OverlayRenderer::new(&gpu, surface_format, Some(DEPTH_FORMAT));

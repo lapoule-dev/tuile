@@ -26,6 +26,32 @@ pub(crate) struct TilesetFilterSpec {
     pub pivot: Option<f32>,
 }
 
+/// A page's `steepFaces`: `false`, or the numbers it changes
+/// ([`tuile_wgpu::SteepFaces`] says what each is for).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum SteepFacesSpec {
+    On(bool),
+    Stated(SteepFacesNumbers),
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SteepFacesNumbers {
+    #[serde(default)]
+    pub from: Option<f32>,
+    #[serde(default)]
+    pub full: Option<f32>,
+    #[serde(default)]
+    pub blur: Option<f32>,
+    #[serde(default)]
+    pub grain: Option<f32>,
+    #[serde(default)]
+    pub coarse: Option<f32>,
+    #[serde(default)]
+    pub fine: Option<f32>,
+}
+
 /// The options, as the package hands them over.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -87,6 +113,11 @@ pub(crate) struct Options {
     /// `--tileset-filter`. See [`Options::tileset_filter`].
     #[serde(default)]
     pub tileset_filter: Option<TilesetFilterSpec>,
+    /// How the imagery of a steep face is read — `false` as it is, or
+    /// `{ from, full, blur, grain, coarse, fine }`, each optional — as
+    /// `--steep-faces`. See [`Options::steep_faces`].
+    #[serde(default)]
+    pub steep_faces: Option<SteepFacesSpec>,
     /// The instant the scene is lit for: `now` (the default), `sunset`,
     /// `sunrise` or an RFC 3339 instant — as the `--time` flag.
     #[serde(default)]
@@ -227,6 +258,28 @@ impl Options {
         let spec = self.tileset_filter.unwrap_or_default();
         crate::start::tileset_filter_of(spec.brightness, spec.contrast, spec.pivot)
             .map_err(|why| why.replace("--tileset-filter", "tilesetFilter"))
+    }
+
+    /// How a steep face's imagery is read, as `--steep-faces` reads it.
+    pub(crate) fn steep_faces(&self) -> Result<tuile_wgpu::SteepFaces, String> {
+        let d = tuile_wgpu::SteepFaces::default();
+        let said = match self.steep_faces {
+            None | Some(SteepFacesSpec::On(true)) => return Ok(d),
+            Some(SteepFacesSpec::On(false)) => return Ok(tuile_wgpu::SteepFaces::OFF),
+            Some(SteepFacesSpec::Stated(said)) => said,
+        };
+        tuile_wgpu::SteepFaces {
+            from_deg: said.from.unwrap_or(d.from_deg),
+            full_deg: said.full.unwrap_or(d.full_deg),
+            blur_levels: said.blur.unwrap_or(d.blur_levels),
+            grain: said.grain.unwrap_or(d.grain),
+            grain_cells_m: [
+                said.coarse.unwrap_or(d.grain_cells_m[0]),
+                said.fine.unwrap_or(d.grain_cells_m[1]),
+            ],
+        }
+        .checked()
+        .map_err(|why| format!("steepFaces: {why}"))
     }
 
     /// The camera's ceiling these options state, held to the bounds an
@@ -995,6 +1048,36 @@ mod tests {
         assert_eq!(with(r#""maxAltitude": 500000,"#), Ok(500_000.0));
         let why = with(r#""maxAltitude": 0,"#).expect_err("out of bounds");
         assert!(why.contains("maxAltitude"), "{why}");
+    }
+
+    /// A page's `steepFaces` is `false`, or the numbers it changes, and what
+    /// cannot be drawn or is not known is refused.
+    #[test]
+    fn the_steep_faces_are_read_as_the_flag_reads_them() {
+        use tuile_wgpu::SteepFaces;
+        let read = |value: &str| {
+            options(&CATALOG.replacen(
+                r#""name": "Atlas","#,
+                &format!(r#""name": "Atlas", "steepFaces": {value},"#),
+                1,
+            ))
+        };
+        let with = |value: &str| read(value).expect("valid").steep_faces();
+        let left_out = options(CATALOG).expect("valid").steep_faces();
+        assert_eq!(left_out, Ok(SteepFaces::default()));
+        assert_eq!(with("true"), Ok(SteepFaces::default()));
+        assert_eq!(with("false"), Ok(SteepFaces::OFF));
+        assert_eq!(
+            with(r#"{ "blur": 2, "coarse": 8 }"#),
+            Ok(SteepFaces {
+                blur_levels: 2.0,
+                grain_cells_m: [8.0, 1.0],
+                ..SteepFaces::default()
+            })
+        );
+        let why = with(r#"{ "grain": 7 }"#).expect_err("out of bounds");
+        assert!(why.contains("steepFaces"), "{why}");
+        assert!(read(r#"{ "tint": 1 }"#).is_err(), "an unknown key");
     }
 
     /// A page's `tilesetFilter` states the tilesets' filter as

@@ -8,7 +8,7 @@ struct ViewUniform {
     // xyz = direction the light travels (normalized), w unused.
     sun_dir: vec4f,
     // x = ambient amount, y = the diagnostic view, z = the tiles' outlines,
-    // w = steep faces blurred and grained (`STEEP_FACES_ON`).
+    // w unused.
     params: vec4f,
     // Aerial perspective. Mirrors tuile_atmosphere::AerialPerspective field for
     // field; that crate owns the physics, this only spends it.
@@ -16,6 +16,14 @@ struct ViewUniform {
     // side has always had: `AerialPerspective` is a struct there too, and the
     // layout is unchanged — five `vec4f` at the same offsets.
     air: Air,
+    // How a steep face's imagery is read (`SteepFaces::uniform`, which says
+    // what each number is for): x and y = the cosines of the slopes the
+    // change starts and is whole at, z = the mip levels it is read coarser
+    // by, w = the grain's share of the brightness.
+    steep: vec4f,
+    // x, y = how many of the grain's coarse and fine cells a
+    // `GROUND_PERIOD_M` holds: whole numbers, so that it has no seam.
+    steep_cells: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: ViewUniform;
 
@@ -286,31 +294,14 @@ fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32) -> vec4f {
     );
 }
 
-// A face steeper than this many degrees from level is read blurred...
-const STEEP_FROM: f32 = 0.42;
-// ...wholly from this one: the cosines of 65° and 83°.
-const STEEP_AT: f32 = 0.12;
-// How many mip levels coarser a wholly steep face reads the imagery: an
-// aerial photograph saw a cliff edge on, its few pixels stretched down
-// the face into streaks; eight times coarser they are a tone.
-const STEEP_BLUR: f32 = 3.0;
-// The tonal grain given back to a steep face, a fraction of its brightness
-// each way: rock is not a smooth wash.
-const STEEP_GRAIN: f32 = 0.16;
-// The grain's cells, metres: a coarse one and a fine one at half its weight.
-// Both divide `GROUND_PERIOD_M`, so the grain is seamless where the ground's
-// place wraps.
-const STEEP_GRAIN_CELL: f32 = 4.0;
-const STEEP_GRAIN_FINE: f32 = 1.0;
-
 // The imagery's mip bias for this fragment (`steepness`), set before the
 // layers are read.
 var<private> steep_bias: f32 = 0.0;
 
-/// How steep a face is, 0 (up to 65°) to 1 (83° and steeper), from its
-/// normal and the local vertical.
+/// How steep a face is, 0 (up to the slope the change starts at) to 1 (the
+/// one it is whole at, and steeper), from its normal and the local vertical.
 fn steepness(n: vec3f, up: vec3f) -> f32 {
-    return smoothstep(STEEP_FROM, STEEP_AT, abs(dot(n, up)));
+    return 1.0 - smoothstep(view.steep.y, view.steep.x, abs(dot(n, up)));
 }
 
 /// 0..1 for an integer cell, wrapped on `cells` a side.
@@ -323,11 +314,10 @@ fn grain_hash(cell: vec3f, cells: f32) -> f32 {
     return f32(n) / 4294967295.0;
 }
 
-/// Value noise in -1..1 at a ground place `p` (`VsOut::fixed`), in cells of
-/// `size` metres, seamless over `GROUND_PERIOD_M`.
-fn grain_at(p: vec3f, size: f32) -> f32 {
-    let cells = GROUND_PERIOD_M / size;
-    let c = p / size;
+/// Value noise in -1..1 at a ground place `p` (`VsOut::fixed`), `cells` of
+/// them to a `GROUND_PERIOD_M` and seamless over it.
+fn grain_at(p: vec3f, cells: f32) -> f32 {
+    let c = p * (cells / GROUND_PERIOD_M);
     let i = floor(c);
     let f = c - i;
     let u = f * f * (3.0 - 2.0 * f);
@@ -338,9 +328,10 @@ fn grain_at(p: vec3f, size: f32) -> f32 {
     return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 2.0 - 1.0;
 }
 
-/// A steep face's grain at `p`, about -1..1.
+/// A steep face's grain at `p`, about -1..1: the fine cells at half the
+/// weight of the coarse.
 fn grain(p: vec3f) -> f32 {
-    return (grain_at(p, STEEP_GRAIN_CELL) + 0.5 * grain_at(p, STEEP_GRAIN_FINE)) / 1.5;
+    return (grain_at(p, view.steep_cells.x) + 0.5 * grain_at(p, view.steep_cells.y)) / 1.5;
 }
 
 /// Diagnostic views, selected by `view.params.y`. Zero is the real picture.
@@ -503,7 +494,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // `w` carries the covering-layer count, not opacity — see `blend_layer`.
     var ground = vec4f(albedo.rgb * first, 0.0);
     // A steep face reads the imagery blurred and takes a grain instead
-    // (`STEEP_*`): the vertical is the Earth's, its centre the air's when
+    // (`view.steep`): the vertical is the Earth's, its centre the air's when
     // there is one, as for a photograph's light below.
     // A scene that is no planet has no vertical, and no face is steep.
     var earth = view.air.earth;
@@ -511,16 +502,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         earth = vec4f(atmosphere.centre.xyz + atmosphere.eye.xyz, atmosphere.centre.w);
     }
     var steep = 0.0;
-    if (earth.w > 0.0 && view.params.w > 0.5) {
+    if (earth.w > 0.0 && (view.steep.z > 0.0 || view.steep.w > 0.0)) {
         steep = steepness(normalize(in.normal), normalize(in.world - earth.xyz));
     }
-    steep_bias = STEEP_BLUR * steep;
+    steep_bias = view.steep.z * steep;
     //#IMAGERY_SAMPLES
     // The grain given back where the blur took the photograph's detail:
     // on the imagery draped over the ground only, never on content that
     // owns its texturing (a wall, a photogrammetric mesh).
     if (steep > 0.0 && ground.w > 0.0 && material.flags.y < 0.5) {
-        ground = vec4f(ground.rgb * (1.0 + STEEP_GRAIN * steep * grain(in.fixed)), ground.w);
+        ground = vec4f(ground.rgb * (1.0 + view.steep.w * steep * grain(in.fixed)), ground.w);
     }
     let layers = ground.w;
     // On the first pass the surface is opaque, whatever its layers did — the

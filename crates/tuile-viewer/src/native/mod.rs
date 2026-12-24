@@ -297,6 +297,7 @@ fn session(
         tilesets,
         lighting,
         tileset_filter,
+        steep_faces,
     ) = match invocation {
         Ok(start::Invocation::Run {
             view,
@@ -310,6 +311,7 @@ fn session(
             tilesets,
             lighting,
             tileset_filter,
+            steep_faces,
             ..
         }) => (
             view,
@@ -323,6 +325,7 @@ fn session(
             tilesets,
             lighting,
             tileset_filter,
+            steep_faces,
         ),
         Ok(start::Invocation::Help) => {
             println!("{}", start::usage());
@@ -580,6 +583,7 @@ fn session(
         tilesets_on: on.clone(),
         tileset_detail: taken.detail,
         tileset_filter,
+        steep_faces,
         keeps_choices: true,
     };
 
