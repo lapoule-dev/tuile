@@ -333,6 +333,8 @@ pub struct App {
     atmosphere: tuile_wgpu::Atmosphere,
     /// The sea a host states ([`crate::HostFrame::sea`]).
     sea: Option<tuile_sea::SeaField>,
+    /// The colours a host lays over the ground.
+    paint: Option<tuile_wgpu::GroundPaint>,
     /// The mist a host states ([`crate::HostFrame::mist`]).
     mist: Option<tuile_atmosphere::mist::MistField>,
     /// The shadows a host asks for ([`crate::HostFrame::shadows`]).
@@ -598,6 +600,7 @@ impl App {
             sun: tuile_atmosphere::Sun::at_unix_seconds(atmosphere.instant(wall)),
             atmosphere,
             sea: None,
+            paint: None,
             mist: None,
             shadows: None,
             sun_map: None,
@@ -931,7 +934,11 @@ impl App {
         let now = web_time::Instant::now();
         self.notice = Some((message.to_owned(), now));
         // Shown on the next turn of the loop, not a quarter of a second on.
-        self.title_at = now - std::time::Duration::from_secs(1);
+        // A browser counts from the page's own start: in its first second there
+        // is no second ago.
+        self.title_at = now
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap_or(now);
         // And on the tape, when one is being written: what was said is part
         // of what the session was.
         self.note_on_the_tape(message);

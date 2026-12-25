@@ -111,6 +111,11 @@ pub(crate) const SEA_BINDING: u32 = 4;
 /// through a comparison sampler (`shader.wgsl`). Counted out of the stage's
 /// textures before the imagery slots are.
 pub const SHADOW_TEXTURES: u32 = 1;
+/// The sheets a host paints the ground with ([`crate::GroundPaint`]), one
+/// array: counted out as the sun's map is.
+pub const PAINT_TEXTURES: u32 = 1;
+/// Where group 0 holds the paint's place on the globe, then its sheets.
+pub(crate) const PAINT_BINDING: u32 = 6;
 /// Where group 0 holds the sun's view (a uniform), then its map at the next
 /// binding and the comparison sampler at the one after.
 pub(crate) const SUN_MAP_BINDING: u32 = 2;
@@ -356,7 +361,7 @@ impl GpuContext {
             device
                 .limits()
                 .max_sampled_textures_per_shader_stage
-                .saturating_sub(tuile_atmosphere::gpu::GROUND_TEXTURES + SHADOW_TEXTURES),
+                .saturating_sub(tuile_atmosphere::gpu::GROUND_TEXTURES + SHADOW_TEXTURES + PAINT_TEXTURES),
             ceiling,
         );
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -391,6 +396,17 @@ impl GpuContext {
                     binding: SUN_MAP_BINDING + 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                uniform_entry(PAINT_BINDING),
+                wgpu::BindGroupLayoutEntry {
+                    binding: PAINT_BINDING + 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],

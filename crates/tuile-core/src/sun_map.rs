@@ -77,6 +77,17 @@ pub fn casters_priced_at(height: f64) -> f64 {
 /// [`casters_priced_at`], near the ground.
 const CASTERS_PRICED_AT_M: f64 = 12_000.0;
 
+/// Within this distance of the eye a caster is priced [`NEAR_CASTERS_FINER`]
+/// times nearer. A ridge off screen drawn a dozen metres too low lets a low
+/// sun over it: from 400 m away, a dozen metres are two degrees, and half the
+/// shaded slopes of a winter morning were lit. A ridge that far or farther
+/// loses a few tenths of a degree at most, so its change of level hardly
+/// moves its shadow.
+pub const NEAR_CASTERS_M: f64 = 3_500.0;
+
+/// See [`NEAR_CASTERS_M`].
+pub const NEAR_CASTERS_FINER: f64 = 4.0;
+
 /// The relief a shadow can be cast from, metres: the Earth's highest
 /// ground over its lowest.
 pub const CASTING_RELIEF_M: f64 = 9_000.0;
@@ -85,17 +96,23 @@ pub const CASTING_RELIEF_M: f64 = 9_000.0;
 /// nearest the eye.
 const GRID_ANCHOR_STEP_M: f64 = 2_000.0;
 
+/// How far under the eye's level, as a sine, the sun still lights the ground:
+/// the horizon dips 2.7° seen from 7 000 m.
+const HORIZON_DIP: f64 = 0.05;
+
 /// How far up the sun's rays, from the ground a camera at `eye` sees,
 /// stands the relief that can shade it: [`CASTING_RELIEF_M`] over the
 /// sine of the sun's elevation at the eye, and never past `reach`. What
 /// the casting view reaches toward the sun
 /// ([`crate::traversal::ViewState::casting`]), and what the sun's map
 /// reaches past the camera's own box ([`SunView::fitted`]): the two agree,
-/// so that a caster selected is a caster drawn. Zero with the sun at or
-/// below the eye's horizon.
+/// so that a caster selected is a caster drawn. The whole reach while the sun
+/// is under the eye's level but still seen from a height ([`HORIZON_DIP`]):
+/// casters that came in at the level itself moved every shadow in one frame of
+/// a sunrise. Zero below.
 pub fn casting_extension(to_sun: DVec3, eye: DVec3, reach: f64) -> f64 {
     let elevation = to_sun.dot(eye.normalize_or_zero());
-    if elevation <= 0.0 || !(reach.is_finite() && reach > 0.0) {
+    if elevation <= -HORIZON_DIP || !(reach.is_finite() && reach > 0.0) {
         return 0.0;
     }
     (CASTING_RELIEF_M / elevation.max(0.1)).min(reach)

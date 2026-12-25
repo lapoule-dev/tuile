@@ -151,6 +151,9 @@ pub const UPLOAD_SHARE_PERMILLE: u16 = 250;
 /// own measure replaces from the first upload on.
 const ASSUMED_BYTES_PER_MS: f64 = 400_000.0;
 
+/// Says of a mesh whether its decoded content is kept.
+type KeptWhere = Box<dyn Fn(&tuile_core::DecodedTileContent) -> bool>;
+
 pub struct ContentPump {
     /// The f64 world point all tiles and the view matrix are relative to.
     pub render_origin: DVec3,
@@ -257,6 +260,8 @@ pub struct ContentPump {
     /// Each resident mesh's decoded content, when kept: see
     /// [`Self::keep_contents`].
     contents: Option<HashMap<TileId, std::sync::Arc<tuile_core::DecodedTileContent>>>,
+    /// Which of them: see [`Self::keep_contents_where`].
+    kept_where: Option<KeptWhere>,
     /// The meshes the last [`Self::resolve`] drew: exact, held and fallback.
     drawn_tiles: std::collections::HashSet<TileId>,
     /// See [`Self::totals`].
@@ -447,6 +452,7 @@ impl ContentPump {
             last_upload: None,
             in_place: crate::in_place::Queue::default(),
             contents: None,
+            kept_where: None,
             drawn_tiles: std::collections::HashSet::new(),
             totals: PumpTotals::default(),
             last_uploads: FrameUploads::default(),
@@ -531,6 +537,18 @@ impl ContentPump {
     /// go of its copy, and only until the mesh is evicted. Off by default.
     pub fn keep_contents(&mut self, keep: bool) {
         self.contents = keep.then(|| self.contents.take().unwrap_or_default());
+        self.kept_where = None;
+    }
+
+    /// [`Self::keep_contents`], of the meshes `wanted` says alone: a host
+    /// that reads the ground at a few places has no use for the rest, and a
+    /// page's heap ends at four gibibytes. Asked once a mesh, as it lands.
+    pub fn keep_contents_where(
+        &mut self,
+        wanted: impl Fn(&tuile_core::DecodedTileContent) -> bool + 'static,
+    ) {
+        self.keep_contents(true);
+        self.kept_where = Some(Box::new(wanted));
     }
 
     /// Every resident mesh, its level and its decoded content, when
@@ -1341,10 +1359,12 @@ impl ContentPump {
                     prepared.forget_source();
                 }
                 let bytes = mesh_bytes(&prepared, content);
-                let kept = self
-                    .contents
-                    .is_some()
-                    .then(|| std::sync::Arc::clone(content));
+                let kept = (self.contents.is_some()
+                    && self
+                        .kept_where
+                        .as_ref()
+                        .is_none_or(|wanted| wanted(content)))
+                .then(|| std::sync::Arc::clone(content));
                 (
                     bytes,
                     Box::new(move |pump: &mut Self| {

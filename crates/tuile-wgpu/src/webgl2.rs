@@ -159,7 +159,8 @@ fn webgl2_slots() -> u32 {
     tuile_core::raster::imagery_slots(
         WEBGL2_TEXTURE_UNITS
             - tuile_atmosphere::gpu::GROUND_TEXTURES
-            - crate::context::SHADOW_TEXTURES,
+            - crate::context::SHADOW_TEXTURES
+            - crate::context::PAINT_TEXTURES,
     )
 }
 

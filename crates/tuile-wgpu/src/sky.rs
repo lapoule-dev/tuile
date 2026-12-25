@@ -370,6 +370,11 @@ pub struct Atmosphere {
     pub look: SkyLook,
     /// The scene's clock, running: shift it, set its rate, pause it.
     pub clock: tuile_atmosphere::SceneClock,
+    /// The ground's height the light is metered over, metres over the
+    /// ellipsoid. Unset, the surface loaded under the eye — which changes with
+    /// what is loaded, and the exposure with it: a film taken in several goes
+    /// says its own, so that two of them meet without a step.
+    pub metered_over: Option<f64>,
 }
 
 impl Atmosphere {
@@ -382,6 +387,7 @@ impl Atmosphere {
             params: config.params,
             look: config.look,
             clock: config.clock.start(wall, ecef_to_geodetic(eye)),
+            metered_over: None,
         }
     }
 
@@ -536,7 +542,7 @@ impl Sky {
             Moment {
                 to_sun_ecef: to_sun,
                 moon: bodies.moon,
-                compensation_ev: 0.0,
+                compensation_ev: self.look.compensation_ev,
             },
             &metered,
             self.look.calibration,

@@ -136,11 +136,16 @@ pub(crate) struct Progress<'a> {
     pub scale_milli: u32,
     pub held_mib: f32,
     pub target_mib: f32,
+    /// What the decoded copies hold off the GPU, MiB, against their target;
+    /// and, class by class, what each holds on the GPU, its target and its
+    /// ceiling: which limit it is that a picture waits behind.
+    pub decoded_mib: [f32; 2],
+    pub classes_mib: &'a [[f32; 3]],
 }
 
 /// What a frame lacks of the picture its view asks for. All zeros and
 /// `answered`: it is that picture, whole, and depends on the camera alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Picture {
     /// Whether this turn drew it, or kept the one on screen.
     pub drawn: bool,
@@ -154,6 +159,23 @@ pub(crate) struct Picture {
     pub under_draped: u32,
     /// Tiles whose drape or edge is still on its way to its final state.
     pub changing: u32,
+    /// Tiles still wearing the layer drawn before the one asked for: all of
+    /// them until that one answers.
+    pub former: u32,
+    /// The eye it was drawn from.
+    pub view: PictureView,
+}
+
+/// The eye of a picture: what puts a point of the world on it, for a page
+/// that lays its own elements over the ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PictureView {
+    /// Where the matrix has its origin, ECEF metres.
+    pub origin: [f64; 3],
+    /// From metres about `origin` to clip space, column-major.
+    pub view_proj: [f32; 16],
+    /// The picture in the canvas: left, top, width and height, as shares.
+    pub picture: [f64; 4],
 }
 
 /// Tells a page of a turn's picture. Only a page is told.

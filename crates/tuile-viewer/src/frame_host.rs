@@ -520,6 +520,11 @@ pub struct HostFrame<'a> {
     /// Kept until the host sets it again; `None`, the default, leaves the
     /// imagery as it is. The field's time is the host's to advance.
     pub sea: &'a mut Option<tuile_sea::SeaField>,
+    /// Colours laid over the ground ([`tuile_wgpu::GroundPaint`]): sheets
+    /// of a piece of the map — slopes, a park, a danger — read straight down
+    /// and lit with the ground, each at its own strength. Kept until the
+    /// host sets it again; `None`, the default, lays none.
+    pub paint: &'a mut Option<tuile_wgpu::GroundPaint>,
     /// A stated field of mist ([`tuile_atmosphere::mist::MistField`]):
     /// layers of a procedural medium the camera flies through, marched
     /// over the picture after the ground and under the never-hidden
@@ -715,6 +720,7 @@ mod tests {
             overlays: &mut overlays,
             atmosphere: &mut tuile_wgpu::Atmosphere::new(Default::default(), 0.0, glam::DVec3::X),
             sea: &mut None,
+            paint: &mut None,
             mist: &mut None,
             shadows: &mut None,
             wall: 0.0,
@@ -742,6 +748,7 @@ mod tests {
             overlays: &mut overlays,
             atmosphere: &mut tuile_wgpu::Atmosphere::new(Default::default(), 0.0, glam::DVec3::X),
             sea: &mut None,
+            paint: &mut None,
             mist: &mut None,
             shadows: &mut None,
             wall: 0.0,
@@ -761,6 +768,7 @@ mod tests {
             overlays: &mut overlays,
             atmosphere: &mut tuile_wgpu::Atmosphere::new(Default::default(), 0.0, glam::DVec3::X),
             sea: &mut None,
+            paint: &mut None,
             mist: &mut None,
             shadows: &mut None,
             wall: 0.0,
@@ -999,6 +1007,7 @@ mod tests {
             overlays: &mut overlays,
             atmosphere: &mut tuile_wgpu::Atmosphere::new(Default::default(), 0.0, glam::DVec3::X),
             sea: &mut None,
+            paint: &mut None,
             mist: &mut None,
             shadows: &mut None,
             wall: 0.0,
@@ -1022,6 +1031,7 @@ mod tests {
             overlays: &mut overlays,
             atmosphere: &mut tuile_wgpu::Atmosphere::new(Default::default(), 0.0, glam::DVec3::X),
             sea: &mut None,
+            paint: &mut None,
             mist: &mut None,
             shadows: &mut None,
             wall: 0.0,
@@ -1045,6 +1055,7 @@ mod tests {
             overlays: &mut overlays,
             atmosphere: &mut tuile_wgpu::Atmosphere::new(Default::default(), 0.0, glam::DVec3::X),
             sea: &mut None,
+            paint: &mut None,
             mist: &mut None,
             shadows: &mut None,
             wall: 0.0,

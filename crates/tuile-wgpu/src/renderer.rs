@@ -5,6 +5,7 @@
 //! the render pass; this type owns the pipelines and the view uniform.
 
 use crate::context::GpuContext;
+use crate::ground_paint::{GroundPaint, GroundPaintUniform, PaintTexture};
 use crate::host::TargetLayout;
 use crate::prepare::{PreparedTile, Vertex};
 use glam::Mat4;
@@ -135,6 +136,13 @@ pub struct TileRenderer {
     /// view in group 0, and alone in the sun pass's own group; no shadows
     /// unless [`TileRenderer::set_shadows`] says so.
     sun_buf: wgpu::Buffer,
+    /// The host's colours over the ground, beside the view in group 0; none
+    /// unless [`TileRenderer::set_paint`] says so. The view and sampler of
+    /// the sun's maps are kept to bind the group again with other sheets.
+    paint_buf: wgpu::Buffer,
+    paint: PaintTexture,
+    shadow_view: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
     /// The sun's maps, layer by layer: the ground's depth down the sun's
     /// rays, drawn by [`TileRenderer::render_shadows`] through `vs_sun`,
     /// `shadow_side` texels across, read by the ground through a comparison
@@ -154,6 +162,32 @@ pub struct TileRenderer {
     /// Point clouds: their pipeline and the frame's size law
     /// ([`Self::set_points`]).
     points: crate::points::PointsPipeline,
+}
+
+/// Group 0: `buffers` are the view, the sea, the sun's views and the paint.
+fn view_group(
+    gpu: &GpuContext,
+    buffers: [&wgpu::Buffer; 4],
+    shadow_view: &wgpu::TextureView,
+    shadow_sampler: &wgpu::Sampler,
+    paint_view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    use crate::context::{PAINT_BINDING, SUN_MAP_BINDING};
+    let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+    let [view, sea, sun, paint] = buffers.map(wgpu::Buffer::as_entire_binding);
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tuile view"),
+        layout: &gpu.view_bgl,
+        entries: &[
+            entry(0, view),
+            entry(1, sea),
+            entry(SUN_MAP_BINDING, sun),
+            entry(SUN_MAP_BINDING + 1, wgpu::BindingResource::TextureView(shadow_view)),
+            entry(SUN_MAP_BINDING + 2, wgpu::BindingResource::Sampler(shadow_sampler)),
+            entry(PAINT_BINDING, paint),
+            entry(PAINT_BINDING + 1, wgpu::BindingResource::TextureView(paint_view)),
+        ],
+    })
 }
 
 /// One of the sun's maps, as it is drawn: its layer, and its view alone.
@@ -572,7 +606,13 @@ impl TileRenderer {
                     },
                 }),
                 multisample: Default::default(),
-                fragment: None,
+                // Ground cut where a surface stands in its place casts nothing.
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_sun"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
                 multiview_mask: None,
                 cache: None,
             });
@@ -872,32 +912,21 @@ impl TileRenderer {
                 contents: bytemuck::bytes_of(&SunMapUniform::default()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
-        let view_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tuile view"),
-            layout: &gpu.view_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: view_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: sea_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: crate::context::SUN_MAP_BINDING,
-                    resource: sun_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: crate::context::SUN_MAP_BINDING + 1,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: crate::context::SUN_MAP_BINDING + 2,
-                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
-                },
-            ],
-        });
+        let paint_buf = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("tuile ground paint uniform"),
+                contents: bytemuck::bytes_of(&GroundPaintUniform::default()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let paint = PaintTexture::empty(&gpu.device);
+        let view_bg = view_group(
+            gpu,
+            [&view_buf, &sea_buf, &sun_buf, &paint_buf],
+            &shadow_view,
+            &shadow_sampler,
+            &paint.view,
+        );
         let sun_passes = std::array::from_fn(|layer| {
             let buf = gpu
                 .device
@@ -942,6 +971,10 @@ impl TileRenderer {
             sea_buf,
             view_bg,
             sun_buf,
+            paint_buf,
+            paint,
+            shadow_view,
+            shadow_sampler,
             sun_pipeline,
             sun_passes,
             shapes,
@@ -972,6 +1005,32 @@ impl TileRenderer {
     /// given.
     pub fn shadow_side(&self) -> u32 {
         self.shadow_side
+    }
+
+    /// The colours this frame lays over the ground — or none, the default —
+    /// from the frame's render origin. Sheets already held are not uploaded
+    /// again; sheets the device cannot take are not drawn.
+    pub fn set_paint(&mut self, gpu: &GpuContext, paint: Option<(&GroundPaint, glam::DVec3)>) {
+        let mut uniform = GroundPaintUniform::default();
+        if let Some((paint, origin)) = paint.filter(|(paint, _)| paint.is_seen()) {
+            if !self.paint.holds(paint) {
+                if let Some(texture) = PaintTexture::of(&gpu.device, &gpu.queue, paint) {
+                    self.paint = texture;
+                    self.view_bg = view_group(
+                        gpu,
+                        [&self.view_buf, &self.sea_buf, &self.sun_buf, &self.paint_buf],
+                        &self.shadow_view,
+                        &self.shadow_sampler,
+                        &self.paint.view,
+                    );
+                }
+            }
+            if self.paint.holds(paint) {
+                uniform = paint.uniform(origin);
+            }
+        }
+        gpu.queue
+            .write_buffer(&self.paint_buf, 0, bytemuck::bytes_of(&uniform));
     }
 
     /// The sun's map this frame reads its shadows from — or none, the

@@ -248,6 +248,20 @@ pub(crate) fn progress(p: &crate::desktop::Progress<'_>) {
         set(o, "scale", f64::from(p.scale_milli) / 1000.0);
         set(o, "heldMib", f64::from(p.held_mib));
         set(o, "targetMib", f64::from(p.target_mib));
+        let pair = |v: &[f32]| js_sys::Float32Array::from(v);
+        set(o, "decodedMib", js_sys::Array::from(&pair(&p.decoded_mib)));
+        let classes: js_sys::Array = p
+            .classes_mib
+            .iter()
+            .map(|c| js_sys::Array::from(&pair(c)))
+            .collect();
+        set(o, "classesMib", classes);
+        #[cfg(target_arch = "wasm32")]
+        set(
+            o,
+            "heapMib",
+            (core::arch::wasm32::memory_size(0) / 16) as f64,
+        );
     });
 }
 
@@ -276,6 +290,24 @@ pub(crate) fn picture(p: &crate::desktop::Picture) {
         set(o, "bare", p.bare);
         set(o, "underDraped", p.under_draped);
         set(o, "changing", p.changing);
+        set(o, "former", p.former);
+        let view = js_sys::Object::new();
+        set(
+            &view,
+            "origin",
+            js_sys::Float64Array::from(&p.view.origin[..]),
+        );
+        set(
+            &view,
+            "viewProj",
+            js_sys::Float32Array::from(&p.view.view_proj[..]),
+        );
+        set(
+            &view,
+            "picture",
+            js_sys::Float64Array::from(&p.view.picture[..]),
+        );
+        set(o, "view", view);
     });
 }
 

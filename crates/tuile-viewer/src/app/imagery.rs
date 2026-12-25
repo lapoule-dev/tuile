@@ -40,6 +40,8 @@ pub(super) struct Imagery {
     /// A switch that has been made and has not finished crossing the screen:
     /// when it was asked for, and the most imagery the GPU held on the way.
     turning: Option<Turning>,
+    /// How many of the tiles last drawn wear another layer's pictures.
+    pub(super) old: usize,
 }
 
 struct Turning {
@@ -60,6 +62,17 @@ impl Imagery {
             waiting: None,
             again: false,
             turning: None,
+            old: 0,
+        }
+    }
+
+    /// How many of the `drawn` tiles on screen wear a layer that is on its way
+    /// out: every one of them while the next is resolving.
+    pub(super) fn former(&self, drawn: usize) -> usize {
+        if self.asking.is_some() {
+            drawn
+        } else {
+            self.old.min(drawn)
         }
     }
 
@@ -292,6 +305,20 @@ mod tests {
         assert_eq!((imagery.layer, imagery.generation), (1, 1));
         assert_eq!(imagery.answered(0, Some(2)), None);
         assert_eq!((imagery.layer, imagery.generation), (0, 2));
+    }
+
+    /// While the next layer resolves every tile wears the former one; then
+    /// those the last frame counted, and no more than it drew.
+    #[test]
+    fn the_tiles_of_the_former_layer_are_counted() {
+        let mut imagery = Imagery::new(layers(), 0);
+        assert_eq!(imagery.former(40), 0);
+        assert!(imagery.ask(1));
+        assert_eq!(imagery.former(40), 40);
+        imagery.answered(1, Some(1));
+        imagery.old = 25;
+        assert_eq!(imagery.former(40), 25);
+        assert_eq!(imagery.former(10), 10);
     }
 
     /// A layer that could not be resolved changes nothing.
