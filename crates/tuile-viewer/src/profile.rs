@@ -336,7 +336,11 @@ impl Profile {
     pub(crate) fn page_gpu_ceiling(handheld: bool, memory_gib: Option<f64>) -> u64 {
         let probe = 1024 * MIB;
         let decoded = BudgetConfig::interactive(Bytes(probe)).decoded_target.0;
-        let heaviest = page_heap_held(probe).max(decoded).max(1);
+        // The budget's shares are rounded down, each by less than a byte,
+        // three times at most: three bytes more on the probe's figure keep
+        // the share read from it at or above the true one, so the heaps'
+        // bound never lets the meshes past a tab's heap by a rounding.
+        let heaviest = page_heap_held(probe).max(decoded) + 3;
         let heaps = TAB_HEAP_BYTES * probe / heaviest;
         Self::browser_device(handheld, memory_gib)
             .gpu_bytes
