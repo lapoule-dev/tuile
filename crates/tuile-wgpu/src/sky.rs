@@ -542,7 +542,7 @@ impl Sky {
             Moment {
                 to_sun_ecef: to_sun,
                 moon: bodies.moon,
-                compensation_ev: self.look.compensation_ev,
+                compensation_ev: 0.0,
             },
             &metered,
             self.look.calibration,
