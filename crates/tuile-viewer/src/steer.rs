@@ -304,7 +304,9 @@ pub(crate) enum Command {
     /// (`crate::lighting`), kept for the next session.
     Lighting(crate::lighting::Lighting),
     /// How far beside the view the ground is chosen too, in degrees on every
-    /// side, over the traversal's own margin.
+    /// side, over the traversal's own margin. Only a page asks it
+    /// (`WebViewer::margin`).
+    #[cfg(target_arch = "wasm32")]
     Margin(f64),
     /// Put a link to the present view on the clipboard.
     CopyLink,
