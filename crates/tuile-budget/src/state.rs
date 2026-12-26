@@ -609,6 +609,9 @@ pub(super) type ReachKey = (Reverse<u32>, ResourceId);
 struct Places {
     held: Option<(Ahead, AheadKey)>,
     reach: Option<ReachKey>,
+    /// Its GPU bytes when it is in the reach's order (`reach`) and listed
+    /// at less than certain use: what work ahead may ever take there.
+    reach_room: Bytes,
     spare: Option<(Spare, EvictKey)>,
 }
 
@@ -780,6 +783,9 @@ pub(super) struct Arena {
     /// (`claim`) — it finds the finest at the head, without a look at the
     /// others. In neither order of `held_ahead`.
     held_reach: PerClass<BTreeSet<ReachKey>>,
+    /// By class, the GPU bytes of `held_reach` listed at less than certain
+    /// use ([`Arena::reach_room`]).
+    reach_room: PerClass<Bytes>,
     /// By class, the GPU bytes the camera's reach alone keeps: of the
     /// copies within it that nothing wants and nothing protects
     /// ([`Arena::kept_in_reach`]).
@@ -871,6 +877,7 @@ impl Default for Arena {
             ahead_tiles: PerClass::splat(0),
             held_ahead: PerClass::default(),
             held_reach: PerClass::default(),
+            reach_room: PerClass::splat(Bytes::ZERO),
             kept: PerClass::splat(Bytes::ZERO),
             spares: Default::default(),
             held_upkeep: 0,
@@ -2006,6 +2013,7 @@ impl Arena {
         let mut ahead_tiles = PerClass::splat(0u32);
         let mut held_ahead: PerClass<[Vec<AheadKey>; 2]> = PerClass::default();
         let mut held_reach: PerClass<Vec<ReachKey>> = PerClass::default();
+        let mut reach_room = PerClass::splat(Bytes::ZERO);
         let mut kept = PerClass::splat(Bytes::ZERO);
         let mut spares: [Vec<EvictKey>; 5] = Default::default();
         let mut epochs: BTreeMap<(Class, Option<LayerId>, u64), u32> = BTreeMap::new();
@@ -2036,6 +2044,7 @@ impl Arena {
             if let Some(k) = places.reach {
                 held_reach[c].push(k);
             }
+            reach_room[c] = reach_room[c].plus(places.reach_room);
             if let Some((kind, k)) = places.spare {
                 spares[kind as usize].push(k);
             }
@@ -2074,6 +2083,7 @@ impl Arena {
         if firm != self.firm
             || gate != self.gate
             || ahead != self.ahead
+            || reach_room != self.reach_room
             || ahead_tiles != self.ahead_tiles
             || kept != self.kept
             || gpu_tiles != self.gpu_tiles_by_level
@@ -2402,6 +2412,12 @@ impl Arena {
         let reach = wanted_ahead
             .filter(|_| within)
             .map(|_| (Reverse(o.level()), self.id[s.i()]));
+        // Work ahead takes a copy of the reach only when likelier than its
+        // listing by the margin (`claim`): never one listed as certain.
+        let reach_room = match reach {
+            Some(_) if u32::from(o.prob) < super::value::CERTAIN => self.gpu[s.i()].bytes,
+            _ => Bytes::ZERO,
+        };
         // A decoded copy newer than the GPU's is no double of it: it is
         // the picture of the new epoch on its way there (a change of
         // imagery), and the only one.
@@ -2426,6 +2442,7 @@ impl Arena {
         Places {
             held,
             reach,
+            reach_room,
             spare: spare.map(|kind| (kind, self.standing_key(s))),
         }
     }
@@ -2454,6 +2471,12 @@ impl Arena {
                 self.held_reach[c].insert(k);
                 self.held_upkeep += 1;
             }
+        }
+        if after.reach_room != before.reach_room {
+            let c = self.class(s);
+            self.reach_room[c] = self.reach_room[c]
+                .minus(before.reach_room)
+                .plus(after.reach_room);
         }
         if after.spare != before.spare {
             if let Some((kind, k)) = before.spare {
@@ -2539,6 +2562,13 @@ impl Arena {
             None => set.first(),
         }
         .copied()
+    }
+
+    /// By class, the GPU bytes of the copies within the camera's reach that
+    /// work ahead may ever take: in the reach's order
+    /// ([`Arena::next_in_reach`]), listed at less than certain use.
+    pub fn reach_room(&self, class: Class) -> Bytes {
+        self.reach_room[class]
     }
 
     /// The GPU bytes `s` holds that the camera's reach alone keeps: within
