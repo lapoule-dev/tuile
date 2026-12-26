@@ -1,5 +1,8 @@
 /target/
 /references/
+# Public sample data, fetched by scripts/fetch-samples.sh; only its index is kept.
+/samples/*
+!/samples/README.md
 .gitmodules
 .DS_Store
 # Secrets — ion token etc. Never commit.
