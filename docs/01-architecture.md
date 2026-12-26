@@ -91,7 +91,9 @@ tuile-ground     → thiserror, glam (f64), libm (pure, deterministic: no other 
                    no runtime, no I/O; see docs/explorations/ground-contract.md)
 tuile-b3dm       → serde_json, thiserror (pure codec, zero I/O)
 tuile-pnts       → serde_json, thiserror (pure codec, zero I/O)
-tuile-core       → tuile-budget (re-exported as `budget`), tuile-b3dm, serde, glam (f64), gltf, image, texcomp (no GPU feature), bytes,
+tuile-overlay    → glam, bytemuck (data and arithmetic: no other tuile crate, no GPU, no I/O; the
+                   ground a shape stands on is asked through its `DrawnGround` trait)
+tuile-core       → tuile-budget (re-exported as `budget`), tuile-overlay (its drawn surface is a `DrawnGround`), tuile-b3dm, serde, glam (f64), gltf, image, texcomp (no GPU feature), bytes,
                    async-trait + futures (async traits), thiserror, tracing — NO runtime;
                    reqwest only behind the optional "http" feature, tokio only behind the
                    optional native feature "rt-tokio"
