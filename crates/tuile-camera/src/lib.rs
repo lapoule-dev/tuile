@@ -259,7 +259,7 @@ impl GlobeCamera {
     ///
     /// Looking straight down, the view direction is parallel to the vertical and
     /// roll about it is undefined, so the cross product below vanishes and this
-    /// leaves the basis alone. A hair beside it ([`NADIR_SLANT`]) roll is
+    /// leaves the basis alone. A hair beside it (`NADIR_SLANT`) roll is
     /// heading, and turning `up` to where the hair points would spin the map: it
     /// is the hair that is turned, to where `up` points.
     ///
@@ -298,7 +298,7 @@ impl GlobeCamera {
     ///
     /// Read from the local east-north-up frame under the eye, so it is the
     /// heading a compass held at that point would show — the inverse of what
-    /// [`Self::from_geodetic`] takes. Within [`NADIR_SLANT`] of straight down it
+    /// [`Self::from_geodetic`] takes. Within `NADIR_SLANT` of straight down it
     /// is where the top of the screen points.
     pub fn heading(&self) -> f64 {
         let (east, north, _) = self.local_frame();
