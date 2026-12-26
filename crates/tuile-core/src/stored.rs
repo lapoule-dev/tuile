@@ -15,7 +15,7 @@
 //! A stored tile is recognised by its content — the twelve bytes every KTX
 //! 2.0 file starts with — so a layer serving `.ktx2` needs no setting, and a
 //! JPEG or PNG never reaches this module: [`raster::decode_imagery`]
-//! hands those to [`raster::decode_and_reproject`] exactly as before.
+//! decodes those itself, as [`raster::decode_and_reproject`] does.
 //!
 //! **Never a black tile.** Any bytes give a texture or an error, never a
 //! panic: the file is read by texcomp's bounds-checked reader, and every
@@ -350,7 +350,7 @@ mod tests {
         let wanted = raster::reproject_tile_to_geographic(&unpacked, &scheme, coord)
             .expect("a level-2 Mercator tile is resampled");
         for plan in [StoredPlan::OFF, ImageryCompression::Auto.stored(APPLE)] {
-            let t = raster::decode_imagery(&file, &scheme, coord, plan).expect("decodes");
+            let t = raster::decode_imagery(&file, &scheme, coord, plan, &[]).expect("decodes");
             assert_eq!(t.rgba8(), wanted.rgba8(), "{plan:?}");
             assert_eq!(t.resident_format(), ImageryFormat::Rgba8);
         }
@@ -360,9 +360,31 @@ mod tests {
             &TilingScheme::geographic(),
             coord,
             ImageryCompression::Auto.stored(APPLE),
+            &[],
         )
         .expect("transcodes");
         assert_eq!(blocks(&t).0, BlockFormat::Bc7);
+    }
+
+    /// A tile stored compressed is no map in a known style: a tone whose mark
+    /// it has leaves it as it is, unpacked or not.
+    #[test]
+    fn a_stored_tile_keeps_its_own_tone() {
+        let scheme = TilingScheme::web_mercator();
+        let coord = ImageryCoord {
+            level: 2,
+            x: 1,
+            y: 1,
+        };
+        let file = uastc_file(true);
+        let unpacked = decode(&file, false, StoredPlan::OFF).expect("unpacks");
+        let p = unpacked.rgba8().expect("RGBA8");
+        let mark = [p[0], p[1], p[2]];
+        let tone = crate::tone::Tone::through([(mark, 77)], &[(0, 77), (255, 77)]).expect("a tone");
+        let of = |tones: &[_]| {
+            raster::decode_imagery(&file, &scheme, coord, StoredPlan::OFF, tones).expect("decodes")
+        };
+        assert_eq!(of(&[tone]).texels, of(&[]).texels);
     }
 
     /// A JPEG or PNG never reaches this module: whatever the plan, it is
@@ -377,7 +399,7 @@ mod tests {
         for scheme in [TilingScheme::geographic(), TilingScheme::web_mercator()] {
             let before = raster::decode_and_reproject(PNG, &scheme, coord).expect("decodes");
             for plan in [StoredPlan::OFF, ImageryCompression::Auto.stored(APPLE)] {
-                let t = raster::decode_imagery(PNG, &scheme, coord, plan).expect("decodes");
+                let t = raster::decode_imagery(PNG, &scheme, coord, plan, &[]).expect("decodes");
                 assert_eq!((t.width, t.height), (before.width, before.height));
                 assert_eq!(t.texels, before.texels, "{plan:?}");
             }

@@ -34,6 +34,7 @@ use tuile_core::raster::{self, ImageryCoord, Projection, TilingScheme};
 use tuile_core::texels::{
     BlockFormat, ImageryEncode, ImageryFormat, ImageryPlan, StoredPlan, Texels,
 };
+use tuile_core::tone::{Tone, Tones};
 use tuile_terrain::{AvailabilityRange, Header, QuantizedMesh};
 
 /// Runs the job of this kind from its bytes: the whole registry a decode
@@ -67,6 +68,11 @@ pub struct ImageryDecode {
     /// RGBA8 ([`tuile_core::texels::encode_on_cpu`]); a tile it cannot encode
     /// crosses as RGBA8. Every other plan leaves the RGBA8 as it is.
     pub plan: ImageryPlan,
+    /// The tones a JPEG or PNG tile may be given ([`tuile_core::tone`]):
+    /// at most [`tuile_core::tone::MAX_TONES`], with at most
+    /// [`tuile_core::tone::MAX_MARKS`] marks each, checked where they are
+    /// stated, so all of them cross to a worker.
+    pub tones: Tones,
 }
 
 /// The texture, and whether it is entirely opaque black — a provider's way
@@ -74,9 +80,22 @@ pub struct ImageryDecode {
 /// in its words.
 pub type ImageryDecoded = Result<(DecodedTexture, bool), String>;
 
-/// The scheme, the coord, the stored plan and the plan, after the image:
-/// 29 + 20 + 3 + 2 bytes.
-const IMAGERY_TRAILER: usize = 1 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 3 + 2;
+/// The scheme, the coord, the stored plan, the plan and the number of tones,
+/// after the image and the tones: 29 + 20 + 3 + 2 + 1 bytes.
+const IMAGERY_TRAILER: usize = 1 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 3 + 2 + 1;
+
+/// One mark of a tone: its colour and its grey.
+const MARK: usize = 3 + 1;
+
+/// After the marks of a tone: its curve and their number.
+const TONE_TRAILER: usize = 256 + 1;
+
+/// The number of tones, and of a tone's marks, each cross as one byte
+/// (`FITS`).
+const _: () = assert!(
+    tuile_core::tone::MAX_TONES <= u8::MAX as usize
+        && tuile_core::tone::MAX_MARKS <= u8::MAX as usize
+);
 
 /// The form of an imagery answer's texels, before its outcome byte.
 const FORM_RGBA8: u8 = 0;
@@ -128,18 +147,38 @@ impl Portable for ImageryDecode {
     type Output = ImageryDecoded;
 
     fn run(self) -> ImageryDecoded {
-        let tex = raster::decode_imagery(&self.bytes, &self.scheme, self.coord, self.stored)
-            .map_err(|e| e.to_string())?;
-        // Black is named on the decoded texels, before any encode.
-        let black = crate::is_opaque_black(&tex);
+        // Black is named on the tile as its origin sent it — before its tone,
+        // which may make a sea that is not black look it — and before any
+        // encode: block-compressed texels are never called black.
+        let (tex, black) = raster::decode_imagery_judged(
+            &self.bytes,
+            &self.scheme,
+            self.coord,
+            self.stored,
+            &self.tones,
+        )
+        .map_err(|e| e.to_string())?;
         Ok((encoded_on_cpu(tex, self.plan), black))
     }
 
     /// The image first and the numbers after, so the far side reads them off
     /// the end and keeps the image where it lies: no copy of the bulk.
     fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.bytes.len() + IMAGERY_TRAILER);
+        let tones: &[Tone] = &self.tones;
+        let sizes = tones.iter().map(|t| t.marks().len() * MARK + TONE_TRAILER);
+        let size = self.bytes.len() + sizes.sum::<usize>() + IMAGERY_TRAILER;
+        let mut out = Vec::with_capacity(size);
         out.extend_from_slice(&self.bytes);
+        // Read from the end, so the last goes first.
+        for tone in tones.iter().rev() {
+            for (colour, grey) in tone.marks() {
+                out.extend_from_slice(colour);
+                out.push(*grey);
+            }
+            out.extend_from_slice(tone.curve());
+            // At most `MAX_MARKS`, a byte's worth (`FITS`).
+            out.push(tone.marks().len() as u8);
+        }
         let s = &self.scheme;
         out.push(match s.projection {
             Projection::WebMercator => 0,
@@ -158,6 +197,8 @@ impl Portable for ImageryDecode {
         out.push(u8::from(self.stored.keep_astc));
         out.push(format_tag(self.plan.target));
         out.push(encode_tag(self.plan.encode));
+        // At most `MAX_TONES`, a byte's worth (`FITS`).
+        out.push(tones.len() as u8);
         out
     }
 
@@ -194,6 +235,21 @@ impl Portable for ImageryDecode {
             target: tag_format(r.u8()?)?,
             encode: tag_encode(r.u8()?)?,
         };
+        let mut start = start;
+        let mut tones = Vec::new();
+        for _ in 0..r.u8()? {
+            let short = "an imagery job shorter than its tones";
+            let end = start;
+            let count = *bytes[..end].last().ok_or(short)?;
+            start = end
+                .checked_sub(usize::from(count) * MARK + TONE_TRAILER)
+                .ok_or(short)?;
+            let mut r = Reader::new(&bytes[start..end]);
+            let marks = (0..count).map(|_| Ok((r.take()?, r.u8()?)));
+            let marks = marks.collect::<Result<Vec<_>, String>>()?;
+            let tone = Tone::from_parts(marks, r.take()?).map_err(|e| e.to_string())?;
+            tones.push(tone);
+        }
         bytes.truncate(start);
         Ok(Self {
             bytes: Bytes::from(bytes),
@@ -201,6 +257,7 @@ impl Portable for ImageryDecode {
             coord,
             stored,
             plan,
+            tones: Tones::new(tones).map_err(|e| e.to_string())?,
         })
     }
 
@@ -683,7 +740,22 @@ mod tests {
             },
             stored: StoredPlan::OFF,
             plan: ImageryPlan::RGBA8,
+            tones: Tones::default(),
         }
+    }
+
+    fn some_tones() -> Tones {
+        let tones = [
+            Tone::through([([9; 3], 27), ([38; 3], 16)], &[(0, 30), (255, 150)]),
+            // The second mark is the picture's first pixel.
+            Tone::through(
+                [([1, 2, 3], 4), ([0, 0, 7], 160), ([5; 3], 6)],
+                &[(0, 90), (255, 31)],
+            ),
+            // No tile is given this one.
+            Tone::through([], &[(0, 1), (255, 2)]),
+        ];
+        Tones::new(tones.map(|t| t.expect("a tone"))).expect("tones")
     }
 
     /// The job crosses whole: the far side reads exactly the bytes, grid and
@@ -717,6 +789,61 @@ mod tests {
         assert_eq!(back.coord, job.coord);
         assert_eq!(back.stored, job.stored);
         assert!(ImageryDecode::decode(vec![0; 10]).is_err());
+    }
+
+    /// Tones, or none, arrive as they left, and the image with them.
+    #[test]
+    fn tones_cross_with_their_job() {
+        for tones in [some_tones(), Tones::default()] {
+            let job = ImageryDecode {
+                tones,
+                ..geographic_job()
+            };
+            let back = ImageryDecode::decode(job.encode()).expect("decode");
+            assert_eq!(back.tones, job.tones);
+            assert_eq!(back.bytes, job.bytes);
+            assert_eq!((back.scheme, back.coord), (job.scheme, job.coord));
+            assert_eq!((back.stored, back.plan), (job.stored, job.plan));
+        }
+    }
+
+    /// A worker gives a tile the tone it would be given here.
+    #[test]
+    fn a_tone_is_applied_on_the_far_side() {
+        let job = ImageryDecode {
+            tones: some_tones(),
+            ..geographic_job()
+        };
+        let here = job.clone().run().expect("decodes").0;
+        let there =
+            ImageryDecode::decode_output(serve(ImageryDecode::KIND, job.encode()).expect("served"))
+                .expect("readable")
+                .expect("decodes")
+                .0;
+        assert_eq!(there.texels, here.texels);
+        assert_eq!(there.rgba8().expect("RGBA8")[..4], [160, 160, 160, 255]);
+    }
+
+    /// A job that lost part of its tones is an error, and one cut anywhere
+    /// is never a panic.
+    #[test]
+    fn a_job_cut_short_is_an_error() {
+        let whole = ImageryDecode {
+            tones: some_tones(),
+            ..geographic_job()
+        }
+        .encode();
+        let image = png().len();
+        assert!(ImageryDecode::decode(whole[image..].to_vec()).is_ok());
+        for start in image + 1..whole.len() {
+            assert!(
+                ImageryDecode::decode(whole[start..].to_vec()).is_err(),
+                "from {start}"
+            );
+        }
+        for end in 0..whole.len() {
+            let _ = ImageryDecode::decode(whole[..end].to_vec());
+        }
     }
 
     /// Through bytes and back, the answer is the one running the job here
@@ -776,6 +903,45 @@ mod tests {
                 .expect("readable")
                 .expect("decodes");
         assert!(is_black);
+    }
+
+    /// A tile toned down to a black tile's greys is not called black, here
+    /// or on the far side: black is judged on the tile as it came. A black
+    /// tile with tones stated is still called black.
+    #[test]
+    fn black_is_judged_before_the_tone() {
+        let level = tuile_core::empty_imagery::BLACK_LEVEL;
+        // The gradient's first pixel is a mark; every other red goes as dark.
+        let dark = Tone::through([([0, 0, 7], level)], &[(0, level), (255, level)]);
+        let tones = Tones::new([dark.expect("a tone")]).expect("tones");
+        let job = ImageryDecode {
+            tones: tones.clone(),
+            ..geographic_job()
+        };
+        let (here, black_here) = job.clone().run().expect("decodes");
+        let pixels = here.rgba8().expect("RGBA8");
+        assert!(
+            tuile_core::empty_imagery::is_black_rgba8(pixels),
+            "toned dark"
+        );
+        assert!(!black_here, "called black here");
+        let (_, black_there) =
+            ImageryDecode::decode_output(serve(ImageryDecode::KIND, job.encode()).expect("served"))
+                .expect("readable")
+                .expect("decodes");
+        assert!(!black_there, "called black on the far side");
+
+        let black = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        black
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode");
+        let job = ImageryDecode {
+            bytes: Bytes::from(png.into_inner()),
+            tones,
+            ..geographic_job()
+        };
+        assert!(job.run().expect("decodes").1, "a black tile, toned");
     }
 
     const UASTC: &[u8] = include_bytes!("../../tuile-core/tests/fixtures/uastc/alps-0-crop.uastc");

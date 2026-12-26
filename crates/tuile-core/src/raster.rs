@@ -2048,30 +2048,68 @@ pub fn decode_and_reproject(
 /// [`decode_and_reproject`], for a consumer that may be served tiles stored
 /// already compressed (KTX 2.0): what the decode job runs.
 ///
-/// A JPEG or PNG goes to [`decode_and_reproject`] untouched, whatever
-/// `stored` says, so a consumer that never meets a KTX 2.0 tile gets exactly
-/// the texels it got before. A KTX 2.0 tile is recognised by its content and
+/// A JPEG or PNG ignores `stored`. It is given one of `tones`, if it has its
+/// marks ([`crate::tone::apply`]), before it is resampled: resampling mixes
+/// neighbours, and a mark is an exact colour. With no tones its texels are
+/// [`decode_and_reproject`]'s. A KTX 2.0 tile is recognised by its content and
 /// filled by [`crate::stored::decode`]:
 ///
 /// - held as blocks only when `scheme` is geographic already, since blocks
 ///   cannot be resampled;
 /// - otherwise unpacked to RGBA8 and resampled exactly as a decoded JPEG
 ///   would be.
+///
+/// It keeps its own tone either way.
 pub fn decode_imagery(
     bytes: &[u8],
     scheme: &TilingScheme,
     coord: ImageryCoord,
     stored: crate::texels::StoredPlan,
+    tones: &[crate::tone::Tone],
 ) -> Result<DecodedTexture, RasterError> {
+    decode_imagery_judged(bytes, scheme, coord, stored, tones).map(|(tex, _)| tex)
+}
+
+/// [`decode_imagery`], and whether the tile as its origin sent it is entirely
+/// black ([`crate::empty_imagery::is_black_rgba8`]) — a provider's way of
+/// saying "no data here". Judged before any tone: a tone may make a tile that
+/// is not black (an open sea, toned dark) dark enough to look it. With no
+/// tones, judged on the texture returned, as before tones existed.
+pub fn decode_imagery_judged(
+    bytes: &[u8],
+    scheme: &TilingScheme,
+    coord: ImageryCoord,
+    stored: crate::texels::StoredPlan,
+    tones: &[crate::tone::Tone],
+) -> Result<(DecodedTexture, bool), RasterError> {
+    let is_black = |t: &DecodedTexture| t.rgba8().is_some_and(crate::empty_imagery::is_black_rgba8);
     if !crate::stored::is_ktx2(bytes) {
-        return decode_and_reproject(bytes, scheme, coord);
+        let (decoded, was_black) = match crate::indexed::decode(bytes, tones) {
+            Some((decoded, was_black)) => (decoded, Some(was_black)),
+            None => {
+                let mut decoded = decode_image(bytes)?;
+                let mut was_black = None;
+                if let crate::texels::Texels::Rgba8 { pixels, .. } = &mut decoded.texels {
+                    if !tones.is_empty() {
+                        was_black = Some(crate::empty_imagery::is_black_rgba8(pixels));
+                        crate::tone::apply(tones, pixels);
+                    }
+                }
+                (decoded, was_black)
+            }
+        };
+        let tex = reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded);
+        let black = was_black.unwrap_or_else(|| is_black(&tex));
+        return Ok((tex, black));
     }
     let on_grid = scheme.projection == Projection::Geographic;
     let decoded = crate::stored::decode(bytes, on_grid, stored)?;
     if decoded.rgba8().is_none() {
-        return Ok(decoded);
+        return Ok((decoded, false));
     }
-    Ok(reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded))
+    let tex = reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded);
+    let black = is_black(&tex);
+    Ok((tex, black))
 }
 
 /// Upsamples one quadrant of a parent imagery texture back to a full tile —
@@ -2507,6 +2545,66 @@ mod mosaic_coverage_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::{decode_and_reproject, decode_imagery, ImageryCoord, TilingScheme};
+    use crate::texels::StoredPlan;
+    use crate::tone::Tone;
+
+    /// A Mercator tile far from the equator, where resampling moves its rows.
+    const NORTH: ImageryCoord = ImageryCoord {
+        level: 3,
+        x: 4,
+        y: 1,
+    };
+
+    fn png(colour: impl Fn(u32) -> [u8; 3]) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(64, 64, |_, y| image::Rgb(colour(y)))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .expect("encode png");
+        out.into_inner()
+    }
+
+    /// Two marks, and a curve that makes a mix of them far lighter than
+    /// either.
+    fn tone() -> Tone {
+        Tone::through(
+            [([9; 3], 20), ([38; 3], 20)],
+            &[(0, 20), (9, 20), (20, 200), (27, 200), (38, 20), (255, 20)],
+        )
+        .expect("a tone")
+    }
+
+    #[test]
+    fn a_tile_of_one_mark_is_one_grey() {
+        let scheme = TilingScheme::web_mercator();
+        let tile = png(|_| [38; 3]);
+        let t = decode_imagery(&tile, &scheme, NORTH, StoredPlan::OFF, &[tone()]).expect("decodes");
+        let pixels = t.rgba8().expect("RGBA8").as_chunks::<4>().0;
+        assert_eq!(pixels.len(), 64 * 64);
+        assert!(pixels.iter().all(|p| *p == [20, 20, 20, 255]));
+    }
+
+    /// Resampling mixes rows, and a mix is no colour of the map's.
+    #[test]
+    fn a_tone_is_applied_before_resampling() {
+        let scheme = TilingScheme::web_mercator();
+        let tile = png(|y| if y % 2 == 0 { [9; 3] } else { [38; 3] });
+        let t = decode_imagery(&tile, &scheme, NORTH, StoredPlan::OFF, &[tone()]).expect("decodes");
+        let pixels = t.rgba8().expect("RGBA8").as_chunks::<4>().0;
+        assert!(pixels.iter().all(|p| *p == [20, 20, 20, 255]));
+    }
+
+    #[test]
+    fn without_tones_a_tile_is_decoded_as_before() {
+        let tile = png(|y| [y as u8, 38, 200 - y as u8]);
+        for scheme in [TilingScheme::web_mercator(), TilingScheme::geographic()] {
+            let before = decode_and_reproject(&tile, &scheme, NORTH).expect("decodes");
+            let t = decode_imagery(&tile, &scheme, NORTH, StoredPlan::OFF, &[]).expect("decodes");
+            assert_eq!((t.width, t.height), (before.width, before.height));
+            assert_eq!(t.texels, before.texels);
+        }
+    }
+
     /// The identity is the stack, in order — not the set.
     ///
     /// Layers blend in order and each paints over what is already there, so two

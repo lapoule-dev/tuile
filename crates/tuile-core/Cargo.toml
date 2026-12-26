@@ -29,6 +29,7 @@ libm = { workspace = true }
 # (photogrammetry) says so, and is drawn without shading by its facets.
 gltf = { workspace = true, features = ["KHR_materials_unlit"] }
 image = { workspace = true }
+png = { workspace = true }
 serde = { workspace = true }
 # Imagery stored already compressed (KTX 2.0, UASTC): read, transcoded or
 # unpacked on the CPU. Pure Rust, wasm-clean, no GPU dependency.

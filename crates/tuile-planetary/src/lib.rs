@@ -175,22 +175,6 @@ fn coarse_floor(
     ancestor(floor)
 }
 
-/// Whether a decoded texture is entirely black — a provider's "no imagery"
-/// sent as a picture.
-///
-/// Every texel, as [`tuile_core::empty_imagery::is_black_rgba8`] says — the
-/// same test a store applies to the bytes before it writes or serves them.
-/// Scanning costs nothing on a real picture: the first texel that is not
-/// black ends it. A black tile is not draped: the ground stands on the tile
-/// above instead.
-///
-/// Read on RGBA8 only: block-compressed texels are encoded after this check
-/// ran on their pixels, and are never called black here.
-pub(crate) fn is_opaque_black(tex: &DecodedTexture) -> bool {
-    tex.rgba8()
-        .is_some_and(tuile_core::empty_imagery::is_black_rgba8)
-}
-
 /// The imagery tile one level up that covers `c`.
 fn parent_of(c: ImageryCoord) -> ImageryCoord {
     ImageryCoord {
@@ -600,6 +584,20 @@ pub struct GlobeOptions {
     /// unpacks UASTC to RGBA8 and holds nothing as blocks. A JPEG or PNG
     /// tile ignores it.
     pub stored_imagery: tuile_core::texels::StoredPlan,
+    /// The styles of map this host knows, and the greys it shows each in: a
+    /// JPEG or PNG tile is given the tone whose marks most of its pixels
+    /// have, as it is decoded. A tile with no mark, and one stored already
+    /// compressed, is drawn as it came. At most
+    /// [`tuile_core::tone::MAX_TONES`], refused where they are stated
+    /// ([`tuile_core::tone::Tones::new`]); empty by default, and nothing
+    /// changes. Whether a tile is a provider's black "no data" is judged on
+    /// the tile as it came, before its tone.
+    ///
+    /// Marks are exact colours: a JPEG's compression seldom leaves one
+    /// exact, so in practice it is maps served as PNG that are toned. Each
+    /// tile picks its tone by its own pixels, so two neighbours may be
+    /// given different tones and differ at their seam.
+    pub tones: tuile_core::tone::Tones,
     /// Whether a terrain tile's normals are decoded and handed over with
     /// its mesh. True by default: a consumer that lights the ground needs
     /// them.
@@ -645,6 +643,7 @@ impl Default for GlobeOptions {
             imagery_by_stamp: false,
             imagery_plan: ImageryPlanHandle::default(),
             stored_imagery: tuile_core::texels::StoredPlan::default(),
+            tones: tuile_core::tone::Tones::default(),
             decode_normals: true,
             substitute: None,
             night: None,
@@ -1449,6 +1448,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                     coord: c,
                     stored: self.opts.imagery_plan.stored_or(self.opts.stored_imagery),
                     plan: self.opts.imagery_plan.get(),
+                    tones: self.opts.tones.clone(),
                 };
                 let (tex, black) = offload::run_portable(off.as_ref(), job)
                     .await
@@ -3371,6 +3371,40 @@ mod tests {
             fetch(SHARED).resident_format(),
             ImageryFormat::Rgba8,
             "what was decoded before keeps its mark"
+        );
+    }
+
+    /// The tones of the options are the ones a tile is decoded with.
+    #[test]
+    fn decoded_imagery_is_in_the_hosts_tone() {
+        use tuile_core::tone::{Tone, Tones};
+        let mut loader = gated_loader(Arc::default());
+        let tone = Tone::through([([40; 3], 16)], &[(0, 16), (255, 16)]).expect("a tone");
+        loader.opts.tones = Tones::new([tone]).expect("tones");
+        let tex = futures_executor::block_on(loader.fetch_imagery(SHARED))
+            .expect("a texture")
+            .1;
+        assert_eq!(tex.rgba8().expect("RGBA8")[..4], [16, 16, 16, 255]);
+    }
+
+    /// **A tile toned near black is not a provider's black "no data".** A
+    /// tone that shows a sea dark — down to a grey a black tile has — keeps
+    /// the tile itself: it is not counted black, nor drawn from its parent.
+    #[test]
+    fn a_tile_toned_near_black_is_kept() {
+        use tuile_core::empty_imagery::BLACK_LEVEL;
+        use tuile_core::tone::{Tone, Tones};
+        let mut loader = gated_loader(Arc::default());
+        let dark = BLACK_LEVEL - 1;
+        let tone = Tone::through([([40; 3], dark)], &[(0, dark), (255, dark)]).expect("a tone");
+        loader.opts.tones = Tones::new([tone]).expect("tones");
+        let (at, tex) =
+            futures_executor::block_on(loader.fetch_imagery(SHARED)).expect("a texture");
+        assert_eq!(at, SHARED, "drawn from another tile");
+        let pixels = tex.rgba8().expect("RGBA8");
+        assert!(
+            tuile_core::empty_imagery::is_black_rgba8(pixels),
+            "toned dark"
         );
     }
 
