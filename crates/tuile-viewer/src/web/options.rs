@@ -947,6 +947,7 @@ mod tests {
             "ui": false, "view": { "lon": 6.86, "lat": 45.83, "altitude": 6000 },
             "attribution": "bottom-left", "showUnsupportedMessage": false, "rememberView": false,
             "decodeWorkers": 0, "imageryCompression": "astc",
+            "gpuMemoryMib": 6144, "pictures": true, "airToggle": false,
             "sources": {
                 "catalog": { "url": "https://catalog.test/" },
                 "terrain": { "asset": 7 },
@@ -964,6 +965,9 @@ mod tests {
         assert!(!o.show_unsupported_message);
         assert!(!o.remember_view);
         assert_eq!(o.decode_workers, Some(0));
+        assert_eq!(o.gpu_memory_mib, Some(6144));
+        assert!(o.pictures);
+        assert!(!o.air_toggle);
         assert_eq!(
             o.imagery_compression,
             tuile_wgpu::ImageryCompression::Format(tuile_core::texels::BlockFormat::Astc4x4)
