@@ -4,7 +4,9 @@
 //! Cast shadows, headless: a wall standing on a floor, the sun low behind
 //! it, shades the floor on its far side when a frame asks for shadows —
 //! and a frame that asks for none, or for a strength of zero, draws the
-//! floor as it always did, byte for byte.
+//! floor as it always did, byte for byte. The sun's map exists only while
+//! shadows are drawn, and its bytes are what the frame charges the
+//! graphics budget.
 
 use glam::{DVec3, Mat4, Vec3};
 use tuile_core::content::{DecodedMesh, DecodedTexture, DecodedTileContent, MaterialDesc};
@@ -90,6 +92,11 @@ fn scene(wall: bool) -> DecodedTileContent {
 
 /// Looking down from `DISTANCE`, the sun where `TO_SUN` says, no air.
 fn view() -> ViewUniform {
+    view_with([0.2, 0.0, 0.0, 0.0])
+}
+
+/// [`view`], with the ground's `params`: its ambient and its diagnostic.
+fn view_with(params: [f32; 4]) -> ViewUniform {
     let proj = glam::camera::rh::proj::directx::perspective(50f32.to_radians(), 1.0, 0.1, 100.0);
     let look =
         glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, DISTANCE), Vec3::ZERO, Vec3::Y);
@@ -97,7 +104,7 @@ fn view() -> ViewUniform {
     ViewUniform {
         view_proj: (proj * look).to_cols_array(),
         sun_dir: [travel.x, travel.y, travel.z, 0.0],
-        params: [0.2, 0.0, 0.0, 0.0],
+        params,
         atmosphere: tuile_atmosphere::AerialPerspective {
             eye: [0.0, 0.0, DISTANCE, 0.0],
             ..Default::default()
@@ -115,15 +122,31 @@ const ALL_ROUND: [Vec3; 6] = [
     Vec3::NEG_Z,
 ];
 
+/// The side the tests hold the sun's map at.
+const SIDE: u32 = 1024;
+
 /// Renders `tile` once, with shadows of `strength` when `Some`, and reads
 /// the pixels back.
 fn render(
     gpu: &GpuContext,
-    renderer: &TileRenderer,
+    renderer: &mut TileRenderer,
     tile: &tuile_wgpu::PreparedTile,
     strength: Option<f32>,
 ) -> Vec<u8> {
-    renderer.set_view(&gpu.queue, &view());
+    render_with(gpu, renderer, tile, strength, &view())
+}
+
+/// [`render`], through `uniform`.
+fn render_with(
+    gpu: &GpuContext,
+    renderer: &mut TileRenderer,
+    tile: &tuile_wgpu::PreparedTile,
+    strength: Option<f32>,
+    uniform: &ViewUniform,
+) -> Vec<u8> {
+    renderer.set_view(&gpu.queue, uniform);
+    // The map is held while shadows are asked for, and let go of after.
+    renderer.hold_shadow_map(gpu, strength.map(|_| SIDE));
     // The sun's view is from the render origin, what the tile's positions
     // and the shader's `world` are from: here the scene's origin, not the
     // eye above it (the viewer draws from its eye, and fits from it).
@@ -134,7 +157,7 @@ fn render(
             [tile.bounding_sphere_from(ORIGIN)].into_iter(),
             &ALL_ROUND,
             1000.0,
-            renderer.shadow_side(),
+            renderer.shadow_side().expect("a map held"),
         )
         .expect("a sun view");
         ShadowFrame { view, strength }
@@ -143,7 +166,14 @@ fn render(
     if fit.is_some() {
         renderer.render_shadows(gpu, [tile].into_iter());
     }
+    let pixels = draw(gpu, renderer, tile);
+    renderer.set_shadows(&gpu.queue, None);
+    renderer.hold_shadow_map(gpu, None);
+    pixels
+}
 
+/// The frame's pass over `tile`, read back.
+fn draw(gpu: &GpuContext, renderer: &TileRenderer, tile: &tuile_wgpu::PreparedTile) -> Vec<u8> {
     let texture = |label, samples, format, usage| {
         gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -268,13 +298,17 @@ fn save(pixels: &[u8], name: &str) {
 #[test]
 fn a_wall_shades_the_floor_behind_it_and_only_when_asked() {
     let Some(gpu) = gpu() else { return };
-    let renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    if !renderer.shadows_available() {
+        eprintln!("SKIP: this device's ground stage has no unit for the sun's map");
+        return;
+    }
     let walled = prepare(&gpu, &scene(true), ORIGIN);
 
-    let without = render(&gpu, &renderer, &walled, None);
-    let shaded = render(&gpu, &renderer, &walled, Some(1.0));
-    let half = render(&gpu, &renderer, &walled, Some(0.5));
-    let none = render(&gpu, &renderer, &walled, Some(0.0));
+    let without = render(&gpu, &mut renderer, &walled, None);
+    let shaded = render(&gpu, &mut renderer, &walled, Some(1.0));
+    let half = render(&gpu, &mut renderer, &walled, Some(0.5));
+    let none = render(&gpu, &mut renderer, &walled, Some(0.0));
     save(&without, "shadows_off.png");
     save(&shaded, "shadows_on.png");
 
@@ -308,10 +342,14 @@ fn a_wall_shades_the_floor_behind_it_and_only_when_asked() {
 #[test]
 fn a_floor_alone_casts_nothing_on_itself() {
     let Some(gpu) = gpu() else { return };
-    let renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    if !renderer.shadows_available() {
+        eprintln!("SKIP: this device's ground stage has no unit for the sun's map");
+        return;
+    }
     let floor = prepare(&gpu, &scene(false), ORIGIN);
-    let without = render(&gpu, &renderer, &floor, None);
-    let shaded = render(&gpu, &renderer, &floor, Some(1.0));
+    let without = render(&gpu, &mut renderer, &floor, None);
+    let shaded = render(&gpu, &mut renderer, &floor, Some(1.0));
     // Flat ground under a low sun: the map holds the floor itself, which
     // the offset off its surface keeps from shading it. The same picture,
     // within the comparison filter's rounding.
@@ -319,4 +357,121 @@ fn a_floor_alone_casts_nothing_on_itself() {
         let (a, b) = (floor_at(&shaded, x), floor_at(&without, x));
         assert!(a.abs_diff(b) <= 2, "at {x}: {a} with shadows, {b} without");
     }
+}
+
+/// **The sun's map exists only while shadows are drawn, and what the frame
+/// charges the budget for it is its bytes.** A renderer makes none of its
+/// own accord; held, it is its side squared, four bytes a texel, which the
+/// frame's reservation carries (`ClientMessage::ReserveFrame`, as the
+/// viewer sends it beside its local tone); let go of, the charge is
+/// released. The imagery keeps the slots it had without any map: the
+/// map never takes one of theirs.
+#[test]
+fn the_suns_map_is_held_only_while_shadows_are_drawn_and_charged_for_it() {
+    use tuile_core::budget::{Budget, BudgetConfig, Bytes};
+    let Some(gpu) = gpu() else { return };
+    let units = gpu.device.limits().max_sampled_textures_per_shader_stage;
+    assert_eq!(
+        gpu.imagery_slots,
+        tuile_core::raster::imagery_slots_capped(
+            units - tuile_atmosphere::gpu::GROUND_TEXTURES,
+            tuile_core::raster::USEFUL_IMAGERY_SLOTS,
+        ),
+        "the imagery's slots are counted as without shadows"
+    );
+    let mut renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut budget = Budget::new(BudgetConfig::interactive(Bytes(2 << 30))).expect("a budget");
+    let mut charge = |renderer: &TileRenderer| {
+        budget
+            .reserve_frame(Bytes(renderer.shadow_map_bytes()))
+            .expect("within the pool");
+        budget.config().frame_reserved.0
+    };
+
+    // Off, as every renderer starts: no map, nothing charged.
+    assert_eq!(renderer.shadow_side(), None);
+    assert_eq!(renderer.shadow_map_bytes(), 0);
+    assert_eq!(charge(&renderer), 0);
+    if !renderer.shadows_available() {
+        // No unit for the map: nothing is ever held.
+        renderer.hold_shadow_map(&gpu, Some(SIDE));
+        assert_eq!((renderer.shadow_side(), charge(&renderer)), (None, 0));
+        return;
+    }
+
+    // On: the map's bytes, charged.
+    renderer.hold_shadow_map(&gpu, Some(SIDE));
+    let bytes = u64::from(SIDE).pow(2) * tuile_wgpu::SHADOW_TEXEL_BYTES;
+    assert_eq!(renderer.shadow_side(), Some(SIDE));
+    assert_eq!(renderer.shadow_map_bytes(), bytes);
+    assert_eq!(charge(&renderer), bytes);
+    // A step down: made again at the new side, the charge with it.
+    renderer.hold_shadow_map(&gpu, Some(SIDE / 2));
+    assert_eq!(renderer.shadow_map_bytes(), bytes / 4);
+    assert_eq!(charge(&renderer), bytes / 4);
+    // A side past what the device binds is the device's.
+    let most = gpu.device.limits().max_texture_dimension_2d;
+    renderer.hold_shadow_map(&gpu, Some(u32::MAX));
+    assert_eq!(renderer.shadow_side(), Some(most));
+    // Off again: let go of, released.
+    renderer.hold_shadow_map(&gpu, None);
+    assert_eq!(renderer.shadow_side(), None);
+    assert_eq!(charge(&renderer), 0);
+}
+
+/// The light a geometry view's pixel says reached the floor, as a share of
+/// the sun's on level ground: the view draws `0.15 + 0.85 · lambert`,
+/// linear, into an sRGB target.
+fn sun_share_of(pixel: u8) -> f32 {
+    let encoded = f32::from(pixel) / 255.0;
+    let linear = if encoded <= 0.04045 {
+        encoded / 12.92
+    } else {
+        ((encoded + 0.055) / 1.055).powf(2.4)
+    };
+    let lambert = TO_SUN.normalize().z;
+    (linear - 0.15) / (0.85 * lambert)
+}
+
+/// **A cast shadow takes the sun it is asked to, measured; the lit side is
+/// untouched.** In the geometry view (flat light, no imagery, no air) the
+/// floor behind the wall gets none of the sun at a strength of one, half
+/// at a half, and the floor before it all of it, exactly as without
+/// shadows. The bounds are the comparison filter's and the target's
+/// rounding: one step of eight bits is about 1 % of the sun here.
+#[test]
+fn a_cast_shadow_takes_the_measured_share_of_the_sun() {
+    let Some(gpu) = gpu() else { return };
+    let mut renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    if !renderer.shadows_available() {
+        eprintln!("SKIP: this device's ground stage has no unit for the sun's map");
+        return;
+    }
+    let walled = prepare(&gpu, &scene(true), ORIGIN);
+    let geometry = view_with([0.2, 3.0, 0.0, 0.0]);
+    let lit = render_with(&gpu, &mut renderer, &walled, None, &geometry);
+    let shaded = render_with(&gpu, &mut renderer, &walled, Some(1.0), &geometry);
+    let half = render_with(&gpu, &mut renderer, &walled, Some(0.5), &geometry);
+    let (behind, before) = (-1.5, 2.5);
+    let share = |pixels: &[u8], x| sun_share_of(floor_at(pixels, x));
+    assert!(
+        (0.97..=1.03).contains(&share(&lit, behind)),
+        "without shadows the floor has the sun: {}",
+        share(&lit, behind)
+    );
+    assert!(
+        share(&shaded, behind) <= 0.03,
+        "in the shadow, none of it: {}",
+        share(&shaded, behind)
+    );
+    assert!(
+        (0.47..=0.53).contains(&share(&half, behind)),
+        "at a half strength, half of it: {}",
+        share(&half, behind)
+    );
+    assert_eq!(
+        floor_at(&shaded, before),
+        floor_at(&lit, before),
+        "the floor the sun reaches is lit as without shadows"
+    );
 }

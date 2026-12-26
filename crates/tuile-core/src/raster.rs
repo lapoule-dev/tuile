@@ -922,6 +922,11 @@ pub fn imagery_slots(max_sampled_textures_per_stage: u32) -> u32 {
     imagery_slots_capped(max_sampled_textures_per_stage, USEFUL_IMAGERY_SLOTS)
 }
 
+/// The textures a tile binds beside its imagery in the ground's fragment
+/// stage: its own base colour and its sea texture. What
+/// [`imagery_slots_capped`] counts out of the stage before the imagery.
+pub const TILE_TEXTURES: u32 = 2;
+
 /// How many imagery slots to build a shader for, given what the device reports
 /// and the most the host is willing to pay for.
 ///
@@ -935,10 +940,8 @@ pub fn imagery_slots(max_sampled_textures_per_stage: u32) -> u32 {
 /// tile's own base colour, and its sea texture (the water mask and what a
 /// renderer derives from it).
 pub fn imagery_slots_capped(max_sampled_textures_per_stage: u32, cap: u32) -> u32 {
-    /// The tile's own base-colour texture and its sea texture share the stage.
-    const RESERVED: u32 = 2;
     max_sampled_textures_per_stage
-        .saturating_sub(RESERVED)
+        .saturating_sub(TILE_TEXTURES)
         .clamp(MIN_IMAGERY_SLOTS, cap.max(MIN_IMAGERY_SLOTS))
 }
 

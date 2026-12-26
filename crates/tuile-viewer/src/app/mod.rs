@@ -334,6 +334,10 @@ pub struct App {
     sea: Option<tuile_sea::SeaField>,
     /// The shadows a host asks for ([`crate::HostFrame::shadows`]).
     shadows: Option<tuile_wgpu::Shadows>,
+    /// Why the host's shadows were last not drawn, while they are not: no
+    /// unit for the sun's map on this device, memory short, nothing granted
+    /// by the budget. Logged when it changes.
+    shadows_refused: Option<&'static str>,
     /// The sun's map the last frame was drawn with, for the status line:
     /// a texel on the ground, the reach, the sun's height over the eye's
     /// horizon, in metres, metres and degrees — `None` without shadows.
@@ -603,6 +607,7 @@ impl App {
             atmosphere,
             sea: None,
             shadows: None,
+            shadows_refused: None,
             sun_map: None,
             air: config.air.viewer,
             active: None,
@@ -1037,10 +1042,7 @@ impl App {
         // not (`ViewState::casting`), so that the sun's map holds a ridge
         // above the frame as well as the ground under it. Priced as the
         // eye prices; drawn, off screen, and into the sun's map.
-        if let (Some(_), Some(first)) = (
-            self.shadows.filter(|shadows| shadows.strength > 0.0),
-            views.first().copied(),
-        ) {
+        if let (Ok(Some(_)), Some(first)) = (self.shadows_drawn(), views.first().copied()) {
             // Over the ground, as the sun's map is fitted (`frame.rs`).
             let height = self.controller.height_above_ground().max(1.0);
             views.push(first.casting(tuile_core::traversal::Casting {
@@ -1178,6 +1180,32 @@ impl App {
     /// camera, the traversal, picking and the gestures all measure against.
     pub(super) fn viewport(&self) -> (f64, f64) {
         credits::view_of(self.frame_size(), self.credits.height())
+    }
+
+    /// The shadows this frame draws: the host's ([`crate::HostFrame::shadows`])
+    /// at a strength above nothing — `Ok(None)` when it asks for none — or,
+    /// when they cannot be drawn, why: the device's ground stage has no unit
+    /// to spare for the sun's map (WebGL2, the WebGPU baseline), or the
+    /// device is short of memory, when the budget sheds what the ground is
+    /// whole without. Refused shadows are no hole: the ground is lit as
+    /// without them.
+    fn shadows_drawn(&self) -> Result<Option<tuile_wgpu::Shadows>, &'static str> {
+        let Some(shadows) = self.shadows.filter(|shadows| shadows.strength > 0.0) else {
+            return Ok(None);
+        };
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| !active.renderer.shadows_available())
+        {
+            return Err(
+                "this device's ground stage has no texture unit to spare for the sun's map",
+            );
+        }
+        if self.squeezed_at.is_some() {
+            return Err("the device is short of memory");
+        }
+        Ok(Some(shadows))
     }
 
     /// The whole frame, in device pixels, credits bar included.

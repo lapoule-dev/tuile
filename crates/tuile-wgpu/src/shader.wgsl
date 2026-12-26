@@ -48,8 +48,15 @@ struct SunMap {
     shadow: vec4f,
 }
 @group(0) @binding(2) var<uniform> sun_map: SunMap;
-@group(0) @binding(3) var shadow_map: texture_depth_2d;
-@group(0) @binding(4) var shadow_samp: sampler_comparison;
+// The map and its comparison, where the stage has a unit for them
+// (`context::shadow_unit`); none where it has not.
+//#SHADOW_BINDINGS
+
+// One comparison against the sun's map: 1 where nothing in it at `uv` is
+// nearer the sun than `depth`. Always 1 on a stage without the map.
+fn shadow_compare(uv: vec2f, depth: f32) -> f32 {
+    //#SHADOW_COMPARE
+}
 
 // How many rows of strips a tile carries for one state of its stitching, and
 // how far into the tile a correction reaches: both set from the Rust side
@@ -335,7 +342,7 @@ fn sunlit(p: vec3f, n: vec3f) -> f32 {
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
             let to = uv + vec2f(f32(i), f32(j)) * texel;
-            lit += textureSampleCompareLevel(shadow_map, shadow_samp, to, at.z);
+            lit += shadow_compare(to, at.z);
         }
     }
     // Towards where they stop, shadows fade: no line across the ground

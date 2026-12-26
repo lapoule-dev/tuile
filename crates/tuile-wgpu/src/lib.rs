@@ -34,8 +34,8 @@ pub use compress::{
     DEFAULT_ENCODE_LEVEL, MAX_ENCODE_LEVEL,
 };
 pub use context::{
-    adapter_summary, switchable_features, AdapterChoice, ContextError, GpuContext, ImageryTextures,
-    DEPTH_FORMAT, SAMPLES, SHADOW_TEXTURES, TEXTURE_FORMAT,
+    adapter_summary, shadow_unit, switchable_features, AdapterChoice, ContextError, GpuContext,
+    ImageryTextures, DEPTH_FORMAT, SAMPLES, SHADOW_TEXTURES, TEXTURE_FORMAT,
 };
 pub use host::{view_proj_from_world, DepthDirection, HostFrame, HostPass, TargetLayout};
 pub use ops::UploadOps;
@@ -52,7 +52,7 @@ pub use pump::{
 pub use readback::{MappedFrame, Readback, ReadbackRing};
 pub use renderer::{
     sky_wgsl, LineVertex, SeaFrame, ShadowFrame, Shadows, SkyLightRead, TileRenderer, ViewUniform,
-    SHADOW_SIDE,
+    SHADOW_TEXEL_BYTES,
 };
 pub use scene_light::{
     ground_params, ground_view, haze_strength, sky_still, Lighting, SceneLight, GROUND_AMBIENT,
@@ -67,5 +67,5 @@ pub use surface::{
 };
 pub use targets::FrameTargets;
 pub use tone::{is_scene_format, scene_features, scene_format, TonePath};
-pub use tuile_core::sun_map::{shadow_reach, SunView};
+pub use tuile_core::sun_map::{needed_side, shadow_reach, side_within, SunView};
 pub use world_overlay::{Picture, WorldOverlayError, WorldOverlayRenderer, WorldOverlayView};

@@ -475,8 +475,9 @@ impl App {
             atmosphere.look.highlight_knee,
         );
         // What it holds, off the budget's pool, whenever that changes: the
-        // frame made, the window resized.
-        let bytes = active.targets.local_tone_bytes();
+        // frame made, the window resized — and the sun's map, while shadows
+        // are drawn, made, resized or let go of.
+        let bytes = active.targets.local_tone_bytes() + active.renderer.shadow_map_bytes();
         if bytes != self.frame_reserved {
             self.frame_reserved = bytes;
             super::gestures::Carry::send(
@@ -783,6 +784,8 @@ impl App {
         };
         let labels_on = self.tile_labels.forced
             || super::tile_labels::WITH_LEVEL_VIEWS.contains(&self.views.diagnostic);
+        // The host's shadows, where this frame can draw them.
+        let drawn_shadows = self.shadows_drawn();
         let active = self.active.as_mut()?;
         // For any selected tile not yet uploaded, fall back to its nearest ready
         // ancestor so refinement never flashes the background.
@@ -844,38 +847,74 @@ impl App {
             tile.open_under(&active.gpu, opening);
         }
         active.renderer.set_ground_cut(opening.is_some());
-        // The sun's map, when a host asked for shadows: fitted to the ground
-        // this frame draws, as the film fits its own (`tuile_film_gpu`'s
-        // `sun_of`), and drawn before the frame's pass, which reads it. The
-        // render origin is the eye (`view_uniforms`), so the spheres and the
-        // view are from it; the reach is the film's rule, from the eye's
-        // height over the ground under it: over the ellipsoid, an eye
-        // 400 m above a 3 800 m summit got a map 60 km wide, 16 m a texel,
-        // and a summit's shadow redrawn differently as each frame's camera
-        // refitted it. The map reaches past the camera's box toward the sun, for the casters
-        // this frame selected off screen (`ViewState::casting`).
-        let sun_fit = self
-            .shadows
-            .filter(|shadows| shadows.strength > 0.0)
-            .and_then(|shadows| {
-                let view = views.first()?;
-                let to_sun = -glam::Vec3::from_slice(&view.sun_dir[..3]);
-                let casters = drawn.exact.iter().chain(drawn.fallback.iter());
-                let spheres = casters.map(|tile| tile.bounding_sphere_from(eye));
-                let height = self.controller.height_above_ground().max(1.0);
-                tuile_wgpu::SunView::fitted_with_casters(
-                    to_sun,
-                    eye,
-                    spheres,
-                    &camera_rays(&self.controller.camera, picture.aspect() as f32),
-                    tuile_wgpu::shadow_reach(height),
-                    active.renderer.shadow_side(),
-                )
-                .map(|view| tuile_wgpu::ShadowFrame {
-                    view,
-                    strength: shadows.strength,
-                })
+        // The sun's map, when a host's shadows are drawn: fitted to the
+        // ground this frame draws, as the film fits its own
+        // (`tuile_film_gpu`'s `sun_of`), and drawn before the frame's pass,
+        // which reads it. The render origin is the eye (`view_uniforms`),
+        // so the spheres and the view are from it; the reach is the film's
+        // rule, from the eye's height over the ground under it: over the
+        // ellipsoid, an eye 400 m above a 3 800 m summit got a map 60 km
+        // wide, 16 m a texel, and a summit's shadow redrawn differently as
+        // each frame's camera refitted it. The map reaches past the
+        // camera's box toward the sun, for the casters this frame selected
+        // off screen (`ViewState::casting`).
+        //
+        // The map exists only while shadows are drawn. Its side is the
+        // host's, or what the view needs (`sun_map::needed_side`), and
+        // never more than the device binds nor than the graphics budget
+        // grants the frame: what the pool's hard limit leaves beside the
+        // local tone, the bound the budget holds a frame's reservation to
+        // (`Budget::reserve_frame`). Its bytes are charged with the local
+        // tone's (`upload_the_view`).
+        let mut refused = drawn_shadows.err();
+        let sun_fit = drawn_shadows.ok().flatten().and_then(|shadows| {
+            let view = views.first()?;
+            let to_sun = -glam::Vec3::from_slice(&view.sun_dir[..3]);
+            let spheres = || {
+                drawn
+                    .exact
+                    .iter()
+                    .chain(drawn.fallback.iter())
+                    .map(|tile| tile.bounding_sphere_from(eye))
+            };
+            let height = self.controller.height_above_ground().max(1.0);
+            let rays = camera_rays(&self.controller.camera, picture.aspect() as f32);
+            let reach = tuile_wgpu::shadow_reach(height);
+            // Fitted on a map one texel across, the texel is the width.
+            let fit = |side| {
+                tuile_wgpu::SunView::fitted_with_casters(to_sun, eye, spheres(), &rays, reach, side)
+            };
+            let width = f64::from(fit(1)?.texel);
+            let seen = tuile_wgpu::SunView::fitted(to_sun, eye, spheres(), &rays, reach, 1)
+                .map_or(width, |seen| f64::from(seen.texel));
+            let needed = shadows.side.unwrap_or_else(|| {
+                tuile_wgpu::needed_side((picture.width, picture.height), width, seen)
             });
+            let pool = self.profile.budget().pool.hard_limit.0;
+            let granted = tuile_wgpu::side_within(
+                pool.saturating_sub(active.targets.local_tone_bytes()),
+                tuile_wgpu::SHADOW_TEXEL_BYTES,
+            );
+            let side = needed.min(granted);
+            if side == 0 {
+                refused = Some("the graphics budget grants the sun's map nothing");
+                return None;
+            }
+            active.renderer.hold_shadow_map(&active.gpu, Some(side));
+            let side = active.renderer.shadow_side()?;
+            fit(side).map(|view| tuile_wgpu::ShadowFrame {
+                view,
+                strength: shadows.strength,
+            })
+        });
+        if refused != self.shadows_refused {
+            match refused {
+                Some(why) => tracing::warn!("the host's shadows are not drawn: {why}"),
+                None if self.shadows.is_some() => tracing::info!("the host's shadows are drawn"),
+                None => {}
+            }
+            self.shadows_refused = refused;
+        }
         self.sun_map = sun_fit.map(|fit| {
             let up = eye.normalize().as_vec3();
             let to_sun = -glam::Vec3::from_slice(&views[0].sun_dir[..3]);
@@ -896,6 +935,10 @@ impl App {
                 &active.gpu,
                 drawn.exact.iter().chain(drawn.fallback.iter()).copied(),
             );
+        } else {
+            // No frame reads it from here on (`set_shadows` above): the
+            // map goes, and its charge with it.
+            active.renderer.hold_shadow_map(&active.gpu, None);
         }
         // The floor behind the draw set, each tile in its own drape: `resolve`
         // has brought it onto the render origin with everything else.

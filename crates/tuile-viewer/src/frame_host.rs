@@ -620,7 +620,10 @@ pub struct HostFrame<'a> {
     /// other ground stands between it and the sun, read off a map of the
     /// ground's depth down the sun's rays drawn before each frame, as the
     /// film draws its own. Kept until the host sets it again; `None`, the
-    /// default, draws none and costs nothing.
+    /// default, draws none and costs nothing: no map is made. While drawn,
+    /// the map is charged to the graphics budget with the frame; where the
+    /// device has no unit for it, or is short of memory, the shadows are
+    /// refused, logged, and the ground lit as without them.
     pub shadows: &'a mut Option<tuile_wgpu::Shadows>,
     /// The wall's present, Unix seconds UTC: what the clock's methods take.
     pub wall: f64,

@@ -190,6 +190,55 @@ impl SunView {
     }
 }
 
+/// The side, in texels, the sun's map needs for a frame `pixels` across
+/// (width, height), when the map is `width` metres wide and the ground the
+/// camera sees within reach, of it, `seen` metres wide (the same fit
+/// without the casters' reach toward the sun, [`SunView::fitted`]): as
+/// many texels over the ground seen as the screen has pixels to show it,
+/// `√(w·h)` across, and the map wider by what it holds past that ground.
+/// Finer than that, no pixel tells two texels apart on average; a single
+/// map over a perspective view is still coarser than a pixel on the
+/// nearest ground and finer on the farthest. On the ladder of sides four
+/// rungs to a doubling, rounded up, so that the side changes once a rung
+/// and not with every frame's fit.
+pub fn needed_side(pixels: (u32, u32), width: f64, seen: f64) -> u32 {
+    let across = libm::sqrt(f64::from(pixels.0) * f64::from(pixels.1));
+    let wider = if seen > 0.0 && width > seen {
+        width / seen
+    } else {
+        1.0
+    };
+    rung(across * wider, libm::ceil)
+}
+
+/// The largest side, in texels, on the same ladder ([`needed_side`]), of a
+/// map of `texel_bytes` a texel that holds no more than `bytes`: what the
+/// graphics budget grants the map bounds its side. Zero when not even one
+/// texel fits.
+pub fn side_within(bytes: u64, texel_bytes: u64) -> u32 {
+    let texels = bytes / texel_bytes.max(1);
+    if texels == 0 {
+        return 0;
+    }
+    let side = rung(libm::sqrt(texels as f64), libm::floor);
+    // A rung rounded to whole texels may pass the bytes by one: step down.
+    let mut side = u64::from(side);
+    while side * side > texels {
+        side -= 1;
+    }
+    side as u32
+}
+
+/// `side` on the ladder four rungs to a doubling, `round` choosing the
+/// rung (up or down), in whole texels, at least one.
+fn rung(side: f64, round: fn(f64) -> f64) -> u32 {
+    if !(side.is_finite() && side >= 1.0) {
+        return 1;
+    }
+    let side = libm::exp2(round(libm::log2(side) * 4.0) / 4.0);
+    libm::round(side).clamp(1.0, f64::from(u32::MAX)) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,5 +406,34 @@ mod tests {
         // What is drawn is all behind the camera: nothing shows a shadow.
         let behind = [(DVec3::new(5000.0, 0.0, 0.0), 300.0)].into_iter();
         assert!(SunView::fitted(Vec3::Z, EYE, behind, &[Vec3::NEG_X], 3000.0, 1024).is_none());
+    }
+
+    /// The map's side follows the screen: `√(w·h)` over the ground seen,
+    /// wider by what the casters add, on the ladder, and never past what
+    /// the budget's bytes hold.
+    #[test]
+    fn the_maps_side_follows_the_screen_and_the_budget() {
+        let hd = needed_side((1920, 1080), 6_000.0, 6_000.0);
+        let across = (1920.0f64 * 1080.0).sqrt();
+        assert!(
+            f64::from(hd) >= across && f64::from(hd) < across * 2f64.powf(0.25) + 1.0,
+            "{hd}"
+        );
+        // Twice the ground for the casters: twice the side, within a rung.
+        let wide = needed_side((1920, 1080), 12_000.0, 6_000.0);
+        assert!(
+            f64::from(wide) >= 2.0 * across
+                && f64::from(wide) < 2.0 * across * 2f64.powf(0.25) + 1.0
+        );
+        // A larger screen asks for more, a smaller for less.
+        assert!(needed_side((3840, 2160), 6_000.0, 6_000.0) > hd);
+        assert!(needed_side((640, 360), 6_000.0, 6_000.0) < hd);
+        // What the bytes hold, four a texel.
+        for bytes in [0u64, 3, 4, 1 << 20, 64 << 20, 12_345_678] {
+            let side = u64::from(side_within(bytes, 4));
+            assert!(side * side * 4 <= bytes, "{bytes}: {side}");
+            assert!(bytes < 4 || side >= 1);
+        }
+        assert_eq!(side_within(64 << 20, 4), 4096);
     }
 }

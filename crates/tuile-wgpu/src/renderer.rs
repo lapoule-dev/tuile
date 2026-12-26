@@ -143,12 +143,19 @@ pub struct TileRenderer {
     /// unless [`TileRenderer::set_shadows`] says so.
     sun_buf: wgpu::Buffer,
     sun_bg: wgpu::BindGroup,
-    /// The sun's map: the ground's depth down the sun's rays, drawn by
-    /// [`TileRenderer::render_shadows`] through `vs_sun`, `shadow_side`
-    /// texels across, read by the ground through a comparison sampler.
+    /// What draws the sun's map: the ground's depth down the sun's rays,
+    /// through `vs_sun` ([`TileRenderer::render_shadows`]).
     sun_pipeline: wgpu::RenderPipeline,
-    shadow_view: wgpu::TextureView,
-    shadow_side: u32,
+    /// The sun's map, only while a host's shadows are drawn
+    /// ([`TileRenderer::hold_shadow_map`]): none is made before, and it is
+    /// let go of when they stop.
+    shadow_map: Option<ShadowMap>,
+    /// How the ground reads the map, and what group 0 binds in its place
+    /// while there is none — a depth texture of one texel, never read (the
+    /// uniform says no shadows) — where the stage has a unit for the map
+    /// ([`GpuContext::shadow_unit`]); `None` where it has not, and the
+    /// ground is built without the binding.
+    shadow_binding: Option<ShadowBinding>,
     line_buf: Option<(wgpu::Buffer, u32)>,
     /// Point clouds: their pipeline and the frame's size law
     /// ([`Self::set_points`]).
@@ -175,13 +182,43 @@ pub struct Shadows {
     /// How much of the sun a shadow takes, 0 to 1: 1 leaves the shaded
     /// ground its ambient light alone.
     pub strength: f32,
+    /// The side of the sun's map, in texels, where the host states it.
+    /// `None`, the default, derives it from the view
+    /// ([`tuile_core::sun_map::needed_side`]). Stated or derived, it is
+    /// never more than the device binds nor than the graphics budget
+    /// grants the frame ([`tuile_core::sun_map::side_within`]).
+    pub side: Option<u32>,
 }
 
 impl Default for Shadows {
     fn default() -> Self {
-        Self { strength: 1.0 }
+        Self {
+            strength: 1.0,
+            side: None,
+        }
     }
 }
+
+/// The sun's map while shadows are drawn: its texture, `side` texels
+/// across, and group 0 bound with it.
+struct ShadowMap {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    side: u32,
+    view_bg: wgpu::BindGroup,
+}
+
+/// How the ground's group 0 binds the sun's map, where the stage has a unit
+/// for it: the comparison sampler, and the one-texel texture bound while
+/// there is no map.
+struct ShadowBinding {
+    sampler: wgpu::Sampler,
+    _placeholder: wgpu::Texture,
+    placeholder_view: wgpu::TextureView,
+}
+
+/// The bytes a texel of the sun's map holds: its format's, 32-bit depth.
+pub const SHADOW_TEXEL_BYTES: u64 = 4;
 
 /// The sun's map a frame draws its shadows with: what
 /// [`TileRenderer::set_shadows`] packs. The view is fitted from the frame's
@@ -192,9 +229,6 @@ pub struct ShadowFrame {
     pub view: SunView,
     pub strength: f32,
 }
-
-/// The side of the sun's map, in texels, unless the device binds less.
-pub const SHADOW_SIDE: u32 = 4096;
 
 /// The sea a frame draws, seen from its render origin: what
 /// [`TileRenderer::set_sea`] packs.
@@ -236,13 +270,17 @@ impl TileRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("tuile ground"),
-                source: wgpu::ShaderSource::Wgsl(ground_wgsl(gpu.imagery_slots, true).into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    ground_wgsl(gpu.imagery_slots, true, gpu.shadow_unit).into(),
+                ),
             });
         let dry_shader = gpu.ground_without_sea.then(|| {
             gpu.device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("tuile ground, no sea"),
-                    source: wgpu::ShaderSource::Wgsl(ground_wgsl(gpu.imagery_slots, false).into()),
+                    source: wgpu::ShaderSource::Wgsl(
+                        ground_wgsl(gpu.imagery_slots, false, gpu.shadow_unit).into(),
+                    ),
                 })
         });
         // The physical atmosphere: the ground reads its tables (group 3),
@@ -537,34 +575,29 @@ impl TileRenderer {
                 multiview_mask: None,
                 cache: None,
             });
-        let shadow_side = SHADOW_SIDE.min(gpu.device.limits().max_texture_dimension_2d);
-        let shadow_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("tuile shadow map"),
-            size: wgpu::Extent3d {
-                width: shadow_side,
-                height: shadow_side,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: SHADOW_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let shadow_view = shadow_texture.create_view(&Default::default());
-        // Lit where the map holds nothing nearer the sun: the comparison
-        // passes where the fragment's depth is at most the map's.
-        let shadow_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("tuile shadow sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            compare: Some(wgpu::CompareFunction::LessEqual),
-            ..Default::default()
+        // How the ground reads the map, where its stage has the unit: the
+        // map itself is made only when a host's shadows are drawn.
+        let shadow_binding = gpu.shadow_unit.then(|| {
+            // Lit where the map holds nothing nearer the sun: the comparison
+            // passes where the fragment's depth is at most the map's.
+            let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("tuile shadow sampler"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                address_mode_w: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                compare: Some(wgpu::CompareFunction::LessEqual),
+                ..Default::default()
+            });
+            let placeholder = shadow_texture(gpu, 1, "tuile no shadow map");
+            let placeholder_view = placeholder.create_view(&Default::default());
+            ShadowBinding {
+                sampler,
+                _placeholder: placeholder,
+                placeholder_view,
+            }
         });
 
         let line_shader = gpu
@@ -727,32 +760,13 @@ impl TileRenderer {
                 contents: bytemuck::bytes_of(&SunMapUniform::default()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
-        let view_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tuile view"),
-            layout: &gpu.view_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: view_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: sea_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: crate::context::SUN_MAP_BINDING,
-                    resource: sun_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: crate::context::SUN_MAP_BINDING + 1,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: crate::context::SUN_MAP_BINDING + 2,
-                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
-                },
-            ],
-        });
+        let view_bg = view_bind_group(
+            gpu,
+            [&view_buf, &sea_buf, &sun_buf],
+            shadow_binding
+                .as_ref()
+                .map(|b| (&b.placeholder_view, &b.sampler)),
+        );
         let sun_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tuile sun"),
             layout: &gpu.sun_bgl,
@@ -780,8 +794,8 @@ impl TileRenderer {
             sun_buf,
             sun_bg,
             sun_pipeline,
-            shadow_view,
-            shadow_side,
+            shadow_map: None,
+            shadow_binding,
             line_buf: None,
             points,
         }
@@ -802,34 +816,105 @@ impl TileRenderer {
         self.points.sized()
     }
 
-    /// The side of the sun's map, in texels: what [`SunView::fitted`] is
-    /// given.
-    pub fn shadow_side(&self) -> u32 {
-        self.shadow_side
+    /// Whether this renderer can draw cast shadows at all: where the
+    /// ground's stage has a texture unit for the sun's map once the imagery
+    /// has all of its slots ([`GpuContext::shadow_unit`]). Not on WebGL2
+    /// or the WebGPU baseline: there a host's shadows are refused, and the
+    /// imagery keeps every slot.
+    pub fn shadows_available(&self) -> bool {
+        self.shadow_binding.is_some()
+    }
+
+    /// The side of the sun's map, in texels, while there is one
+    /// ([`Self::hold_shadow_map`]): what [`SunView::fitted`] is given.
+    pub fn shadow_side(&self) -> Option<u32> {
+        self.shadow_map.as_ref().map(|map| map.side)
+    }
+
+    /// The GPU bytes the sun's map holds: its side squared, four bytes a
+    /// texel; zero without one. What the frame charges the graphics budget
+    /// for it, beside its local tone (`ClientMessage::ReserveFrame`).
+    pub fn shadow_map_bytes(&self) -> u64 {
+        self.shadow_side()
+            .map_or(0, |side| u64::from(side).pow(2) * SHADOW_TEXEL_BYTES)
+    }
+
+    /// Group 0 as the ground's passes bind it: with the sun's map while
+    /// one is held, with the one-texel stand-in (or no map binding at all)
+    /// while not.
+    fn group0(&self) -> &wgpu::BindGroup {
+        self.shadow_map
+            .as_ref()
+            .map_or(&self.view_bg, |map| &map.view_bg)
+    }
+
+    /// Holds the sun's map at `side` texels across — made when there is
+    /// none, made again when the side changes — or lets it go (`None`).
+    /// A side past what the device binds is the device's. Where shadows
+    /// are not available ([`Self::shadows_available`]) nothing is held.
+    ///
+    /// Never a gap: the new map is made and bound before the old one is
+    /// let go of, and a frame reads a map only while [`Self::set_shadows`]
+    /// says so — call it with `None` before letting the map go, and draw
+    /// the new map ([`Self::render_shadows`]) before the frame's pass.
+    pub fn hold_shadow_map(&mut self, gpu: &GpuContext, side: Option<u32>) {
+        let Some(binding) = &self.shadow_binding else {
+            return;
+        };
+        let side = side.map(|side| side.clamp(1, gpu.device.limits().max_texture_dimension_2d));
+        if side == self.shadow_side() {
+            return;
+        }
+        // The new map is in place before the old one goes.
+        self.shadow_map = side.map(|side| {
+            let texture = shadow_texture(gpu, side, "tuile shadow map");
+            let view = texture.create_view(&Default::default());
+            let view_bg = view_bind_group(
+                gpu,
+                [&self.view_buf, &self.sea_buf, &self.sun_buf],
+                Some((&view, &binding.sampler)),
+            );
+            ShadowMap {
+                _texture: texture,
+                view,
+                side,
+                view_bg,
+            }
+        });
+        if self.shadow_map.is_none() {
+            // Nothing reads a map from here on.
+            gpu.queue
+                .write_buffer(&self.sun_buf, 0, bytemuck::bytes_of(&[[0.0f32; 4]; 5]));
+        }
     }
 
     /// The sun's map this frame reads its shadows from — or none, the
     /// default, which lights the ground as if nothing stood before the sun
-    /// and reads nothing. With one, call [`Self::render_shadows`] before
+    /// and reads nothing. With one, hold a map first
+    /// ([`Self::hold_shadow_map`]) and call [`Self::render_shadows`] before
     /// the frame's pass, with the tiles the frame draws: the map is theirs.
+    /// Without a map held, a frame has no shadows whatever it is given.
     pub fn set_shadows(&self, queue: &wgpu::Queue, shadows: Option<&ShadowFrame>) {
-        let uniform = match shadows {
-            Some(frame) if frame.strength > 0.0 => SunMapUniform {
-                view_proj: frame.view.view_proj.to_cols_array_2d(),
-                shadow: [
+        let uniform = match (shadows, self.shadow_side()) {
+            (Some(frame), Some(side)) if frame.strength > 0.0 => (
+                frame.view.view_proj.to_cols_array_2d(),
+                [
                     frame.strength.clamp(0.0, 1.0),
                     frame.view.texel,
-                    self.shadow_side as f32,
+                    side as f32,
                     frame.view.reach,
                 ],
-            },
-            _ => SunMapUniform::default(),
+            ),
+            _ => ([[0.0; 4]; 4], [0.0; 4]),
         };
-        queue.write_buffer(&self.sun_buf, 0, bytemuck::bytes_of(&uniform));
+        let mut bytes = [[0.0f32; 4]; 5];
+        bytes[..4].copy_from_slice(&uniform.0);
+        bytes[4] = uniform.1;
+        queue.write_buffer(&self.sun_buf, 0, bytemuck::bytes_of(&bytes));
     }
 
-    /// Draws the sun's map: `tiles`' depth down the sun's rays, through the
-    /// view [`Self::set_shadows`] was last given — on its own encoder,
+    /// Draws the sun's map, where one is held: `tiles`' depth down the
+    /// sun's rays, through the view [`Self::set_shadows`] was last given — on its own encoder,
     /// submitted here, so that the frame's pass that follows reads it.
     /// Every tile the frame draws as ground belongs in `tiles`: what is not
     /// drawn here casts no shadow.
@@ -838,6 +923,9 @@ impl TileRenderer {
         gpu: &GpuContext,
         tiles: impl Iterator<Item = &'t PreparedTile>,
     ) {
+        let Some(map) = &self.shadow_map else {
+            return;
+        };
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -848,7 +936,7 @@ impl TileRenderer {
                 label: Some("tuile sun map"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
+                    view: &map.view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1099,7 +1187,7 @@ impl TileRenderer {
         let ground = self.ground();
         let (alone, sharing): (Vec<_>, Vec<_>) = tiles.partition(|t| t.alone);
         pass.set_stencil_reference(OWNED);
-        pass.set_bind_group(0, &self.view_bg, &[]);
+        pass.set_bind_group(0, self.group0(), &[]);
         pass.set_bind_group(3, &self.ground_air_bg, &[]);
         for (pipeline, tiles) in [(&ground.pipeline, alone), (&ground.fallback, sharing)] {
             pass.set_pipeline(pipeline);
@@ -1123,7 +1211,7 @@ impl TileRenderer {
     ) {
         pass.set_stencil_reference(OWNED);
         pass.set_pipeline(&self.ground().background);
-        pass.set_bind_group(0, &self.view_bg, &[]);
+        pass.set_bind_group(0, self.group0(), &[]);
         pass.set_bind_group(3, &self.ground_air_bg, &[]);
         for tile in tiles {
             pass.set_bind_group(1, &tile.tile_bg, &[]);
@@ -1159,7 +1247,7 @@ impl TileRenderer {
         // drawn so far — a neighbouring tile's ground, in the worst case.
         pass.set_stencil_reference(OWNED);
         pass.set_pipeline(solid);
-        pass.set_bind_group(0, &self.view_bg, &[]);
+        pass.set_bind_group(0, self.group0(), &[]);
         pass.set_bind_group(3, &self.ground_air_bg, &[]);
         let tiles: Vec<&PreparedTile> = tiles.collect();
         for tile in &tiles {
@@ -1190,10 +1278,10 @@ impl TileRenderer {
         // shares their group 3 slot): tested against the depth it left, its
         // marks untouched.
         self.points
-            .render(pass, &self.view_bg, tiles.iter().copied());
+            .render(pass, self.group0(), tiles.iter().copied());
         if let Some((buf, count)) = &self.line_buf {
             pass.set_pipeline(&self.lines);
-            pass.set_bind_group(0, &self.view_bg, &[]);
+            pass.set_bind_group(0, self.group0(), &[]);
             pass.set_vertex_buffer(0, buf.slice(..));
             pass.draw(0..*count, 0..1);
         }
@@ -1218,7 +1306,7 @@ impl TileRenderer {
     ) {
         let cut = self.ground_cut.load(std::sync::atomic::Ordering::Relaxed);
         pass.set_stencil_reference(if cut { SURFACE } else { OWNED | REPLACED });
-        pass.set_bind_group(0, &self.view_bg, &[]);
+        pass.set_bind_group(0, self.group0(), &[]);
         pass.set_bind_group(3, &self.ground_air_bg, &[]);
         let tiles: Vec<&PreparedTile> = tiles.collect();
         let fallback: Vec<&PreparedTile> = fallback.collect();
@@ -1243,7 +1331,7 @@ impl TileRenderer {
         // around and under its points, which win or lose against it by
         // depth alone — a cloud never makes the ground vanish.
         self.points
-            .render(pass, &self.view_bg, tiles.iter().chain(&fallback).copied());
+            .render(pass, self.group0(), tiles.iter().chain(&fallback).copied());
     }
 
     /// [`TileRenderer::paint`], with a surface that replaces the ground
@@ -1320,6 +1408,66 @@ impl TileRenderer {
     }
 }
 
+/// A depth texture for the sun's map, `side` texels across: drawn into by
+/// the sun's pass, read by the ground.
+fn shadow_texture(gpu: &GpuContext, side: u32, label: &str) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: SHADOW_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+/// Group 0 of the ground: the view, the sea and the sun's uniforms, and —
+/// where the context binds one ([`GpuContext::shadow_unit`]) — the sun's
+/// map and its comparison sampler.
+fn view_bind_group(
+    gpu: &GpuContext,
+    [view, sea, sun]: [&wgpu::Buffer; 3],
+    shadow: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
+) -> wgpu::BindGroup {
+    let mut entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: view.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: sea.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: crate::context::SUN_MAP_BINDING,
+            resource: sun.as_entire_binding(),
+        },
+    ];
+    if let Some((map, sampler)) = shadow {
+        entries.extend([
+            wgpu::BindGroupEntry {
+                binding: crate::context::SUN_MAP_BINDING + 1,
+                resource: wgpu::BindingResource::TextureView(map),
+            },
+            wgpu::BindGroupEntry {
+                binding: crate::context::SUN_MAP_BINDING + 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ]);
+    }
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tuile view"),
+        layout: &gpu.view_bgl,
+        entries: &entries,
+    })
+}
+
 /// The ground shader, assembled from its three parts and sized for `slots`
 /// imagery layers.
 ///
@@ -1340,7 +1488,12 @@ impl TileRenderer {
 /// is not in the fragment stage at all: what a renderer draws with while no
 /// sea is set ([`GpuContext::with_ground_without_sea`]). The bindings are
 /// the same, so are the pipeline layouts.
-pub fn ground_wgsl(slots: u32, with_sea: bool) -> String {
+///
+/// With `shadow_unit`, the ground binds the sun's map and reads it through
+/// its comparison sampler ([`crate::context::shadow_unit`]); without, it
+/// declares neither — not a texture unit more than the imagery's — and
+/// every fragment is in the sun.
+pub fn ground_wgsl(slots: u32, with_sea: bool, shadow_unit: bool) -> String {
     let air = format!(
         "{}{}\n{}\n{}",
         tuile_atmosphere::hillaire::wgsl_bindings(3),
@@ -1393,6 +1546,23 @@ pub fn ground_wgsl(slots: u32, with_sea: bool) -> String {
                 &format!("{:?}", tuile_core::stitch::BAND)
             )
             .replace("//#IMAGERY_BINDINGS", &bindings)
+            .replace(
+                "//#SHADOW_BINDINGS",
+                if shadow_unit {
+                    "@group(0) @binding(3) var shadow_map: texture_depth_2d;\n\
+                     @group(0) @binding(4) var shadow_samp: sampler_comparison;"
+                } else {
+                    ""
+                },
+            )
+            .replace(
+                "//#SHADOW_COMPARE",
+                if shadow_unit {
+                    "return textureSampleCompareLevel(shadow_map, shadow_samp, uv, depth);"
+                } else {
+                    "return 1.0;"
+                },
+            )
             .replace("//#IMAGERY_SAMPLES", samples.trim_start())
             .replace(
                 "//#SEA_HERE",
