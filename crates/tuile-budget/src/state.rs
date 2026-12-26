@@ -3293,6 +3293,75 @@ mod tests {
         assert_eq!(cold.unneeded_since(), Some(Micros::ZERO));
     }
 
+    /// `reach_room` against a recount of the reach's order: the GPU bytes
+    /// of the copies listed there at less than certain use.
+    fn reach_room_recount(a: &Arena, class: Class) -> Bytes {
+        let mut sum = Bytes::ZERO;
+        let mut after = None;
+        while let Some(k) = a.next_in_reach(class, after.as_ref()) {
+            after = Some(k);
+            let s = a.find(k.1).unwrap();
+            if a.place(s).1 < crate::value::CERTAIN {
+                sum = sum.plus(a.gpu(s).unwrap().bytes);
+            }
+        }
+        sum
+    }
+
+    /// The reach's room follows every change that moves a copy in or out
+    /// of it, or its listing to or from certain: a copy entering and
+    /// leaving the reach, wanted or not, a probability moving, a delivery
+    /// and an eviction — each checked against a recount.
+    #[test]
+    fn the_reach_room_follows_the_copies_and_their_listings() {
+        use crate::score::WantReason;
+        let mut a = Arena::default();
+        let mut l = Ledger::default();
+        a.advance(Micros(0), &[]);
+        let gpu = |b| Gpu {
+            gen: Generation(1),
+            bytes: Bytes(b),
+            epoch: 0,
+        };
+        let c = Class::TerrainMesh;
+        let slots: Vec<Slot> = (0..6)
+            .map(|i| a.find_or_insert(mesh(i), c, 4 + u32::try_from(i).unwrap(), Micros(0)))
+            .collect();
+        let check = |a: &Arena, what: &str| {
+            assert_eq!(a.reach_room(c), reach_room_recount(a, c), "{what}");
+            assert!(a.sums_consistent(), "{what}: the audit");
+        };
+        let certain = crate::value::CERTAIN;
+        for (i, &s) in slots.iter().enumerate() {
+            a.put_gpu(s, &mut l, gpu(10 + i as u64));
+            check(&a, "a delivery");
+            let prob = if i % 2 == 0 { certain } else { certain / 3 };
+            a.set_place(s, WantReason::Predicted, prob, 0);
+            a.mark(s, Mark::Wanted, true);
+            check(&a, "listed ahead");
+            a.mark(s, Mark::Reach, true);
+            check(&a, "entering the reach");
+        }
+        assert_eq!(
+            a.reach_room(c),
+            Bytes(11 + 13 + 15),
+            "the uncertain ones only"
+        );
+        a.set_place(slots[0], WantReason::Predicted, certain / 2, 0);
+        check(&a, "from certain");
+        a.set_place(slots[1], WantReason::Predicted, certain, 0);
+        check(&a, "to certain");
+        a.mark(slots[3], Mark::Wanted, false);
+        check(&a, "no longer wanted");
+        a.mark(slots[5], Mark::Reach, false);
+        check(&a, "leaving the reach");
+        a.put_gpu(slots[0], &mut l, gpu(40));
+        check(&a, "delivered again, larger");
+        a.take_gpu(slots[0], &mut l);
+        check(&a, "an eviction");
+        assert_eq!(a.reach_room(c), Bytes::ZERO, "none left uncertain");
+    }
+
     #[test]
     fn the_gpu_drapes_follow_the_gpu_copies() {
         let mut a = Arena::default();
