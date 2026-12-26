@@ -23,7 +23,7 @@ pub(super) type RoomFound = (Vec<(EvictKey, Slot)>, PerClass<[Bytes; ROOM_WANTS]
 
 impl Budget {
     /// Kept from eviction this step: drawn, or in a swap the view waits on.
-    pub(super) fn kept(&self, s: Slot) -> bool {
+    pub(crate) fn kept(&self, s: Slot) -> bool {
         self.arena.marked(s, Mark::Drawn)
             || self.arena.marked(s, Mark::Swap)
             || self.fades.holds(self.arena.id(s))

@@ -16,9 +16,10 @@ use super::stats::BudgetStats;
 use super::types::{Bytes, Class, Generation, PerClass, ResourceId};
 use super::{Budget, Ledger};
 
-/// An eligible copy, as the pass found it: its eviction key, resource,
-/// slot, what waits of it, its GPU copy and its class.
-pub(super) type Found = (EvictKey, ResourceId, Slot, Waiting, Gpu, Class);
+/// An eligible copy, as the pass found it: its rank (whether the view
+/// keeps it, then its eviction key), resource, slot, what waits of it, its
+/// GPU copy and its class.
+pub(super) type Found = ((bool, EvictKey), ResourceId, Slot, Waiting, Gpu, Class);
 
 impl Budget {
     /// A GPU copy of `r` at `gen` became drawable, delivered at `cost` and
@@ -192,7 +193,10 @@ impl Budget {
                 continue;
             }
             c.eligible += 1;
-            found.push((a.evict_key(s), r, s, w, g, class));
+            // Law 3: what the view keeps — drawn, in a swap, under a fade —
+            // the release order takes nothing of while it is kept, so it
+            // lasts longer than any copy the release order may take.
+            found.push(((self.kept(s), a.evict_key(s)), r, s, w, g, class));
         }
         visit.clear();
         self.scratch.compress_visit = visit;
