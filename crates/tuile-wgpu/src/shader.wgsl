@@ -27,6 +27,32 @@ struct ViewUniform {
 }
 @group(0) @binding(0) var<uniform> view: ViewUniform;
 
+// The sun's view of the frame (`tuile_core::sun_map::SunView`): the
+// orthographic projection its map was drawn through, from the render
+// origin, and what the map is — x how much of the sun a shadow takes, 0
+// for no shadows at all; y a texel of the map on the ground, in metres; z
+// its side, in texels; w how far from the origin shadows reach, in metres.
+// Then how a photograph is shaded, where a look states it
+// (`tuile_atmosphere::PhotoShade`, `PhotoUniform` on the Rust side):
+// photo.x 1 where stated, 0 where not — and nothing of it is read then.
+struct SunMap {
+    view_proj: mat4x4f,
+    shadow: vec4f,
+    photo: vec4f,
+    photo_tint: vec4f,
+    photo_band: vec4f,
+}
+@group(0) @binding(2) var<uniform> sun_map: SunMap;
+// The map and its comparison, where the stage has a unit for them
+// (`context::shadow_unit`); none where it has not.
+//#SHADOW_BINDINGS
+
+// One comparison against the sun's map: 1 where nothing in it at `uv` is
+// nearer the sun than `depth`. Always 1 on a stage without the map.
+fn shadow_compare(uv: vec2f, depth: f32) -> f32 {
+    //#SHADOW_COMPARE
+}
+
 // How many rows of strips a tile carries for one state of its stitching, and
 // how far into the tile a correction reaches: both set from the Rust side
 // (`prepare::STITCH_ROWS`, `tuile_core::stitch::BAND`) when the module is
@@ -278,6 +304,47 @@ fn vs_main(in: VsIn) -> VsOut {
     }
     return out;
 }
+
+// The same vertex, through the sun's view: what the sun's map is drawn
+// with. Stitched as the frame draws it, so that the shadow a tile casts is
+// the tile's own edge. Depth is clamped at the near plane rather than
+// clipped: ground between the sun and the map's near plane still casts.
+@vertex
+fn vs_sun(in: VsIn) -> @builtin(position) vec4f {
+    let world = vec4f((tile.model * vec4f(stitched(in.position, in.uv), 1.0)).xyz + tile.fine.xyz, 1.0);
+    var clip = sun_map.view_proj * world;
+    clip.z = max(clip.z, 0.0);
+    return clip;
+}
+
+// How much of the sun reaches `p` (from the render origin, its normal `n`):
+// 1 where nothing in the sun's map is nearer the sun, over 3×3 texels each
+// read through the comparison's own bilinear filter. The film's `sunlit`
+// (`tuile-film-gpu/src/shaders/sunlit.wgsl`), for one map.
+//
+// The point is moved off its surface by two texels before it is looked up,
+// so that ground does not shade itself across the texel it falls in. And
+// what the map does not hold is lit: beyond it nothing is known to stand
+// before the sun, and unknown is never dark.
+fn sunlit(p: vec3f, n: vec3f) -> f32 {
+    let at = sun_map.view_proj * vec4f(p + n * (2.0 * sun_map.shadow.y), 1.0);
+    let uv = vec2f(at.x, -at.y) * 0.5 + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || at.z < 0.0 || at.z > 1.0) {
+        return 1.0;
+    }
+    let texel = 1.0 / sun_map.shadow.z;
+    var lit = 0.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let to = uv + vec2f(f32(i), f32(j)) * texel;
+            lit += shadow_compare(to, at.z);
+        }
+    }
+    // Towards where they stop, shadows fade: no line across the ground
+    // where the map ends.
+    let fade = smoothstep(0.8 * sun_map.shadow.w, sun_map.shadow.w, length(p));
+    return lit / 9.0 * (1.0 - fade) + fade;
+}
 /// thing left behind.
 fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32) -> vec4f {
     return blend_layer_biased(
@@ -451,6 +518,66 @@ fn outlined(colour: vec3f, uv: vec2f, d: vec2f) -> vec3f {
 // that saw no imagery.
 const DIAGNOSTIC_SEA: f32 = 7.0;
 
+// The sun's map as the ground reads it: how much of the sun reaches the
+// fragment, black none to white all; red where the fragment falls outside
+// the map, blue where the frame has no map. Faces turned from the sun,
+// which the map never darkens further, are tinted. The instrument for a
+// shadow that is not there, or one that should not be.
+const DIAGNOSTIC_SHADOW: f32 = 8.0;
+
+// A photograph draped as imagery, shaded rather than lit a second time,
+// where a look states it (`tuile_atmosphere::PhotoShade`, read from
+// `sun_map.photo*`): its own picture under a reference light — the sky and
+// the sun on ground turned at least `reference_facing` towards it — and of
+// that light what is left where it stands: all of a cast shadow
+// (`sun_share`), and `own_facing` of its own facing, for the photograph
+// carries its day's relief already. Never read without the statement:
+// the imagery is then `ground_seen_through`, as it always was.
+fn photo_seen_through(
+    base: vec3f, ground: vec3f, facing: vec3f, ambient: vec3f, sun_share: f32,
+    veil_in: vec3f, through: vec3f,
+) -> vec3f {
+    let own_facing = sun_map.photo.y;
+    let most_gain = sun_map.photo.z;
+    let reference_facing = sun_map.photo.w;
+    let shade_tint = sun_map.photo_tint.x;
+    let sunlit_tint = sun_map.photo_tint.y;
+    let light_colour = sun_map.photo_tint.z;
+    let terminator = sun_map.photo_tint.w;
+    let lights = lights_at(ground);
+    let up = normalize(ground - atmosphere.centre.xyz);
+    let luma = vec3f(0.2126, 0.7152, 0.0722);
+    let toward = max(max(dot(up, atmosphere.sun.xyz), 0.0), reference_facing);
+    let sky_level = ground_light_of(lights, up, ambient, 0.0);
+    let sky_facing = ground_light_of(lights, facing, ambient, 0.0);
+    let beams = lights.sun * toward;
+    let reference = sky_level + beams;
+    let facing_sun = max(dot(facing, atmosphere.sun.xyz), 0.0);
+    // Ground turned away from the sun is in its own shadow, whatever the
+    // map says of what stands before it.
+    let flat = sky_level + beams * (sun_share * smoothstep(0.0, max(terminator, 1e-6), facing_sun));
+    let slope = sky_facing + lights.sun * (facing_sun * sun_share);
+    let own = mix(flat, slope, own_facing);
+    var left = own / max(reference, vec3f(1e-30));
+    let most = dot(left, luma);
+    if (most > most_gain) { left *= most_gain / most; }
+    // The shade takes `shade_tint` of the sky's colour; ground the sun
+    // lights more than the reference `sunlit_tint` of the sun's: a camera's
+    // highlights go to white, not to the sun's yellow.
+    let gained = dot(left, luma);
+    let shade = mix(
+        vec3f(gained), left,
+        mix(shade_tint, sunlit_tint, smoothstep(sun_map.photo_band.x, sun_map.photo_band.y, gained)),
+    );
+    // `light_colour` of the light's own colour: a low sun warms the
+    // picture without dyeing it.
+    let light = mix(vec3f(dot(reference, luma)), reference, light_colour);
+    return through_the_air(
+        baked_light(base, light, beams) * shade,
+        base, lights, up, ambient, veil_in, through,
+    );
+}
+
 // The sea where the tile's sea texture says the ground is water: its
 // surface drawn in the imagery's place, by `tuile_sea`'s one
 // implementation, and no more than the imagery where the texture says
@@ -550,7 +677,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         }
         n = normalize(in.world - centre);
     }
-    let lambert = max(dot(n, -view.sun_dir.xyz), 0.0);
+    var lambert = max(dot(n, -view.sun_dir.xyz), 0.0);
+    // What the sun's map takes from the sun, where the frame has shadows:
+    // nothing is read, and nothing changes, without them.
+    var sun_share = 1.0;
+    if (sun_map.shadow.x > 0.0 && lambert > 0.0) {
+        sun_share = 1.0 - sun_map.shadow.x * (1.0 - sunlit(in.world, n));
+        lambert *= sun_share;
+    }
     let ambient = view.params.x;
     let lit = albedo.rgb * (ambient + (1.0 - ambient) * lambert);
 
@@ -607,6 +741,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // The outlines, over the picture as it is drawn below — after its light
     // and its air, so the line is the same line at every distance.
     let outlines = view.params.z > 0.5;
+    if (mode == DIAGNOSTIC_SHADOW) {
+        if (sun_map.shadow.x <= 0.0) { return vec4f(0.0, 0.0, 0.5, first); }
+        let at = sun_map.view_proj * vec4f(in.world + n * (2.0 * sun_map.shadow.y), 1.0);
+        let uv = vec2f(at.x, -at.y) * 0.5 + 0.5;
+        if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || at.z < 0.0 || at.z > 1.0) {
+            return vec4f(0.6, 0.0, 0.0, first);
+        }
+        let reached = 0.1 + 0.9 * sunlit(in.world, n);
+        let tint = select(vec3f(1.0), vec3f(1.0, 0.85, 0.5), dot(n, -view.sun_dir.xyz) <= 0.0);
+        return vec4f(vec3f(reached) * tint, first);
+    }
     // Unlit: the imagery exactly as sampled, with lighting and air removed. If
     // the black survives this, no amount of sun or atmosphere caused it.
     if (mode == DIAGNOSTIC_UNLIT) {
@@ -654,9 +799,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         if (material.flags.y > 0.5) {
             radiance = baked_seen_through(base, ground, ambient, veil_graded(air.veil), air.through);
         } else {
-            radiance = ground_seen_through(
-                base, p, ground, facing, ambient, 1.0, veil_graded(air.veil), air.through,
-            );
+            if (sun_map.photo.x > 0.5) {
+                radiance = photo_seen_through(
+                    base, ground, facing, ambient, sun_share, veil_graded(air.veil), air.through,
+                );
+            } else {
+                radiance = ground_seen_through(
+                    base, p, ground, facing, ambient, sun_share, veil_graded(air.veil), air.through,
+                );
+            }
         }
         var seen = graded(radiance);
         if (outlines) { seen = outlined(seen, in.uv, uv_d); }

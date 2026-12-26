@@ -107,6 +107,31 @@ pub(crate) const IMAGERY_BINDING_0: u32 = 5;
 /// The tile's sea texture: its water mask, and what is derived from it.
 pub(crate) const SEA_BINDING: u32 = 4;
 
+/// The sun's map in the ground's fragment stage: one depth texture, read
+/// through a comparison sampler (`shader.wgsl`). Never counted out of the
+/// imagery: the ground binds it only where the stage has this many units
+/// left once the imagery slots, the tile's own textures and the
+/// atmosphere's tables are counted ([`shadow_unit`]), and a device without
+/// them draws no shadows rather than a slot less of imagery.
+pub const SHADOW_TEXTURES: u32 = 1;
+
+/// Whether a ground stage that binds `max_sampled_textures_per_stage`
+/// textures, built for `imagery_slots` imagery slots, has the units the
+/// sun's map takes ([`SHADOW_TEXTURES`]) to spare: what is left of it once
+/// the imagery, the tile's own textures
+/// ([`tuile_core::raster::TILE_TEXTURES`]) and the physical atmosphere's
+/// tables ([`tuile_atmosphere::gpu::GROUND_TEXTURES`]) are bound. Not on
+/// WebGL2 or the WebGPU baseline (16 units: their imagery takes them all);
+/// on a device whose imagery stops at the host's ceiling, it has.
+pub fn shadow_unit(max_sampled_textures_per_stage: u32, imagery_slots: u32) -> bool {
+    let bound =
+        imagery_slots + tuile_core::raster::TILE_TEXTURES + tuile_atmosphere::gpu::GROUND_TEXTURES;
+    max_sampled_textures_per_stage.saturating_sub(bound) >= SHADOW_TEXTURES
+}
+/// Where group 0 holds the sun's view (a uniform), then its map at the next
+/// binding and the comparison sampler at the one after.
+pub(crate) const SUN_MAP_BINDING: u32 = 2;
+
 /// An imagery texture on the GPU, held by every tile that drapes it.
 ///
 /// The view is what a bind group needs; the texture is kept beside it so that
@@ -237,6 +262,8 @@ pub struct GpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub(crate) view_bgl: wgpu::BindGroupLayout,
+    /// Group 0 of the pass that draws the sun's map: the sun's view alone.
+    pub(crate) sun_bgl: wgpu::BindGroupLayout,
     pub(crate) tile_bgl: wgpu::BindGroupLayout,
     pub(crate) material_bgl: wgpu::BindGroupLayout,
     /// A point cloud's own uniform: its spacing (`crate::points`).
@@ -268,6 +295,12 @@ pub struct GpuContext {
     /// loader is allowed to ask for — reads it from here rather than agreeing
     /// with a constant.
     pub imagery_slots: u32,
+    /// Whether the ground's fragment stage binds the sun's map: only where
+    /// a unit is left once the imagery has all of its slots
+    /// ([`shadow_unit`]). Without it the ground is built with no shadow
+    /// binding at all and draws no cast shadow
+    /// ([`crate::TileRenderer::shadows_available`]).
+    pub(crate) shadow_unit: bool,
     /// Whether renderers hold ground pipelines without the sea's code. See
     /// [`Self::with_ground_without_sea`].
     pub(crate) ground_without_sea: bool,
@@ -337,14 +370,14 @@ impl GpuContext {
     /// of another width than the shader reads.
     pub fn with_slot_ceiling(device: wgpu::Device, queue: wgpu::Queue, ceiling: u32) -> Self {
         // The physical atmosphere's tables share the ground's fragment
-        // stage with the imagery.
+        // stage with the imagery. The sun's map takes a unit only where one
+        // is left over: never one of the imagery's.
+        let units = device.limits().max_sampled_textures_per_shader_stage;
         let imagery_slots = tuile_core::raster::imagery_slots_capped(
-            device
-                .limits()
-                .max_sampled_textures_per_shader_stage
-                .saturating_sub(tuile_atmosphere::gpu::GROUND_TEXTURES),
+            units.saturating_sub(tuile_atmosphere::gpu::GROUND_TEXTURES),
             ceiling,
         );
+        let shadow_unit = shadow_unit(units, imagery_slots);
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -355,10 +388,43 @@ impl GpuContext {
             },
             count: None,
         };
-        // 0 the view, 1 the sea the frame states.
+        // 0 the view, 1 the sea the frame states, 2 the sun's view, and,
+        // where the stage has a unit for it, 3 its map and 4 the comparison
+        // it is read through (`shader.wgsl`).
+        let mut view_entries = vec![
+            uniform_entry(0),
+            uniform_entry(1),
+            uniform_entry(SUN_MAP_BINDING),
+        ];
+        if shadow_unit {
+            view_entries.extend([
+                wgpu::BindGroupLayoutEntry {
+                    binding: SUN_MAP_BINDING + 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: SUN_MAP_BINDING + 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ]);
+        }
         let view_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile view"),
-            entries: &[uniform_entry(0), uniform_entry(1)],
+            entries: &view_entries,
+        });
+        // The sun's view alone, for the pass that draws its map: that pass
+        // cannot bind the map it is drawing into.
+        let sun_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tuile sun"),
+            entries: &[uniform_entry(SUN_MAP_BINDING)],
         });
         let tile_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile tile"),
@@ -490,6 +556,7 @@ impl GpuContext {
             device,
             queue,
             view_bgl,
+            sun_bgl,
             tile_bgl,
             material_bgl,
             points_bgl,
@@ -501,6 +568,7 @@ impl GpuContext {
             sea_derive,
             imagery: Mutex::new(ImageryTextures::default()),
             imagery_slots,
+            shadow_unit,
             ground_without_sea: false,
             imagery_plan: ImageryPlan::RGBA8,
             texture_caps: GpuTextureCaps::default(),
@@ -894,7 +962,7 @@ mod tests {
     /// The assembled source for a given budget, which is what the backend
     /// actually compiles.
     fn ground(slots: u32) -> String {
-        crate::renderer::ground_wgsl(slots, true)
+        crate::renderer::ground_wgsl(slots, true, true)
     }
 
     /// **The ground without the sea is the ground, but for `sea_here`
@@ -903,7 +971,7 @@ mod tests {
     #[test]
     fn the_ground_without_the_sea_differs_by_one_line() {
         let wet = ground(tuile_core::raster::MIN_IMAGERY_SLOTS);
-        let dry = crate::renderer::ground_wgsl(tuile_core::raster::MIN_IMAGERY_SLOTS, false);
+        let dry = crate::renderer::ground_wgsl(tuile_core::raster::MIN_IMAGERY_SLOTS, false, true);
         let differing: Vec<(&str, &str)> = wet
             .lines()
             .zip(dry.lines())

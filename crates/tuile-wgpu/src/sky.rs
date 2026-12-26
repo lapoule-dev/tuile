@@ -467,6 +467,11 @@ impl Sky {
         self.on
     }
 
+    /// The look the air was last given ([`Self::set_air`]).
+    pub(crate) fn look(&self) -> &SkyLook {
+        &self.look
+    }
+
     pub(crate) fn set_air(&mut self, params: AtmosphereParams, look: SkyLook) {
         self.params = params;
         self.look = look;

@@ -71,6 +71,70 @@ pub struct SkyLook {
     /// How the night lights' towns are drawn, where a renderer holds night
     /// lights ([`crate::towns`]).
     pub towns: TownLook,
+    /// How imagery that is a photograph but states no light of its own is
+    /// shaded, where the look states it ([`PhotoShade`]). `None`, the
+    /// default, lights it as a reflectance under the calibrated air, as
+    /// it always was. Drawn by the viewer's ground; a film does not draw
+    /// it yet, and its look never states it (`tuile_film_gpu`'s
+    /// `sky_look`).
+    pub photo_shade: Option<PhotoShade>,
+}
+
+/// How a photograph draped as imagery is shaded under the physical
+/// atmosphere, where a look states it ([`SkyLook::photo_shade`]): its own
+/// picture under a reference light, darkened where the light there is less
+/// than the reference's — by a cast shadow wholly, by its own facing in
+/// part — rather than lit a second time as a reflectance, which burns its
+/// snow and turns its shadows blue.
+///
+/// Every number is a statement, none is calibrated: [`Default`] holds the
+/// values it was first drawn with, chosen by eye on a few alpine views.
+/// Calibrating them against photographs of known light (the way the air's
+/// look is fitted) is owed before any of them is a default of the picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhotoShade {
+    /// How much of its own facing the ground takes, 0 to 1: 0 shades a
+    /// slope as level ground, 1 as its facet alone. Unitless.
+    pub own_facing: f32,
+    /// The most the light on a slope facing the sun may gain over the
+    /// reference's, as a ratio of luminances (≥ 1).
+    pub most_gain: f32,
+    /// How much of the shade's colour the shaded ground takes, 0 (grey) to
+    /// 1 (the sky's whole colour).
+    pub shade_tint: f32,
+    /// The same, for ground the sun lights more than the reference.
+    pub sunlit_tint: f32,
+    /// How much of the light's own colour the picture takes, 0 (grey) to
+    /// 1 (all of it).
+    pub light_colour: f32,
+    /// The least cosine between the reference ground's up and the sun: the
+    /// reference is lit as if the sun stood at least that high (0.5: 30°
+    /// up), so that a low sun still lights the picture. Plausibly the
+    /// lowest sun aerial surveys are flown under, which nobody has checked
+    /// against the imagery's metadata yet.
+    pub reference_facing: f32,
+    /// The cosine of the sun on a facet over which level ground's direct
+    /// light fades in from none at the terminator, 0 to 1, above zero.
+    pub terminator: f32,
+    /// The gains, as ratios of luminances, over which the tint moves from
+    /// `shade_tint` to `sunlit_tint`: the first below the second.
+    pub highlight: [f32; 2],
+}
+
+impl Default for PhotoShade {
+    /// The values the shading was first drawn with, by eye: not calibrated.
+    fn default() -> Self {
+        Self {
+            own_facing: 0.5,
+            most_gain: 1.5,
+            shade_tint: 0.8,
+            sunlit_tint: 0.25,
+            light_colour: 0.5,
+            reference_facing: 0.5,
+            terminator: 0.25,
+            highlight: [0.7, 1.1],
+        }
+    }
 }
 
 impl Default for SkyLook {
@@ -100,6 +164,7 @@ impl Default for SkyLook {
             local_tone: crate::tuning::DEFAULT_LOCAL_TONE,
             march_steps: DEFAULT_MARCH_STEPS,
             towns: TownLook::default(),
+            photo_shade: None,
         }
     }
 }

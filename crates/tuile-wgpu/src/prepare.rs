@@ -275,6 +275,33 @@ fn imagery_finer_by(sharpest_imagery_level: Option<u32>, cell: Option<(u32, u64,
     }
 }
 
+/// A sphere round every vertex of `meshes` once placed by `transform`, in
+/// metres from the tile's origin: the centre of their box and the farthest
+/// vertex from it, plus what stitching may move an edge by — a correction
+/// reaches `tuile_core::stitch::BAND` of the tile inward, and is at most of
+/// the order of a side's height difference, well within that band's width
+/// on a tile `metres` across.
+fn bounding_sphere(transform: Mat4, meshes: &[DecodedMesh], metres: f32) -> (Vec3, f32) {
+    let placed = || {
+        meshes
+            .iter()
+            .flat_map(|m| m.positions.iter())
+            .map(|p| transform.transform_point3(Vec3::from(*p)))
+    };
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for p in placed() {
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return (Vec3::ZERO, 0.0);
+    }
+    let centre = (lo + hi) * 0.5;
+    let radius = placed().map(|p| p.distance(centre)).fold(0.0f32, f32::max);
+    (centre, radius + tuile_core::stitch::BAND * metres)
+}
+
 /// How far across a tile is, metres: the mean of its four sides as its mesh
 /// states them, or — content that is not a whole tile — its surface's
 /// extent, a square's diagonal over √2.
@@ -449,6 +476,10 @@ pub struct PreparedTile {
     /// the model matrix can be recomputed against a moving render origin.
     origin_ecef: DVec3,
     transform_local: Mat4,
+    /// A sphere round every vertex the tile draws, in metres from
+    /// `origin_ecef`, stitching allowed for: what the sun's map is fitted
+    /// to ([`Self::bounding_sphere_from`]).
+    bounds: (Vec3, f32),
     /// The tile's sides as its mesh states them, and where it is in the
     /// geographic quadtree by its own corners — `None` for content that is
     /// not a whole tile of it, which is then never stitched.
@@ -940,6 +971,18 @@ impl PreparedTile {
         self.origin_ecef
     }
 
+    /// A sphere round everything the tile draws — its centre from `from`
+    /// (ECEF) and its radius, metres — with room for what stitching moves
+    /// its edges by. What the sun's map is fitted to
+    /// ([`crate::TileRenderer::set_shadows`]).
+    pub fn bounding_sphere_from(&self, from: DVec3) -> (DVec3, f64) {
+        let (centre, radius) = self.bounds;
+        (
+            self.origin_ecef - from + centre.as_dvec3(),
+            f64::from(radius),
+        )
+    }
+
     /// The levels the tile was last told ([`Self::dress`]).
     pub fn levels(&self) -> Levels {
         self.levels
@@ -1419,8 +1462,14 @@ pub(crate) fn prepare_in(
         .map(|p| crate::points::prepare_points(gpu, p))
         .collect();
     gpu_bytes += points.iter().map(|p| p.bytes).sum::<usize>();
+    let bounds = bounding_sphere(
+        content.transform_local,
+        &source,
+        tile_metres(&edges, &source),
+    );
 
     PreparedTile {
+        bounds,
         sharpest_imagery_level,
         imagery_source,
         copyright: content.copyright.clone(),

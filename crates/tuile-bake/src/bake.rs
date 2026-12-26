@@ -46,6 +46,18 @@ pub trait PoseSource {
         let _ = numbers;
         Vec::new()
     }
+
+    /// The sun of frame `number`, a unit vector toward it from the Earth's
+    /// centre: the frame then selects, with the tiles its camera sees, the
+    /// ones that cast a shadow into it
+    /// ([`tuile_core::traversal::ViewState::casting`]), so that the sun's
+    /// map holds the relief between the sun and the ground seen whether or
+    /// not it is on screen. None by default: the camera's view alone, as
+    /// for a film without shadows.
+    fn sun(&mut self, number: u32) -> Option<glam::DVec3> {
+        let _ = number;
+        None
+    }
 }
 
 /// Poses known in advance: frame `n` is `self.0[n - 1]`.
@@ -325,11 +337,15 @@ pub fn bake_frames(
             if let Some(coming) = crate::session::announced(index, frames) {
                 progress.enter(Lane::Main, Phase::Announce);
                 let at = |i: usize| job.first + i as u32;
-                let coming: Vec<_> = source
-                    .ahead(at(coming.start)..at(coming.end))
+                let poses = source.ahead(at(coming.start)..at(coming.end));
+                let coming: Vec<_> = poses
                     .iter()
+                    .enumerate()
                     .step_by(2)
-                    .map(|pose| crate::session::pose_view(pose, job.viewport))
+                    .map(|(i, pose)| {
+                        let sun = source.sun(at(coming.start + i));
+                        crate::session::casting_view(pose, job.viewport, sun)
+                    })
                     .collect();
                 if let Err(e) = session.ahead(coming) {
                     failed = Some(format!("frame {number}: {e}"));
@@ -337,7 +353,8 @@ pub fn bake_frames(
                 }
             }
             let at = Instant::now();
-            let frame = match session.frame_for_pose(&pose, job.viewport) {
+            let view = crate::session::casting_view(&pose, job.viewport, source.sun(number));
+            let frame = match session.frame(vec![view]) {
                 Ok(frame) => frame,
                 Err(e) => {
                     failed = Some(format!("frame {number}: {e}"));

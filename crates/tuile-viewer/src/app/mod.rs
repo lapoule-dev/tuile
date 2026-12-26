@@ -292,7 +292,7 @@ struct Active {
 /// mesh drawn in another's place (held, standing in) is hatched. The log
 /// line gives the same numbers: how many meshes wear each level, how many
 /// wear less than they asked for, how many the terrain caps.
-pub(crate) const DIAGNOSTICS: [(&str, &str); 8] = [
+pub(crate) const DIAGNOSTICS: [(&str, &str); 9] = [
     ("normal", "the real picture"),
     ("unlit", "imagery only; sun and air off"),
     (
@@ -316,6 +316,10 @@ pub(crate) const DIAGNOSTICS: [(&str, &str); 8] = [
         "sea",
         "the sea texture: grey = land, cyan shallow to blue deep, red = water without a colour",
     ),
+    (
+        "shadows",
+        "the sun's map read: white lit, black shaded, red outside the map, blue no map; faces turned from the sun tinted",
+    ),
 ];
 
 pub struct App {
@@ -328,6 +332,16 @@ pub struct App {
     atmosphere: tuile_wgpu::Atmosphere,
     /// The sea a host states ([`crate::HostFrame::sea`]).
     sea: Option<tuile_sea::SeaField>,
+    /// The shadows a host asks for ([`crate::HostFrame::shadows`]).
+    shadows: Option<tuile_wgpu::Shadows>,
+    /// Why the host's shadows were last not drawn, while they are not: no
+    /// unit for the sun's map on this device, memory short, nothing granted
+    /// by the budget. Logged when it changes.
+    shadows_refused: Option<&'static str>,
+    /// The sun's map the last frame was drawn with, for the status line:
+    /// a texel on the ground, the reach, the sun's height over the eye's
+    /// horizon, in metres, metres and degrees — `None` without shadows.
+    sun_map: Option<(f32, f32, f32)>,
     /// The rate the clock ran at before it was paused: what `P` runs it at
     /// again.
     resume_rate: f64,
@@ -592,6 +606,9 @@ impl App {
             sun: tuile_atmosphere::Sun::at_unix_seconds(atmosphere.instant(wall)),
             atmosphere,
             sea: None,
+            shadows: None,
+            shadows_refused: None,
+            sun_map: None,
             air: config.air.viewer,
             active: None,
             session: None,
@@ -1020,6 +1037,20 @@ impl App {
             .iter()
             .map(|eye| eye.view_state(viewport).with_scale(scale))
             .collect();
+        // With shadows drawn, the tiles that cast one into the first eye:
+        // the relief between the sun and the ground seen, on screen or
+        // not (`ViewState::casting`), so that the sun's map holds a ridge
+        // above the frame as well as the ground under it. Priced as the
+        // eye prices; drawn, off screen, and into the sun's map.
+        if let (Ok(Some(_)), Some(first)) = (self.shadows_drawn(), views.first().copied()) {
+            // Over the ground, as the sun's map is fitted (`frame.rs`).
+            let height = self.controller.height_above_ground().max(1.0);
+            views.push(first.casting(tuile_core::traversal::Casting {
+                to_sun: self.sun.direction_ecef,
+                reach: tuile_core::sun_map::shadow_reach(height),
+                priced_at: Some(tuile_core::sun_map::casters_priced_at(height)),
+            }));
+        }
         // A host's preload views join the union: traversed, so their tiles
         // are asked for, and never drawn — nothing downstream reads past the
         // eyes. They are added after, so an empty list leaves the selection
@@ -1149,6 +1180,32 @@ impl App {
     /// camera, the traversal, picking and the gestures all measure against.
     pub(super) fn viewport(&self) -> (f64, f64) {
         credits::view_of(self.frame_size(), self.credits.height())
+    }
+
+    /// The shadows this frame draws: the host's ([`crate::HostFrame::shadows`])
+    /// at a strength above nothing — `Ok(None)` when it asks for none — or,
+    /// when they cannot be drawn, why: the device's ground stage has no unit
+    /// to spare for the sun's map (WebGL2, the WebGPU baseline), or the
+    /// device is short of memory, when the budget sheds what the ground is
+    /// whole without. Refused shadows are no hole: the ground is lit as
+    /// without them.
+    fn shadows_drawn(&self) -> Result<Option<tuile_wgpu::Shadows>, &'static str> {
+        let Some(shadows) = self.shadows.filter(|shadows| shadows.strength > 0.0) else {
+            return Ok(None);
+        };
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| !active.renderer.shadows_available())
+        {
+            return Err(
+                "this device's ground stage has no texture unit to spare for the sun's map",
+            );
+        }
+        if self.squeezed_at.is_some() {
+            return Err("the device is short of memory");
+        }
+        Ok(Some(shadows))
     }
 
     /// The whole frame, in device pixels, credits bar included.
