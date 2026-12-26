@@ -40,67 +40,64 @@ impl Tone {
         let marks = marks.into();
         Self { marks, curve }
     }
+}
 
-    /// How many of these colours are marks.
-    fn marked(&self, colours: &[u32]) -> usize {
-        let of = |mark| colours.iter().filter(|c| **c == mark).count();
-        self.marks.iter().map(|(mark, _)| of(number(*mark))).sum()
+/// The marks of a tone, by their red: few share one, so that a colour is looked
+/// up in about one step however many marks there are.
+struct Marks(Vec<Vec<([u8; 3], u8)>>);
+
+impl Marks {
+    fn of(tone: &Tone) -> Self {
+        let mut by_red = vec![Vec::new(); 256];
+        for mark in &tone.marks {
+            by_red[usize::from(mark.0[0])].push(*mark);
+        }
+        Self(by_red)
+    }
+
+    /// The grey of this colour, if it is a mark.
+    fn grey(&self, colour: [u8; 3]) -> Option<u8> {
+        let as_red = &self.0[usize::from(colour[0])];
+        as_red.iter().find(|m| m.0 == colour).map(|m| m.1)
     }
 }
 
-/// A colour as one number: compared many at a time.
-fn number([r, g, b]: [u8; 3]) -> u32 {
-    u32::from_le_bytes([r, g, b, 0])
-}
-
-/// So many pixels at a time stay close by for all the marks.
-const CHUNK: usize = 1024;
-
-/// The colours of up to [`CHUNK`] pixels, whatever their alpha.
-fn numbers<'a>(pixels: &[[u8; 4]], room: &'a mut [u32; CHUNK]) -> &'a [u32] {
-    let room = &mut room[..pixels.len()];
-    for (number, pixel) in room.iter_mut().zip(pixels) {
-        *number = u32::from_le_bytes(*pixel) & 0x00ff_ffff;
-    }
-    room
+/// Whether two pixels are of one colour, whatever their alpha. A map is drawn in
+/// few colours, mostly many pixels of one in a row: each such run is looked up
+/// once.
+fn alike(a: &[u8; 4], b: &[u8; 4]) -> bool {
+    a[..3] == b[..3]
 }
 
 /// Of the tones, applies the one whose marks the most pixels have. None have:
 /// nothing.
 pub fn apply(tones: &[Tone], rgba: &mut [u8]) {
     let pixels = rgba.as_chunks_mut::<4>().0;
-    let mut room = [0; CHUNK];
+    let marks: Vec<_> = tones.iter().map(Marks::of).collect();
     let mut counts = vec![0; tones.len()];
-    for pixels in pixels.chunks(CHUNK) {
-        let colours = numbers(pixels, &mut room);
-        for (count, tone) in counts.iter_mut().zip(tones) {
-            *count += tone.marked(colours);
-        }
-    }
-    let mut best: Option<(&Tone, usize)> = None;
-    for (tone, count) in tones.iter().zip(counts) {
-        if count > best.map_or(0, |(_, most)| most) {
-            best = Some((tone, count));
-        }
-    }
-    let Some((tone, _)) = best else {
-        return;
-    };
-    let mut greys = [0; CHUNK];
-    for pixels in pixels.chunks_mut(CHUNK) {
-        let colours = numbers(pixels, &mut room);
-        let greys = &mut greys[..pixels.len()];
-        for (grey, [red, ..]) in greys.iter_mut().zip(&*pixels) {
-            *grey = u32::from(tone.curve[usize::from(*red)]);
-        }
-        for &(mark, own) in &tone.marks {
-            let (mark, own) = (number(mark), u32::from(own));
-            for (grey, colour) in greys.iter_mut().zip(colours) {
-                *grey = if *colour == mark { own } else { *grey };
+    for run in pixels.chunk_by(alike) {
+        let [r, g, b, _] = run[0];
+        for (count, marks) in counts.iter_mut().zip(&marks) {
+            if marks.grey([r, g, b]).is_some() {
+                *count += run.len();
             }
         }
-        for ([r, g, b, _], grey) in pixels.iter_mut().zip(greys) {
-            [*r, *g, *b] = [*grey as u8; 3];
+    }
+    let mut best: Option<(&Tone, &Marks, usize)> = None;
+    for ((tone, marks), count) in tones.iter().zip(&marks).zip(counts) {
+        if count > best.map_or(0, |(_, _, most)| most) {
+            best = Some((tone, marks, count));
+        }
+    }
+    let Some((tone, marks, _)) = best else {
+        return;
+    };
+    for run in pixels.chunk_by_mut(alike) {
+        let [r, g, b, _] = run[0];
+        let own = marks.grey([r, g, b]);
+        let grey = own.unwrap_or(tone.curve[usize::from(r)]);
+        for [r, g, b, _] in run {
+            [*r, *g, *b] = [grey; 3];
         }
     }
 }
@@ -162,10 +159,62 @@ mod tests {
         assert_eq!(rgba, pixels(&[[33; 3], [33; 3], [57; 3], [60; 3], [33; 3]]));
     }
 
-    /// More pixels than are looked at together, and not a whole number of times.
+    /// The runs of one colour change nothing: against each pixel by itself, in
+    /// colours that are marks, share a mark's red, or neither, alone and in runs.
+    #[test]
+    fn a_picture_is_its_pixels_one_by_one() {
+        let curve = [(0, 7), (255, 250)];
+        let first = Tone::through([(A[0], 1), (A[1], 2), (B[1], 3)], &curve);
+        let second = Tone::through([(A[0], 4), (B[1], 5), ([44, 1, 2], 6)], &curve);
+        let some = [
+            A[0],
+            A[1],
+            B[1],
+            [44, 1, 2],
+            [44, 9, 9],
+            [9, 9, 8],
+            [200; 3],
+        ];
+        let mut state = 1u32;
+        let mut next = move |below: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as usize % below
+        };
+        for favoured in [1, 3] {
+            let mut before = Vec::new();
+            for _ in 0..2_000 {
+                let pick = if next(3) == 0 {
+                    favoured
+                } else {
+                    next(some.len())
+                };
+                let [r, g, b] = some[pick];
+                for _ in 0..=next(4) {
+                    before.extend([r, g, b, next(256) as u8]);
+                }
+            }
+            let pixels = before.as_chunks::<4>().0;
+            let own = |tone: &Tone, p: &[u8; 4]| {
+                let mark = tone.marks.iter().find(|(mark, _)| *mark == p[..3]);
+                mark.map(|(_, own)| *own)
+            };
+            let marked = |tone| pixels.iter().filter(|p| own(tone, p).is_some()).count();
+            let tone = if favoured == 1 { &first } else { &second };
+            assert_eq!(marked(&first) > marked(&second), favoured == 1);
+            let one = |p: &[u8; 4]| {
+                let grey = own(tone, p).unwrap_or(tone.curve[usize::from(p[0])]);
+                [grey, grey, grey, p[3]]
+            };
+            let want: Vec<u8> = pixels.iter().flat_map(one).collect();
+            let mut got = before.clone();
+            apply(&[first.clone(), second.clone()], &mut got);
+            assert!(got == want, "favouring {favoured}");
+        }
+    }
+
     #[test]
     fn a_large_picture_is_one_picture() {
-        let half = 2 * CHUNK + 7;
+        let half = 2_055;
         let mut colours = vec![A[1]; half];
         colours.extend(vec![B[1]; half + 1]);
         let mut rgba = pixels(&colours);
