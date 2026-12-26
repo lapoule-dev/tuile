@@ -144,6 +144,7 @@ fn a_mesh_stated_ten_metres_above_the_ground_stands_ten_metres_above_it() {
         placer.placement(),
         Placement {
             placed: 1,
+            behind: 0,
             waiting: 0
         }
     );
@@ -273,6 +274,8 @@ fn the_old_placement_stays_until_the_new_one_is_whole() {
     ground.version = 4;
     assert!(!placer.place(&ground, None), "nothing new to draw");
     assert_eq!(placer.meshes().next(), Some(&before), "the old placement");
+    assert_eq!(placer.placement().behind, 1, "drawn where it stood");
+    assert!(!placer.placement().is_exact());
     // A mesh set over unknown ground waits, and says so.
     placer
         .set(
@@ -287,6 +290,7 @@ fn the_old_placement_stays_until_the_new_one_is_whole() {
         placer.placement(),
         Placement {
             placed: 1,
+            behind: 0,
             waiting: 1
         }
     );
@@ -318,6 +322,8 @@ fn a_budgeted_placement_never_drops_a_mesh() {
         calls += 1;
         placer.place(&ground, Some(4));
         assert_eq!(placer.meshes().count(), 8, "call {calls}");
+        let placement = placer.placement();
+        assert_eq!(placement.placed + placement.behind, 8, "call {calls}");
         let now: Vec<&OverlayMesh> = placer.meshes().collect();
         if now.iter().zip(&placed_once).all(|(a, b)| *a != b) {
             break;

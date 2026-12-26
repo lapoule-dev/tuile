@@ -272,11 +272,23 @@ fn footprint(mesh: &GroundedMesh, ground: &dyn DrawnGround) -> Option<[f64; 4]> 
 /// How far a [`Placer`]'s meshes are placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Placement {
-    /// Meshes that have a placement, drawn by [`Placer::meshes`].
+    /// Meshes placed on the ground as it is: drawn by [`Placer::meshes`].
     pub placed: usize,
+    /// Meshes drawn where they stood on an earlier ground: the ground under
+    /// them changed, and their new placement is not made yet — a height it
+    /// needs is not known, or the call's share of vertices ran out. What an
+    /// interactive view draws meanwhile, and what an exact picture refuses.
+    pub behind: usize,
     /// Meshes never placed yet: the ground under them is not known. Not
     /// drawn, and not nothing to draw.
     pub waiting: usize,
+}
+
+impl Placement {
+    /// Whether every mesh stands on the ground as it is.
+    pub fn is_exact(&self) -> bool {
+        self.behind == 0 && self.waiting == 0
+    }
 }
 
 /// A mesh a [`Placer`] holds: as stated, the rectangle it asks the ground
@@ -290,6 +302,9 @@ struct Held {
     /// The ground's stamp over the footprint the placement was made on.
     stamp: Option<u64>,
     placed: Option<OverlayMesh>,
+    /// The ground under it changed since `placed` was made, and it was not
+    /// placed again.
+    behind: bool,
 }
 
 /// The shapes a host stands on the ground, by layer, and where they stand:
@@ -321,6 +336,7 @@ impl Placer {
                 footprint: None,
                 stamp: None,
                 placed: None,
+                behind: false,
             })
             .collect();
         match self.layers.iter_mut().find(|(name, _)| name == layer) {
@@ -374,13 +390,18 @@ impl Placer {
                 }
                 if vertices.is_some_and(|most| spent > 0 && spent >= most) {
                     whole = false;
+                    held.behind = held.placed.is_some();
                     continue;
                 }
                 spent += held.stated.mesh.positions.len().max(1);
-                if let Some(placed) = place(&held.stated, ground) {
-                    changed |= held.placed.as_ref() != Some(&placed);
-                    held.placed = Some(placed);
-                    held.stamp = Some(stamp);
+                match place(&held.stated, ground) {
+                    Some(placed) => {
+                        changed |= held.placed.as_ref() != Some(&placed);
+                        held.placed = Some(placed);
+                        held.stamp = Some(stamp);
+                        held.behind = false;
+                    }
+                    None => held.behind = held.placed.is_some(),
                 }
             }
         }
@@ -398,14 +419,15 @@ impl Placer {
             .flat_map(|(_, meshes)| meshes.iter().filter_map(|h| h.placed.as_ref()))
     }
 
-    /// How many meshes are placed, and how many wait for their ground.
+    /// How many meshes stand on the ground as it is, how many are drawn
+    /// where they stood, and how many wait for their ground.
     pub fn placement(&self) -> Placement {
         let mut out = Placement::default();
         for held in self.layers.iter().flat_map(|(_, meshes)| meshes) {
-            if held.placed.is_some() {
-                out.placed += 1;
-            } else {
-                out.waiting += 1;
+            match (&held.placed, held.behind) {
+                (None, _) => out.waiting += 1,
+                (Some(_), true) => out.behind += 1,
+                (Some(_), false) => out.placed += 1,
             }
         }
         out
