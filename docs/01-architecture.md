@@ -30,6 +30,7 @@ tuile/
 │   │   └── python/            # tuile-scene-python: the model for Python (PyO3), and the Python package
 │   │   — sources and transports
 │   ├── tuile-catalogue/       # map sources as data: the schema, its validation, a revalidating loader (no I/O)
+│   ├── tuile-geoid/           # heights above a geoid or a national datum made ellipsoidal: EGM96, offset grids fetched through the host
 │   ├── tuile-datasets/        # the dataset server's logic, no I/O: the catalogue read whole and conditionally
 │   ├── tuile-server/          # the dataset server: files and buckets under the catalogue, the interface over HTTP
 │   ├── tuile-cesium-ion/      # connector: asset endpoints, tokens, 3D Tiles, terrain, imagery
@@ -93,6 +94,8 @@ tuile-b3dm       → serde_json, thiserror (pure codec, zero I/O)
 tuile-pnts       → serde_json, thiserror (pure codec, zero I/O)
 tuile-overlay    → glam, bytemuck (data and arithmetic: no other tuile crate, no GPU, no I/O; the
                    ground a shape stands on is asked through its `DrawnGround` trait)
+tuile-geoid      → egm96 (no default features), async-trait, bytes, url, thiserror (no other tuile
+                   crate; its grid fetched through the host's GridFetcher, which holds the cache)
 tuile-core       → tuile-budget (re-exported as `budget`), tuile-overlay (its drawn surface is a `DrawnGround`), tuile-b3dm, serde, glam (f64), gltf, image, texcomp (no GPU feature), bytes,
                    async-trait + futures (async traits), thiserror, tracing — NO runtime;
                    reqwest only behind the optional "http" feature, tokio only behind the

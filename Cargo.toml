@@ -30,6 +30,7 @@ members = [
     "crates/tuile-camera",
     "crates/tuile-catalogue",
     "crates/tuile-datasets",
+    "crates/tuile-geoid",
     "crates/tuile-native-fetchers",
     "crates/tuile-pack",
     "crates/tuile-core",
@@ -138,6 +139,9 @@ bytes = "1.11.1"
 # nothing for them. The de facto standard, no_std, wasm-clean.
 smallvec = "1.15.2"
 async-trait = "0.1.89"
+# The world geoid from EGM96's spherical harmonics, with no default
+# features: those fetch rasters at build time (tuile-geoid).
+egm96 = { version = "0.3.2", default-features = false }
 url = "2.5.8"
 futures-channel = "0.3.32"
 futures-core = "0.3.32"

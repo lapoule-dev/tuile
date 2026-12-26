@@ -3539,6 +3539,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "egm96"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a0aff935482bf2b59e61f9e312ee894c179256e7633db3fefdd3113827d0171"
+
+[[package]]
 name = "either"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10596,6 +10602,18 @@ dependencies = [
  "tuile-camera",
  "tuile-core",
  "tuile-terrain",
+]
+
+[[package]]
+name = "tuile-geoid"
+version = "0.19.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "egm96",
+ "futures-executor",
+ "thiserror 2.0.18",
+ "url",
 ]
 
 [[package]]
