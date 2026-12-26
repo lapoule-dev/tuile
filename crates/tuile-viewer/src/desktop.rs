@@ -138,6 +138,32 @@ pub(crate) struct Progress<'a> {
     pub target_mib: f32,
 }
 
+/// What a frame lacks of the picture its view asks for. All zeros and
+/// `answered`: it is that picture, whole, and depends on the camera alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Picture {
+    /// Whether this turn drew it, or kept the one on screen.
+    pub drawn: bool,
+    /// Whether its tiles were chosen for this camera, not an earlier one.
+    pub answered: bool,
+    /// Tiles drawn by a coarser one, by nothing, and without a drape.
+    pub coarser: u32,
+    pub lost: u32,
+    pub bare: u32,
+    /// Tiles whose imagery is coarser than they ask for.
+    pub under_draped: u32,
+    /// Tiles whose drape or edge is still on its way to its final state.
+    pub changing: u32,
+}
+
+/// Tells a page of a turn's picture. Only a page is told.
+pub(crate) fn picture(p: &Picture) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::system::picture(p);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = p;
+}
+
 /// Tells the embedder how far the picture is, once a second.
 pub(crate) fn progress(p: &Progress<'_>) {
     #[cfg(target_arch = "wasm32")]

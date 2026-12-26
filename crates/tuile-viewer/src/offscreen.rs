@@ -468,6 +468,7 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         retries,
         window: winit::window::Window::default_attributes(),
         controls: start.controls,
+        air_toggle: true,
         backends: None,
         imagery_compression: start.imagery_compression,
         imagery_encode_level: start.imagery_encode_level,

@@ -151,7 +151,9 @@ fn start_viewer_with(
     // last chose in the menu, else off — the desktop's order.
     let lighting = options.lighting(|| super::system::lighting_kept(&options.name));
     let handheld = options.profile == ProfileChoice::Handheld;
-    let profile = Profile::browser(handheld, options.device_memory);
+    let profile =
+        Profile::browser(handheld, options.device_memory).with_gpu_memory(options.gpu_memory_mib);
+    super::system::tell_every_picture(options.pictures);
     // What a recording in memory may hold at most, from the heap the
     // ground leaves (`crate::recording::memory_ceiling`).
     let record_ceiling = crate::recording::memory_ceiling(profile.gpu_bytes);
@@ -172,6 +174,7 @@ fn start_viewer_with(
         sources: options.sources.clone(),
         profile: options.profile,
         device_memory: options.device_memory,
+        gpu_memory_mib: options.gpu_memory_mib,
         decode_workers: options.decode_workers,
         compression,
         telemetry: options.telemetry.clone(),
@@ -210,6 +213,7 @@ fn start_viewer_with(
             // The wheel zooms the globe, not the page around it.
             .with_prevent_default(true),
         controls: options.ui,
+        air_toggle: options.air_toggle,
         backends: Some(options.backend.backends()),
         // The person's or the host's choice: resolved against the page's
         // adapter when its device comes up, and passed to the worker in its
@@ -390,6 +394,18 @@ impl WebViewer {
         self.wake(Wake::Poke(self.id))
     }
 
+    /// Drapes another of the page's imagery layers (`sources.imagery`), by
+    /// its key or its name, from now on — as the menu's View > Imagery does.
+    /// The ground stays covered: each tile wears its old picture until the
+    /// new one can be drawn. A name no layer has is reported in the log, and
+    /// changes nothing.
+    pub fn imagery(&self, layer: &str) -> Result<(), JsError> {
+        if self.current() {
+            crate::desktop::queue(Request::Imagery(layer.to_owned()));
+        }
+        self.wake(Wake::Poke(self.id))
+    }
+
     /// Lights the ground (`on`) or draws the imagery as sampled (`off`),
     /// from now on and for the next session — as the menu's View >
     /// Lighting does. An unknown word is an error that says so.
@@ -418,6 +434,22 @@ impl WebViewer {
             for command in commands {
                 crate::desktop::queue(Request::Do(command));
             }
+        }
+        self.wake(Wake::Poke(self.id))
+    }
+
+    /// How finely the ground is chosen from now on, against the profile's own
+    /// rule: 1 as it is, 2 each tile as from half as far, within [0.25, 4]. A
+    /// page averaging pictures taken at several details turns a tile's change
+    /// of level, seen from a moving camera, into as many small ones.
+    pub fn detail(&self, times: f64) -> Result<(), JsError> {
+        if !(times.is_finite() && times > 0.0) {
+            return Err(JsError::new(&format!(
+                "detail is a number over 0, not {times}"
+            )));
+        }
+        if self.current() {
+            crate::desktop::queue(Request::Do(Command::Detail(times)));
         }
         self.wake(Wake::Poke(self.id))
     }

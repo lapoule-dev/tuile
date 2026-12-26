@@ -50,6 +50,9 @@ pub(super) struct Views {
     /// Whether the ground is lit (`Command::Lighting`, `crate::lighting`):
     /// off, the real picture is the imagery as sampled.
     pub(super) lighting: crate::lighting::Lighting,
+    /// How finely the ground is chosen (`Command::Detail`); `None`, as the
+    /// profile says.
+    pub(super) detail: Option<f64>,
 }
 
 impl App {

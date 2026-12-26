@@ -251,6 +251,34 @@ pub(crate) fn progress(p: &crate::desktop::Progress<'_>) {
     });
 }
 
+thread_local! {
+    static PICTURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether [`picture`] speaks: the page's `pictures` option.
+pub(crate) fn tell_every_picture(on: bool) {
+    PICTURES.with(|p| p.set(on));
+}
+
+/// One turn of the loop: `picture`, called in the same task as the frame it
+/// speaks of, so that a handler can read the canvas before the browser takes
+/// it. `drawn` is false on a turn that kept the picture on screen, which is
+/// then what the counts are of.
+pub(crate) fn picture(p: &crate::desktop::Picture) {
+    if !PICTURES.with(std::cell::Cell::get) {
+        return;
+    }
+    emit("picture", |o| {
+        set(o, "drawn", JsValue::from_bool(p.drawn));
+        set(o, "answered", JsValue::from_bool(p.answered));
+        set(o, "coarser", p.coarser);
+        set(o, "lost", p.lost);
+        set(o, "bare", p.bare);
+        set(o, "underDraped", p.under_draped);
+        set(o, "changing", p.changing);
+    });
+}
+
 /// A recording closed: `recording`, with the finished MCAP file's bytes as
 /// a `Uint8Array` and the frames it holds. The page is where the file goes
 /// from here — a download, a message to a server — because a page has no

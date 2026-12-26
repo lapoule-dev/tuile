@@ -192,6 +192,10 @@ impl App {
                     crate::shell::keep_lighting(lighting);
                 }
             }
+            Command::Detail(times) => {
+                self.views.detail =
+                    (times.is_finite() && times > 0.0).then_some(times.clamp(0.25, 4.0));
+            }
             Command::CopyLink => self.copy_the_link(),
             Command::Snapshot => self.take_a_snapshot(),
             Command::PasteLink => self.go_to_the_copied_link(),

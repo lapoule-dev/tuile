@@ -306,6 +306,20 @@ impl Profile {
         }
     }
 
+    /// The profile with the ground's graphics memory a page states, bounded
+    /// to what a wasm32 heap can hold the meshes' copies of; as it is when
+    /// none is.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn with_gpu_memory(self, mib: Option<u32>) -> Self {
+        match mib {
+            Some(mib) => Self {
+                gpu_bytes: (u64::from(mib) * MIB).clamp(160 * MIB, 4096 * MIB),
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// The profile for this build's platform and this device. A page's is
     /// [`Profile::browser`], chosen by the page.
     #[cfg(not(target_arch = "wasm32"))]
@@ -492,6 +506,17 @@ mod tests {
             tuile_core::raster::imagery_slots_capped(96, below.imagery_slot_ceiling),
             MIN_IMAGERY_SLOTS
         );
+    }
+
+    /// The memory a page states is the memory it gets, within bounds; one
+    /// that states none keeps its profile's.
+    #[test]
+    fn a_page_may_state_the_grounds_memory() {
+        let page = || Profile::browser(false, Some(8.0));
+        assert_eq!(page().with_gpu_memory(None).gpu_bytes, 1536 * MIB);
+        assert_eq!(page().with_gpu_memory(Some(3072)).gpu_bytes, 3072 * MIB);
+        assert_eq!(page().with_gpu_memory(Some(1)).gpu_bytes, 160 * MIB);
+        assert_eq!(page().with_gpu_memory(Some(u32::MAX)).gpu_bytes, 4096 * MIB);
     }
 
     /// A page fits a wasm32 heap, opens at once on its indicator, draws on

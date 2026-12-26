@@ -28,6 +28,9 @@ pub(crate) enum ToWorker {
         opening: usize,
         profile: ProfileChoice,
         device_memory: Option<f64>,
+        /// The ground's graphics memory, when the page states it.
+        #[serde(default)]
+        gpu_memory_mib: Option<u32>,
         /// The most decode workers to start: see `tuile_web::schedule::pool_size`.
         #[serde(default)]
         decode_workers: Option<u32>,

@@ -47,6 +47,7 @@ pub(crate) struct Plan {
     pub sources: SourcesSpec,
     pub profile: ProfileChoice,
     pub device_memory: Option<f64>,
+    pub gpu_memory_mib: Option<u32>,
     pub decode_workers: Option<u32>,
     /// The host's choice of how imagery is held. Off, the session starts at
     /// once; otherwise it waits for the page's device to say what it holds.
@@ -385,10 +386,11 @@ pub(crate) fn start(plan: &Plan) -> Launch {
     *weak_link.borrow_mut() = Rc::downgrade(&link);
     let start = {
         let link = Rc::downgrade(&link);
-        let (sources, profile, device_memory, decode_workers, telemetry) = (
+        let (sources, profile, device_memory, gpu_memory_mib, decode_workers, telemetry) = (
             plan.sources.clone(),
             plan.profile,
             plan.device_memory,
+            plan.gpu_memory_mib,
             plan.decode_workers,
             plan.telemetry.clone(),
         );
@@ -401,6 +403,7 @@ pub(crate) fn start(plan: &Plan) -> Launch {
                     opening: 0,
                     profile,
                     device_memory,
+                    gpu_memory_mib,
                     decode_workers,
                     imagery,
                     telemetry,
