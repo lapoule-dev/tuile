@@ -105,7 +105,33 @@ pub struct Grid {
     /// Degrees between two samples.
     step_lon: f64,
     step_lat: f64,
+    /// `halvings[k − 1]`: the grid halved `k` times, each value the mean of
+    /// a block of `2^k × 2^k` samples (fewer along the last column and row
+    /// when the grid's side is not a multiple of `2^k`), down to one value.
+    /// What a box spanning many samples reads ([`Grid::mean_height`]).
+    halvings: Vec<Halving>,
 }
+
+/// The grid halved some number of times: one mean a block of samples.
+#[derive(Debug, Clone)]
+struct Halving {
+    columns: usize,
+    rows: usize,
+    means: Vec<f32>,
+}
+
+/// The fewest blocks of a halving a box spans in each direction before
+/// [`Grid::mean_height`] reads that halving rather than a finer one.
+///
+/// Every block the box covers whole carries the exact sum of its samples;
+/// only the blocks cut by the box's border stand for their samples by their
+/// mean. They weigh at most `4 / MIN_BLOCKS_ACROSS` of the box, which bounds
+/// the departure from the sample-by-sample mean by half the range of the
+/// heights under the box, and on a plane by `1 / (4 · MIN_BLOCKS_ACROSS²)`
+/// of it, a 256th. A box is then at most `2 · MIN_BLOCKS_ACROSS + 1` values
+/// a side, whatever its span: about 300 reads, where the samples one by one
+/// grow as the square of the span.
+const MIN_BLOCKS_ACROSS: f64 = 8.0;
 
 impl Grid {
     /// `columns × rows` heights (metres), row 0 the northernmost, over
@@ -129,6 +155,7 @@ impl Grid {
         if !(footprint.east > footprint.west && footprint.north > footprint.south) {
             return Err(GridError::EmptyFootprint);
         }
+        let halvings = halvings(columns, rows, &heights);
         Ok(Self {
             columns,
             rows,
@@ -138,7 +165,30 @@ impl Grid {
             north: footprint.north.to_degrees(),
             step_lon: footprint.width().to_degrees() / (columns - 1) as f64,
             step_lat: footprint.height().to_degrees() / (rows - 1) as f64,
+            halvings,
         })
+    }
+
+    /// The same grid with every sample equal to `no_data` made a hole: the
+    /// relief answers NaN wherever a hole weighs in its answer — bilinearly
+    /// beside it, in any box mean that covers it. A value-coded hole would
+    /// instead be mixed with its neighbours by every interpolation, a pit of
+    /// `−9999 m` smeared into the ground around it; NaN survives the mixing,
+    /// and whoever reads the grid sees the hole and fills it ([`Inset`]).
+    ///
+    /// [`Inset`]: crate::inset::Inset
+    pub fn with_no_data(mut self, no_data: f32) -> Self {
+        let mut holes = false;
+        for h in &mut self.heights {
+            if *h == no_data {
+                *h = f32::NAN;
+                holes = true;
+            }
+        }
+        if holes {
+            self.halvings = halvings(self.columns, self.rows, &self.heights);
+        }
+        self
     }
 
     pub fn columns(&self) -> usize {
@@ -155,6 +205,64 @@ impl Grid {
             return 0.0;
         }
         f64::from(self.heights[row as usize * self.columns + column as usize])
+    }
+
+    /// Halving `k` (`0`: the samples themselves): its columns, rows, values.
+    fn level(&self, k: usize) -> (usize, usize, &[f32]) {
+        match k.checked_sub(1).and_then(|i| self.halvings.get(i)) {
+            Some(h) => (h.columns, h.rows, &h.means),
+            None => (self.columns, self.rows, &self.heights),
+        }
+    }
+
+    /// The halving a box `across × down` samples wide reads: the coarsest
+    /// whose blocks it still spans [`MIN_BLOCKS_ACROSS`] of each way.
+    fn level_for(&self, across: f64, down: f64) -> usize {
+        let blocks = across.min(down) / MIN_BLOCKS_ACROSS;
+        if blocks < 2.0 {
+            return 0;
+        }
+        // `blocks` ≥ 2: its integer part is, and so its floor's log2 ≥ 1.
+        (blocks as u64).ilog2().min(self.halvings.len() as u32) as usize
+    }
+
+    /// The area-weighted mean over a box centred on `(c, r)` (fractional
+    /// samples), `across × down` samples wide, read in halving `k`.
+    ///
+    /// A block stands for the cells of all its samples: along an axis of `n`
+    /// samples, block `i` of halving `k` spans `[i·2^k − ½, min((i+1)·2^k, n)
+    /// − ½]`, and weighs by how much of that the box covers. A block covered
+    /// whole adds the exact sum of its samples; in halving 0, blocks are
+    /// samples and this is the sample-by-sample mean.
+    fn box_mean(&self, k: usize, c: f64, r: f64, across: f64, down: f64) -> f64 {
+        let (columns, rows, values) = self.level(k);
+        let block = (1u64 << k) as f64;
+        // The blocks along an axis whose span the box overlaps, and by how
+        // much: those off the grid are zeros, which weigh nothing in the
+        // sum, so they are not visited — a coarse tile's box spans far more
+        // ground than the grid.
+        let weights = |centre: f64, width: f64, count: usize, samples: usize| {
+            let half = width.max(1.0) / 2.0;
+            let (lo, hi) = (centre - half, centre + half);
+            let first = (((lo + 0.5) / block).floor() as i64).max(0);
+            let last = (((hi + 0.5) / block).floor() as i64).min(count as i64 - 1);
+            (first..=last)
+                .map(move |i| {
+                    let start = i as f64 * block;
+                    let end = ((i + 1) as f64 * block).min(samples as f64);
+                    let cell = (start - 0.5, end - 0.5);
+                    (i, (hi.min(cell.1) - lo.max(cell.0)).max(0.0))
+                })
+                .filter(|(_, w)| *w > 0.0)
+        };
+        let area = across.max(1.0) * down.max(1.0);
+        let mut sum = 0.0;
+        for (row, wr) in weights(r, down, rows, self.rows) {
+            for (column, wc) in weights(c, across, columns, self.columns) {
+                sum += wr * wc * f64::from(values[row as usize * columns + column as usize]);
+            }
+        }
+        sum / area
     }
 
     /// Where a point falls among the samples, in fractional columns and rows.
@@ -202,6 +310,12 @@ impl Heights for Grid {
     /// sample from one vertex to the next and stripes a slope with false
     /// normals. The weights slide with the box, and at one sample wide they
     /// are exactly the bilinear weights.
+    ///
+    /// A box at least `2 · MIN_BLOCKS_ACROSS` samples wide each way reads
+    /// the grid's halvings instead of its samples, the same area weights
+    /// over blocks of samples: a few hundred reads, whatever its span, within
+    /// the bound `MIN_BLOCKS_ACROSS` states of the sample-by-sample mean.
+    /// A narrower box reads the samples, and its mean is exactly theirs.
     fn mean_height(&self, lon_deg: f64, lat_deg: f64, span_lon_deg: f64, span_lat_deg: f64) -> f64 {
         let across = span_lon_deg / self.step_lon;
         let down = span_lat_deg / self.step_lat;
@@ -209,30 +323,56 @@ impl Heights for Grid {
             return self.height(lon_deg, lat_deg);
         }
         let (c, r) = self.position(lon_deg, lat_deg);
-        // The samples on the grid whose cells the box overlaps, and by how
-        // much: those off it are zeros, which weigh nothing in the sum, so
-        // they are not visited — a coarse tile's box spans far more ground
-        // than the grid.
-        let weights = |centre: f64, width: f64, count: usize| {
-            let half = width.max(1.0) / 2.0;
-            let (lo, hi) = (centre - half, centre + half);
-            let first = ((lo + 0.5).floor() as i64).max(0);
-            let last = ((hi - 0.5).ceil() as i64).min(count as i64 - 1);
-            (first..=last)
-                .map(move |i| {
-                    let cell = (i as f64 - 0.5, i as f64 + 0.5);
-                    (i, (hi.min(cell.1) - lo.max(cell.0)).max(0.0))
-                })
-                .filter(|(_, w)| *w > 0.0)
+        self.box_mean(self.level_for(across, down), c, r, across, down)
+    }
+}
+
+/// Every halving of a `columns × rows` grid, down to a single value.
+fn halvings(columns: usize, rows: usize, heights: &[f32]) -> Vec<Halving> {
+    let mut out: Vec<Halving> = Vec::new();
+    let mut k = 0u32;
+    loop {
+        let (c, r, values) = match out.last() {
+            Some(h) => (h.columns, h.rows, h.means.as_slice()),
+            None => (columns, rows, heights),
         };
-        let area = across.max(1.0) * down.max(1.0);
-        let mut sum = 0.0;
-        for (row, wr) in weights(r, down, self.rows) {
-            for (column, wc) in weights(c, across, self.columns) {
-                sum += wr * wc * self.at(column, row);
-            }
+        if c == 1 && r == 1 {
+            return out;
         }
-        sum / area
+        let next = halve(c, r, values, k, (columns, rows));
+        out.push(next);
+        k += 1;
+    }
+}
+
+/// Samples of an axis of `samples` in block `i` of halving `k`.
+fn block_size(i: usize, k: u32, samples: usize) -> usize {
+    ((i + 1) << k).min(samples) - (i << k)
+}
+
+/// Halving `k + 1` from halving `k` (`c × r` values): each value the mean of
+/// up to four, weighted by the samples each stands for — a block along the
+/// grid's last column or row may hold fewer, and its mean counts for those.
+fn halve(c: usize, r: usize, values: &[f32], k: u32, samples: (usize, usize)) -> Halving {
+    let (columns, rows) = (c.div_ceil(2), r.div_ceil(2));
+    let mut means = Vec::with_capacity(columns * rows);
+    for row in 0..rows {
+        for column in 0..columns {
+            let (mut sum, mut count) = (0.0f64, 0.0f64);
+            for j in (2 * row)..(2 * row + 2).min(r) {
+                for i in (2 * column)..(2 * column + 2).min(c) {
+                    let weight = (block_size(i, k, samples.0) * block_size(j, k, samples.1)) as f64;
+                    sum += weight * f64::from(values[j * c + i]);
+                    count += weight;
+                }
+            }
+            means.push((sum / count) as f32);
+        }
+    }
+    Halving {
+        columns,
+        rows,
+        means,
     }
 }
 
@@ -355,7 +495,7 @@ impl<H: Heights> HeightfieldSource<H> {
 
     /// The heights of tile `coord`'s vertices and of a ring of one more
     /// vertex around them, the neighbours its edge normals are taken from.
-    fn samples(&self, coord: TileCoord) -> Samples {
+    pub(crate) fn samples(&self, coord: TileCoord) -> Samples {
         let n = self.vertices_per_side.max(2);
         let steps = (n - 1) as u64;
         let scheme = GeographicTilingScheme::default();
@@ -461,7 +601,7 @@ impl<H: Heights> TerrainSource for HeightfieldSource<H> {
 
 /// A tile's sampled vertices and the ring around them: `(lon°, lat°, h)`,
 /// row-major from the south-west, indices from −1 to `n`.
-struct Samples {
+pub(crate) struct Samples {
     n: usize,
     points: Vec<(f64, f64, f64)>,
     span_lon: f64,
@@ -469,7 +609,7 @@ struct Samples {
 }
 
 impl Samples {
-    fn get(&self, i: i64, j: i64) -> (f64, f64, f64) {
+    pub(crate) fn get(&self, i: i64, j: i64) -> (f64, f64, f64) {
         let side = (self.n + 2) as i64;
         self.points[((j + 1) * side + i + 1) as usize]
     }
@@ -882,6 +1022,230 @@ mod tests {
                     plane(c, r)
                 );
             }
+        }
+    }
+
+    /// A `side × side` grid over the footprint, heights from `f(column, row)`.
+    fn grid_of(side: usize, f: impl Fn(usize, usize) -> f64) -> Grid {
+        let heights = (0..side * side)
+            .map(|k| f(k % side, k / side) as f32)
+            .collect();
+        Grid::new(side, side, heights, footprint()).expect("grid")
+    }
+
+    /// Rough ground: a slope and hash noise of ±500 m, sample to sample.
+    fn rough(side: usize) -> Grid {
+        grid_of(side, |c, r| {
+            let mut x = (c as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (r as u64);
+            x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            x ^= x >> 31;
+            2.0 * c as f64 + (x % 1001) as f64 - 500.0
+        })
+    }
+
+    /// The range of the samples a box touches: what the bound is stated in.
+    fn range_under(grid: &Grid, c: f64, r: f64, across: f64, down: f64) -> f64 {
+        let span = |centre: f64, width: f64, count: usize| {
+            let lo = ((centre - width / 2.0).floor().max(0.0)) as usize;
+            let hi = ((centre + width / 2.0).ceil() as usize).min(count - 1);
+            lo..=hi
+        };
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for row in span(r, down, grid.rows) {
+            for column in span(c, across, grid.columns) {
+                let h = grid.at(column as i64, row as i64);
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+        hi - lo
+    }
+
+    /// Points spread over the grid, the edges included, where a box is cut
+    /// by the grid's border and by its partial last blocks.
+    fn spread(side: usize, count: usize) -> impl Iterator<Item = (f64, f64)> {
+        let last = (side - 1) as f64;
+        (0..count).map(move |k| {
+            let t = k as f64 / (count - 1) as f64;
+            (t * last, (0.37 + 0.61 * t) % 1.0 * last)
+        })
+    }
+
+    /// Each value of each halving is the mean of the samples of its block,
+    /// the short blocks along the last column and row included: an 11 × 13
+    /// grid, neither side a power of two, halved down to one value.
+    #[test]
+    fn every_halving_value_is_the_mean_of_its_block() {
+        let (columns, rows) = (11, 13);
+        let heights: Vec<f32> = (0..columns * rows)
+            .map(|k| ((k * 37) % 101) as f32 - 50.0)
+            .collect();
+        let grid = Grid::new(columns, rows, heights.clone(), footprint()).expect("grid");
+        assert_eq!(grid.halvings.len(), 4);
+        for k in 1..=grid.halvings.len() {
+            let (c, r, values) = grid.level(k);
+            assert_eq!((c, r), (columns.div_ceil(1 << k), rows.div_ceil(1 << k)));
+            for row in 0..r {
+                for column in 0..c {
+                    let rows_in = (row << k)..((row + 1) << k).min(rows);
+                    let columns_in = (column << k)..((column + 1) << k).min(columns);
+                    let (mut sum, mut count) = (0.0, 0.0);
+                    for j in rows_in {
+                        for i in columns_in.clone() {
+                            sum += f64::from(heights[j * columns + i]);
+                            count += 1.0;
+                        }
+                    }
+                    let got = f64::from(values[row * c + column]);
+                    assert!(
+                        (got - sum / count).abs() < 1e-5,
+                        "halving {k}, block ({column}, {row}): {got} against {}",
+                        sum / count
+                    );
+                }
+            }
+        }
+    }
+
+    /// The halvings answer within their stated bound of the sample-by-sample
+    /// mean — the cut blocks weigh at most `4 / MIN_BLOCKS_ACROSS` of the
+    /// box, so the departure is at most half the range of the heights under
+    /// it — on ground rough from one sample to the next, the worst case for
+    /// a block standing for its samples by their mean.
+    #[test]
+    fn the_halvings_hold_the_box_mean_within_their_bound_on_rough_ground() {
+        let side = 1000;
+        let grid = rough(side);
+        let mut worst = 0.0f64;
+        for width in [16.0, 23.7, 40.0, 100.0, 333.0, 600.0] {
+            let (across, down) = (width, width * 1.25);
+            assert!(
+                grid.level_for(across, down) >= 1,
+                "width {width} reads a halving"
+            );
+            for (c, r) in spread(side, 24) {
+                let lon = grid.west + c * grid.step_lon;
+                let lat = grid.north - r * grid.step_lat;
+                let halved =
+                    grid.mean_height(lon, lat, across * grid.step_lon, down * grid.step_lat);
+                let exact = grid.box_mean(0, c, r, across, down);
+                let range = range_under(&grid, c, r, across, down);
+                let bound = 4.0 / MIN_BLOCKS_ACROSS * range;
+                let off = (halved - exact).abs();
+                assert!(
+                    off <= bound,
+                    "width {width} at ({c:.1}, {r:.1}): {halved} against {exact}"
+                );
+                worst = worst.max(off / range);
+            }
+        }
+        println!("rough ground: the halvings off by at most {worst:.5} of the range under the box");
+    }
+
+    /// On a plane, where a cut block's mean departs from its covered part's
+    /// only by the slope across half a block, the halvings are within a
+    /// 256th of the range under the box (`1 / (4 · MIN_BLOCKS_ACROSS²)`),
+    /// plus the f32 rounding of a stored mean.
+    #[test]
+    fn the_halvings_follow_a_plane_within_a_256th_of_the_box_s_range() {
+        // 1027 a side: the last blocks of each halving hold fewer samples
+        // than the others and are merged with full ones.
+        let side = 1027;
+        let grid = grid_of(side, |c, r| 10.0 * c as f64 + 3.0 * r as f64);
+        let mut worst = 0.0f64;
+        for width in [16.0, 21.5, 64.0, 150.0, 500.0] {
+            for (c, r) in spread(side, 40) {
+                let lon = grid.west + c * grid.step_lon;
+                let lat = grid.north - r * grid.step_lat;
+                let halved =
+                    grid.mean_height(lon, lat, width * grid.step_lon, width * grid.step_lat);
+                let exact = grid.box_mean(0, c, r, width, width);
+                let range = range_under(&grid, c, r, width, width);
+                let rounding = 13_400.0 * f64::from(f32::EPSILON);
+                let bound = range / (4.0 * MIN_BLOCKS_ACROSS * MIN_BLOCKS_ACROSS) + rounding;
+                let off = (halved - exact).abs();
+                assert!(
+                    off <= bound,
+                    "width {width} at ({c:.1}, {r:.1}): {halved} against {exact}, bound {bound}"
+                );
+                worst = worst.max(off / range);
+            }
+        }
+        println!("plane: the halvings off by at most {worst:.6} of the range under the box");
+    }
+
+    /// A box holding the whole grid covers every block whole: the halvings'
+    /// mean is the samples', to the f32 rounding of a stored mean. And a box
+    /// narrower than two blocks' worth reads the samples, bit for bit.
+    #[test]
+    fn whole_blocks_are_exact_and_narrow_boxes_read_the_samples() {
+        let side = 257;
+        let grid = rough(side);
+        let (c, r) = (128.0, 128.0);
+        let (lon, lat) = (
+            grid.west + c * grid.step_lon,
+            grid.north - r * grid.step_lat,
+        );
+        let wide = 3.0 * side as f64;
+        let halved = grid.mean_height(lon, lat, wide * grid.step_lon, wide * grid.step_lat);
+        let exact = grid.box_mean(0, c, r, wide, wide);
+        assert!(grid.level_for(wide, wide) >= 5);
+        assert!((halved - exact).abs() <= 1e-4, "{halved} against {exact}");
+
+        let narrow = 2.0 * MIN_BLOCKS_ACROSS - 0.1;
+        let (span_lon, span_lat) = (narrow * grid.step_lon, 1000.0 * grid.step_lat);
+        let (across, down) = (span_lon / grid.step_lon, span_lat / grid.step_lat);
+        assert_eq!(grid.level_for(across, down), 0);
+        let (c, r) = grid.position(lon, lat);
+        let mean = grid.mean_height(lon, lat, span_lon, span_lat);
+        assert_eq!(
+            mean.to_bits(),
+            grid.box_mean(0, c, r, across, down).to_bits()
+        );
+    }
+
+    /// Before and after: the cost of a box mean read sample by sample and
+    /// read in the halvings, at three spans. Run it in release:
+    /// `cargo test --release -p tuile-terrain -- --ignored box_mean_cost --nocapture`.
+    #[test]
+    #[ignore = "bench: the box mean's cost before and after the halvings, ~1 s in release"]
+    fn box_mean_cost() {
+        let side = 4097;
+        let heights: Vec<f32> = (0..side * side)
+            .map(|k| {
+                let (x, y) = ((k % side) as f64 / 4096.0, (k / side) as f64 / 4096.0);
+                (600.0 + 400.0 * (x * 23.0).sin() * (y * 17.0).cos()) as f32
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let grid = Grid::new(side, side, heights, footprint()).expect("grid");
+        println!(
+            "{side} × {side} samples: halved in {:.0} ms",
+            start.elapsed().as_secs_f64() * 1e3
+        );
+        for width in [64.0, 256.0, 1024.0] {
+            let calls = (4_000_000.0f64 / (width * width)).max(4.0) as usize;
+            let points: Vec<(f64, f64)> = spread(side, calls).collect();
+            let time = |f: &dyn Fn(f64, f64) -> f64| {
+                let start = std::time::Instant::now();
+                let mut sink = 0.0;
+                for &(c, r) in &points {
+                    sink += f(c, r);
+                }
+                (start.elapsed().as_secs_f64() / calls as f64, sink)
+            };
+            let (before, a) = time(&|c, r| grid.box_mean(0, c, r, width, width));
+            let (after, b) = time(&|c, r| {
+                let lon = grid.west + c * grid.step_lon;
+                let lat = grid.north - r * grid.step_lat;
+                grid.mean_height(lon, lat, width * grid.step_lon, width * grid.step_lat)
+            });
+            println!(
+                "{width} samples a side: {:.1} µs before, {:.2} µs after, {:.0}× (sums {a:.0}, {b:.0})",
+                before * 1e6,
+                after * 1e6,
+                before / after
+            );
         }
     }
 
