@@ -5,8 +5,9 @@
 
 Status: **design** (2026-12-26), no code. Revised the same day after the
 owner's decisions (section 9): the picture pass is accepted and the scene
-design amended with it; the scene distance reaches WebGL2 in the first
-version (section 4.6); the film is designed in from the contract up
+design amended with it; a pass that reads the distance runs on WebGL2,
+every WebGL2 device included, in its own lot before the mist is rebuilt
+(section 4.6); the film is designed in from the contract up
 (section 8); the mist is rebuilt from the contributor's code, piece by
 piece (section 7.1).
 
@@ -67,11 +68,12 @@ proposals. Every other type, function or file this text cites exists at
    resolve, because the extension writes a function under a stated profile,
    never an entry point or a binding; the engine checks it with naga when it
    is registered.
-8. What the contributor's code allows is made to run everywhere: the scene
-   distance a pass reads is a target the engine's own scene pass writes, on
-   WebGPU and on WebGL2 alike. What a backend still cannot run is refused
-   with a reason, or given up and reported where the scene allows it, never
-   left out of the picture in silence.
+8. WebGL2 is part of that promise: the scene distance a pass reads is a
+   target the engine's own scene pass writes, in a float encoding or, where
+   the device has no float target, an 8-bit one, so the mist draws on every
+   WebGL2 device. No backend targeted today is left out; for one that
+   genuinely cannot, the rule is refused with a reason, or given up and
+   reported where the scene allows it, never left out in silence.
 9. A scene declares an extension in `define`, by identifier and major
    version, and uses it as a layer of `kind: extension` with `use` and
    `with`; its parameters are the language's own values, so they can vary in
@@ -578,18 +580,23 @@ promises the picture.
 
 ### 4.5 A backend that cannot run it, and the rule that generalises "black ground"
 
-**The owner's rule comes first: if the contributor's code allows it, it
-must be done.** A pass written under the profile of 4.2 is fragment
-arithmetic and texture reads, which WebGL2 runs; so the engine owes it the
-inputs it reads on WebGL2 too, the scene distance included. #739 draws no
-mist on WebGL2 because it reads the frame's multisampled depth, which WebGL2
-cannot bind; that is a limit of how #739 got its distance, not of the mist,
-and section 4.6 removes it.
+**WebGL2 is part of the promise.** "One source runs on WebGPU, on WebGL2
+and in the film" is what the contract promises, and a picture pass that
+reads the distance runs on WebGL2: the mist draws there. A pass written
+under the profile of 4.2 is fragment arithmetic and texture reads, which
+WebGL2 runs; the engine owes it the inputs it reads on WebGL2 too. #739
+draws no mist on WebGL2 because it reads the frame's multisampled depth,
+which WebGL2 cannot bind; that is a limit of how #739 got its distance, not
+of the mist, and section 4.6 removes it, on every WebGL2 device, with or
+without float colour targets.
 
-What remains is a device that has no float colour target at all (WebGL2
-without `EXT_color_buffer_float`, the frames drawn on `TonePath::Global`):
-it has no scene-linear picture to compose into and no target to write a
-distance in. There the second rule applies.
+**No backend the engine targets today is left out.** WebGPU (native and in
+a page), WebGL2 (with and without `EXT_color_buffer_float`) and the film run
+every contribution kind of the first version. The rule below remains for
+what genuinely cannot: a backend added later before it is brought up to the
+contract, and a device that fails at run time what its capabilities
+promised (an allocation refused, the frame's reservation over the pool's
+hard limit, section 5.1).
 
 **The rule, generalising "black ground is a bug": an extension's absence is
 never silent.** On a backend that cannot run a contribution, the scene that
@@ -613,91 +620,140 @@ Two further cases complete the rule:
 
 ### 4.6 The scene distance, on every backend, WebGL2 included
 
-A planned piece of the first implementation lot (section 8.1, E2), not an
-exclusion. It answers one question: how does a pass that reads `distance`
-get it on WebGL2, and what does that cost?
+How a pass that reads `distance` gets it on WebGL2, what it costs, what it
+asks of the profile, and how it is proved. It is its own lot (section 8.1,
+E3), delivered before the mist is rebuilt on the contract, so the mist never
+ships without WebGL2.
 
 **What WebGL2 cannot do, and so what the design avoids.**
 
 | WebGL2 limit | consequence |
 |---|---|
-| no multisampled texture can be sampled (GLSL ES 3.00 has no `sampler2DMS`) | the viewer's 4-sample depth (`SAMPLES` = 4) cannot be read by a later pass, which is #739's wall |
-| wgpu offers no depth resolve (WebGPU has none in its API), and a blit of depth is not something a wgpu pass can ask for | the depth cannot be resolved to one sample either |
-| colour targets resolve by averaging samples (a blit, on the GL backend) | whatever is written must survive being averaged at an edge |
-| a float colour target is renderable, multisampled and blendable only with `EXT_color_buffer_float` (16-bit floats; 32-bit floats blend only with `EXT_float_blend`) | the target must be a 16-bit float, and its presence is the same condition the local tone already has |
-| one blend state and one write mask for all the draw buffers of a draw (independent blending needs `OES_draw_buffers_indexed`) | a translucent draw cannot switch the distance target off by a mask; it must leave it unchanged through the blend |
+| no multisampled texture can be sampled (GLSL ES 3.00 has no `sampler2DMS`) | the viewer's 4-sample depth (`SAMPLES` = 4) cannot be read by a later pass: #739's wall |
+| wgpu offers no depth resolve (WebGPU has none in its API), and a depth blit is not something a wgpu pass can ask for | the depth cannot be resolved to one sample either |
+| colour targets resolve by averaging their samples (a blit, on the GL backend) | whatever is written must decode correctly after an average |
+| a float colour target is renderable, multisampled and blendable only with `EXT_color_buffer_float` (16-bit floats; 32-bit floats blend only with `EXT_float_blend`) | a float target where the device has the extension, and an 8-bit encoding where it has not |
+| one blend state and one write mask for all the draw buffers of a draw (independent blending needs `OES_draw_buffers_indexed`) | a translucent draw cannot mask the distance target off; it must leave it unchanged through its own blend |
 | sixteen texture units per fragment stage, which `webgl2.rs` holds the ground shader to (`WEBGL2_TEXTURE_UNITS`, filled by the ground's textures and its imagery slots) | the distance must not cost the ground a unit |
 
-**The design.** The scene's pass writes a **second colour attachment**, the
-scene distance, beside its colour:
+**Chosen: a distance target written by the scene's pass as a colour
+attachment.** Rejected: a depth resolve. wgpu has none to offer, on WebGPU
+or WebGL2; a resolve written by hand (a pass reading each depth sample)
+needs the multisampled read WebGL2 lacks; and on WebGPU it would keep the
+frame's depth stored, which a tile-based GPU otherwise never writes out.
+A colour attachment uses what every backend has: render targets, a resolve
+by average, and a blend.
 
-- format `R16Float`, multisampled like the colour (4 samples) and resolved
-  into a one-sample texture at the end of the pass, exactly as the colour
-  is; the multisampled attachment is transient where the device allows it,
-  as the local tone's float target already is (`tuile_wgpu::tone`);
-- the value written is the **reciprocal** of the distance, `1024 / d` with
-  `d` in metres, and 0 where nothing is drawn (the sky). At an edge the
-  resolve averages reciprocals, so a pixel half on a ridge 5 km away and
-  half on the sky reads 10 km, not half the distance to the far limit: the
-  error stays on the near side, one pixel wide. A 16-bit float carries the
-  reciprocal to about 0.1 % of the distance from metres to thousands of
-  kilometres;
-- every pipeline of the scene's pass declares the second target. The
-  ground, the sea and the tilesets write their reciprocal distance with no
-  blend; the sky writes 0; a translucent draw (a translucent overlay, a
-  blended layer) writes `vec4f(0.0)` into it, which its own premultiplied
-  blend (`One`, `OneMinusSrcAlpha`) leaves unchanged: one blend state for
-  both buffers, as WebGL2 requires, and the distance untouched. The same
-  rule holds on WebGPU, so there is one code path;
-- the target is an attachment of the ground's pass, not a texture it reads,
-  so the ground's sixteen units are untouched. The picture pass binds the
-  resolved distance as one texture: with its at most four textures that is
-  five units of sixteen;
-- it exists only while an active pass reads `distance`; the scene's
-  pipelines then take their two-target variant, built when the first such
-  pass becomes active, and drop back when the last goes. A host frame
-  (`HostPass`, a game engine's targets) gets the attachment as tuile's own,
-  beside the host's colour, as the companion depth is today.
+**The target.** The scene's pass writes a second colour attachment beside
+its colour, multisampled like it (4 samples) and resolved into a one-sample
+texture at the end of the pass, exactly as the colour is. The multisampled
+attachment is transient where the device allows it, as the local tone's
+float target already is (`tuile_wgpu::tone`). Two encodings, chosen by the
+device's capability, never by a setting:
 
-The same target replaces, on WebGPU, the kept depth #739 introduced: one
-mechanism on every backend, and less memory (below). The film is not
-concerned: it runs on WebGPU only (its resolve is compute) and derives the
-distance from the depth it already keeps.
+| | float encoding | 8-bit encoding |
+|---|---|---|
+| where | WebGPU everywhere; WebGL2 with `EXT_color_buffer_float` (the condition the local tone already has) | WebGL2 without it |
+| format | `R16Float` | `Rgba8Unorm` (two channels used), multisampled and blendable on every WebGL2 device |
+| value | `w = 1024 / d`, `d` in metres; 0 for the sky | `w = d₀ / (d + d₀)` with `d₀` = 1 km, in 16-bit fixed point split over two channels: `hi = floor(w·255)/255`, `lo = fract(w·255)`; 0 for the sky |
+| decoded | `d = 1024 / w` | `w = hi + lo / 255`, then `d = d₀ (1 − w) / w` |
+| precision inside a surface | about 0.1 % of the distance, from metres to thousands of kilometres | under 0.1 % from 10 m to 100 km, under 1 % at 1,000 km |
+| at an edge (a pixel's samples on two surfaces) | the average of reciprocals: a pixel half on a ridge 5 km away and half on the sky reads 10 km | the decode is linear in the two channels, so the average of the samples decodes to the average of their `w`, as the float target does; each channel is then rounded to 8 bits, which adds at most half a step of `hi` (1/510 in `w`, about 1.4 % of the distance at 5 km) on edge pixels only |
 
-**The cost, charged to the frame's reservation (section 5.1)**, at
-1920×1080 (2,073,600 pixels):
+Both values are of the reciprocal kind (near is large, the sky is 0), so an
+average at an edge errs on the near side, one pixel wide, and never marches
+an edge pixel out to the far limit as an average of distances would.
 
-| | bytes | on a tile-based GPU (phones, many laptops) | on a desktop GPU, on WebGL2 |
-|---|---|---|---|
-| multisampled `R16Float`, 4 samples | 16.6 MB | transient: 0 resident | 16.6 MB (a renderbuffer on WebGL2) |
-| resolved `R16Float`, 1 sample | 4.1 MB | 4.1 MB | 4.1 MB |
-| total | | **4.1 MB** | **20.7 MB** |
-| #739's kept depth, for comparison | | 33 MB (and the frame's depth no longer transient) | 33 MB |
+**How every draw of the scene's pass meets it.** Every pipeline of the
+scene's pass declares the second target. The ground, the sea, tilesets and
+opaque overlays write their value with no blend; the sky writes 0; a
+translucent draw (a translucent overlay, a blended layer) writes
+`vec4f(0.0)`, which its own premultiplied blend (`One`, `OneMinusSrcAlpha`)
+or additive blend (`One`, `One`) leaves unchanged. One blend state serves
+both buffers, as WebGL2 requires, and the same rule holds on WebGPU, so
+there is one code path. WebGL2 guarantees four draw buffers; two are used.
 
-The time cost is one more colour write per sample in the scene's pass and
-one resolve, both proportional to the picture; it is measured by the same
-instruments as the passes (section 5.2) on each backend before the lot is
-marked ready.
+**Units and samplers.** The target is an attachment of the ground's pass,
+not a texture it reads: the ground's sixteen units are untouched. The
+picture pass binds the resolved target as one texture, read with
+`textureLoad` (no sampler), and each of the extension's at most four
+textures with exactly one sampler the engine pairs with it, since the GL
+backend turns each texture-sampler pair into one unit: five units of
+sixteen, and two uniform blocks (`tuile_frame` and the extension's) of the
+twelve a fragment stage is guaranteed.
 
-**First version or next: the first, for devices with a float colour target.**
-The reason is that the target is how the viewer gets its distance on every
-backend; once it exists, WebGL2 costs only its capability check, the
-translation of the scene's shaders with their second output (which
-`webgl2.rs` already tests shader by shader) and a run in a WebGL2 browser
-(the web bench) before the lot is ready. Doing WebGPU first with a depth
-copy and WebGL2 later would build two mechanisms for one input.
+**On a device without a float scene.** Without `EXT_color_buffer_float` the
+frame is drawn on `TonePath::Global`: one pass, the exposure and the
+highlight roll-off applied in the scene's own shaders, no local tone. There
+the engine's wrapper passes the extension's `rgb` through the same exposure
+and roll-off the scene's shaders apply before composing it, so a veil is as
+bright against the ground as on the local tone's path. The composition then
+follows the roll-off instead of preceding it; on a veil's low light the
+difference is small, and it is measured (below) rather than assumed.
 
-**Next, and only after a measure: devices with no float colour target.**
-They would need the distance drawn by a second, one-sample pass of the
-ground's meshes into an 8-bit target with the value packed in four bytes
-(packed values cannot be averaged, so no multisampling): about 8.3 MB of
-target and 8.3 MB of one-sample depth at 1080p, and the ground's vertex
-work drawn twice on the weakest devices of all. That is a cost to measure
-on such a device before it is offered. Until it lands, the rule of 4.5
-holds there: refused, or given up and reported where the scene allows it,
-never silent.
+**Only while read, and charged.** The target exists only while an active
+pass reads `distance`. The scene's pipelines then take their two-target
+variant, built when the first such pass becomes active, and drop back when
+the last goes, with the target. A host frame (`HostPass`, a game engine's
+targets) gets the attachment as tuile's own, beside the host's colour, as
+the companion depth is today. Its bytes go to the frame's reservation
+(section 5.1), at 1920×1080 (2,073,600 pixels):
 
----
+| | 4-sample attachment | resolved | resident, tile-based GPU | resident, desktop GPU and WebGL2 |
+|---|---|---|---|---|
+| `R16Float` | 16.6 MB | 4.1 MB | **4.1 MB** (the attachment is transient) | **20.7 MB** |
+| `Rgba8Unorm` | 33.2 MB | 8.3 MB | — (WebGL2 only) | **41.5 MB** |
+| #739's kept depth, for comparison | | | 33 MB, and the frame's depth no longer transient | 33 MB |
+
+The 8-bit encoding is the dearest, and only on the devices that have no
+float target: it is the price of "the mist draws there". The time cost is
+one more colour write per sample in the scene's pass and one resolve, both
+proportional to the picture, measured by the instruments of section 5.2 on
+each backend before the lot is marked ready.
+
+The film is not concerned: it runs on WebGPU only (its resolve is compute)
+and derives the distance from the depth it already keeps.
+
+**What it asks of the profile (section 4.2), so one source runs
+everywhere.** Already in the profile: no multisampled read, no derivatives,
+no storage. Added by WebGL2:
+
+- `distance` is good to the precision above, not to the bit: a pass must
+  not compare it for equality, nor depend on it finer than 0.1 % inside a
+  surface (1 % beyond 1,000 km) and a few per cent on an edge pixel;
+- no reliance on infinities or NaN (GLSL ES 3.00 does not promise them;
+  `TUILE_FAR` is a finite constant), and only 32-bit integers, which GLSL
+  ES 3.00 has (#739's hash, all `u32` arithmetic and bit operations, runs);
+- each declared texture sampled only through the sampler the engine pairs
+  with it, so the unit count above holds;
+- the extension's uniform within 4 KiB (section 3.4), laid out by the
+  engine to the uniform-buffer rules WebGL2 inherits.
+
+The registry checks all of them except the first, which is a rule on what a
+pass may assume, held by the tests below.
+
+**How it is proved: the same measured values on WebGL2 as on WebGPU.**
+
+- **In the checks of every pull request**: the scene's shaders with their
+  second output and the test pass, translated to GLSL ES 3.00 for WebGL
+  (`webgl2.rs`, extended); the two encodings and their decodes as pure
+  functions, tested on the CPU against the precision table above, edges
+  included.
+- **In the GPU tests** (`gpu-tests`, on every push to `main` and on demand
+  for the lot's branch): the test slab drawn through the viewer's renderer
+  on the backend the GPU tests already use (the WebGPU path), and on wgpu's GL
+  backend under WebGL2's limits (`wgpu::Limits::downlevel_webgl2_defaults`)
+  with each of the two encodings, the 8-bit one forced by a capability
+  override. The measured transmittance of each within 0.02 of `e^(−σd)`; the
+  float GL run within 0.01 of the WebGPU-path run; the 8-bit run within 0.015 of
+  it (its precision), the Global path's within 0.03 (its composition after
+  the roll-off). The viewer can already run on the GL backend
+  (`tuile-viewer`'s `app/setup.rs` chooses it); the GL run needs a software
+  GL driver in the CI image beside the software one it has, which is a deliberate change of
+  the pinned image, as the conventions ask.
+- **In a browser**: the web bench drives the same scene in a page on WebGL2
+  and records the slab's transmittance, held to the same interval, before
+  the lot is marked ready.
 
 ## 5. The contracts the engine keeps over extensions
 
@@ -713,7 +769,7 @@ design held without a test of the host's honesty.
 | its textures | from the declared size, format and mips | in the frame's reservation, while the instance is active | its own participant (`standing` lifetime) |
 | its uniform | the laid-out size, one per eye in flight | the same | the same participant |
 | its geometry's vertex and index buffers | `gpu::OverlayVertex` (48 bytes) × vertices, plus indices | the same | `Class::Overlay`, or its participant |
-| the scene distance (viewer) | a 4-sample `R16Float` attachment (transient where the device allows) and its one-sample resolve, shared by every pass that reads it (section 4.6) | the same, once, only while at least one active pass reads it | the frame's participant |
+| the scene distance (viewer) | a 4-sample `R16Float` attachment (transient where the device allows), or `Rgba8Unorm` on WebGL2 without float targets, and its one-sample resolve, shared by every pass that reads it (section 4.6) | the same, once, only while at least one active pass reads it | the frame's participant |
 | the film's depth kept for the distance | nothing new: the film's depth is stored rather than discarded on frames with a pass that reads it (as #739's film path does) | none: a batch budget | — |
 
 **The frame's reservation** is the existing `Budget::reserve_frame`, carried
@@ -734,7 +790,8 @@ overlay alone makes it), kept until the next resize, and charged nowhere;
 its own description says so. Here the engine writes the scene distance of
 section 4.6, only while a pass that reads it is active, charges it, and
 drops it when none is: 4.1 MB resident at 1080p on a tile-based GPU, 20.7 MB
-on a desktop GPU or on WebGL2. The frame's own depth stays transient,
+on a desktop GPU or on WebGL2 with float targets, 41.5 MB on WebGL2 without
+them (the 8-bit encoding). The frame's own depth stays transient,
 because nothing reads it after the pass.
 
 The first version also charges the world overlays' buffers, which no host's
@@ -1086,7 +1143,7 @@ generalised from his code where his code had it):
 | the film path: `mist_here` in `present.wgsl` (ray from the inverse view-projection, the film's depth at the pixel's centre sample), the depth stored on frames with mist, `inverse_in_f64`, `FilmGpu::set_mist` and its uniform and bind group, `gpu.set_mist(overlays.mist(frame))` in `tuile-film-native` | the film's pass support for every extension, kept as written except for the place it composes (before the roll-off, not after it with a clamp) |
 | `tests/frame_attachments.rs` (a pass after the frame reads what the frame wrote, twice on the same targets) | the scene distance target's test |
 | `HostFrame::mist`, `Overlays::mist` | gone: the mist is a scene layer, and the host registers the extension |
-| drawn nowhere on WebGL2, silently | drawn on WebGL2 where the device has a float colour target (section 4.6); refused or given up and reported elsewhere |
+| drawn nowhere on WebGL2, silently | drawn on every WebGL2 device, through the scene distance in its float or 8-bit encoding (section 4.6), proved by the same interval as on WebGPU |
 
 **Authorship.** The host crate's first commit is the contributor's files
 moved unchanged, committed with his authorship (author and date of the
@@ -1204,20 +1261,21 @@ same measured values. There is no viewer-only lot.
 |---|---|---|---|
 | E0 | this document, and the amendment of sections 5b and 12 of the scene design | — | — |
 | E1 | `tuile-extension`, the whole contract, the film's side included: `Extension`, `Instance`, `Manifest`, its JSON form and its digest; `ParamDecl` (with `ParamType` moved from `tuile-scene` and re-exported there); `UniformField`, the layout and the per-eye narrowing; `TextureDecl` and its bytes; `FrameContext` and its `Clock` (scene and shown seconds, the film's frame index, no wall clock); `Readiness`, with the rule that a film fails a frame on `Waiting`; `Rows`, read live or from a baked set under its digest; `FilmRecord` (each extension's identifier, version, manifest digest and the digest of the rows it read); `check` behind its feature. Claimed by the `wasm` job | — | the profile's refusals, the layout, the bytes, the narrowing, a manifest's digest stable across its two notations, baked rows read back to the same digest |
-| E2 | **the picture pass in both renderers**, with the test extension: in `tuile-wgpu` the pass executor, the scene distance target of section 4.6 on WebGPU and WebGL2, `tuile_frame`, sanitising, timestamps, the overlays split around the passes; in `tuile-film-gpu` the passes inside `present` before the roll-off and the distance from the film's depth; the registry and the per-frame driver in `tuile-viewer` (`ViewerHost::extensions`) and in `tuile-film` / `tuile-film-native`, readiness failing a film frame, the `FilmRecord` written; the frame's reservation summed; verdicts and observer lines | E1 | the same WGSL source drawn by the viewer and the film, with the same measured transmittance within a stated interval (section 8.4); the slot; the budget; exactness; determinism and the chunk law; stereo; on WebGL2, the translation of the scene's shaders with their second output in the checks and a run in a WebGL2 browser on the web bench before the lot is ready |
-| E3 | **geometry in both renderers**: an instance's `GroundedMesh`es into the viewer's grounded layers (#748) and the film's (#749), through the same `Placer`; their buffers charged | E2, #747, #748, #749 | the test column standing on the drawn ground in both, its foot height equal within a stated bound; a film frame on which it cannot stand fails |
-| E4 | the scene language: the `extension` entry of `define`, `kind: extension` layers with `use`, `with`, `from`, `accept`; `validate_with`, `json_schema_with`; the packages validating with manifests; the derived needs; the refusal of an unknown extension; a `host` source's rows baked with a film and read live in the viewer, through the same `Rows` | E1 | refusals by node, signals over time evaluated per frame, digest coverage, the film reading its baked rows when the live ones have changed |
-| E5 | outside Tuile: the mist rebuilt in the host's crate from #739's code (section 7.1), with its authorship; the objects on the relief as another extension | E2, E3, E4 | the two users, on the host's side, in its viewer and its film |
+| E2 | **the picture pass in both renderers**, with the test extension: in `tuile-wgpu` the pass executor, the scene distance target in its float encoding (section 4.6), `tuile_frame`, sanitising, timestamps, the overlays split around the passes; in `tuile-film-gpu` the passes inside `present` before the roll-off and the distance from the film's depth; the registry and the per-frame driver in `tuile-viewer` (`ViewerHost::extensions`) and in `tuile-film` / `tuile-film-native`, readiness failing a film frame, the `FilmRecord` written; the frame's reservation summed; verdicts and observer lines | E1 | the same WGSL source drawn by the viewer and the film, with the same measured transmittance within a stated interval (section 8.4); the slot; the budget; exactness; determinism and the chunk law; stereo |
+| E3 | **the picture pass on WebGL2**: the scene distance on the GL backend in both encodings (float with `EXT_color_buffer_float`, 8-bit without), the composition on `TonePath::Global`, the profile's WebGL2 rules in the registry, the GL backend run in the GPU tests and the CI image's software GL driver | E2 | the test slab on WebGL2 within the intervals of section 4.6 of the WebGPU run, in each encoding, natively on the GL backend and in a browser on the web bench |
+| E4 | **geometry in both renderers**: an instance's `GroundedMesh`es into the viewer's grounded layers (#748) and the film's (#749), through the same `Placer`; their buffers charged | E2, #747, #748, #749 | the test column standing on the drawn ground in both, its foot height equal within a stated bound; a film frame on which it cannot stand fails |
+| E5 | the scene language: the `extension` entry of `define`, `kind: extension` layers with `use`, `with`, `from`, `accept`; `validate_with`, `json_schema_with`; the packages validating with manifests; the derived needs; the refusal of an unknown extension; a `host` source's rows baked with a film and read live in the viewer, through the same `Rows` | E1 | refusals by node, signals over time evaluated per frame, digest coverage, the film reading its baked rows when the live ones have changed |
+| E6 | outside Tuile: the mist rebuilt in the host's crate from #739's code (section 7.1), with its authorship, drawing in the host's viewer on WebGPU and WebGL2 and in its film; the objects on the relief as another extension | E2, E3, E4, E5 | the two users, on the host's side; the mist ships only once E3 has landed |
 
 E2 is the largest. If its diff passes the conventions' size, it is stacked
-by layer, never by renderer: first the contract executed in both renderers
-on WebGPU, then the scene distance on WebGL2 (a backend of the viewer; the
-film has no WebGL2 to serve).
+by layer, never by renderer. E3 is the WebGL2 backend of the viewer (the
+film has no WebGL2 to serve), and comes before the mist is rebuilt, so the
+mist never ships without it.
 
 The **test extension** lives in the workspace and draws nothing a host would
 ship: a slab of constant extinction between two heights above the ellipsoid
 (so its transmittance has a closed form) and a column on an anchor (so its
-placement has one). It is what E2, E3 and E4 test against; the real mist
+placement has one). It is what E2 to E5 test against; the real mist
 never enters the repository.
 
 ### 8.2 What the drafts become
@@ -1226,14 +1284,14 @@ never enters the repository.
   and its commits are also in #752. Its generic pieces are redone in E2
   under the contract, each generalised from the contributor's code where it
   had them (the film path, the overlay split, the depth test become the
-  distance target's); its medium moves to the host's crate in E5 by a commit
+  distance target's); its medium moves to the host's crate in E6 by a commit
   that keeps his authorship (section 7.1). Its own description already
   lists what the redo fixes: the kept depth made with a head-up overlay
   alone, kept until a resize and charged nowhere, and nothing drawn on
   WebGL2 without a word.
 - **#747** is the geometry contribution's substrate and stays as it is.
 - **#748** and **#749** stay as they are and merge as the host's door to
-  grounded shapes (`OverlayLayers::set_grounded`, `Overlays::grounded`); E3
+  grounded shapes (`OverlayLayers::set_grounded`, `Overlays::grounded`); E4
   feeds an extension's geometry into the same `Placer`. Both host doors
   close together when the scene design's lot S14 removes the film's overlay
   trait and the host overlay surfaces; from then an extension (or a layer
@@ -1241,9 +1299,6 @@ never enters the repository.
 
 ### 8.3 Not in the first version
 
-- the scene distance on devices with no float colour target (the next lot,
-  after a measure on such a device: section 4.6); until then refused, or
-  given up and reported;
 - reading the scene's colour in a pass (needs a frame-sized copy, charged;
   no user needs it yet);
 - a pass at a reduced resolution with an upsampling;
@@ -1261,11 +1316,12 @@ Interval tests on measured quantities, never a frozen picture.
 
 | contract | test |
 |---|---|
-| profile | each forbidden item of 4.2 refused with its rule, by `check` and by the registry; a duplicate prefix refused; the test pass translated to GLSL ES 3.00 for the WebGL2 profile |
+| profile | each forbidden item of 4.2 refused with its rule, by `check` and by the registry; a duplicate prefix refused; a texture sampled with a second sampler refused; the test pass translated to GLSL ES 3.00 for the WebGL2 profile |
+| WebGL2 | the test slab on the GL backend under WebGL2's limits, float and 8-bit encodings and the Global path, and in a browser: within the intervals of section 4.6 of the WebGPU run |
 | two renderers, one picture | the test slab of extinction σ between two heights, seen straight down over flat ground, drawn by the viewer and by the film from the same WGSL: the measured transmittance of each within 0.02 of `e^(−σd)` and the two within 0.01 of each other. The bounds: the march's step error at quality 1, the 8-bit output (1/255), the 16-bit distance (0.1 %) |
 | composition and slot | over ground of measured radiance L, the pixel within an interval of `L·T + S`; an `OverlayDepth::Terrain` trail behind the slab attenuated by the same factor; an `OverlayDepth::Always` readout unchanged within a small bound |
 | light | the slab under two sun elevations: its added light changes in the same ratio as the ground's, within a bound |
-| scene distance | on flat ground at a known distance, the distance read within 0.1 %; at a ridge-sky edge, within [d, 2d]; under a translucent overlay, the ground's distance unchanged; the target absent from the frame's reservation while no active pass reads it |
+| scene distance | the two encodings and their decodes against the precision table of section 4.6, on the CPU; on flat ground at a known distance, the distance read within that precision in each encoding; at a ridge-sky edge, within [d, 2d]; under a translucent overlay, the ground's distance unchanged; the target and its bytes absent from the frame's reservation while no active pass reads it, present while one does |
 | budget | bytes in the frame's reservation equal the sum of the bytes created, with the slab active, inactive, and after a resize |
 | cost | each extension's line present in the observer records; GPU time where timestamps exist, "not measured" where not |
 | readiness | an extension `Waiting` on frame 3 fails frame 3 of a film, with its sentence; interactively its last uniform stays drawn |
@@ -1294,19 +1350,18 @@ changed in it:
 | D3 | an extension declared in `define`, used as `kind: extension` with `use`/`with` | as recommended | — |
 | D4 | one slot for the picture pass, in scene-linear light before the local tone; the film moves its composition there | as recommended | — |
 | D5 | the first version's bytes in the frame's reservation, the world overlays' buffers with them; own participants after S0b | as recommended | — |
-| D6 | WebGL2 | changed: if the contributor's code allows it, it must be done | the scene distance is a target the scene's pass writes, on every backend, WebGL2 included, in the first version where the device has a float colour target; the devices without one are a next lot, after a measure (section 4.6). Until then: refused or reported, never silent |
+| D6 | WebGL2 | changed: a pass that reads the distance must run on WebGL2, and the mist must draw there | WebGL2 is part of the contract's promise. The scene distance is a colour attachment the scene's pass writes, chosen over a depth resolve; float-encoded where the device has `EXT_color_buffer_float`, 8-bit-encoded where it has not; charged, and dropped when no pass reads it; the profile's WebGL2 rules; the interval test on the GL backend and in a browser; its own lot E3, before the mist is rebuilt (section 4.6). "Refused or reported, never silent" stays only for a backend that genuinely cannot, of which none is targeted today |
 | D7 | a scene names an identifier and a major version; the film records the exact build | as recommended | — |
 | D8 | the uniform declared field by field, positions only in f64 | as recommended | — |
 | D9 | #739 closed and redone; #747–#749 merged as they are | accepted, on condition that the rebuild reuses the contributor's code | section 7.1 maps his code piece by piece (unchanged, adapted, done by the engine instead) and keeps his authorship on the moved commits; the manifest's declared prefix lets his WGSL names move unchanged |
 | D10 | an extension's data: its parameters and the `host` sources its layer names | changed in emphasis: the film first | the film's side is in the contract crate (E1); the first implementation lot proves both renderers at once (E2); the data is stated film first (baked), the interactive path as the same sources read live (section 6.4) |
 | D11 | no reading of the scene's colour in the first version | as recommended | — |
 
-Two questions the revision raises, with a recommendation each:
+One question the revision raises, with a recommendation:
 
 | | question | recommendation | the alternative |
 |---|---|---|---|
 | Q1 | The scene distance target replaces #739's kept depth on WebGPU too, so the viewer has one mechanism on every backend | yes: one mechanism, and 4.1 MB resident at 1080p on a tile-based GPU against 33 MB | the kept depth on WebGPU and the target on WebGL2 only: two mechanisms for one input |
-| Q2 | Devices with no float colour target: a second, one-sample pass of the ground into a packed 8-bit target | a next lot, offered only after its cost is measured on such a device | refused or given up there for good |
 
 ---
 
