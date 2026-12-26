@@ -39,6 +39,16 @@ pub(crate) struct Options {
     /// The device's memory in gibibytes, when the browser says.
     #[serde(default)]
     pub device_memory: Option<f64>,
+    /// The graphics memory the ground may take, in mebibytes, in place of
+    /// the profile's own: for a page that takes pictures of a view — a film
+    /// — and would rather wait for all its detail than draw it coarser.
+    #[serde(default)]
+    pub gpu_memory_mib: Option<u32>,
+    /// Whether the page is told of every frame (`picture`), and not only
+    /// once a second (`progress`): what a page that keeps the frames reads,
+    /// to keep only those drawn at the detail their view asks for.
+    #[serde(default)]
+    pub pictures: bool,
     #[serde(default)]
     pub backend: BackendChoice,
     #[serde(default)]
@@ -50,6 +60,10 @@ pub(crate) struct Options {
     /// Whether the on-screen controls and the menu are drawn.
     #[serde(default = "yes")]
     pub ui: bool,
+    /// Whether those controls have their atmosphere checkbox: left out by a
+    /// page with a switch of its own.
+    #[serde(default = "yes")]
+    pub air_toggle: bool,
     /// Which bottom corner the caption — whose pictures these are — keeps to.
     #[serde(default)]
     pub attribution: CaptionSide,
@@ -933,6 +947,7 @@ mod tests {
             "ui": false, "view": { "lon": 6.86, "lat": 45.83, "altitude": 6000 },
             "attribution": "bottom-left", "showUnsupportedMessage": false, "rememberView": false,
             "decodeWorkers": 0, "imageryCompression": "astc",
+            "gpuMemoryMib": 6144, "pictures": true, "airToggle": false,
             "sources": {
                 "catalog": { "url": "https://catalog.test/" },
                 "terrain": { "asset": 7 },
@@ -950,6 +965,9 @@ mod tests {
         assert!(!o.show_unsupported_message);
         assert!(!o.remember_view);
         assert_eq!(o.decode_workers, Some(0));
+        assert_eq!(o.gpu_memory_mib, Some(6144));
+        assert!(o.pictures);
+        assert!(!o.air_toggle);
         assert_eq!(
             o.imagery_compression,
             tuile_wgpu::ImageryCompression::Format(tuile_core::texels::BlockFormat::Astc4x4)

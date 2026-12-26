@@ -92,6 +92,17 @@ export interface ViewerOptions {
    */
   decodeWorkers?: number;
   /**
+   * The graphics memory the ground may take, MiB, in place of the profile's
+   * own: for a page that takes pictures of a view and would rather wait for
+   * its detail than draw it coarser. Held to what a tab's heaps and the
+   * device allow; `ready` says what the ground got.
+   */
+  gpuMemoryMib?: number;
+  /** Whether the page is told of every frame (`picture`). `false` unless said. */
+  pictures?: boolean;
+  /** Whether the on-screen controls have their atmosphere checkbox. `true` unless said. */
+  airToggle?: boolean;
+  /**
    * The highest the eye may go, metres above the ellipsoid: a zoom out slows
    * into it, and a `view` or a `flyTo` above it is held to it. By default
    * twice the distance at which the whole globe fits the view — 36 043 km.
@@ -192,7 +203,13 @@ export interface TilesetOffer {
 
 export interface ViewerEvents {
   /** The viewer draws, through this backend. */
-  ready: { backend: string };
+  ready: {
+    backend: string;
+    /** The graphics memory the ground got, MiB. */
+    gpuMemoryMib: number;
+    /** Whether `gpuMemoryMib` as stated was above what a tab and this device allow, and held to it. */
+    gpuMemoryHeld: boolean;
+  };
   /** The loading indicator came or went, or its progress moved. */
   loading: { shown: boolean; progress: number | null };
   /**
@@ -226,7 +243,22 @@ export interface ViewerEvents {
     targetMib: number;
   };
   /**
-   * A recording closed (`record(false)`, or the viewer destroyed): the bytes
+   * One turn of the loop, with the `pictures` option: what the frame lacks
+   * of the picture its view asks for. All zeros and `answered`: it is that
+   * picture, whole. Told in the frame's own task, so a handler can read the
+   * canvas.
+   */
+  picture: {
+    drawn: boolean;
+    answered: boolean;
+    coarser: number;
+    lost: number;
+    bare: number;
+    underDraped: number;
+    changing: number;
+  };
+  /**
+   * A recording closed (`record(false)`, the viewer destroyed, or its bound held): the bytes
    * of an MCAP file in tuile's session format, and the frames it holds.
    */
   recording: {
@@ -281,6 +313,10 @@ export interface Viewer {
    * link would refuse.
    */
   budget(query: string): void;
+  /** Drapes another of the page's imagery layers, by key or name. */
+  imagery(layer: string): void;
+  /** How finely the ground is chosen: 1 as it is, 2 each tile as from half as far, within [0.25, 4]. */
+  detail(times: number): void;
   /**
    * Records the session — every frame's camera and context, the sky's state,
    * the input, a few pictures a second, the picture's progress once a second,

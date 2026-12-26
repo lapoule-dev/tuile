@@ -115,6 +115,11 @@ export async function createViewer(container, options) {
     showUnsupportedMessage: o.showUnsupportedMessage ?? true,
     rememberView: o.rememberView ?? true,
     decodeWorkers: o.decodeWorkers,
+    // Left out, the profile's own; above what a tab and the device allow,
+    // held to it (`ready` says).
+    gpuMemoryMib: o.gpuMemoryMib,
+    pictures: o.pictures ?? false,
+    airToggle: o.airToggle ?? true,
     imageryCompression: o.imageryCompression ?? "off",
     imageryEncodeLevel: o.imageryEncodeLevel,
     // Left out, the person's last choice holds, else off: the ground unlit.
@@ -256,6 +261,23 @@ class Viewer {
    */
   lighting(mode) {
     this.#live().lighting(String(mode));
+  }
+
+  /**
+   * Drapes another of the page's imagery layers (`sources.imagery`), by its
+   * key or its name, from now on, as the menu's View › Imagery does. Each
+   * tile wears its old picture until the new one can be drawn.
+   */
+  imagery(layer) {
+    this.#live().imagery(String(layer));
+  }
+
+  /**
+   * How finely the ground is chosen from now on, against the profile's own
+   * rule: 1 as it is, 2 each tile as from half as far, within [0.25, 4].
+   */
+  detail(times) {
+    this.#live().detail(Number(times));
   }
 
   /**

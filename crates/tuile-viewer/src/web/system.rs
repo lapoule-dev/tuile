@@ -196,6 +196,18 @@ pub(crate) fn paste() -> Pasted {
     Pasted::Later
 }
 
+thread_local! {
+    /// The ground's graphics memory, bytes, and whether the page's statement
+    /// was held to it: what `ready` says.
+    static GROUND_MEMORY: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+}
+
+/// The ground's graphics memory the page got, and whether what it stated
+/// was held to it (`crate::profile::Profile::for_a_page`): said with `ready`.
+pub(crate) fn ground_memory(bytes: u64, held: bool) {
+    GROUND_MEMORY.with(|m| m.set((bytes, held)));
+}
+
 /// The window draws: `ready`, with the backend. Or it never will: the note
 /// in the view, and `unsupported`, which the package turns into the typed
 /// error a host catches.
@@ -203,7 +215,12 @@ pub(crate) fn drawing(outcome: Result<&str, &str>) {
     match outcome {
         Ok(backend) => {
             BACKEND.with(|b| *b.borrow_mut() = Some(backend.to_owned()));
-            emit("ready", |o| set(o, "backend", backend));
+            let (bytes, held) = GROUND_MEMORY.with(std::cell::Cell::get);
+            emit("ready", |o| {
+                set(o, "backend", backend);
+                set(o, "gpuMemoryMib", (bytes >> 20) as f64);
+                set(o, "gpuMemoryHeld", JsValue::from_bool(held));
+            });
         }
         Err(why) => {
             super::screen::unsupported(why);
@@ -248,6 +265,34 @@ pub(crate) fn progress(p: &crate::desktop::Progress<'_>) {
         set(o, "scale", f64::from(p.scale_milli) / 1000.0);
         set(o, "heldMib", f64::from(p.held_mib));
         set(o, "targetMib", f64::from(p.target_mib));
+    });
+}
+
+thread_local! {
+    static PICTURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether [`picture`] speaks: the page's `pictures` option.
+pub(crate) fn tell_every_picture(on: bool) {
+    PICTURES.with(|p| p.set(on));
+}
+
+/// One turn of the loop: `picture`, called in the same task as the frame it
+/// speaks of, so that a handler can read the canvas before the browser takes
+/// it. `drawn` is false on a turn that kept the picture on screen, which is
+/// then what the counts are of.
+pub(crate) fn picture(p: &crate::desktop::Picture) {
+    if !PICTURES.with(std::cell::Cell::get) {
+        return;
+    }
+    emit("picture", |o| {
+        set(o, "drawn", JsValue::from_bool(p.drawn));
+        set(o, "answered", JsValue::from_bool(p.answered));
+        set(o, "coarser", p.coarser);
+        set(o, "lost", p.lost);
+        set(o, "bare", p.bare);
+        set(o, "underDraped", p.under_draped);
+        set(o, "changing", p.changing);
     });
 }
 

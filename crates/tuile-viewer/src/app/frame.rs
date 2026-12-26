@@ -95,6 +95,7 @@ impl App {
             // of the picture that is there.
             if !draw {
                 if let Some(resolution) = self.resolution {
+                    self.tell_of_the_picture(false, resolution);
                     self.report_once_a_second(self.drawn.0, resolution);
                 }
             }
@@ -109,6 +110,7 @@ impl App {
         self.read_the_eyes();
         self.render_split.read = super::RenderSplit::lap(&mut last);
         self.resolution = Some(resolution);
+        self.tell_of_the_picture(true, resolution);
         self.note_the_turn_over(old_imagery);
         // After the draw, and deliberately: neither of these is drawing, and
         // both want the whole of `self` while the drawn tiles still borrow the
@@ -132,6 +134,26 @@ impl App {
                 .get()
                 .saturating_sub(uploads) as f64,
         );
+    }
+
+    /// Tells the page what this turn's picture lacks, in the task that drew
+    /// it.
+    fn tell_of_the_picture(&self, drawn: bool, resolution: tuile_wgpu::Resolution) {
+        let Some(active) = self.active.as_ref() else {
+            return;
+        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        crate::desktop::picture(&crate::desktop::Picture {
+            drawn,
+            answered: self
+                .view_sends
+                .answered_by(active.pump.generation_selected()),
+            coarser: count(resolution.coarser),
+            lost: count(resolution.lost),
+            bare: count(resolution.bare),
+            under_draped: count(resolution.under_draped),
+            changing: count(active.pump.fading() + active.pump.sliding()),
+        });
     }
 
     /// Whether every frame is drawn, changed or not: a session being
@@ -394,6 +416,9 @@ impl App {
         // No sea stated, none derived nor held.
         active.pump.set_sea_drawn(&active.gpu, self.sea.is_some());
         let uploaded = if send {
+            if self.view_sends.moved(&views) {
+                self.view_sends.asked_as(active.pump.generation_sent() + 1);
+            }
             self.view_sends.sent(&views, now);
             active
                 .pump

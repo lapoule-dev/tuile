@@ -113,6 +113,8 @@ pub struct ViewerConfig {
     pub(crate) window: winit::window::WindowAttributes,
     /// Whether the on-screen controls are drawn and take the pointer first.
     pub(crate) controls: bool,
+    /// Whether those controls have their atmosphere checkbox.
+    pub(crate) air_toggle: bool,
     /// The graphics backends to choose from; `None` is the platform's own
     /// choice. A page may force WebGL2, say, to test it.
     pub(crate) backends: Option<wgpu::Backends>,
@@ -673,7 +675,7 @@ impl App {
                 silent_passes: 0,
                 last_log: now,
             },
-            nav: NavWidget::new(),
+            nav: NavWidget::new().with_air_toggle(config.air_toggle),
             controls: config.controls,
             occluded: false,
             // Built with the window rather than here: a status item wants the
@@ -990,13 +992,23 @@ impl App {
         self.rig.cameras(&self.controller.camera)
     }
 
+    /// The scale a view's need is counted in: the display's, over the detail
+    /// asked for (`Command::Detail`) — a finer ground is one whose pixels
+    /// count for more.
+    pub(super) fn need_scale(&self) -> f64 {
+        input::need_scale(
+            self.active.as_ref().map_or(1.0, |a| a.scale),
+            self.views.detail,
+        )
+    }
+
     /// Each eye's view, for the traversal: what it is asked to select for.
     fn eye_views(&self) -> Vec<tuile_core::traversal::ViewState> {
         let (width, height) = self.viewport();
         let viewport = glam::DVec2::new(width, height);
         // The display's density: the need is counted in logical pixels
         // (D-L1), so a window moved between displays asks for nothing new.
-        let scale = self.active.as_ref().map_or(1.0, |a| a.scale);
+        let scale = self.need_scale();
         let mut views: Vec<_> = self
             .eyes()
             .iter()

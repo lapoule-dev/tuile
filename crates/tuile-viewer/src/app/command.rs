@@ -192,6 +192,8 @@ impl App {
                     crate::shell::keep_lighting(lighting);
                 }
             }
+            #[cfg(target_arch = "wasm32")]
+            Command::Detail(times) => self.views.detail = super::input::detail_asked(times),
             Command::CopyLink => self.copy_the_link(),
             Command::Snapshot => self.take_a_snapshot(),
             Command::PasteLink => self.go_to_the_copied_link(),

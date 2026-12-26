@@ -54,6 +54,7 @@ pub fn run_worker(make_decode_worker: Option<js_sys::Function>) {
                     opening,
                     profile,
                     device_memory,
+                    gpu_memory_mib,
                     decode_workers,
                     imagery,
                     telemetry,
@@ -96,8 +97,12 @@ pub fn run_worker(make_decode_worker: Option<js_sys::Function>) {
                         }
                     }
                     wasm_bindgen_futures::spawn_local(async move {
-                        let profile =
-                            Profile::browser(profile == ProfileChoice::Handheld, device_memory);
+                        // The page's own reading, which told the page.
+                        let (profile, _) = Profile::for_a_page(
+                            profile == ProfileChoice::Handheld,
+                            device_memory,
+                            gpu_memory_mib,
+                        );
                         if let Err(reason) = start(sources, opening, profile, imagery, pool).await {
                             tracing::error!("the session could not start: {reason}");
                             post(&ToPage::Failed { reason });

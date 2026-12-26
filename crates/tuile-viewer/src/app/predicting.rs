@@ -183,7 +183,7 @@ impl App {
         self.predicting.sent_some = !ahead.is_empty();
         let (width, height) = self.viewport();
         let viewport = glam::DVec2::new(width, height);
-        let scale = self.active.as_ref().map_or(1.0, |a| a.scale);
+        let scale = self.need_scale();
         let views: Vec<AheadView> = ahead
             .iter()
             .map(|a| {
