@@ -797,7 +797,7 @@ impl WorldOverlayRenderer {
         }
     }
 
-    /// Whether any mesh stands in the sun's maps ([`Self::cast`]).
+    /// Whether any mesh stands in the sun's maps (`Self::cast`).
     pub fn has_casters(&self) -> bool {
         self.packed.batches.iter().any(|b| b.casts)
     }
