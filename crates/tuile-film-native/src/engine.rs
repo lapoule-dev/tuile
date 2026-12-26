@@ -498,7 +498,7 @@ pub fn film_prefix(packs: &str, rendering: &Rendering) -> String {
 #[cfg(test)]
 const FROZEN_DEFAULT_LOOK: &str = "ff9e7af3dbfa95e5";
 
-const LATER_FIELDS: [&str; 15] = [
+const LATER_FIELDS: [&str; 17] = [
     ", clock: None",
     ", sun_scale: 1.0",
     ", moon_scale: 1.0",
