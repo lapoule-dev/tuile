@@ -195,6 +195,13 @@ impl App {
                 self.views.detail =
                     (times.is_finite() && times > 0.0).then_some(times.clamp(0.25, 4.0));
             }
+            Command::Margin(degrees) => {
+                self.views.margin = if degrees.is_finite() {
+                    degrees.clamp(0.0, 45.0).to_radians()
+                } else {
+                    0.0
+                };
+            }
             Command::CopyLink => self.copy_the_link(),
             Command::Snapshot => self.take_a_snapshot(),
             Command::PasteLink => self.go_to_the_copied_link(),

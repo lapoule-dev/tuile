@@ -440,6 +440,22 @@ impl WebViewer {
         self.wake(Wake::Poke(self.id))
     }
 
+    /// How far beside the view the ground is chosen from now on, in degrees on
+    /// every side over the viewer's own margin, within [0, 45]; 0 as it
+    /// opens. A view moved fast close to the ground shows no bare globe at
+    /// its edges, for the tiles this adds to what is loaded and drawn.
+    pub fn margin(&self, degrees: f64) -> Result<(), JsError> {
+        if !(degrees.is_finite() && degrees >= 0.0) {
+            return Err(JsError::new(&format!(
+                "margin is a number of degrees, 0 or more, not {degrees}"
+            )));
+        }
+        if self.current() {
+            crate::desktop::queue(Request::Do(Command::Margin(degrees)));
+        }
+        self.wake(Wake::Poke(self.id))
+    }
+
     /// Puts a few words of the page's onto the recording, on the frame being
     /// drawn: what the page did. Nothing without a recording.
     pub fn note(&self, text: &str) -> Result<(), JsError> {

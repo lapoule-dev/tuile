@@ -1054,6 +1054,13 @@ impl App {
                 priced_at: Some(tuile_core::sun_map::casters_priced_at(height)),
             }));
         }
+        // Wider than it is drawn, where a page asks: the picture is of a later
+        // camera than the selection's, and what a fast move brings in from
+        // the side is ground nobody chose. After the caster's view, which is
+        // of what is seen.
+        for eye in views.iter_mut().filter(|view| view.casts().is_none()) {
+            *eye = eye.widened_by(self.views.margin);
+        }
         // A host's preload views join the union: traversed, so their tiles
         // are asked for, and never drawn — nothing downstream reads past the
         // eyes. They are added after, so an empty list leaves the selection
