@@ -1134,15 +1134,18 @@ fn a_surface_carrying_its_light_is_its_photograph_under_the_reference_light() {
 /// **Whether there is a physical atmosphere is stated frame by frame.** One
 /// renderer, its atmosphere set, cleared and set again: each frame's ground
 /// is the ground a renderer only ever in that state draws, from the next
-/// frame on, both ways. At night, so that the two states differ: the air
-/// leaves the ground far darker than the closed-form light's ambient does.
+/// frame on, both ways. At night, with the closed-form light's ambient at
+/// 1, so that the two states differ: without the air the ground is then its
+/// own grey (`GROUND`, about 79 in the target), and the air's night leaves
+/// it far darker.
 #[test]
 fn an_atmosphere_set_cleared_and_set_again_takes_effect_at_the_next_frame() {
     let Some(gpu) = gpu() else { return };
     let (tiles, origin, eye) = pic_du_midi(&gpu);
     let night = sunset_at_the_pic(utc(2026, 6, 21, 12, 0)) + 5_400.0;
     let frame = view_of(&eye, origin).at(night, 0.0);
-    let view = view_for(&eye, origin, &frame);
+    let mut view = view_for(&eye, origin, &frame);
+    view.params[0] = 1.0;
     let ground = |rgba: image::RgbaImage| {
         Picture {
             rgba,
@@ -1158,7 +1161,7 @@ fn an_atmosphere_set_cleared_and_set_again_takes_effect_at_the_next_frame() {
     let without = only(None, "air-only-cleared");
     eprintln!("ground with the air {with_air:.2}, without {without:.2}");
     assert!(
-        (with_air - without).abs() > 5.0,
+        (with_air - without).abs() > 10.0,
         "the air changes nothing to see: {with_air:.2} and {without:.2}"
     );
     let mut renderer = TileRenderer::new(&gpu, FORMAT);
