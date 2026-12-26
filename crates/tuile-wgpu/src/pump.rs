@@ -171,6 +171,10 @@ pub struct ContentPump {
     /// ground it left black or bare.
     pub frame_ready: bool,
     pub converged: bool,
+    /// Whether something the view needs is on its way, and whether something
+    /// it needs has failed, as of the last step: false before the first.
+    pub loading: bool,
+    pub failing: bool,
     lost: u32,
     bare: u32,
     /// The level whose meshes are drawn as a backdrop behind the draw set,
@@ -409,6 +413,8 @@ impl ContentPump {
             hard_limit: PerClass::splat(Bytes::MAX),
             frame_ready: false,
             converged: false,
+            loading: false,
+            failing: false,
             lost: 0,
             bare: 0,
             backdrop_level: None,
@@ -1471,6 +1477,8 @@ impl ContentPump {
                 hard_limit,
                 frame_ready,
                 converged,
+                loading,
+                failing,
                 lost,
                 bare,
                 generation,
@@ -1505,6 +1513,7 @@ impl ContentPump {
                 self.hard_limit = hard_limit;
                 self.frame_ready = frame_ready;
                 self.converged = converged;
+                (self.loading, self.failing) = (loading, failing);
                 self.lost = lost;
                 self.bare = bare;
                 self.selects_seen += 1;
@@ -2510,9 +2519,32 @@ mod tests {
             hard_limit: PerClass::splat(Bytes::MAX),
             frame_ready: false,
             converged: false,
+            loading: false,
+            failing: false,
             lost: 0,
             bare: 0,
             generation: 1,
+        }
+    }
+
+    /// What the last selection says of what the view waits for is there to be
+    /// read, each of the two in its own place.
+    #[test]
+    fn a_selection_says_what_loads_and_fails() {
+        let mut stream = Scripted::default();
+        let mut pump = ContentPump::new(DVec3::ZERO);
+        assert_eq!((pump.loading, pump.failing), (false, false));
+        for said in [(true, false), (false, true), (false, false)] {
+            let mut message = select(DrawSet::default(), UploadPlan::default());
+            if let ServerMessage::Select {
+                loading, failing, ..
+            } = &mut message
+            {
+                (*loading, *failing) = said;
+            }
+            stream.inbox.push_back(message);
+            pump.drain(&mut stream);
+            assert_eq!((pump.loading, pump.failing), said);
         }
     }
 

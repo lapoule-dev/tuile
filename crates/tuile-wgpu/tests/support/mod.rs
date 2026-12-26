@@ -293,6 +293,8 @@ pub fn select(mut items: Vec<DrawItem>, generation: u64) -> ServerMessage {
         hard_limit: PerClass::splat(Bytes::MAX),
         frame_ready: false,
         converged: false,
+        loading: false,
+        failing: false,
         lost: 0,
         bare: 0,
         generation,

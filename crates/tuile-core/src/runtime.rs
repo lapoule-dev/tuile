@@ -2710,6 +2710,8 @@ impl State {
             hard_limit: d.stats.hard_limit,
             frame_ready: d.frame_ready,
             converged: d.stats.converged,
+            loading: d.view_loading,
+            failing: d.view_failing,
             lost: d.stats.lost,
             bare: d.stats.bare,
             generation: self.view_generation,
