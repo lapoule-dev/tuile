@@ -27,8 +27,11 @@
 //!    [`Compress::still_poses`] consecutive poses (60). A fresh copy, or
 //!    one whose score dipped, stays RGBA8 and leaves as such.
 //! 3. **Highest value first.** Among those, the copies the release order
-//!    keeps longest go first (the eviction key, highest first): what is due
-//!    for release soonest is never encoded before it.
+//!    keeps longest go first: what the view keeps (drawn, in a swap, under
+//!    a fade), which no release takes while it is kept, then the eviction
+//!    key, highest first. What is due for release soonest is never encoded
+//!    before it, and a drawn copy too large to share the encode lane is not
+//!    held back behind an inflow of copies wanted ahead.
 //! 4. **Compression before eviction.** When a class is over its low
 //!    watermark, both waits are waived — never the score — and the bytes
 //!    the compressions in
@@ -102,8 +105,9 @@ pub fn eligible(p: &Compress, s: Survival, pressed: bool) -> bool {
     high(p, s.probability) && (pressed || survived || s.still_for >= u64::from(p.still_poses))
 }
 
-/// Law 3: `a` goes before `b`, given their eviction keys: the copy the
-/// release order keeps longer first, ties by resource.
+/// Law 3: `a` goes before `b`, given their ranks — whether the view keeps
+/// them, then their eviction keys: the copy the release order keeps longer
+/// first, ties by resource.
 pub fn ranks_before<K: Ord>(a: (&K, ResourceId), b: (&K, ResourceId)) -> std::cmp::Ordering {
     b.0.cmp(a.0).then(a.1.cmp(&b.1))
 }
@@ -320,6 +324,23 @@ mod tests {
         assert_eq!(
             v.iter().map(|x| x.1).collect::<Vec<_>>(),
             vec![drape(0), drape(2), drape(3), drape(1)]
+        );
+    }
+
+    /// A copy the view keeps goes before every copy the release order may
+    /// take, whatever their keys: no release takes it while it is kept.
+    #[test]
+    fn the_copy_the_view_keeps_goes_first() {
+        let mut v = [
+            ((false, 9u64), drape(1)),
+            ((true, 1), drape(2)),
+            ((false, 5), drape(0)),
+            ((true, 3), drape(3)),
+        ];
+        v.sort_by(|a, b| ranks_before((&a.0, a.1), (&b.0, b.1)));
+        assert_eq!(
+            v.iter().map(|x| x.1).collect::<Vec<_>>(),
+            vec![drape(3), drape(2), drape(1), drape(0)]
         );
     }
 
