@@ -310,22 +310,46 @@ fn shoot_stated(
     stated: BakedFilter,
     name: &str,
 ) -> Picture {
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let mut renderer = TileRenderer::new(gpu, format);
+    let mut renderer = TileRenderer::new(gpu, FORMAT);
     renderer.set_baked_filter(stated);
+    let view = view_for(&eye, origin, &frame);
+    let rgba = draw(gpu, &mut renderer, tiles, &view, Some(&frame), name);
+    Picture {
+        rgba,
+        uniform: renderer.sky_uniform().expect("the sky is on"),
+    }
+}
+
+/// The target every picture here is drawn to.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// The view a host states for `eye` under `frame`'s sun: the closed-form
+/// light's ambient, no closed-form haze.
+fn view_for(eye: &Eye, origin: DVec3, frame: &tuile_wgpu::SkyFrame) -> ViewUniform {
     let sun = tuile_atmosphere::Sun::from_direction(frame.bodies.to_sun);
     let travel = sun.light_travel_direction().as_vec3();
-    renderer.set_view(
-        &gpu.queue,
-        &ViewUniform {
-            view_proj: view_proj_from_world(clip_from_world(&eye), origin),
-            sun_dir: [travel.x, travel.y, travel.z, 0.0],
-            params: [0.25, 0.0, 0.0, 0.0],
-            atmosphere: tuile_atmosphere::AerialPerspective::new(eye.at, origin, &sun, 0.0),
-        },
-    );
-    renderer.set_sky(gpu, Some(&frame));
-    let targets = FrameTargets::new(gpu, format, (WIDTH, HEIGHT));
+    ViewUniform {
+        view_proj: view_proj_from_world(clip_from_world(eye), origin),
+        sun_dir: [travel.x, travel.y, travel.z, 0.0],
+        params: [0.25, 0.0, 0.0, 0.0],
+        atmosphere: tuile_atmosphere::AerialPerspective::new(eye.at, origin, &sun, 0.0),
+    }
+}
+
+/// One frame of `tiles` drawn by `renderer` as it stands, `view` and then
+/// `sky` stated first, as a host states them every frame: the physical
+/// atmosphere, or none.
+fn draw(
+    gpu: &GpuContext,
+    renderer: &mut TileRenderer,
+    tiles: &[PreparedTile],
+    view: &ViewUniform,
+    sky: Option<&tuile_wgpu::SkyFrame>,
+    name: &str,
+) -> image::RgbaImage {
+    renderer.set_view(&gpu.queue, view);
+    renderer.set_sky(gpu, sky);
+    let targets = FrameTargets::new(gpu, FORMAT, (WIDTH, HEIGHT));
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sky test"),
         size: wgpu::Extent3d {
@@ -336,7 +360,7 @@ fn shoot_stated(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format,
+        format: FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
@@ -369,10 +393,7 @@ fn shoot_stated(
     let path = dir.join(format!("sky-{name}.png"));
     rgba.save(&path).expect("save");
     eprintln!("{}", path.display());
-    Picture {
-        rgba,
-        uniform: renderer.sky_uniform().expect("the sky is on"),
-    }
+    rgba
 }
 
 /// The Pic du Midi, 2 877 m, looking west over the Pyrenees, a few degrees
@@ -1108,4 +1129,46 @@ fn a_surface_carrying_its_light_is_its_photograph_under_the_reference_light() {
         (got / want - 1.0).abs() < 0.04,
         "a stated brightness of a half: {half:?}, luminance {got} against {want}"
     );
+}
+
+/// **Whether there is a physical atmosphere is stated frame by frame.** One
+/// renderer, its atmosphere set, cleared and set again: each frame's ground
+/// is the ground a renderer only ever in that state draws, from the next
+/// frame on, both ways. At night, so that the two states differ: the air
+/// leaves the ground far darker than the closed-form light's ambient does.
+#[test]
+fn an_atmosphere_set_cleared_and_set_again_takes_effect_at_the_next_frame() {
+    let Some(gpu) = gpu() else { return };
+    let (tiles, origin, eye) = pic_du_midi(&gpu);
+    let night = sunset_at_the_pic(utc(2026, 6, 21, 12, 0)) + 5_400.0;
+    let frame = view_of(&eye, origin).at(night, 0.0);
+    let view = view_for(&eye, origin, &frame);
+    let ground = |rgba: image::RgbaImage| {
+        Picture {
+            rgba,
+            uniform: bytemuck::Zeroable::zeroed(),
+        }
+        .luma_about(WIDTH / 2, HEIGHT * 3 / 4, 20)
+    };
+    let only = |sky: Option<&tuile_wgpu::SkyFrame>, name: &str| {
+        let mut renderer = TileRenderer::new(&gpu, FORMAT);
+        ground(draw(&gpu, &mut renderer, &tiles, &view, sky, name))
+    };
+    let with_air = only(Some(&frame), "air-only-set");
+    let without = only(None, "air-only-cleared");
+    eprintln!("ground with the air {with_air:.2}, without {without:.2}");
+    assert!(
+        (with_air - without).abs() > 5.0,
+        "the air changes nothing to see: {with_air:.2} and {without:.2}"
+    );
+    let mut renderer = TileRenderer::new(&gpu, FORMAT);
+    for (i, sky) in [Some(&frame), None, Some(&frame)].into_iter().enumerate() {
+        let name = format!("air-stated-{i}");
+        let seen = ground(draw(&gpu, &mut renderer, &tiles, &view, sky, &name));
+        let wanted = if sky.is_some() { with_air } else { without };
+        assert!(
+            (seen - wanted).abs() <= 0.5,
+            "frame {i}: ground {seen:.2}, where a renderer only in that state draws {wanted:.2}"
+        );
+    }
 }
