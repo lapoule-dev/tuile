@@ -88,6 +88,18 @@ pub struct Order {
     pub smooth: Smooth,
     pub smooth_strength: f32,
     pub wire: bool,
+    /// A probe: each frame's tileset selection printed, a tile a line —
+    /// level, errors, triangles, the box its vertices span. Changes no
+    /// pixel, and no film's name.
+    pub probe_tiles: bool,
+    /// A probe: the tileset's textures sampled at their finest level
+    /// ([`FilmGpu::probe_base_level`]). It changes pixels: a film of its own.
+    pub probe_base_level: bool,
+    /// A probe: the triangles on and along each tileset tile's cut painted
+    /// flat, a vertex on the cut within this many times the tile's
+    /// geometric error ([`Covering::probe_cuts`]). It changes pixels: a film
+    /// of its own.
+    pub probe_cuts: Option<f64>,
     /// Two eyes, packed into one picture: see [`tuile_film::Stereo`]. Each
     /// frame is drawn twice, from the eyes its camera gives, out of the
     /// tiles the pack selected for that camera.
@@ -176,6 +188,9 @@ impl Default for Order {
             },
             smooth_strength: 1.0,
             wire: false,
+            probe_tiles: false,
+            probe_base_level: false,
+            probe_cuts: None,
             stereo: None,
             clock: None,
             ahead: ReadAhead::default(),
@@ -686,10 +701,15 @@ pub async fn render(
     if let Some(tileset) = &order.tileset {
         gpu.set_baked_filter(tileset.filter);
     }
+    gpu.probe_base_level(order.probe_base_level);
     // The tileset over the globe, its root fetched before the first frame;
     // its credits laid along the bottom of every picture.
     let mut covering = match &order.tileset {
-        Some(tileset) => Some(Covering::open(tileset).await?),
+        Some(tileset) => {
+            let mut covering = Covering::open(tileset).await?;
+            covering.probe_cuts(order.probe_cuts);
+            Some(covering)
+        }
         None => None,
     };
     let mut band = covering
@@ -1500,8 +1520,19 @@ pub async fn render(
             let covered = match covering.as_mut() {
                 Some(covering) => {
                     let selected = covering.settle(&diff.view, (width, height)).await?;
+                    if order.probe_tiles {
+                        for line in covering.listing() {
+                            println!("tileset frame {}: {line}", diff.frame);
+                        }
+                    }
                     let eye = DVec3::from_array(diff.view.position);
                     let frame = covering.enter(&mut gpu, &selected, eye)?;
+                    if order.probe_tiles {
+                        let clearance = frame
+                            .clearance
+                            .map_or("none".to_string(), |d| format!("{d:.3} m"));
+                        println!("tileset frame {}: clearance {clearance}", diff.frame);
+                    }
                     Some((selected, frame))
                 }
                 None => None,

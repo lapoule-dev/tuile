@@ -154,6 +154,18 @@ pub struct RenderSpec {
     /// The luminance its contrast turns about, linear; absent, middle grey.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tileset_pivot: Option<f32>,
+    /// A probe: each frame's tileset selection printed, a tile a line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub probe_tiles: bool,
+    /// A probe: the tileset's textures sampled at their finest level. It
+    /// changes pixels, so it names a film of its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub probe_base_level: bool,
+    /// A probe: the triangles on and along each tileset tile's cut painted
+    /// flat, within this many times the tile's geometric error. It changes
+    /// pixels, so it names a film of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_cuts: Option<f64>,
 }
 
 /// A film for two eyes, as a caller writes it: see [`tuile_film::Stereo`].
@@ -272,6 +284,9 @@ impl Default for RenderSpec {
             tileset_brightness: None,
             tileset_contrast: None,
             tileset_pivot: None,
+            probe_tiles: false,
+            probe_base_level: false,
+            probe_cuts: None,
         }
     }
 }
@@ -339,6 +354,17 @@ impl RenderSpec {
             order.night.texels = texels;
         }
         self.towns_over(&mut order.look.towns);
+        order.probe_tiles = self.probe_tiles;
+        order.probe_base_level = self.probe_base_level;
+        if let Some(factor) = self.probe_cuts {
+            if order.tileset.is_none() || !(factor.is_finite() && factor > 0.0) {
+                return Err(format!(
+                    "the probe of cuts is a factor above zero over a tileset, not {factor}"
+                )
+                .into());
+            }
+            order.probe_cuts = Some(factor);
+        }
         if let Some(scale) = self.sun_scale {
             order.look.sun_scale = scale;
         }
@@ -472,7 +498,7 @@ pub fn film_prefix(packs: &str, rendering: &Rendering) -> String {
 #[cfg(test)]
 const FROZEN_DEFAULT_LOOK: &str = "ff9e7af3dbfa95e5";
 
-const LATER_FIELDS: [&str; 14] = [
+const LATER_FIELDS: [&str; 17] = [
     ", clock: None",
     ", sun_scale: 1.0",
     ", moon_scale: 1.0",
@@ -495,6 +521,12 @@ const LATER_FIELDS: [&str; 14] = [
     ", tileset: None",
     // How towns are drawn: today's law at its defaults.
     ", towns: TownLook { level: 0.0, level_rounding: 1.0, floor_share: 0.8, passage: TownPassage { centre: 15.0, width: 6.0 }, colour_kelvin: 4130.0, lights_exponent: 2.2 }",
+    // The probe of tiles, which changes no pixel: never in a name.
+    ", probe_tiles: false",
+    // The probe of the base level off: the films there were.
+    ", probe_base_level: false",
+    // The probe of cuts off: the films there were.
+    ", probe_cuts: None",
 ];
 
 /// How a tileset's filter that states nothing prints in a rendering's text.
@@ -519,6 +551,7 @@ fn applied_filter() -> String {
 fn canonical(rendering: &Rendering) -> String {
     let mut rendering = rendering.clone();
     rendering.order.frames = None;
+    rendering.order.probe_tiles = false;
     rendering.order.ahead = crate::ReadAhead::default();
     rendering.order.night_plan = None;
     let mut text = format!("{rendering:?}")
@@ -1252,5 +1285,78 @@ mod tests {
 
         let bare = RenderSpec::default().rendering().expect("rendering");
         assert!(!canonical(&bare).contains("filter"), "{}", canonical(&bare));
+    }
+
+    /// The probe of tiles changes no pixel, so no film's name: with it or
+    /// without, a film is the same film.
+    #[test]
+    fn the_probe_of_tiles_names_no_film() {
+        let spec = |probe_tiles| RenderSpec {
+            tileset: Some("ion:42".into()),
+            probe_tiles,
+            ..RenderSpec::default()
+        };
+        let with = spec(true).rendering().expect("rendering");
+        assert!(with.order.probe_tiles);
+        assert_eq!(
+            film_prefix("packs/abc.references", &with),
+            film_prefix(
+                "packs/abc.references",
+                &spec(false).rendering().expect("rendering")
+            )
+        );
+        assert!(!canonical(&with).contains("probe"), "{}", canonical(&with));
+    }
+
+    /// The probe of the base level changes pixels: a film of its own. Off,
+    /// a film keeps the name it had before the probe.
+    #[test]
+    fn the_probe_of_the_base_level_names_its_own_film() {
+        let spec = |probe_base_level| RenderSpec {
+            tileset: Some("ion:42".into()),
+            probe_base_level,
+            ..RenderSpec::default()
+        };
+        let off = spec(false).rendering().expect("rendering");
+        let on = spec(true).rendering().expect("rendering");
+        assert!(on.order.probe_base_level);
+        assert!(
+            !canonical(&off).contains("probe_base_level"),
+            "{}",
+            canonical(&off)
+        );
+        assert_ne!(
+            film_prefix("packs/abc.references", &off),
+            film_prefix("packs/abc.references", &on)
+        );
+    }
+
+    /// The probe of cuts changes pixels: a film of its own. Off, a film
+    /// keeps the name it had before the probe.
+    #[test]
+    fn the_probe_of_cuts_names_its_own_film() {
+        let spec = |probe_cuts| RenderSpec {
+            tileset: Some("ion:42".into()),
+            probe_cuts,
+            ..RenderSpec::default()
+        };
+        let off = spec(None).rendering().expect("rendering");
+        let on = spec(Some(0.05)).rendering().expect("rendering");
+        assert_eq!(on.order.probe_cuts, Some(0.05));
+        assert!(
+            !canonical(&off).contains("probe_cuts"),
+            "{}",
+            canonical(&off)
+        );
+        assert_ne!(
+            film_prefix("packs/abc.references", &off),
+            film_prefix("packs/abc.references", &on)
+        );
+        assert!(RenderSpec {
+            probe_cuts: Some(0.05),
+            ..RenderSpec::default()
+        }
+        .rendering()
+        .is_err());
     }
 }

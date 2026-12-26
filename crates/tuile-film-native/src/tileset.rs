@@ -23,12 +23,14 @@
 //! fails the part — the production tries the part again; a frame is never
 //! drawn without its tiles.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use glam::{DVec2, DVec3};
 use tuile_core::content::DecodedTileContent;
 use tuile_core::fetch::TileFetcher;
+use tuile_core::source::TileTree;
 use tuile_core::source::{Loaded, TileId, TileLoader};
 use tuile_core::tileset::Tileset;
 use tuile_core::traversal::{
@@ -190,6 +192,11 @@ pub struct Covering {
     /// What was decoded of the tiles fetched, in bytes, for the render's
     /// account.
     pub decoded: u64,
+    /// The last frame's selection, each tile with the screen-space error it
+    /// was selected at.
+    last: Vec<(TileId, f64)>,
+    /// The probe of cuts: see [`Self::probe_cuts`].
+    probe_cuts: Option<f64>,
 }
 
 impl Covering {
@@ -219,6 +226,8 @@ impl Covering {
             held: HashMap::new(),
             entered: HashMap::new(),
             decoded: 0,
+            last: Vec::new(),
+            probe_cuts: None,
         })
     }
 
@@ -235,10 +244,53 @@ impl Covering {
             self.select(&views, &mut out);
             let wanted = wanted(&out);
             if wanted.is_empty() {
+                self.last.clone_from(&out.selected);
                 return Ok(out.selected.iter().map(|(id, _)| *id).collect());
             }
             self.fetch_all(&wanted).await?;
         }
+    }
+
+    /// A probe: the triangles on a tile's cut painted flat — those lying on
+    /// it in magenta, those bordering it in cyan — and the rest drawn as
+    /// ever. The cut is where the tile's vertices reach furthest along its
+    /// volume's horizontal axes; a vertex is on it within `factor` times the
+    /// tile's geometric error. Set before any tile is entered.
+    pub fn probe_cuts(&mut self, factor: Option<f64>) {
+        self.probe_cuts = factor;
+    }
+
+    /// The last frame's selection, one line a tile: its id, its level, its
+    /// geometric error, the screen-space error it was selected at, its
+    /// triangles, the ECEF box its vertices span, and its bounding volume —
+    /// what the probe of tiles prints.
+    pub fn listing(&self) -> Vec<String> {
+        self.last
+            .iter()
+            .map(|&(id, sse)| {
+                let tile = self.tree.properties(id);
+                let extent = match self.held.get(&id) {
+                    Some(Kept::Content(content)) => extent_ecef(content)
+                        .map_or("none".to_string(), |(lo, hi)| {
+                            format!("{:.3?} {:.3?}", lo.to_array(), hi.to_array())
+                        }),
+                    _ => "not held".to_string(),
+                };
+                format!(
+                    "tile {} level {} error {:.4} m sse {:.3} px triangles {} extent {extent} volume {:?}",
+                    id.0,
+                    self.tree.level(id),
+                    tile.geometric_error,
+                    sse,
+                    match self.held.get(&id) {
+                        Some(Kept::Content(c)) =>
+                            c.meshes.iter().map(|m| m.indices.len() / 3).sum::<usize>(),
+                        _ => 0,
+                    },
+                    tile.bounding_volume
+                )
+            })
+            .collect()
     }
 
     /// One pass of the traversal, over what is held, with no history.
@@ -316,7 +368,8 @@ impl Covering {
             })
             .collect();
         for (id, content) in new {
-            let keys = enter_content(gpu, id, &content)?;
+            let cuts = self.probe_cuts.and_then(|factor| self.cut_of(id, factor));
+            let keys = enter_content(gpu, id, &content, cuts)?;
             self.entered.insert(id, keys);
         }
         frame.keys = selected
@@ -326,6 +379,34 @@ impl Covering {
             .copied()
             .collect();
         Ok(frame)
+    }
+
+    /// The cut of tile `id` for the probe: its volume's horizontal axes and
+    /// the tolerance, `factor` times its geometric error. None for a tile
+    /// bounded by a sphere, which has no axes.
+    fn cut_of(&self, id: TileId, factor: f64) -> Option<Cut> {
+        let tile = self.tree.properties(id);
+        let tuile_core::math::BoundingVolume::Obb(obb) = tile.bounding_volume else {
+            return None;
+        };
+        let up = obb.center.normalize();
+        let axes = [
+            obb.half_axes.x_axis,
+            obb.half_axes.y_axis,
+            obb.half_axes.z_axis,
+        ]
+        .map(DVec3::normalize);
+        let vertical = (0..3)
+            .max_by(|&a, &b| axes[a].dot(up).abs().total_cmp(&axes[b].dot(up).abs()))
+            .unwrap_or(2);
+        let mut horizontal = axes.iter().enumerate().filter(|(k, _)| *k != vertical);
+        let (Some((_, a)), Some((_, b))) = (horizontal.next(), horizontal.next()) else {
+            return None;
+        };
+        Some(Cut {
+            horizontal: [*a, *b],
+            tolerance: factor * tile.geometric_error,
+        })
     }
 
     /// What `selected` asks of the picture, seen from `eye`: its credits
@@ -438,39 +519,160 @@ fn key_of(id: TileId, mesh: usize) -> TileKey {
     }
 }
 
+/// A tile's cut, for the probe of cuts: its volume's two horizontal axes
+/// (unit, ECEF) and how near a vertex lies to it, metres.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    horizontal: [DVec3; 2],
+    tolerance: f64,
+}
+
+/// What a triangle is to its tile's cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnCut {
+    /// Fewer than two of its vertices on any one plane of the cut.
+    Inside,
+    /// Two of its vertices on one plane: it borders the cut.
+    Edge,
+    /// All three on one plane: it lies on the cut.
+    Wall,
+}
+
+impl OnCut {
+    /// The flat colour the probe paints it in; none for the inside.
+    fn paint(self) -> Option<[f32; 4]> {
+        match self {
+            OnCut::Inside => None,
+            OnCut::Edge => Some([0.0, 1.0, 1.0, 1.0]),
+            OnCut::Wall => Some([1.0, 0.0, 1.0, 1.0]),
+        }
+    }
+}
+
+/// Each triangle of `indices` over `positions` against `cut`: the four
+/// planes, two along each horizontal axis, where the vertices reach least
+/// and most.
+fn on_cut(positions: &[[f32; 3]], indices: &[u32], cut: Cut) -> Vec<OnCut> {
+    let along: Vec<[f64; 2]> = positions
+        .iter()
+        .map(|p| {
+            let p = DVec3::from_array(p.map(f64::from));
+            cut.horizontal.map(|axis| p.dot(axis))
+        })
+        .collect();
+    let mut low = [f64::INFINITY; 2];
+    let mut high = [f64::NEG_INFINITY; 2];
+    for a in &along {
+        for k in 0..2 {
+            low[k] = low[k].min(a[k]);
+            high[k] = high[k].max(a[k]);
+        }
+    }
+    // Which of the four planes each vertex lies on, a bit a plane.
+    let planes: Vec<u8> = along
+        .iter()
+        .map(|a| {
+            (0..2).fold(0u8, |bits, k| {
+                bits | (u8::from((a[k] - low[k]).abs() <= cut.tolerance) << (2 * k))
+                    | (u8::from((high[k] - a[k]).abs() <= cut.tolerance) << (2 * k + 1))
+            })
+        })
+        .collect();
+    indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let most = (0..4)
+                .map(|plane| {
+                    t.iter()
+                        .filter(|&&i| planes[i as usize] & (1 << plane) != 0)
+                        .count()
+                })
+                .max()
+                .unwrap_or(0);
+            match most {
+                3 => OnCut::Wall,
+                2 => OnCut::Edge,
+                _ => OnCut::Inside,
+            }
+        })
+        .collect()
+}
+
+/// A mesh's triangles to enter, and the flat colour they are painted in
+/// under the probe of cuts (none: the mesh's own material).
+type Part<'a> = (Cow<'a, [u32]>, Option<[f32; 4]>);
+
 /// Every mesh of `content` entered as a covering surface; their keys.
+/// Under the probe of cuts, each mesh is entered as three: its inside as
+/// ever, and what borders and lies on `cuts` painted flat.
 fn enter_content(
     gpu: &mut FilmGpu,
     id: TileId,
     content: &DecodedTileContent,
+    cuts: Option<Cut>,
 ) -> Result<Vec<TileKey>, Error> {
     let mut keys = Vec::with_capacity(content.meshes.len());
     for (n, mesh) in content.meshes.iter().enumerate() {
-        let key = key_of(id, n);
-        let albedo = albedo_of(gpu, content, mesh.material.base_color_texture)?;
-        let positions: &[f32] = mesh.positions.as_flattened();
-        let normals: &[f32] = mesh
-            .normals
-            .as_deref()
-            .map_or(&[], <[[f32; 3]]>::as_flattened);
-        let uvs: &[f32] = mesh.uvs.as_deref().map_or(&[], <[[f32; 2]]>::as_flattened);
-        gpu.enter_surface(
-            key,
-            &TileMesh {
-                origin_ecef: content.local_origin_ecef.to_array(),
-                positions: bytes(positions),
-                normals: bytes(normals),
-                uvs: bytes(uvs),
-                indices: bytes(&mesh.indices),
-                index_count: mesh.indices.len() as u32,
-                base_color_factor: mesh.material.base_color_factor,
-            },
-            albedo,
-            Surface::Covering {
-                unlit: mesh.material.unlit,
-            },
-        )?;
-        keys.push(key);
+        let parts: Vec<Part<'_>> = match cuts {
+            None => vec![(Cow::Borrowed(&mesh.indices[..]), None)],
+            Some(cut) => {
+                let kinds = on_cut(&mesh.positions, &mesh.indices, cut);
+                [OnCut::Inside, OnCut::Edge, OnCut::Wall]
+                    .into_iter()
+                    .map(|kind| {
+                        let indices: Vec<u32> = mesh
+                            .indices
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .zip(&kinds)
+                            .filter(|(_, k)| **k == kind)
+                            .flat_map(|(t, _)| t.iter().copied())
+                            .collect();
+                        (Cow::Owned(indices), kind.paint())
+                    })
+                    .collect()
+            }
+        };
+        for (part, (indices, paint)) in parts.into_iter().enumerate() {
+            if indices.is_empty() {
+                continue;
+            }
+            // Under the probe, a mesh's three parts each a key of its own.
+            let key = match cuts {
+                None => key_of(id, n),
+                Some(_) => key_of(id, n * 3 + part),
+            };
+            let albedo = match paint {
+                None => albedo_of(gpu, content, mesh.material.base_color_texture)?,
+                Some(_) => None,
+            };
+            let positions: &[f32] = mesh.positions.as_flattened();
+            let normals: &[f32] = mesh
+                .normals
+                .as_deref()
+                .map_or(&[], <[[f32; 3]]>::as_flattened);
+            let uvs: &[f32] = mesh.uvs.as_deref().map_or(&[], <[[f32; 2]]>::as_flattened);
+            gpu.enter_surface(
+                key,
+                &TileMesh {
+                    origin_ecef: content.local_origin_ecef.to_array(),
+                    positions: bytes(positions),
+                    normals: bytes(normals),
+                    uvs: bytes(uvs),
+                    indices: bytes(&indices),
+                    index_count: indices.len() as u32,
+                    base_color_factor: paint.unwrap_or(mesh.material.base_color_factor),
+                },
+                albedo,
+                Surface::Covering {
+                    unlit: mesh.material.unlit,
+                },
+            )?;
+            keys.push(key);
+        }
     }
     Ok(keys)
 }
@@ -509,6 +711,17 @@ fn near_meshes(content: &DecodedTileContent) -> impl Iterator<Item = NearMesh<'_
             radius,
         }
     })
+}
+
+/// The box, ECEF axes, its vertices span: the corners least and most.
+fn extent_ecef(content: &DecodedTileContent) -> Option<(DVec3, DVec3)> {
+    let mut points = content
+        .meshes
+        .iter()
+        .flat_map(|m| m.positions.iter())
+        .map(|p| content.local_origin_ecef + DVec3::from_array(p.map(f64::from)));
+    let first = points.next()?;
+    Some(points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
 }
 
 /// What `content` holds decoded: its meshes and textures.

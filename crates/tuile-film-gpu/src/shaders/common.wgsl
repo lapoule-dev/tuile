@@ -70,6 +70,8 @@ const HAS_TEXTURE: u32 = 4u;
 const HAS_SEA: u32 = 8u;
 const COVERS: u32 = 16u;
 const UNLIT: u32 = 32u;
+// The probe of the base level (`cover::BASE_LEVEL`).
+const BASE_LEVEL: u32 = 64u;
 
 // `(1 − e^(−d)) / d`: the mean, along a path that climbs `d` scale heights,
 // of air thinning as e^(−height), against the air where the path starts.
