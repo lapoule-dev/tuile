@@ -49,6 +49,19 @@ const RELIEF_FLOOR_M: f64 = 20.0;
 /// quarter of a sample's spacing; between two samples a cliff climbs more:
 /// over the Mont Blanc massif, a level-14 tile of a 1 m survey rose 73 m out
 /// of the range of the level-13 world tile over it, whose error is 9.4 m.
+///
+/// Where 8 comes from: that one observation. 73 m is 7.8 of those errors,
+/// so 8 holds it even without [`RELIEF_FLOOR_M`] beside it; with the floor
+/// it holds 95 m. Twice the error, the allowance before, held 39 m and
+/// culled that ground while it was on screen
+/// (`a_tile_climbing_out_of_its_ancestors_range_is_not_culled`).
+///
+/// What it does not cover: it is not derived from the two datasets. A
+/// finer survey under a coarser one, or a cliff steeper than the one
+/// observed, can climb further out than 8 errors and its ground is then
+/// culled until its parent's range lands. A wider allowance costs only
+/// taller volumes for tiles not decoded yet, so a few more pass the
+/// culling and are asked for.
 const ERRORS_ALLOWED: f64 = 8.0;
 
 /// A terrain quadtree as a [`TileTree`].
@@ -1548,5 +1561,56 @@ mod tests {
         assert!(plain.bounds_children(TerrainTree::id(parent)));
         assert_eq!(plain.volume_guess(TerrainTree::id(c)), None);
         assert_eq!(plain.height_range(c), (-1000.0, 9000.0));
+    }
+
+    /// The case `ERRORS_ALLOWED` was set for: a level-14 tile not decoded
+    /// yet whose ground stands 73 m above its decoded level-13 parent's
+    /// range, the parent's error being 9.4 m. Looked at from the side, level
+    /// with that ground, through a field so narrow it sees nothing 6 m above
+    /// or below it, the tile's volume is still in the frustum: the tile is
+    /// not culled while its ground is on screen. A volume widened by twice
+    /// the error, as before, is not.
+    #[test]
+    fn a_tile_climbing_out_of_its_ancestors_range_is_not_culled() {
+        use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic};
+        let heights = Arc::new(TerrainHeights::new(GeographicTilingScheme::default()));
+        let tree = TerrainTree::new(cwt_layer()).with_heights(Arc::clone(&heights));
+        let error = |level| level_geometric_error(level, WGS84_A, 2);
+        assert!((error(13) - 9.4).abs() < 0.05, "{}", error(13));
+        let parent = under_the_eye(13);
+        let c = TileCoord::new(14, parent.x * 2, parent.y * 2);
+        heights.record_range(parent, 0.0, 100.0);
+        assert!(tree.bounds_children(TerrainTree::id(parent)));
+        // Its ground, 73 m above the parent's range, at its centre.
+        let rect = tree.scheme().tile_rect(c);
+        let centre = Geodetic {
+            lon: (rect.west + rect.east) / 2.0,
+            lat: (rect.south + rect.north) / 2.0,
+            height: 173.0,
+        };
+        let ground = geodetic_to_ecef(centre);
+        let enu = enu_frame(centre);
+        let (east, up) = (enu.col(0), enu.col(2));
+        // Two kilometres east of it, level with it, looking west at it
+        // through a fifth of a degree: at the tile's far side, 2.5 km off,
+        // the culling field (the screen's and `CULL_MARGIN`) is 5.3 m high
+        // either way.
+        let view = tuile_core::traversal::ViewState::perspective(
+            ground + east * 2_000.0,
+            -east,
+            up,
+            glam::dvec2(1600.0, 900.0),
+            0.2f64.to_radians(),
+        );
+        let volume = tree.properties(TerrainTree::id(c)).bounding_volume;
+        assert!(
+            volume.intersects_frustum(view.frustum()),
+            "the tile under its ground on screen was culled: {:?}",
+            tree.height_range(c)
+        );
+        // The allowance before, twice the error: the same ground culled.
+        let before = 2.0 * error(13) + RELIEF_FLOOR_M;
+        let narrow = tree.properties_over(c, (0.0 - before, 100.0 + before));
+        assert!(!narrow.bounding_volume.intersects_frustum(view.frustum()));
     }
 }
