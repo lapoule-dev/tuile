@@ -4,6 +4,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod gpu;
+pub mod ground;
 
 /// Which eye of a stereo pair is being drawn.
 ///
@@ -146,8 +147,11 @@ impl OverlayShadow {
 ///
 /// Opaque meshes are drawn first, then translucent ones, each in the order
 /// given, and so are a mesh's triangles: a later translucent triangle is
-/// laid over an earlier one. Geometry that lies *on* the ground, or on
-/// another overlay, is the host's to lift clear of it.
+/// laid over an earlier one. A mesh's positions are drawn where they are
+/// stated: a shape that stands on the ground is a
+/// [`GroundedMesh`](ground::GroundedMesh), which the engine places on the
+/// ground it draws. Geometry that lies *on* another overlay is the host's to
+/// lift clear of it.
 ///
 /// Every setting's default is what a mesh was before it had them: flat,
 /// translucent, tested against the ground, in both eyes, out of the sun's
