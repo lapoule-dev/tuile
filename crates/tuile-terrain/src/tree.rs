@@ -39,10 +39,30 @@ use tuile_core::tileset::Refine;
 const ABSOLUTE_MAX_LEVEL: u32 = 22;
 
 /// The least a tile not decoded yet is allowed above and below its
-/// ancestor's decoded range, metres, besides twice the ancestor's error: a
+/// ancestor's decoded range, metres, besides [`ERRORS_ALLOWED`] times its error: a
 /// floor for the fine levels, where the error is centimetres and a building
 /// the terrain left out is not. See [`TerrainTree::height_range`].
 const RELIEF_FLOOR_M: f64 = 20.0;
+
+/// How many times its ancestor's stated error a tile not decoded yet is
+/// allowed above and below its ancestor's range. The stated error is a
+/// quarter of a sample's spacing; between two samples a cliff climbs more:
+/// over the Mont Blanc massif, a level-14 tile of a 1 m survey rose 73 m out
+/// of the range of the level-13 world tile over it, whose error is 9.4 m.
+///
+/// Where 8 comes from: that one observation. 73 m is 7.8 of those errors,
+/// so 8 holds it even without [`RELIEF_FLOOR_M`] beside it; with the floor
+/// it holds 95 m. Twice the error, the allowance before, held 39 m and
+/// culled that ground while it was on screen
+/// (`a_tile_climbing_out_of_its_ancestors_range_is_not_culled`).
+///
+/// What it does not cover: it is not derived from the two datasets. A
+/// finer survey under a coarser one, or a cliff steeper than the one
+/// observed, can climb further out than 8 errors and its ground is then
+/// culled until its parent's range lands. A wider allowance costs only
+/// taller volumes for tiles not decoded yet, so a few more pass the
+/// culling and are asked for.
+const ERRORS_ALLOWED: f64 = 8.0;
 
 /// A terrain quadtree as a [`TileTree`].
 #[derive(Debug, Clone)]
@@ -136,8 +156,8 @@ impl TerrainTree {
     /// **What bounds it instead: its parent's decoded range.** A tile lies
     /// under the surface of its parent, which the parent's mesh approximates
     /// to its geometric error; the parent's header says that mesh's height
-    /// range. So the range is the parent's, widened by twice the parent's
-    /// error and [`RELIEF_FLOOR_M`] (a ridge the coarse mesh shaved off must
+    /// range. So the range is the parent's, widened by [`ERRORS_ALLOWED`]
+    /// times its error and [`RELIEF_FLOOR_M`] (a ridge the coarse mesh shaved off must
     /// not cull ground on screen: a culled tile draws nothing, and nothing
     /// stands in for it), never wider than the global range. The roots span
     /// the global range.
@@ -155,9 +175,10 @@ impl TerrainTree {
     /// decoded ancestor's range `A`, widened so that it holds the range it
     /// keeps. The parent's mesh lies within `A`'s error and its own of the
     /// ground, so within `err(A) + err(P)` of `A`'s range; the range the
-    /// tile keeps is the parent's widened by `2 err(P)` and the relief floor
-    /// on top. So the guess is `A`'s range widened by `err(A) + 3 err(P)`
-    /// and the relief floor: wider than the range kept, never narrower, and
+    /// tile keeps is the parent's widened by [`ERRORS_ALLOWED`] times
+    /// `err(P)` and the relief floor on top. So the guess is `A`'s range
+    /// widened by `err(A) + (ERRORS_ALLOWED + 1) err(P)` and the relief
+    /// floor: wider than the range kept, never narrower, and
     /// what it may be wider by is its thickness. With nothing above decoded
     /// the guess is the global range.
     fn height_range(&self, c: TileCoord) -> (f64, f64) {
@@ -182,11 +203,12 @@ impl TerrainTree {
         let thickness = |(lo, hi): (f64, f64)| (hi - lo).max(0.0);
         match heights.nearest_range(parent) {
             Some((a, range)) if a == parent => (
-                widened(range, 2.0 * error(parent.level) + RELIEF_FLOOR_M),
+                widened(range, ERRORS_ALLOWED * error(parent.level) + RELIEF_FLOOR_M),
                 None,
             ),
             Some((a, range)) => {
-                let slack = error(a.level) + 3.0 * error(parent.level) + RELIEF_FLOOR_M;
+                let slack =
+                    error(a.level) + (ERRORS_ALLOWED + 1.0) * error(parent.level) + RELIEF_FLOOR_M;
                 let guess = widened(range, slack);
                 (guess, Some(thickness(guess)))
             }
@@ -1395,7 +1417,7 @@ mod tests {
         assert_eq!(
             rows,
             [
-                (801, "bottom", 160, 170, 17, 20, 2),
+                (801, "bottom", 160, 170, 17, 21, 3),
                 (801, "middle", 151, 161, 17, 21, 3),
                 (801, "top", 135, 145, 15, 20, 2),
                 (4000, "bottom", 137, 147, 15, 20, 2),
@@ -1511,7 +1533,7 @@ mod tests {
         assert!(!tree.bounds_children(TerrainTree::id(parent)));
         // An ancestor three levels up lands: the guess is made of it.
         heights.record_range(under_the_eye(12), 0.0, 150.0);
-        let wide = error(12) + 3.0 * error(15) + RELIEF_FLOOR_M;
+        let wide = error(12) + (ERRORS_ALLOWED + 1.0) * error(15) + RELIEF_FLOOR_M;
         let guess = tree.height_range(c);
         assert_eq!(guess, (0.0 - wide, 150.0 + wide));
         let thickness = tree.volume_guess(TerrainTree::id(c)).expect("a guess");
@@ -1521,7 +1543,7 @@ mod tests {
         assert_ne!(tree.revision(), r0);
         assert!(tree.bounds_children(TerrainTree::id(parent)));
         assert_eq!(tree.volume_guess(TerrainTree::id(c)), None);
-        let slack = 2.0 * error(15) + RELIEF_FLOOR_M;
+        let slack = ERRORS_ALLOWED * error(15) + RELIEF_FLOOR_M;
         assert_eq!(tree.height_range(c), (10.0 - slack, 90.0 + slack));
         // The guess held the range kept.
         assert!(guess.0 <= 10.0 - slack && 90.0 + slack <= guess.1);
@@ -1539,5 +1561,56 @@ mod tests {
         assert!(plain.bounds_children(TerrainTree::id(parent)));
         assert_eq!(plain.volume_guess(TerrainTree::id(c)), None);
         assert_eq!(plain.height_range(c), (-1000.0, 9000.0));
+    }
+
+    /// The case `ERRORS_ALLOWED` was set for: a level-14 tile not decoded
+    /// yet whose ground stands 73 m above its decoded level-13 parent's
+    /// range, the parent's error being 9.4 m. Looked at from the side, level
+    /// with that ground, through a field so narrow it sees nothing 6 m above
+    /// or below it, the tile's volume is still in the frustum: the tile is
+    /// not culled while its ground is on screen. A volume widened by twice
+    /// the error, as before, is not.
+    #[test]
+    fn a_tile_climbing_out_of_its_ancestors_range_is_not_culled() {
+        use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic};
+        let heights = Arc::new(TerrainHeights::new(GeographicTilingScheme::default()));
+        let tree = TerrainTree::new(cwt_layer()).with_heights(Arc::clone(&heights));
+        let error = |level| level_geometric_error(level, WGS84_A, 2);
+        assert!((error(13) - 9.4).abs() < 0.05, "{}", error(13));
+        let parent = under_the_eye(13);
+        let c = TileCoord::new(14, parent.x * 2, parent.y * 2);
+        heights.record_range(parent, 0.0, 100.0);
+        assert!(tree.bounds_children(TerrainTree::id(parent)));
+        // Its ground, 73 m above the parent's range, at its centre.
+        let rect = tree.scheme().tile_rect(c);
+        let centre = Geodetic {
+            lon: (rect.west + rect.east) / 2.0,
+            lat: (rect.south + rect.north) / 2.0,
+            height: 173.0,
+        };
+        let ground = geodetic_to_ecef(centre);
+        let enu = enu_frame(centre);
+        let (east, up) = (enu.col(0), enu.col(2));
+        // Two kilometres east of it, level with it, looking west at it
+        // through a fifth of a degree: at the tile's far side, 2.5 km off,
+        // the culling field (the screen's and `CULL_MARGIN`) is 5.3 m high
+        // either way.
+        let view = tuile_core::traversal::ViewState::perspective(
+            ground + east * 2_000.0,
+            -east,
+            up,
+            glam::dvec2(1600.0, 900.0),
+            0.2f64.to_radians(),
+        );
+        let volume = tree.properties(TerrainTree::id(c)).bounding_volume;
+        assert!(
+            volume.intersects_frustum(view.frustum()),
+            "the tile under its ground on screen was culled: {:?}",
+            tree.height_range(c)
+        );
+        // The allowance before, twice the error: the same ground culled.
+        let before = 2.0 * error(13) + RELIEF_FLOOR_M;
+        let narrow = tree.properties_over(c, (0.0 - before, 100.0 + before));
+        assert!(!narrow.bounding_volume.intersects_frustum(view.frustum()));
     }
 }
