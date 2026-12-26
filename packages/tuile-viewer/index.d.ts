@@ -74,6 +74,12 @@ export interface ViewerOptions {
   /** Whether the on-screen compass, zoom controls and menu are drawn. `true` unless said. */
   ui?: boolean;
   /**
+   * Whether the small indicator in the corner is drawn while the view still
+   * shows coarser tiles. `true` unless said; a page that says so itself, from
+   * the `loading` event, leaves it out.
+   */
+  refiningIndicator?: boolean;
+  /**
    * The bottom corner the caption keeps to: whose pictures are on screen, and
    * the last thing the viewer said. `bottom-right` unless said.
    */

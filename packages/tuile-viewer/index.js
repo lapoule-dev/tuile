@@ -111,6 +111,7 @@ export async function createViewer(container, options) {
     view: o.view,
     maxAltitude: o.maxAltitude,
     ui: o.ui ?? true,
+    refiningIndicator: o.refiningIndicator ?? true,
     attribution: o.attribution ?? "bottom-right",
     showUnsupportedMessage: o.showUnsupportedMessage ?? true,
     rememberView: o.rememberView ?? true,

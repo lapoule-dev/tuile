@@ -211,6 +211,7 @@ fn start_viewer_with(
             .with_prevent_default(true),
         controls: options.ui,
         air_toggle: options.air_toggle,
+        refining_indicator: options.refining_indicator,
         backends: Some(options.backend.backends()),
         // The person's or the host's choice: resolved against the page's
         // adapter when its device comes up, and passed to the worker in its

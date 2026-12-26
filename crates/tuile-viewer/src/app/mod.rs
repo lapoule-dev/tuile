@@ -115,6 +115,8 @@ pub struct ViewerConfig {
     pub(crate) controls: bool,
     /// Whether those controls have their atmosphere checkbox.
     pub(crate) air_toggle: bool,
+    /// Whether the small corner indicator is drawn while the view refines.
+    pub(crate) refining_indicator: bool,
     /// The graphics backends to choose from; `None` is the platform's own
     /// choice. A page may force WebGL2, say, to test it.
     pub(crate) backends: Option<wgpu::Backends>,
@@ -475,6 +477,9 @@ pub struct App {
     /// Whether it is drawn at all: a page embedding the globe may bring its
     /// own.
     controls: bool,
+    /// Whether the small corner indicator is drawn while the view refines: a
+    /// page that says what is loading in its own words leaves it out.
+    refining_indicator: bool,
     /// The request for the current location, from the key press or `--here`
     /// to the frame the system's answer arrives on.
     locator: crate::location::Locator,
@@ -693,6 +698,7 @@ impl App {
             },
             nav: NavWidget::new().with_air_toggle(config.air_toggle),
             controls: config.controls,
+            refining_indicator: config.refining_indicator,
             occluded: false,
             // Built with the window rather than here: a status item wants the
             // main thread and an event loop already running.
