@@ -418,6 +418,7 @@ fn a_pass_after_the_frame_reads_the_frames_depth() {
                 pass.set_pipeline(&write);
                 pass.draw(0..3, 0..1);
             },
+            tuile_wgpu::NOTHING_OVER,
             Some(after),
         );
         assert_eq!(
