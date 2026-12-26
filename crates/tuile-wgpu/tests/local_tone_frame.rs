@@ -244,13 +244,19 @@ fn no_strength_is_the_one_pass() {
     assert!(d <= 1, "pixel {at}: {d} code values apart");
 }
 
-/// **The frame's picture is the CPU twin's**: at the default strength the
+/// **The frame's picture is the CPU twin's**: at a working strength the
 /// picture the frame draws is [`tone::toned`] of the scene, through the
-/// display's curve, within one code value.
+/// display's curve, within one code value. The strength is stated here: the
+/// default is nought (the tone is off until its values are fitted), and at
+/// nought there is nothing of the tone to compare.
 #[test]
 fn the_frames_picture_is_the_twins() {
     let Some(gpu) = gpu() else { return };
-    let tone_values = tuile_atmosphere::tuning::DEFAULT_LOCAL_TONE;
+    let tone_values = LocalTone {
+        strength: 0.55,
+        clamp: 2.0,
+        ..tuile_atmosphere::tuning::DEFAULT_LOCAL_TONE
+    };
     let mut local =
         FrameTargets::new(&gpu, TEXTURE_FORMAT, SIZE).with_scene(&gpu, gpu.scene_format());
     local.set_local_tone(&gpu, tone_values, KNEE);
