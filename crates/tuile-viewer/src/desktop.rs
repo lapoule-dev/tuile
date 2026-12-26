@@ -112,6 +112,40 @@ pub(crate) fn view(snapshot: &Snapshot) {
     system::view(snapshot);
 }
 
+/// How far the picture is, as the status line says it once a second: a page
+/// shows it as a bar, where a log line is read after the fact. Only a page
+/// has anybody to tell.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) struct Progress<'a> {
+    /// Tiles drawn, and among the wanted ones those drawn bare.
+    pub tiles: u32,
+    pub bare: u32,
+    /// Loads requested and not landed; of them, in flight.
+    pub loading: u32,
+    pub in_flight: u32,
+    /// The coverage and the sharpness, in the status line's words.
+    pub coverage: &'a str,
+    pub sharpness: &'a str,
+    /// Whether the budget has converged, once it says.
+    pub converged: Option<bool>,
+    /// What the GPU holds for the ground, MiB.
+    pub mib: f32,
+    /// The budget's LOD relaxation, thousandths (1000 is none), and what it
+    /// holds against its target, MiB: a picture coarse under a green bar is
+    /// a relaxed budget, and these say so.
+    pub scale_milli: u32,
+    pub held_mib: f32,
+    pub target_mib: f32,
+}
+
+/// Tells the embedder how far the picture is, once a second.
+pub(crate) fn progress(p: &Progress<'_>) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::system::progress(p);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = p;
+}
+
 /// Puts a request on the queue the render loop drains: the one way anything
 /// outside the loop — the system's event dispatch, a menu, a fetch on
 /// another thread — acts on the view.
