@@ -169,6 +169,28 @@ impl Grid {
         })
     }
 
+    /// The same grid with every sample equal to `no_data` made a hole: the
+    /// relief answers NaN wherever a hole weighs in its answer — bilinearly
+    /// beside it, in any box mean that covers it. A value-coded hole would
+    /// instead be mixed with its neighbours by every interpolation, a pit of
+    /// `−9999 m` smeared into the ground around it; NaN survives the mixing,
+    /// and whoever reads the grid sees the hole and fills it ([`Inset`]).
+    ///
+    /// [`Inset`]: crate::inset::Inset
+    pub fn with_no_data(mut self, no_data: f32) -> Self {
+        let mut holes = false;
+        for h in &mut self.heights {
+            if *h == no_data {
+                *h = f32::NAN;
+                holes = true;
+            }
+        }
+        if holes {
+            self.halvings = halvings(self.columns, self.rows, &self.heights);
+        }
+        self
+    }
+
     pub fn columns(&self) -> usize {
         self.columns
     }

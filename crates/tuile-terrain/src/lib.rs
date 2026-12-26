@@ -9,6 +9,7 @@ pub mod ellipsoid;
 pub mod heightfield;
 mod heights;
 pub mod http;
+pub mod inset;
 pub mod layer;
 pub mod mesh;
 pub mod rgb;
@@ -23,6 +24,7 @@ pub use ellipsoid::{Ellipsoid, Nothing};
 pub use heightfield::{Grid, HeightfieldSource, Heights, Outside};
 pub use heights::TerrainHeights;
 pub use http::HttpTerrainSource;
+pub use inset::{Inset, DEFAULT_INSET_BLEND_M};
 pub use layer::{AvailabilityRange, LayerError, LayerJson, TileUrlError};
 pub use mesh::{
     fill_content, globe_shell, hang_apart, skirt_depth, skirt_depth_cut, skirt_depth_cut_with,

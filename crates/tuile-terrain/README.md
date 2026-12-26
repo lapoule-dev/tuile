@@ -16,7 +16,12 @@ the globe pipeline (`docs/03-roadmap.md`, MG).
   the same type the glTF path produces
 - [`heightfield`] — a relief (a [`heightfield::Grid`] of samples, or any
   [`heightfield::Heights`]) served as quantized-mesh tiles, the
-  [`ellipsoid`] around it
+  [`ellipsoid`] around it; a grid's box mean read in its precomputed
+  halvings, a few hundred reads whatever the span
+- [`inset`] — a fine relief laid inside a coarse one
+  ([`inset::Inset`]): blended over a stated distance at its border, its
+  holes filled from the coarse one, the coarse one alone for a vertex
+  standing for more ground than the fine one covers
 - [`rgb`] — elevation encoded in the colours of image tiles (Terrarium,
   Terrain-RGB), served as quantized-mesh tiles whose neighbours agree on
   their edges
