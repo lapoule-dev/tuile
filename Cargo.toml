@@ -144,6 +144,8 @@ futures-core = "0.3.32"
 futures-util = { version = "0.3.32", default-features = false, features = ["std", "alloc", "async-await"] }
 futures-executor = "0.3.32"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# The version `image` uses: for the colour table of a PNG, which it does not give.
+png = "0.18"
 # KTX 2.0 and the UASTC transcoders, on the CPU: no default features, so no
 # wgpu.
 texcomp = { git = "https://github.com/lapoule-dev/texcomp", tag = "v0.4.0", default-features = false }

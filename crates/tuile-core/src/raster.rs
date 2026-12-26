@@ -2068,10 +2068,16 @@ pub fn decode_imagery(
     tones: &[crate::tone::Tone],
 ) -> Result<DecodedTexture, RasterError> {
     if !crate::stored::is_ktx2(bytes) {
-        let mut decoded = decode_image(bytes)?;
-        if let crate::texels::Texels::Rgba8 { pixels, .. } = &mut decoded.texels {
-            crate::tone::apply(tones, pixels);
-        }
+        let decoded = match crate::indexed::decode(bytes, tones) {
+            Some(decoded) => decoded,
+            None => {
+                let mut decoded = decode_image(bytes)?;
+                if let crate::texels::Texels::Rgba8 { pixels, .. } = &mut decoded.texels {
+                    crate::tone::apply(tones, pixels);
+                }
+                decoded
+            }
+        };
         return Ok(reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded));
     }
     let on_grid = scheme.projection == Projection::Geographic;

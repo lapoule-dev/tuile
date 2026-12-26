@@ -15,6 +15,7 @@ pub mod geo;
 pub mod gltf_textures;
 pub mod ground;
 pub mod implicit;
+mod indexed;
 pub mod math;
 pub mod metrics;
 pub mod offload;
