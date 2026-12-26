@@ -256,6 +256,9 @@ class Viewer {
    */
   lighting(mode) {
     this.#live().lighting(String(mode));
+  }
+
+  /**
    * Records the session, or closes the recording. Closed, the recording
    * comes as a `recording` event: the bytes of an MCAP file in tuile's
    * session format, for the page to save.
