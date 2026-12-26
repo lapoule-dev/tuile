@@ -35,8 +35,8 @@ pub struct SteepFaces {
     /// The grain's two cells, metres: the blocks of a face, and what breaks
     /// them up at half the weight. As large as the features a face shows
     /// from where it is seen; much smaller than a pixel, they are not seen
-    /// at all. Each is held to a divisor of [`GROUND_PERIOD_M`], so that the
-    /// grain has no seam ([`Self::uniform`]).
+    /// at all. Each is held to a divisor of `GROUND_PERIOD_M`, so that the
+    /// grain has no seam (`Self::uniform`).
     pub grain_cells_m: [f32; 2],
 }
 
