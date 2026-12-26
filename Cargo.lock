@@ -10429,6 +10429,7 @@ dependencies = [
  "tracing-subscriber",
  "tuile-b3dm",
  "tuile-budget",
+ "tuile-overlay",
  "tuile-pnts",
  "url",
 ]
