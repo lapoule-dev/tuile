@@ -69,33 +69,60 @@ fn alike(a: &[u8; 4], b: &[u8; 4]) -> bool {
     a[..3] == b[..3]
 }
 
+/// The tone a picture is shown in.
+pub(crate) struct Chosen<'a> {
+    tone: &'a Tone,
+    marks: Marks,
+}
+
+impl Chosen<'_> {
+    pub(crate) fn grey(&self, colour: [u8; 3]) -> u8 {
+        let own = self.marks.grey(colour);
+        own.unwrap_or(self.tone.curve[usize::from(colour[0])])
+    }
+}
+
+/// Of the tones, the one whose marks the most pixels have, and the first of
+/// equals. `colours` are the picture's, each with a number of pixels; one may
+/// come more than once. No pixel has a mark: none.
+pub(crate) fn choose(
+    tones: &[Tone],
+    colours: impl Iterator<Item = ([u8; 3], usize)>,
+) -> Option<Chosen<'_>> {
+    let mut all: Vec<_> = tones
+        .iter()
+        .map(|tone| (tone, Marks::of(tone), 0))
+        .collect();
+    for (colour, pixels) in colours {
+        for (_, marks, count) in &mut all {
+            if marks.grey(colour).is_some() {
+                *count += pixels;
+            }
+        }
+    }
+    let mut best = None;
+    let mut most = 0;
+    for (tone, marks, count) in all {
+        if count > most {
+            most = count;
+            best = Some(Chosen { tone, marks });
+        }
+    }
+    best
+}
+
 /// Of the tones, applies the one whose marks the most pixels have. None have:
 /// nothing.
 pub fn apply(tones: &[Tone], rgba: &mut [u8]) {
     let pixels = rgba.as_chunks_mut::<4>().0;
-    let marks: Vec<_> = tones.iter().map(Marks::of).collect();
-    let mut counts = vec![0; tones.len()];
-    for run in pixels.chunk_by(alike) {
-        let [r, g, b, _] = run[0];
-        for (count, marks) in counts.iter_mut().zip(&marks) {
-            if marks.grey([r, g, b]).is_some() {
-                *count += run.len();
-            }
-        }
-    }
-    let mut best: Option<(&Tone, &Marks, usize)> = None;
-    for ((tone, marks), count) in tones.iter().zip(&marks).zip(counts) {
-        if count > best.map_or(0, |(_, _, most)| most) {
-            best = Some((tone, marks, count));
-        }
-    }
-    let Some((tone, marks, _)) = best else {
+    let runs = pixels.chunk_by(alike);
+    let colours = runs.map(|run| ([run[0][0], run[0][1], run[0][2]], run.len()));
+    let Some(chosen) = choose(tones, colours) else {
         return;
     };
     for run in pixels.chunk_by_mut(alike) {
         let [r, g, b, _] = run[0];
-        let own = marks.grey([r, g, b]);
-        let grey = own.unwrap_or(tone.curve[usize::from(r)]);
+        let grey = chosen.grey([r, g, b]);
         for [r, g, b, _] in run {
             [*r, *g, *b] = [grey; 3];
         }
