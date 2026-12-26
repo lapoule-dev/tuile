@@ -190,6 +190,7 @@ impl App {
                     crate::shell::keep_lighting(lighting);
                 }
             }
+            #[cfg(target_arch = "wasm32")]
             Command::Detail(times) => {
                 self.views.detail =
                     (times.is_finite() && times > 0.0).then_some(times.clamp(0.25, 4.0));
