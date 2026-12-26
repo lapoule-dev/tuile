@@ -433,10 +433,14 @@ impl DrapeReach {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum LoadError {
     #[error("tile load failed: {0}")]
     Failed(String),
+    /// Something it is made of is still being fetched
+    /// ([`RasterError::UnderWay`](crate::raster::RasterError::UnderWay)).
+    #[error("tile load still under way: {0}")]
+    UnderWay(String),
     #[error("no sub-source for tag {0}")]
     BadTag(u8),
 }

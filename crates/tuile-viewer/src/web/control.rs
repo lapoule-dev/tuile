@@ -156,7 +156,7 @@ pub(crate) struct Glance {
     pub evictions_total: [[u64; EVICTED]; CLASSES],
     pub uploads_total: [u64; CLASSES],
     pub cancels_total: [u64; 3],
-    pub failures_total: [[u64; 2]; CLASSES],
+    pub failures_total: [[u64; tuile_core::budget::Failure::COUNT]; CLASSES],
     pub drawn_tiles: [u32; 3],
     pub lost_tiles: u32,
     pub bare_items: u32,

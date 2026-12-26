@@ -74,6 +74,7 @@ use super::types::{
 use super::{Budget, Event, FrameInput};
 
 mod arrivals;
+mod awaited;
 mod deliveries;
 mod detail;
 mod draw;
@@ -514,6 +515,8 @@ pub(super) struct Scratch {
     /// the next walk writes.
     blocked_since: Vec<(ResourceId, Micros)>,
     blocked_next: Vec<(ResourceId, Micros)>,
+    /// The bare ground `say_awaited` reads the floor's need against.
+    awaited_bare: awaited::Bare,
     walked_scale: u32,
     /// The deficit and the selection's counts the last walk was taken
     /// with: a step that moves them is not still for the walk, whatever
@@ -728,7 +731,7 @@ fn backoff(policy: FailurePolicy, failures: u32, why: Failure) -> Micros {
     match policy {
         FailurePolicy::RetryBackoff { first, max } => match why {
             Failure::Permanent => max,
-            Failure::Transient => {
+            Failure::Transient | Failure::UnderWay => {
                 let shift = failures.saturating_sub(1).min(30);
                 Micros(first.0.saturating_mul(1 << shift).min(max.0))
             }
@@ -1257,6 +1260,8 @@ impl Budget {
         let (blocked, strained) = self.deliver(
             now, &eff, &jobs, &picked, tiles, coarsening, wants, d, &mut st,
         );
+
+        self.say_awaited(now, &jobs, wants, tiles, d);
 
         self.pass_done(Pass::Deliver, &mut counted, &mut st);
         // 8. The upload plan (`picked` lent for its order by group).

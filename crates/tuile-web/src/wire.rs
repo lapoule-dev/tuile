@@ -383,6 +383,8 @@ pub fn encode_server(message: &ServerMessage) -> Vec<u8> {
             hard_limit,
             frame_ready,
             converged,
+            loading,
+            failing,
             lost,
             bare,
             generation,
@@ -420,6 +422,8 @@ pub fn encode_server(message: &ServerMessage) -> Vec<u8> {
             }
             w.u8(u8::from(*frame_ready));
             w.u8(u8::from(*converged));
+            w.u8(u8::from(*loading));
+            w.u8(u8::from(*failing));
             w.u32(*lost);
             w.u32(*bare);
             w.u64(*generation);
@@ -571,6 +575,8 @@ pub fn decode_server(bytes: &[u8]) -> Result<ServerMessage, WireError> {
                 hard_limit,
                 frame_ready: r.flag()?,
                 converged: r.flag()?,
+                loading: r.flag()?,
+                failing: r.flag()?,
                 lost: r.u32()?,
                 bare: r.u32()?,
                 generation: r.u64()?,
@@ -1994,6 +2000,8 @@ mod tests {
             hard_limit,
             frame_ready: true,
             converged: false,
+            loading: true,
+            failing: false,
             lost: 4,
             bare: 2,
             generation: 77,
@@ -2006,6 +2014,8 @@ mod tests {
             hard_limit: h,
             frame_ready,
             converged,
+            loading,
+            failing,
             lost,
             bare,
             generation,
@@ -2021,6 +2031,7 @@ mod tests {
             (frame_ready, converged, lost, bare, generation),
             (true, false, 4, 2, 77)
         );
+        assert_eq!((loading, failing), (true, false));
     }
 
     /// A cancel names each resource with its generation; an eviction names

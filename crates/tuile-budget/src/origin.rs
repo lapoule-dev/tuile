@@ -29,6 +29,9 @@
 //! Everything here changes on the step's recorded events and starts only,
 //! so a replay decides the same. A timed-out load is not a failure here: a
 //! slow origin is not an unreachable one (the load timeout grows instead).
+//! Nor is a load its origin answered as still under way
+//! ([`Failure::UnderWay`](super::Failure::UnderWay)): an origin that says
+//! "wait" has answered, and that answer counts as one (`answered`).
 
 use std::time::Duration;
 

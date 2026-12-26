@@ -346,6 +346,15 @@ pub enum ServerMessage {
         /// Every wanted tile is drawn exactly, wearing the drapes it needs,
         /// with no work left for the view (I3).
         converged: bool,
+        /// Something the view needs is on its way and has not failed before:
+        /// the picture will still change. False while it waits only for
+        /// room.
+        loading: bool,
+        /// Something the view needs has failed, and has not succeeded since.
+        /// A fetch that ended on the fetcher's own time limit is a failure
+        /// here (only a load the session's time limit ends, or one a
+        /// provider says is under way, is not).
+        failing: bool,
         /// Wanted tiles the draw set covers with nothing (must be 0 once the
         /// floor is in, I1): ground left black.
         lost: u32,

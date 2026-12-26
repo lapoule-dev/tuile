@@ -543,7 +543,7 @@ pub(super) struct Cold {
     pub store_missed: bool,
     /// Which of `first_wanted`, `unneeded_since` hold a time, and whether
     /// the decoded copy it brings or holds was admitted by the present
-    /// decoded gate (`ADMITTED`).
+    /// decoded gate (`ADMITTED`), and whether it has failed (`FAILED`).
     has: u8,
     /// Its place in [`Arena::active`] while it is marked `Active`. In the
     /// room the other fields leave (`Cold` stays 48 bytes).
@@ -632,6 +632,9 @@ const UNNEEDED: u8 = 1 << 1;
 /// when nothing wants it any more, and when its want becomes a preload's;
 /// set again only by the gate.
 const ADMITTED: u8 = 1 << 2;
+/// A provider said that it cannot be had, and it has not loaded since. A
+/// load that is only late leaves this as it is.
+const FAILED: u8 = 1 << 3;
 
 impl Cold {
     fn time(&self, bit: u8, t: Micros) -> Option<Micros> {
@@ -668,6 +671,14 @@ impl Cold {
         if self.unneeded_since().is_none() {
             self.set_unneeded_since(Some(now));
         }
+    }
+
+    pub fn has_failed(&self) -> bool {
+        self.has & FAILED != 0
+    }
+
+    pub fn set_failed(&mut self, failed: bool) {
+        self.has = (self.has & !FAILED) | if failed { FAILED } else { 0 };
     }
 
     /// Failed and waiting for its retry.

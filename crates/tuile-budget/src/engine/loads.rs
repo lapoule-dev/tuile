@@ -264,7 +264,9 @@ impl Budget {
             } else {
                 let cold = self.arena.cold_mut(s);
                 cold.failures += 1;
-                cold.retry_at = now.plus(backoff(failure, cold.failures, Failure::Transient));
+                // Not `set_failed`: only a provider says that.
+                cold.retry_at = now.plus(backoff(failure, cold.failures, Failure::UnderWay));
+                self.troubled.insert(*r);
             }
         }
         if let Some(f) = fatal {
