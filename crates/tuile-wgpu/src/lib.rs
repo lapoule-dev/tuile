@@ -50,7 +50,9 @@ pub use pump::{
     LANDING_MORPH_SECONDS, UPLOAD_SHARE_PERMILLE,
 };
 pub use readback::{MappedFrame, Readback, ReadbackRing};
-pub use renderer::{sky_wgsl, LineVertex, SeaFrame, SkyLightRead, TileRenderer, ViewUniform};
+pub use renderer::{
+    sky_wgsl, DayNight, LineVertex, SeaFrame, SkyLightRead, TileRenderer, ViewUniform,
+};
 pub use scene_light::{
     ground_params, ground_view, haze_strength, sky_still, Lighting, SceneLight, GROUND_AMBIENT,
     HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS, VIEW_REAL, VIEW_UNLIT,
