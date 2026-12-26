@@ -331,4 +331,33 @@ mod tests {
             "nothing fetched"
         );
     }
+
+    /// A description whose size in bytes overflows is refused, saying why,
+    /// before anything is fetched or allocated — not a panic, and not a
+    /// size wrapped round to a small one that some bytes could match.
+    #[test]
+    fn a_grid_of_absurd_dimensions_is_refused_before_its_fetch() {
+        let server = serving(bytes(None));
+        for (columns, rows) in [(usize::MAX, 2), (2, usize::MAX), (usize::MAX / 4 + 1, 2)] {
+            let absurd = OffsetGridSource {
+                columns,
+                rows,
+                ..source()
+            };
+            let reference = VerticalReference::Grid {
+                epsg: 5720,
+                source: absurd.clone(),
+            };
+            let refused = block_on(VerticalModel::new(&reference, &server)).expect_err("absurd");
+            assert!(
+                matches!(&refused, GeoidError::Layout { why, .. } if why.contains("bytes")),
+                "{columns} × {rows}: {refused}"
+            );
+            assert!(absurd.check().is_err());
+            // Read straight from bytes, the same refusal.
+            let direct = OffsetGrid::from_le_bytes(&absurd, &[]).expect_err("absurd, direct");
+            assert!(matches!(direct, GeoidError::Layout { .. }), "{direct}");
+        }
+        assert_eq!(server.asked.load(Ordering::SeqCst), 0, "nothing fetched");
+    }
 }

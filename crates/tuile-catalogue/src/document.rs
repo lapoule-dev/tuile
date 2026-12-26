@@ -703,6 +703,12 @@ mod tests {
                 "{QUANTIZED}vertical_datum = \"EPSG:5720\"\n{}",
                 DATUM_GRID.replace("[2.0, 44.0", "[6.0, 44.0")
             ),
+            // Dimensions whose bytes no address can count: refused when the
+            // catalogue is read, nothing fetched or allocated.
+            format!(
+                "{QUANTIZED}vertical_datum = \"EPSG:5720\"\n{}",
+                DATUM_GRID.replace("columns = 2", "columns = 9223372036854775807")
+            ),
         ];
         for extra in &cases {
             assert_eq!(

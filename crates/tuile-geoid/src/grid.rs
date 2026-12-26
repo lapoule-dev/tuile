@@ -7,6 +7,9 @@ use url::Url;
 
 use crate::GeoidError;
 
+/// Why a description whose size in bytes cannot be counted is refused.
+const TOO_LARGE: &str = "its columns × rows × 4 bytes exceed what an address can count";
+
 /// Where an offset grid is and how it is laid out: what a catalogue says of
 /// a vertical datum it designates by EPSG code.
 ///
@@ -48,6 +51,9 @@ impl OffsetGridSource {
         if self.columns < 2 || self.rows < 2 {
             return fault("a grid needs at least 2 × 2 samples");
         }
+        if self.byte_len().is_none() {
+            return fault(TOO_LARGE);
+        }
         let edges = [self.west, self.south, self.east, self.north];
         if edges.iter().any(|e| !e.is_finite()) {
             return fault("its edges are not numbers");
@@ -59,6 +65,12 @@ impl OffsetGridSource {
             return fault("its footprint lies off the globe");
         }
         Ok(())
+    }
+
+    /// The grid's size in bytes, `columns · rows · 4`; `None` where that
+    /// product overflows `usize` (a description no grid can fit).
+    pub fn byte_len(&self) -> Option<usize> {
+        self.columns.checked_mul(self.rows)?.checked_mul(4)
     }
 }
 
@@ -76,7 +88,13 @@ impl OffsetGrid {
     /// The grid `source` describes, from its bytes.
     pub fn from_le_bytes(source: &OffsetGridSource, bytes: &[u8]) -> Result<Self, GeoidError> {
         source.check()?;
-        let expected = source.columns * source.rows * 4;
+        let Some(expected) = source.byte_len() else {
+            // `check` has refused it already; said again rather than assumed.
+            return Err(GeoidError::Layout {
+                url: source.url.to_string(),
+                why: TOO_LARGE.to_owned(),
+            });
+        };
         if bytes.len() != expected {
             return Err(GeoidError::Length {
                 url: source.url.to_string(),
