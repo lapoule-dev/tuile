@@ -4586,6 +4586,57 @@ mod stats {
         }
     }
 
+    /// The deficit's dwell counts from the last change of a tile's level,
+    /// not of its place: under a camera that never stops — the long tail of
+    /// an eased zoom — a tile a level under its need reaches it all the
+    /// same, within two seconds.
+    #[test]
+    fn a_tile_a_level_under_its_need_reaches_it_while_the_camera_moves() {
+        let mut r = Rig::interactive();
+        let a = t(3, 2, 2);
+        r.settle(&drawn_draped(&[a], 3), 20);
+        let began = r.now;
+        // Ever closer, and level 4 all the way: past level 3's hysteresis
+        // (2^3·√2 ≈ 11.3) and short of level 5.
+        let need = |r: &Rig| {
+            let s = r.now.since(began).0 as f64 / 1e6;
+            drawn_at_ratio(&[a], 12. + 1.5 * s)
+        };
+        let mut d = r.step(&need(&r));
+        assert_eq!(d.stats.deficit.under_tiles(), 1, "a level under its need");
+        while r.now.since(began) < Micros::from_secs(2) {
+            r.complete(&d);
+            d = r.step(&need(&r));
+        }
+        let worn = d.draw.get(mesh(a)).and_then(base_drape).map(|w| w.resource);
+        assert_eq!(
+            worn,
+            Some(dr(a, 4)),
+            "{RED}: it waits for the camera to stop"
+        );
+    }
+
+    /// And a tile whose level moves is not fetched at every one: its dwell
+    /// begins again.
+    #[test]
+    fn a_tile_whose_level_keeps_moving_is_not_fetched_at_every_one() {
+        let mut r = Rig::interactive();
+        let a = t(3, 2, 2);
+        r.settle(&drawn_draped(&[a], 4), 20);
+        // Back and forth between levels 5 and 4, past the hysteresis both
+        // ways, ten times a second for two seconds.
+        for i in 0..20 {
+            let need = drawn_at_ratio(&[a], if i % 2 == 0 { 30. } else { 9. });
+            let until = r.now.plus(Micros::from_millis(100));
+            while r.now < until {
+                let d = r.step(&need);
+                let finer = d.start.iter().any(|s| s.resource == dr(a, 5));
+                assert!(!finer, "{RED}: fetched for a tenth of a second");
+                r.complete(&d);
+            }
+        }
+    }
+
     /// The mirror of the approach above, on a zoom-out (`T11 · I12→11` on
     /// the viewer's labels): a tile whose need moved down one level while
     /// it wore the level before — the hysteresis gives the coarser level

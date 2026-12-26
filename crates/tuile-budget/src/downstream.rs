@@ -1506,11 +1506,13 @@ impl Budget {
         }
         self.down.levels_moved.apply(&mut l.c_moved, |_| {});
         self.down.levels_far.apply(&mut l.c_far, |_| {});
-        // The deficit's dwell counts from the last change of a tile's need
-        // (spec §5.3): a tile whose need moves — the camera moving — is not
-        // expected to keep its level, and is not fetched at every one.
+        // The deficit's dwell counts from the last change of a tile's level
+        // (spec §5.3): a tile whose level moves is not expected to keep it,
+        // and is not fetched at every one. Not from a change of its place: a
+        // moving camera changes that at every step, and an eased one long
+        // after the levels have come to rest.
         let now = self.now;
-        for &t in &l.named {
+        for &t in &l.moved {
             let range = (t, LayerId(0))..=(t, LayerId(u16::MAX));
             for (k, _) in self.imagery_prev.range(range) {
                 self.level_since.insert(*k, now);
