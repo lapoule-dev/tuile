@@ -2270,16 +2270,56 @@ impl Arena {
     /// copy and a claim the gate has not admitted give way to the target.
     fn gate_bytes(&self, s: Slot) -> Bytes {
         let f = self.flags[s.i()];
-        let held = f & TRANSIT != 0
+        self.gate_bytes_as(s, f & TRANSIT != 0, self.admitted(s))
+    }
+
+    /// `gate_bytes` of `s` were it in transit or not (`transit`) and
+    /// admitted or not (`admitted`), the rest of it as it is.
+    fn gate_bytes_as(&self, s: Slot, transit: bool, admitted: bool) -> Bytes {
+        let f = self.flags[s.i()];
+        let held = transit
             || (f & GPU == 0
                 && f & WANTED != 0
-                && self.admitted(s)
+                && admitted
                 && self.wanted_ahead_as(s) != Some(Ahead::Preload));
         if f & CPU != 0 && held {
             self.cpu_bytes(s)
         } else {
             Bytes::ZERO
         }
+    }
+
+    /// The decoded bytes the gate counts `s` at now ([`Arena::held_decoded`]).
+    pub fn held_share(&self, s: Slot) -> Bytes {
+        self.gate_bytes(s)
+    }
+
+    /// The decoded bytes the gate would count `s` at once its copy in
+    /// transit is taken back ([`Arena::take_transit`]), the rest of it as
+    /// it is: with [`Arena::held_share`], what that takes from the held
+    /// bytes, read without taking it.
+    pub fn held_share_out_of_transit(&self, s: Slot) -> Bytes {
+        self.gate_bytes_as(s, false, self.admitted(s))
+    }
+
+    /// What admitting `s` ([`Arena::admit`]) would add to what the present
+    /// gate counts, read without admitting it: its held bytes once
+    /// admitted, less those it holds now, and the bytes counted for its
+    /// load in flight, which an admission makes count ([`Arena::counted`]).
+    pub fn admission_share(&self, s: Slot) -> Bytes {
+        if self.admitted(s) {
+            return Bytes::ZERO;
+        }
+        let f = self.flags[s.i()];
+        let held = self
+            .gate_bytes_as(s, f & TRANSIT != 0, true)
+            .minus(self.gate_bytes(s));
+        let flying = self
+            .load
+            .get(&s.0)
+            .filter(|_| self.loading(s))
+            .map_or(Bytes::ZERO, |l| l.counted);
+        held.plus(flying)
     }
 
     /// Recounts `s` in the held decoded bytes after a change; `before` is

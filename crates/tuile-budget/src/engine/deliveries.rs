@@ -151,13 +151,17 @@ impl Budget {
                     || a.fresh_cpu(s, self.epoch(m, a.class(s))).is_some()
             })
         });
-        // A member's copy the decoded gate has not admitted asks it first
-        // (`deliver_one`): refused, the group waits whole, decoded.
-        let ready = ready
-            && group.clone().all(|m| {
-                let mw = wants.get(&m).copied().unwrap_or(*w);
-                self.claim_admitted(eff, m, &mw, wants, d, st)
-            });
+        // The members' copies the decoded gate has not admitted ask it
+        // first (`deliver_one`), as one: refused, the group waits whole,
+        // decoded, and nothing was done for it — no delivery withdrawn, no
+        // copy released, no member admitted (`group_admitted`).
+        let ready = ready && {
+            let members: Vec<(ResourceId, Want)> = group
+                .clone()
+                .map(|m| (m, wants.get(&m).copied().unwrap_or(*w)))
+                .collect();
+            self.group_admitted(eff, &members, wants, d, st)
+        };
         if ready {
             for m in group {
                 let mw = wants.get(&m).copied().unwrap_or(*w);
