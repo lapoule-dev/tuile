@@ -3,7 +3,12 @@
 
 # Extensions: what a host adds to the scene without teaching it to the engine
 
-Status: **design** (2026-12-26), no code. For the owner's review.
+Status: **design** (2026-12-26), no code. Revised the same day after the
+owner's decisions (section 9): the picture pass is accepted and the scene
+design amended with it; the scene distance reaches WebGL2 in the first
+version (section 4.6); the film is designed in from the contract up
+(section 8); the mist is rebuilt from the contributor's code, piece by
+piece (section 7.1).
 
 The decision this document works out: Tuile gets one concept, the
 **extension**, through which a host (a product built on Tuile) adds to the
@@ -12,8 +17,9 @@ entering the engine. Two first users, both to live outside Tuile, in the
 host's own crates:
 
 1. a **volumetric mist**: layers of a procedural medium, marched per pixel
-   against the scene's depth and composed over the picture (today the draft
-   #739, on hold);
+   against the scene's depth and composed over the picture (#739, now
+   closed unmerged; its branch `feat/volumetric-mist` is kept and its
+   commits are also in #752);
 2. **objects standing on the relief**, produced from a host's data: lines
    hung between supports, columns, stations. Their engine half is the draft
    stack #747, #748, #749 (`GroundedMesh`, `HeightReference`, `Placer` in
@@ -49,8 +55,11 @@ proposals. Every other type, function or file this text cites exists at
    pass it owns), and the **resources** those two read (a declared uniform,
    declared textures that the engine creates).
 5. Each frame the engine hands every instance the same inputs (scene time,
-   evaluated parameters, the cyclopean camera in f64, the frame's light) and
-   gets back its geometry, its uniform and whether it is **ready**.
+   evaluated parameters, the cyclopean camera in f64, the frame's light, the
+   rows of the sources its layer names) and gets back its geometry, its
+   uniform and whether it is **ready**. The film is the first case of the
+   contract, not a later port: a frame whose extension is not ready fails,
+   and what an extension draws is a function of the film's baked inputs.
 6. The engine allocates every byte an extension uses, so every byte is
    charged to the graphics budget by construction; it measures every
    extension's cost and reports it by name.
@@ -58,7 +67,10 @@ proposals. Every other type, function or file this text cites exists at
    resolve, because the extension writes a function under a stated profile,
    never an entry point or a binding; the engine checks it with naga when it
    is registered.
-8. What a backend cannot run is refused at registration with a reason, never
+8. What the contributor's code allows is made to run everywhere: the scene
+   distance a pass reads is a target the engine's own scene pass writes, on
+   WebGPU and on WebGL2 alike. What a backend still cannot run is refused
+   with a reason, or given up and reported where the scene allows it, never
    left out of the picture in silence.
 9. A scene declares an extension in `define`, by identifier and major
    version, and uses it as a layer of `kind: extension` with `use` and
@@ -104,9 +116,10 @@ an extension contributes geometry it answers the same question as a 5b
 native implementation of an interface, and that "native code gets no more
 than a module does". Section 12 says what a host may not do is "draw by
 itself inside the engine's frame". A picture pass is more than a module
-gets, and it is drawing inside the frame. The owner's decision therefore
-amends both, and this document proposes the fence that keeps the amendment
-from becoming the hole section 12 was written to close:
+gets, and it is drawing inside the frame. The owner accepted the amendment
+(D2), and this pull request makes it in the scene design itself (its
+sections 5b and 12 now say what follows). The fence that keeps it from
+becoming the hole section 12 was written to close:
 
 - an extension never records a GPU command, never creates a GPU object,
   never chooses a blend, a target or a pass: it gives a function, and the
@@ -173,7 +186,9 @@ The three findings that constrain it:
   infinity) and supersampled. A contract that hands an extension "the
   depth" would carry both disagreements into every host's shader. The
   contract fixes one slot and hands a distance in metres instead (section
-  3.2).
+  3.2), which the viewer gets from a target its scene pass writes rather
+  than from its depth (section 4.6): the depth WebGL2 cannot bind is then
+  not needed at all.
 
 ### 2.2 The crate and its edges
 
@@ -233,6 +248,7 @@ pub trait Instance {
 pub struct Manifest {
     pub id: &'static str,                 // "example.mist": `owner.name`, lowercase
     pub version: Version,                 // semantic; a scene names the major
+    pub prefix: &'static str,             // "mist": every WGSL item it declares starts `mist_`
     pub params: &'static [ParamDecl],     // the language's values (section 6.2)
     pub geometry: bool,                   // contributes geometry
     pub pass: Option<PassDecl>,           // contributes a picture pass
@@ -337,11 +353,12 @@ fn example_mist_over(coord: vec2u, ray: vec3f, distance: f32) -> vec4f
   origin);
 - `distance`: metres along `ray` to the nearest surface the frame drew that
   writes depth (the ground, a tileset, an opaque overlay), or the constant
-  `TUILE_FAR` where the line of sight meets none. The engine derives it from
-  its own depth, whatever its convention: forward and multisampled in the
-  viewer (the first sample, as #739's viewer pass reads it), reverse and
-  supersampled in the film (the pixel's centre sample, as #739's film path
-  reads it). An extension never sees a depth value;
+  `TUILE_FAR` where the line of sight meets none. In the viewer it is read
+  from the **scene distance**, a target the scene's own pass writes beside
+  its colour, on WebGPU and WebGL2 alike (section 4.6). In the film it is
+  derived from the film's own depth (reverse, supersampled), at the pixel's
+  centre sample, as #739's film path reads it. An extension never sees a
+  depth value, nor which of the two the renderer used;
 - the result: **premultiplied**, `rgb` the light the extension adds along
   the line of sight and `a` the share of what is behind that it hides
   (one minus its transmittance).
@@ -419,10 +436,22 @@ declares ahead of every extension's WGSL:
 | `eye` | 0 for one eye or the left, 1 for the right |
 | `quality` | as `FrameContext::quality` |
 
-and two helpers: `tuile_ray(coord) -> vec3f` (what the engine passes as
-`ray`, for an extension that needs a neighbour's) and
-`tuile_hash(coord, salt) -> f32`, a hash of the pixel, the frame's index and
-a salt, which is the only noise a pass may use for jitter (section 5.4).
+and three helpers:
+
+- `tuile_ray(coord) -> vec3f`: what the engine passes as `ray`, for an
+  extension that needs a neighbour's;
+- `tuile_height(p) -> f32`: the height above the ellipsoid of a point `p` of
+  the drawing eye's render space, worked out from the eye's height, `up` and
+  the local radius of curvature without any large number: the second-order
+  form `h_eye + p·up + (|p|² − (p·up)²) / 2R`, whose error stays under a few
+  metres at 300 km and whose terms stay small in f32. A medium laid in
+  heights above the ground's datum follows the curve of the Earth with it,
+  where one laid in a tangent plane at an anchor drifts upward away from the
+  anchor (section 7.1);
+- `tuile_hash(coord, salt) -> f32`: a hash of the pixel, the frame's index
+  and a salt, for jitter. A pass may use its own instead, provided it is a
+  pure function of the pixel and the frame's index (section 5.4), as #739's
+  `mist_jitter` is.
 
 Anything large and time-dependent is computed in f64 on the CPU and handed
 small: the mist's wind drift, which is metres since the scene began, is
@@ -497,8 +526,9 @@ and the engine writes the entry points.
 | its own uniform and textures, under its own names | `discard`, `var<storage>`, `var<workgroup>`, atomics, barriers |
 | | `@builtin` of any kind: the engine passes what a stage would give |
 
-Every item an extension declares is named with its identifier as a prefix
-(`example_mist_…` for `example.mist`); the engine's are `tuile_…` and
+Every item an extension declares is named with the prefix its manifest
+declares (`mist_…` for a manifest that declares `mist`), which the registry
+holds unique among the extensions it has; the engine's are `tuile_…` and
 `TUILE_…`. In the film the functions of every pass and the engine's resolve
 share one module, so names are what keeps them apart.
 
@@ -548,10 +578,18 @@ promises the picture.
 
 ### 4.5 A backend that cannot run it, and the rule that generalises "black ground"
 
-A backend lacks what a pass needs in two known cases: WebGL2 cannot bind a
-multisampled depth, so it cannot give `distance` (this is why #739 draws no
-mist there); and a device without the float scene target (`TonePath::Global`)
-has no scene-linear picture to compose into.
+**The owner's rule comes first: if the contributor's code allows it, it
+must be done.** A pass written under the profile of 4.2 is fragment
+arithmetic and texture reads, which WebGL2 runs; so the engine owes it the
+inputs it reads on WebGL2 too, the scene distance included. #739 draws no
+mist on WebGL2 because it reads the frame's multisampled depth, which WebGL2
+cannot bind; that is a limit of how #739 got its distance, not of the mist,
+and section 4.6 removes it.
+
+What remains is a device that has no float colour target at all (WebGL2
+without `EXT_color_buffer_float`, the frames drawn on `TonePath::Global`):
+it has no scene-linear picture to compose into and no target to write a
+distance in. There the second rule applies.
 
 **The rule, generalising "black ground is a bug": an extension's absence is
 never silent.** On a backend that cannot run a contribution, the scene that
@@ -573,6 +611,92 @@ Two further cases complete the rule:
 - **A contribution that was drawn stays drawn until it is replaced**
   (section 5.5).
 
+### 4.6 The scene distance, on every backend, WebGL2 included
+
+A planned piece of the first implementation lot (section 8.1, E2), not an
+exclusion. It answers one question: how does a pass that reads `distance`
+get it on WebGL2, and what does that cost?
+
+**What WebGL2 cannot do, and so what the design avoids.**
+
+| WebGL2 limit | consequence |
+|---|---|
+| no multisampled texture can be sampled (GLSL ES 3.00 has no `sampler2DMS`) | the viewer's 4-sample depth (`SAMPLES` = 4) cannot be read by a later pass, which is #739's wall |
+| wgpu offers no depth resolve (WebGPU has none in its API), and a blit of depth is not something a wgpu pass can ask for | the depth cannot be resolved to one sample either |
+| colour targets resolve by averaging samples (a blit, on the GL backend) | whatever is written must survive being averaged at an edge |
+| a float colour target is renderable, multisampled and blendable only with `EXT_color_buffer_float` (16-bit floats; 32-bit floats blend only with `EXT_float_blend`) | the target must be a 16-bit float, and its presence is the same condition the local tone already has |
+| one blend state and one write mask for all the draw buffers of a draw (independent blending needs `OES_draw_buffers_indexed`) | a translucent draw cannot switch the distance target off by a mask; it must leave it unchanged through the blend |
+| sixteen texture units per fragment stage, which `webgl2.rs` holds the ground shader to (`WEBGL2_TEXTURE_UNITS`, filled by the ground's textures and its imagery slots) | the distance must not cost the ground a unit |
+
+**The design.** The scene's pass writes a **second colour attachment**, the
+scene distance, beside its colour:
+
+- format `R16Float`, multisampled like the colour (4 samples) and resolved
+  into a one-sample texture at the end of the pass, exactly as the colour
+  is; the multisampled attachment is transient where the device allows it,
+  as the local tone's float target already is (`tuile_wgpu::tone`);
+- the value written is the **reciprocal** of the distance, `1024 / d` with
+  `d` in metres, and 0 where nothing is drawn (the sky). At an edge the
+  resolve averages reciprocals, so a pixel half on a ridge 5 km away and
+  half on the sky reads 10 km, not half the distance to the far limit: the
+  error stays on the near side, one pixel wide. A 16-bit float carries the
+  reciprocal to about 0.1 % of the distance from metres to thousands of
+  kilometres;
+- every pipeline of the scene's pass declares the second target. The
+  ground, the sea and the tilesets write their reciprocal distance with no
+  blend; the sky writes 0; a translucent draw (a translucent overlay, a
+  blended layer) writes `vec4f(0.0)` into it, which its own premultiplied
+  blend (`One`, `OneMinusSrcAlpha`) leaves unchanged: one blend state for
+  both buffers, as WebGL2 requires, and the distance untouched. The same
+  rule holds on WebGPU, so there is one code path;
+- the target is an attachment of the ground's pass, not a texture it reads,
+  so the ground's sixteen units are untouched. The picture pass binds the
+  resolved distance as one texture: with its at most four textures that is
+  five units of sixteen;
+- it exists only while an active pass reads `distance`; the scene's
+  pipelines then take their two-target variant, built when the first such
+  pass becomes active, and drop back when the last goes. A host frame
+  (`HostPass`, a game engine's targets) gets the attachment as tuile's own,
+  beside the host's colour, as the companion depth is today.
+
+The same target replaces, on WebGPU, the kept depth #739 introduced: one
+mechanism on every backend, and less memory (below). The film is not
+concerned: it runs on WebGPU only (its resolve is compute) and derives the
+distance from the depth it already keeps.
+
+**The cost, charged to the frame's reservation (section 5.1)**, at
+1920×1080 (2,073,600 pixels):
+
+| | bytes | on a tile-based GPU (phones, many laptops) | on a desktop GPU, on WebGL2 |
+|---|---|---|---|
+| multisampled `R16Float`, 4 samples | 16.6 MB | transient: 0 resident | 16.6 MB (a renderbuffer on WebGL2) |
+| resolved `R16Float`, 1 sample | 4.1 MB | 4.1 MB | 4.1 MB |
+| total | | **4.1 MB** | **20.7 MB** |
+| #739's kept depth, for comparison | | 33 MB (and the frame's depth no longer transient) | 33 MB |
+
+The time cost is one more colour write per sample in the scene's pass and
+one resolve, both proportional to the picture; it is measured by the same
+instruments as the passes (section 5.2) on each backend before the lot is
+marked ready.
+
+**First version or next: the first, for devices with a float colour target.**
+The reason is that the target is how the viewer gets its distance on every
+backend; once it exists, WebGL2 costs only its capability check, the
+translation of the scene's shaders with their second output (which
+`webgl2.rs` already tests shader by shader) and a run in a WebGL2 browser
+(the web bench) before the lot is ready. Doing WebGPU first with a depth
+copy and WebGL2 later would build two mechanisms for one input.
+
+**Next, and only after a measure: devices with no float colour target.**
+They would need the distance drawn by a second, one-sample pass of the
+ground's meshes into an 8-bit target with the value packed in four bytes
+(packed values cannot be averaged, so no multisampling): about 8.3 MB of
+target and 8.3 MB of one-sample depth at 1080p, and the ground's vertex
+work drawn twice on the weakest devices of all. That is a cost to measure
+on such a device before it is offered. Until it lands, the rule of 4.5
+holds there: refused, or given up and reported where the scene allows it,
+never silent.
+
 ---
 
 ## 5. The contracts the engine keeps over extensions
@@ -589,7 +713,8 @@ design held without a test of the host's honesty.
 | its textures | from the declared size, format and mips | in the frame's reservation, while the instance is active | its own participant (`standing` lifetime) |
 | its uniform | the laid-out size, one per eye in flight | the same | the same participant |
 | its geometry's vertex and index buffers | `gpu::OverlayVertex` (48 bytes) × vertices, plus indices | the same | `Class::Overlay`, or its participant |
-| the scene distance | one frame-sized single-sample target, shared by every pass that reads it | the same, once, only while at least one active pass reads it | the frame's participant |
+| the scene distance (viewer) | a 4-sample `R16Float` attachment (transient where the device allows) and its one-sample resolve, shared by every pass that reads it (section 4.6) | the same, once, only while at least one active pass reads it | the frame's participant |
+| the film's depth kept for the distance | nothing new: the film's depth is stored rather than discarded on frames with a pass that reads it (as #739's film path does) | none: a batch budget | — |
 
 **The frame's reservation** is the existing `Budget::reserve_frame`, carried
 by `ClientMessage::ReserveFrame { bytes }`: today it is the local tone's
@@ -606,11 +731,11 @@ step down. A batch budget (the film) is not short of room by design.
 multisampled, non-transient depth (`FrameTargets::readable_depth`, about
 33 MB at 1920×1080), made whenever any pass follows the frame (a head-up
 overlay alone makes it), kept until the next resize, and charged nowhere;
-its own description says so. Here the engine makes one single-sample
-distance target, only while a pass that reads it is active, charges it, and
-drops it when none is. On a tiled GPU the frame's own depth stays transient,
-because the distance is written in the scene's pass and the multisampled
-depth is not stored.
+its own description says so. Here the engine writes the scene distance of
+section 4.6, only while a pass that reads it is active, charges it, and
+drops it when none is: 4.1 MB resident at 1080p on a tile-based GPU, 20.7 MB
+on a desktop GPU or on WebGL2. The frame's own depth stays transient,
+because nothing reads it after the pass.
 
 The first version also charges the world overlays' buffers, which no host's
 overlay is charged for today (`WorldOverlayRenderer` holds them outside the
@@ -644,6 +769,11 @@ The geometry's placement is bounded as #748 bounds it for every host:
 
 ### 5.3 The film's exactness
 
+The film is the first case this contract is written for, not a port added
+after the viewer: everything below is in the contract crate from its first
+version (section 8.1, E1), and the first implementation lot proves it in
+the film and the viewer together (E2).
+
 A film is exact or the frame fails. Each instance returns a `Readiness`
 from `frame`; on top of it the engine knows two things of its own: whether
 the instance's textures are uploaded, and whether its geometry stands on the
@@ -658,6 +788,13 @@ compatible version: a render node that does not refuses the job before its
 first frame, naming them. The film records, beside the scene's digest, each
 extension's identifier, exact version and the digest of its manifest, so two
 renders can be told apart when an extension changed under the same scene.
+The record is a type of the contract crate (`FilmRecord`, proposed), written
+by the film and read back by whoever compares two renders.
+
+What an extension reads of a host's data is baked with the film (section
+6.4): the rows of the `host` sources its layer names are part of the film's
+inputs, so a chunk rendered on another machine, a week later, reads the
+same rows.
 
 ### 5.4 Determinism
 
@@ -673,8 +810,9 @@ and that frame's time, the same on every machine:
   order (a chunk that starts in the middle, and a shuffled order in a test),
   and the pictures equal those of the whole film within a stated bound (the
   chunk law of the scene design's section 12, held here for extensions);
-- jitter is `tuile_hash` of the pixel and the frame's index; there is no
-  other noise source;
+- jitter is a pure function of the pixel and the frame's index
+  (`tuile_hash`, or the extension's own such as #739's `mist_jitter`); there
+  is no other noise source;
 - "the same on every machine" is held as the engine holds its own shading:
   equal within measured bounds across backends, not bit for bit.
 
@@ -738,15 +876,15 @@ layers:
     use: veil
     with:
       anchor: { lon: 6.86, lat: 45.92, height_m: 1000 }
-      layers:
-        - base_m: 0
-          top_m: 400
+      layers:                    # #739's layer parameters, with their names
+        - base_m: 1000           # metres above the ellipsoid
+          top_m: 1400
           coverage: { keys: [[0, 0.6], [900, 0.15]] }    # the mist lifts over fifteen minutes
           extinction: 0.004
           scale_m: 2500
-          wind_from_deg: 250
-          wind_m_s: 2
-          albedo: "#eef2f8"
+          warp: 0.3
+          wind_m_s: [2, 0.5]     # east, north
+          colour: "#eef2f8"      # a reflectance, lit by the frame's sun and sky"
     accept: [full, off]          # a host that cannot run it may play without it, and says so
 ```
 
@@ -795,17 +933,20 @@ users need:
   expression of scene time the language allows a layer in the world);
 - a **list of records** with a bound (`layers`: at most 4 records of the
   fields above), whose length is a constant and whose fields are each a
-  parameter.
+  parameter; and a **fixed-length list of numbers** (`wind_m_s`: east and
+  north), each a parameter.
 
 ```rust
-// The mist's manifest, abridged (proposed types).
+// The mist's manifest, abridged (proposed types): #739's `MistLayer`
+// fields, with their names and its `Default` as the defaults.
 const LAYER: &[ParamDecl] = &[
-    ParamDecl::number("base_m"), ParamDecl::number("top_m"),
-    ParamDecl::number("coverage").range(0.0, 1.0).over_time(),
-    ParamDecl::number("extinction").at_least(0.0).over_time(),
-    ParamDecl::number("scale_m").above(0.0),
-    ParamDecl::angle("wind_from_deg").over_time(), ParamDecl::number("wind_m_s").at_least(0.0).over_time(),
-    ParamDecl::colour("albedo"),
+    ParamDecl::number("base_m").default(1_000.0), ParamDecl::number("top_m").default(1_600.0),
+    ParamDecl::number("coverage").range(0.0, 1.0).default(0.35).over_time(),
+    ParamDecl::number("extinction").at_least(0.0).default(0.0025).over_time(),
+    ParamDecl::number("scale_m").above(0.0).default(3_000.0),
+    ParamDecl::number("warp").at_least(0.0).default(0.3),
+    ParamDecl::numbers("wind_m_s", 2).default(&[0.0, 0.0]).over_time(),
+    ParamDecl::colour("colour"),
 ];
 const PARAMS: &[ParamDecl] = &[
     ParamDecl::point("anchor"),
@@ -858,8 +999,19 @@ sources its layer names, scene time and the view. It reads no file and no
 network at play time. A host's data reaches it as a `host` source, the
 design's door for "bytes, features or rows the host provides; data, never
 drawing" (section 6 of the design), named in the layer's `from` and given to
-the instance as `FrameContext::rows`. A film bakes those rows with the rest
-of its inputs, so the picture is a function of what was baked.
+the instance as `FrameContext::rows`.
+
+- **In a film, first.** The bake reads the host source's rows once and
+  stores them with the film's other inputs, under their digest. Every frame,
+  on every machine of a farm, the instance is handed those stored rows
+  through the same `Rows` it would read live. The picture is a function of
+  what was baked, and the film's record names the rows' digest beside the
+  extension's (section 5.3).
+- **Interactively, the same sources read live.** The viewer hands the
+  instance the rows the host provides now, through the same `Rows`; a
+  source that grows (the design's streams, section 6 of the design) is read
+  as it grows, and `Rows::version` tells the instance when to rebuild. The
+  instance's code does not know which of the two it is reading.
 
 ### 6.5 Against the design's `define`, `import`, modules and `beside`
 
@@ -887,54 +1039,83 @@ major version is refused naming both versions.
 Both are written as a host would write them, in a host's crate. No engine
 name in them refers to what they draw.
 
-### 7.1 The mist as an extension
+### 7.1 The mist as an extension, rebuilt from the contributor's code
 
-**What stays in the engine (generic):** the picture pass contract and its
-executor in both renderers; the scene distance (#739's kept depth, made
-general, budgeted and dropped when unused); the split of the overlays into
-"in the air" and "over the air" around the passes (#739's
-`render_terrain_only` and `render_after_mist`); the WGSL check; the frame
-inputs; the test that a pass after the frame reads the depth the frame wrote
-(#739's `tests/frame_attachments.rs`), kept as the scene distance's test.
+The rebuild **reuses the contributor's code** of #739 (closed, its branch
+`feat/volumetric-mist` kept, its commits also in #752): his density field,
+his march, his layer parameters, his film path. It is adapted to the
+contract, not rewritten. Below, piece by piece, with #739's names.
 
-**What moves to the host's crate:** the medium of #739's
-`tuile_atmosphere::mist` (`MistField`, `MistLayer`, the noise, the warp, the
-band profile, the march with Beer-Lambert absorption, `mist_march`,
-`mist_jitter`) and its WGSL, with four changes:
+**Into the host's crate, unchanged** (moved, the prefix `mist_` kept: the
+manifest declares `mist` as its prefix, section 4.2):
 
-| in #739 | in the extension |
+| #739 | what it is |
 |---|---|
-| `MistUniform`, a `Pod` struct laid out by hand; `wgsl_bindings(group, binding)` | the declared uniform (anchor as a position, east, north and up as directions, a record per layer); the engine generates the struct and the binding |
-| `MistLayer::colour`, display-linear | `albedo`, multiplied in WGSL by `tuile_frame.sun` and `tuile_frame.sky` |
-| `MistField::time`, the host's seconds; the drift `wind × time` packed in `LayerUniform::shape` | `FrameContext::clock` (scene seconds since the scene's start), the drift worked out in f64 in `frame` |
-| `STEPS` = 40 in the viewer, `MIST_STEPS` = 56 in the film | one number of steps at quality 1 in both, scaled by `quality` interactively; two modes, one picture |
-| `mist_jitter(pixel)` | `tuile_hash(coord, salt)` |
-| drawn nowhere on WebGL2, silently | refused there, or off and reported under `accept` |
+| `mist_hash`, `mist_gradient`, `mist_quintic`, `mist_noise`, `mist_fbm` (`tuile-atmosphere/src/mist.wgsl`) | the gradient noise from an integer hash and its four rotated octaves: no texture, the same bytes everywhere |
+| `mist_density(q, l)` | a layer's density at a point: the warped noise cut above the coverage, thinned to the band's floor and ceiling |
+| `mist_lit(q, l, lean)` | how a point is lit, brighter towards the band's top and the sun's side |
+| `mist_jitter(pixel)` | the per-pixel offset of the samples: a pure function of the pixel, which section 5.4 allows |
+| `MistLayer` and its fields: `base_m`, `top_m`, `coverage`, `extinction`, `scale_m`, `warp`, `wind_m_s`, `colour`; its `Default` | the layer parameters, which become the manifest's parameters with the same names (section 6.2) |
+| `MOST_LAYERS` = 4 | the bound of the `layers` list |
+| `MistField::frame` (east, north, up at the anchor) and `MistField::is_empty` | the noise's frame, and "nothing to draw" |
+| the tests of `mist.rs`: the frame is orthonormal, an empty field, the wind drifts the patches | kept beside the code they test |
 
-**What disappears:** `MistRenderer`, the edits to `present.wgsl` and to
-`FilmGpu` (`FilmGpu::set_mist`), `HostFrame::mist`, `Overlays::mist`,
-`FrameTargets::readable_depth` as #739 has it.
+**Into the host's crate, adapted** (each change the contract asks for, and
+no other):
+
+| #739 | adapted to | why |
+|---|---|---|
+| `mist_march(origin, direction, farthest, jitter)`: band crossings against planes in the anchor's tangent frame | the same march, the crossings found by solving `tuile_height` along the ray (a quadratic in the distance with small coefficients; one interval or two, a grazing line leaving a shell and entering it again) | heights above the ellipsoid instead of the tangent plane: a band 400 m thick stays 400 m above the ground's datum 20 km from its anchor, where the tangent plane has risen 31 m |
+| `mist_local(p)`: east, north, up metres from the anchor | east and north from the anchor (unchanged, for the noise), height from `tuile_height(p)` | the same |
+| `base_m`, `top_m`: metres above the anchor | metres above the ellipsoid | the same |
+| `colour`: display-linear, "as lit from above" | the same key, now a reflectance multiplied by `tuile_frame.sun` and `tuile_frame.sky` in `mist_march` | one slot before the local tone, in scene-linear light (section 3.2): the veil darkens at dusk with the ground |
+| `MistUniform`, `LayerUniform`, `MistUniform::of`: a `Pod` struct packed from the render origin | the declared uniform with the same fields (the anchor as a position, east, north, up as directions, a record per layer with its band, shape and drift, the steps, the reach), written in `frame` | positions narrowed by the engine per eye (section 3.4) |
+| `MistField::time`, set by the host; the drift `wind × time` packed in `LayerUniform::shape` | the same drift, worked out in f64 from `FrameContext::clock` | the scene's clock, the same in a film and live |
+| `STEPS` = 40 (viewer) and `MIST_STEPS` = 56 (film) | one number at quality 1 in both, scaled by `quality` interactively | two modes, one picture |
+| the end of `fs_mist` (viewer) and of `mist_here` (film): ray from `inverse_view_proj`, `farthest` from the depth, then `mist_march` | `fn mist_over(coord, ray, distance) -> vec4f`, calling `mist_march` with the engine's `ray` and `distance` | distance instead of depth: the engine now computes both |
+
+**What the engine now does in their place** (generic, in E2, each piece
+generalised from his code where his code had it):
+
+| #739 | becomes, in the engine |
+|---|---|
+| `wgsl_bindings(group, binding)` | the declarations the engine generates for every extension (section 4.3) |
+| `MistRenderer`, `vs_mist`, `fs_mist`'s ray and depth reading (`tuile-wgpu/src/mist.rs`, `mist.wgsl`) | the viewer's pass executor: a full-screen triangle, the ray from the frame's inverse view-projection, the distance from the scene distance target |
+| `FrameTargets::readable_depth`, `FramePass::depth` | the scene distance target (section 4.6), charged, made only while read |
+| `WorldOverlayRenderer::render_terrain_only`, `render_after_mist` | the overlays split around every picture pass, "in the air" and "over the air" |
+| the film path: `mist_here` in `present.wgsl` (ray from the inverse view-projection, the film's depth at the pixel's centre sample), the depth stored on frames with mist, `inverse_in_f64`, `FilmGpu::set_mist` and its uniform and bind group, `gpu.set_mist(overlays.mist(frame))` in `tuile-film-native` | the film's pass support for every extension, kept as written except for the place it composes (before the roll-off, not after it with a clamp) |
+| `tests/frame_attachments.rs` (a pass after the frame reads what the frame wrote, twice on the same targets) | the scene distance target's test |
+| `HostFrame::mist`, `Overlays::mist` | gone: the mist is a scene layer, and the host registers the extension |
+| drawn nowhere on WebGL2, silently | drawn on WebGL2 where the device has a float colour target (section 4.6); refused or given up and reported elsewhere |
+
+**Authorship.** The host crate's first commit is the contributor's files
+moved unchanged, committed with his authorship (author and date of the
+origin commit, `fb4ed711` in #752), its message naming that commit. The
+adaptations follow as separate commits, so what is his and what was changed
+can be read in the history. In the engine, each commit that generalises a
+piece of his code (the film path, the overlay split, the depth test) names
+the origin commit in its message.
 
 The instance, abridged:
 
 ```rust
-impl Instance for Veil {
+impl Instance for Mist {
     fn frame(&mut self, cx: &FrameContext<'_>, out: &mut FrameOut<'_>) -> Readiness {
-        let anchor = cx.params.point("anchor");                 // f64 ECEF
-        let [east, north, up] = frame_at(anchor);
-        out.uniform.position("anchor", anchor);                 // narrowed by the engine, per eye
+        let field = field_of(cx.params);                        // MistField, rebuilt from the parameters
+        let [east, north, up] = field.frame();                  // #739's, unchanged
+        out.uniform.position("anchor", field.anchor);          // narrowed by the engine, per eye
         out.uniform.direction("east", east);
         out.uniform.direction("north", north);
         out.uniform.direction("up", up);
-        let since = cx.clock.scene_s - cx.clock.scene_start_s;
-        for (i, layer) in cx.params.list("layers").enumerate() {
-            let drift = wind(layer.angle("wind_from_deg"), layer.number("wind_m_s")) * since;
+        let since = cx.clock.scene_s - cx.clock.scene_start_s;  // f64
+        for (i, layer) in field.layers.iter().take(MOST_LAYERS).enumerate() {
             out.uniform.record("layers", i)
-                .scalar("base_m", layer.number("base_m") as f32)
-                // … top, coverage, extinction, scale
-                .vec4("drift", wrap(drift, layer.number("scale_m")))  // small, in metres
-                .colour("albedo", layer.colour("albedo"));
+                .vec4("band", [layer.base_m as f32, layer.top_m as f32,
+                               layer.coverage as f32, layer.extinction as f32])
+                .vec4("shape", shape(layer, since))             // scale, warp, drift east and north: #739's
+                .colour("colour", layer.colour);
         }
+        out.uniform.count("count", field.layers.len().min(MOST_LAYERS) as u32);
         out.uniform.scalar("steps", (MARCH_STEPS as f32 * cx.quality).max(6.0));
         Readiness::Ready
     }
@@ -942,11 +1123,15 @@ impl Instance for Veil {
 ```
 
 ```wgsl
-// The pass, abridged: the engine has declared `example_mist` (the uniform)
-// and `tuile_frame` above this.
-fn example_mist_over(coord: vec2u, ray: vec3f, distance: f32) -> vec4f {
-    let farthest = min(distance, EXAMPLE_MIST_REACH_M);
-    return example_mist_march(vec3f(0.0), ray, farthest, tuile_hash(coord, 1u));
+// The engine has declared `mist` (the uniform) and `tuile_frame` above
+// #739's medium, which follows unchanged but for `mist_local` and the
+// crossings in `mist_march`.
+fn mist_over(coord: vec2u, ray: vec3f, distance: f32) -> vec4f {
+    if (mist.count == 0u) {
+        return vec4f(0.0);
+    }
+    let farthest = min(distance, mist.reach.x);
+    return mist_march(vec3f(0.0), ray, farthest, mist_jitter(vec2f(coord)));
 }
 ```
 
@@ -1010,45 +1195,59 @@ verdict counts it (`Placement`'s `behind` and `waiting`).
 
 ### 8.1 The pull requests, in order
 
+The film is designed in from the base: the contract crate carries the
+film's side from its first version, and the first implementation lot proves
+one test extension in **both** renderers, from one WGSL source, with the
+same measured values. There is no viewer-only lot.
+
 | | pull request | needs | what it proves |
 |---|---|---|---|
-| E0 | this document | — | — |
-| E1 | `tuile-extension`: `Extension`, `Instance`, `Manifest` and its JSON form, `ParamDecl` (with `ParamType` moved from `tuile-scene` and re-exported there), `UniformField` and the layout and per-eye narrowing, `TextureDecl` and its bytes, `FrameContext`, `Readiness`; `check` behind its feature. Claimed by the `wasm` job | — | the profile's refusals, the layout, the bytes, the narrowing |
-| E2 | the viewer: in `tuile-wgpu` the pass executor, the scene distance, `tuile_frame`, sanitising, timestamps, the overlays split around the passes; in `tuile-viewer` `ViewerHost::extensions`, the per-frame driver, extension geometry into the grounded layers of #748, the frame's reservation summed, verdicts and log topics; a test extension in the workspace (below) | E1, #747, #748 | the slot, the composition, the budget, swap, stereo, refusals on a WebGL2 profile |
-| E3 | the film: the registry and driver in `tuile-film` and `tuile-film-native`, the passes inside `present` in `tuile-film-gpu` before the roll-off, the distance from its depth, readiness failing a frame, the extension record beside the scene's digest | E1, E2's test extension, #749 | exactness, determinism and the chunk law, the viewer and the film agreeing |
-| E4 | the scene language: the `extension` entry of `define`, `kind: extension` layers with `use`, `with`, `from`, `accept`; `validate_with`, `json_schema_with`; the packages validating with manifests; the derived needs; the refusal of an unknown extension | E1 | refusals by node, signals over time evaluated per frame, digest coverage |
-| E5 | outside Tuile: the mist rebuilt as an extension in the host's crate, and the objects on the relief as another | E2, E3, E4 | the two users, on the host's side |
+| E0 | this document, and the amendment of sections 5b and 12 of the scene design | — | — |
+| E1 | `tuile-extension`, the whole contract, the film's side included: `Extension`, `Instance`, `Manifest`, its JSON form and its digest; `ParamDecl` (with `ParamType` moved from `tuile-scene` and re-exported there); `UniformField`, the layout and the per-eye narrowing; `TextureDecl` and its bytes; `FrameContext` and its `Clock` (scene and shown seconds, the film's frame index, no wall clock); `Readiness`, with the rule that a film fails a frame on `Waiting`; `Rows`, read live or from a baked set under its digest; `FilmRecord` (each extension's identifier, version, manifest digest and the digest of the rows it read); `check` behind its feature. Claimed by the `wasm` job | — | the profile's refusals, the layout, the bytes, the narrowing, a manifest's digest stable across its two notations, baked rows read back to the same digest |
+| E2 | **the picture pass in both renderers**, with the test extension: in `tuile-wgpu` the pass executor, the scene distance target of section 4.6 on WebGPU and WebGL2, `tuile_frame`, sanitising, timestamps, the overlays split around the passes; in `tuile-film-gpu` the passes inside `present` before the roll-off and the distance from the film's depth; the registry and the per-frame driver in `tuile-viewer` (`ViewerHost::extensions`) and in `tuile-film` / `tuile-film-native`, readiness failing a film frame, the `FilmRecord` written; the frame's reservation summed; verdicts and observer lines | E1 | the same WGSL source drawn by the viewer and the film, with the same measured transmittance within a stated interval (section 8.4); the slot; the budget; exactness; determinism and the chunk law; stereo; on WebGL2, the translation of the scene's shaders with their second output in the checks and a run in a WebGL2 browser on the web bench before the lot is ready |
+| E3 | **geometry in both renderers**: an instance's `GroundedMesh`es into the viewer's grounded layers (#748) and the film's (#749), through the same `Placer`; their buffers charged | E2, #747, #748, #749 | the test column standing on the drawn ground in both, its foot height equal within a stated bound; a film frame on which it cannot stand fails |
+| E4 | the scene language: the `extension` entry of `define`, `kind: extension` layers with `use`, `with`, `from`, `accept`; `validate_with`, `json_schema_with`; the packages validating with manifests; the derived needs; the refusal of an unknown extension; a `host` source's rows baked with a film and read live in the viewer, through the same `Rows` | E1 | refusals by node, signals over time evaluated per frame, digest coverage, the film reading its baked rows when the live ones have changed |
+| E5 | outside Tuile: the mist rebuilt in the host's crate from #739's code (section 7.1), with its authorship; the objects on the relief as another extension | E2, E3, E4 | the two users, on the host's side, in its viewer and its film |
+
+E2 is the largest. If its diff passes the conventions' size, it is stacked
+by layer, never by renderer: first the contract executed in both renderers
+on WebGPU, then the scene distance on WebGL2 (a backend of the viewer; the
+film has no WebGL2 to serve).
 
 The **test extension** lives in the workspace and draws nothing a host would
-ship: a slab of constant extinction between two heights (so its
-transmittance has a closed form) and a column on an anchor (so its placement
-has one). It is what E2, E3 and E4 test against; the real mist never enters
-the repository.
+ship: a slab of constant extinction between two heights above the ellipsoid
+(so its transmittance has a closed form) and a column on an anchor (so its
+placement has one). It is what E2, E3 and E4 test against; the real mist
+never enters the repository.
 
 ### 8.2 What the drafts become
 
-- **#739** is closed without being merged. Its generic pieces are redone in
-  E2 and E3 under the contract (the pass, the scene distance, the overlays
-  split, the depth test); its medium moves to the host's crate in E5. Its
-  own description already lists what the redo fixes: the kept depth made
-  with a head-up overlay alone, kept until a resize and charged nowhere, and
-  nothing drawn on WebGL2 without a word.
+- **#739** is closed, not merged; its branch `feat/volumetric-mist` is kept
+  and its commits are also in #752. Its generic pieces are redone in E2
+  under the contract, each generalised from the contributor's code where it
+  had them (the film path, the overlay split, the depth test become the
+  distance target's); its medium moves to the host's crate in E5 by a commit
+  that keeps his authorship (section 7.1). Its own description already
+  lists what the redo fixes: the kept depth made with a head-up overlay
+  alone, kept until a resize and charged nowhere, and nothing drawn on
+  WebGL2 without a word.
 - **#747** is the geometry contribution's substrate and stays as it is.
 - **#748** and **#749** stay as they are and merge as the host's door to
-  grounded shapes (`OverlayLayers::set_grounded`, `Overlays::grounded`); E2
-  and E3 feed an extension's geometry into the same `Placer`. Both host
-  doors close together when the scene design's lot S14 removes the film's
-  overlay trait and the host overlay surfaces; from then an extension (or a
-  layer kind of the language) is the only way shapes enter.
+  grounded shapes (`OverlayLayers::set_grounded`, `Overlays::grounded`); E3
+  feeds an extension's geometry into the same `Placer`. Both host doors
+  close together when the scene design's lot S14 removes the film's overlay
+  trait and the host overlay surfaces; from then an extension (or a layer
+  kind of the language) is the only way shapes enter.
 
 ### 8.3 Not in the first version
 
+- the scene distance on devices with no float colour target (the next lot,
+  after a measure on such a device: section 4.6); until then refused, or
+  given up and reported;
 - reading the scene's colour in a pass (needs a frame-sized copy, charged;
   no user needs it yet);
 - a pass at a reduced resolution with an upsampling;
 - textures written on the GPU by an extension, compute stages;
-- the scene distance on WebGL2 (it would need a depth resolve into a float
-  target, which needs `EXT_color_buffer_float`);
 - picking on an extension's geometry, and the `anchors` report for it;
 - an extension's medium casting shadows on the ground or taking the
   ground's;
@@ -1062,18 +1261,20 @@ Interval tests on measured quantities, never a frozen picture.
 
 | contract | test |
 |---|---|
-| profile | each forbidden item of 4.2 refused with its rule, by `check` and by the registry; a pass valid for WebGPU refused for a WebGL2 host when it reads `distance`, with that reason |
-| composition and slot | the test slab of extinction σ and thickness d over ground of measured radiance L: the pixel within an interval of `L·e^(−σd) + S`; an `OverlayDepth::Terrain` trail behind it attenuated by the same factor; an `OverlayDepth::Always` readout unchanged within a small bound |
+| profile | each forbidden item of 4.2 refused with its rule, by `check` and by the registry; a duplicate prefix refused; the test pass translated to GLSL ES 3.00 for the WebGL2 profile |
+| two renderers, one picture | the test slab of extinction σ between two heights, seen straight down over flat ground, drawn by the viewer and by the film from the same WGSL: the measured transmittance of each within 0.02 of `e^(−σd)` and the two within 0.01 of each other. The bounds: the march's step error at quality 1, the 8-bit output (1/255), the 16-bit distance (0.1 %) |
+| composition and slot | over ground of measured radiance L, the pixel within an interval of `L·T + S`; an `OverlayDepth::Terrain` trail behind the slab attenuated by the same factor; an `OverlayDepth::Always` readout unchanged within a small bound |
 | light | the slab under two sun elevations: its added light changes in the same ratio as the ground's, within a bound |
-| two modes, one picture | the same frame drawn by the viewer and the film: the slab's transmittance agrees within a bound |
-| budget | bytes in the frame's reservation equal the sum of the bytes created, with the slab active, inactive, and after a resize; the scene distance charged only while a pass reads it |
+| scene distance | on flat ground at a known distance, the distance read within 0.1 %; at a ridge-sky edge, within [d, 2d]; under a translucent overlay, the ground's distance unchanged; the target absent from the frame's reservation while no active pass reads it |
+| budget | bytes in the frame's reservation equal the sum of the bytes created, with the slab active, inactive, and after a resize |
 | cost | each extension's line present in the observer records; GPU time where timestamps exist, "not measured" where not |
 | readiness | an extension `Waiting` on frame 3 fails frame 3 of a film, with its sentence; interactively its last uniform stays drawn |
 | determinism | a film rendered whole and in two chunks, and with `frame` called out of order: the pictures equal within a stated bound |
+| baked data | a film baked from a host source, rendered after the live rows changed: its pictures and its `FilmRecord` unchanged |
 | sanitising | a pass returning NaN on half the picture: that half equals the picture without it, and the verdict counts the pixels |
 | swap | a texture resized while drawn: no frame drawn without it; a geometry set replaced: no frame without a placement (as #747's tests) |
 | stereo | the slab in a stereo frame: each eye's pass reads its own eye's distance; the mono frame equals the cyclopean |
-| f64 | the slab anchored at an ECEF position of 6.4·10⁶ m: every position packed in the uniform is under a bound relative to the eye |
+| f64 | the slab anchored at an ECEF position of 6.4·10⁶ m: every position packed in the uniform is under a bound relative to the eye; `tuile_height` within a few metres of the f64 height 300 km out |
 | scene | an unknown extension refused naming it; an argument out of range refused at its node; a `keys` parameter evaluated at two scene times gives the two values; two documents differing only in the declaration have two digests |
 
 Each test is seen failing with its behaviour reverted, as the conventions
@@ -1081,21 +1282,31 @@ ask.
 
 ---
 
-## 9. Decisions asked of the owner
+## 9. Decisions
 
-| | decision | recommendation | the alternative rejected |
+The owner's decisions on the first version of this document, and what they
+changed in it:
+
+| | decision | taken | what it changed here |
 |---|---|---|---|
-| D1 | The contract's crate: a new leaf `tuile-extension` (`tuile-overlay`, `glam`; `naga` behind `check`), with `ParamType` moved into it from `tuile-scene` | yes | the contract in `tuile-core` (the core learns drawing) or in `tuile-wgpu` with `wgpu` types (a drawing callback) |
-| D2 | Amend sections 5b and 12 of the scene design: a host's extension may contribute a picture pass, which a module may not; the fence of section 1 | yes | keep "native gets no more than a module", which leaves the mist no place but the engine |
-| D3 | Declare an extension in `define`, use it as `kind: extension` with `use`/`with` | `define` | a top-level `extensions:` part (a ninth part, not carried by imports) |
-| D4 | The picture pass's slot: in the air (after ground, sea, sky, tilesets, ground-tested overlays), before what is over the air, in scene-linear light before the local tone and the roll-off; the film moves its composition there | yes | #739's film placement after the roll-off, in display-linear light |
-| D5 | The first version budget: the extensions' bytes in the existing frame's reservation (`ReserveFrame`), and the world overlays' buffers charged with them; own participants after lot S0b | yes | waiting for S0b before any extension lands |
-| D6 | WebGL2: a pass that reads the distance is refused there, or off and reported under `accept`; no depth resolve in the first version | yes | a resolve into a float target where `EXT_color_buffer_float` exists, now |
-| D7 | Versions: a scene names an identifier and a major version; the film records the exact version and the manifest's digest | yes | pinning a native build by digest in the document, which an author cannot compute nor a host prove |
-| D8 | The uniform declared field by field and laid out by the engine, positions only as f64 | yes | a `Pod` struct of the extension's (lets f32 ECEF through) |
-| D9 | #739 closed unmerged and redone under the contract; #747–#749 merged as they are, their host doors kept until lot S14 | yes | rewriting #748 and #749 now to take extensions only |
-| D10 | An extension's data: its parameters and `host` sources named in its layer, baked with a film; no I/O of its own at play time | yes | an extension holding data the host gave it at registration, outside the scene and the film's inputs |
-| D11 | No reading of the scene's colour in the first version | defer | offering it now, at the cost of a frame-sized copy no user needs |
+| D1 | the contract in a new leaf crate `tuile-extension`, with `ParamType` moved into it | as recommended | — |
+| D2 | sections 5b and 12 of the scene design amended: a host's extension may contribute a picture pass, under the fence of section 1 | accepted | the amendment is made in the scene design in this pull request |
+| D3 | an extension declared in `define`, used as `kind: extension` with `use`/`with` | as recommended | — |
+| D4 | one slot for the picture pass, in scene-linear light before the local tone; the film moves its composition there | as recommended | — |
+| D5 | the first version's bytes in the frame's reservation, the world overlays' buffers with them; own participants after S0b | as recommended | — |
+| D6 | WebGL2 | changed: if the contributor's code allows it, it must be done | the scene distance is a target the scene's pass writes, on every backend, WebGL2 included, in the first version where the device has a float colour target; the devices without one are a next lot, after a measure (section 4.6). Until then: refused or reported, never silent |
+| D7 | a scene names an identifier and a major version; the film records the exact build | as recommended | — |
+| D8 | the uniform declared field by field, positions only in f64 | as recommended | — |
+| D9 | #739 closed and redone; #747–#749 merged as they are | accepted, on condition that the rebuild reuses the contributor's code | section 7.1 maps his code piece by piece (unchanged, adapted, done by the engine instead) and keeps his authorship on the moved commits; the manifest's declared prefix lets his WGSL names move unchanged |
+| D10 | an extension's data: its parameters and the `host` sources its layer names | changed in emphasis: the film first | the film's side is in the contract crate (E1); the first implementation lot proves both renderers at once (E2); the data is stated film first (baked), the interactive path as the same sources read live (section 6.4) |
+| D11 | no reading of the scene's colour in the first version | as recommended | — |
+
+Two questions the revision raises, with a recommendation each:
+
+| | question | recommendation | the alternative |
+|---|---|---|---|
+| Q1 | The scene distance target replaces #739's kept depth on WebGPU too, so the viewer has one mechanism on every backend | yes: one mechanism, and 4.1 MB resident at 1080p on a tile-based GPU against 33 MB | the kept depth on WebGPU and the target on WebGL2 only: two mechanisms for one input |
+| Q2 | Devices with no float colour target: a second, one-sample pass of the ground into a packed 8-bit target | a next lot, offered only after its cost is measured on such a device | refused or given up there for good |
 
 ---
 
@@ -1117,7 +1328,7 @@ sections 1 to 2), the head of `docs/explorations/volumetric-clouds.md`;
 `document.rs`, `schema.rs`, `types.rs`; the `Cargo.toml` of
 `tuile-atmosphere`, `tuile-sea`, `tuile-overlay`, `tuile-wgpu`.
 
-Read in the pull requests: #739 (its description and its whole diff), #747
+Read in the pull requests: #739 (its description and its whole diff; now closed, its commits also in #752, whose commit list was read), #747
 (its whole diff), #748 and #749 (their host-facing additions).
 
 Not read: the bodies of the viewer's and the film's frame loops beyond the
