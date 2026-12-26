@@ -1144,10 +1144,16 @@ proptest! {
 /// drape of the floor started as a preload, uncounted; the floor's other
 /// drape started beside it, admitted with nothing counted; both landed,
 /// and at the next step the first, wanted as the floor, was delivered
-/// into transit though the gate had not admitted it. The tier holds the
-/// second; the first is in transit, counted apart.
+/// into transit though the gate had not admitted it.
+///
+/// A delivery now asks the gate for a copy it has not admitted
+/// (`claim_admitted`): the first drape, refused, is not handed to transit
+/// and waits decoded, a copy the tier may release. So no step of the
+/// script holds a copy in transit, the tier holds a copy at its end, and
+/// on every step the tier holds its target beside the copies in transit,
+/// counted apart.
 #[test]
-fn a_claim_delivered_into_transit_is_counted_apart_from_the_decoded_tier() {
+fn a_claim_the_gate_refused_waits_decoded_and_never_enters_transit() {
     let ops = [
         Op::Step(0),
         Op::Fail(1443572618267882568),
@@ -1165,10 +1171,15 @@ fn a_claim_delivered_into_transit_is_counted_apart_from_the_decoded_tier() {
     let tr = trace(small_decoded_tier(), &ops);
     let last = tr.last().expect("steps");
     assert!(
-        last.d.stats.in_transit > Bytes::ZERO,
-        "the script no longer holds a copy in transit: it proves nothing"
+        last.d.stats.decoded > Bytes::ZERO,
+        "the script no longer lands the floor's drapes: it proves nothing"
     );
-    for rec in &tr {
+    for (i, rec) in tr.iter().enumerate() {
+        assert_eq!(
+            rec.d.stats.in_transit,
+            Bytes::ZERO,
+            "step {i}: a copy the gate refused went to transit"
+        );
         assert!(within_the_decoded_tier(rec), "{}", decoded_overrun(rec));
     }
 }

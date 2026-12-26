@@ -585,6 +585,37 @@ impl Budget {
         }
     }
 
+    /// Whether the copy of `r`, about to be delivered, may go as far as the
+    /// present decoded gate goes: admitted already, not a copy the present
+    /// need waits to upload (`Spare::Claim`), or a batch, which skips the
+    /// gate — or admitted now, at its own size, with the room the gate
+    /// makes for it (`present_has_decoded_room`). A delivery hands its
+    /// copy to transit, where it is held whatever the gate said: so every
+    /// door to transit asks the gate, not only the step's ranked claims.
+    pub(super) fn claim_admitted(
+        &mut self,
+        eff: &Eff,
+        r: ResourceId,
+        w: &Want,
+        wants: Wants<'_>,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) -> bool {
+        let Some(s) = self.arena.find(r) else {
+            return true;
+        };
+        if eff.batch || !self.arena.is_claim(s) {
+            return true;
+        }
+        let copy = self.arena.cpu_bytes(s);
+        let mut run = StartRun::default();
+        if !self.present_has_decoded_room(eff, w, copy, wants, &mut run, d, st) {
+            return false;
+        }
+        self.arena.admit(s, true);
+        true
+    }
+
     /// Starts the loads ahead of the view: the first of each lane, in the
     /// order of their keys across the lanes, for as long as the `places`
     /// and the lanes last. A lane whose first load is refused on the lane's

@@ -143,17 +143,21 @@ impl Budget {
         };
         // A floor mesh and its drapes are one swap group (D-A1): none
         // goes until every one is loaded, then they go together.
-        // A member's copy the decoded gate refused waits, and the group
-        // with it (`deliver_one`).
         let a = &self.arena;
         let ready = group.clone().all(|m| {
             a.find(m).is_some_and(|s| {
                 a.has_gpu(s)
                     || a.has_transit(s)
-                    || (a.fresh_cpu(s, self.epoch(m, a.class(s))).is_some()
-                        && (eff.batch || !a.is_claim(s)))
+                    || a.fresh_cpu(s, self.epoch(m, a.class(s))).is_some()
             })
         });
+        // A member's copy the decoded gate has not admitted asks it first
+        // (`deliver_one`): refused, the group waits whole, decoded.
+        let ready = ready
+            && group.clone().all(|m| {
+                let mw = wants.get(&m).copied().unwrap_or(*w);
+                self.claim_admitted(eff, m, &mw, wants, d, st)
+            });
         if ready {
             for m in group {
                 let mw = wants.get(&m).copied().unwrap_or(*w);
@@ -224,13 +228,13 @@ impl Budget {
         let Some((s, c)) = self.deliverable(r) else {
             return Tried::Own;
         };
-        // A copy the present need wants that the decoded gate has not
-        // admitted (`claim`) waits, decoded, a copy the tier may release:
-        // in transit it would be held whatever the gate said, and a tier
-        // that refused it would hold it beside the copies it admitted.
-        // It asks the gate again at the next step, and goes once admitted;
-        // with nothing held, the gate admits one copy whatever its size.
-        if !eff.batch && self.arena.is_claim(s) {
+        // In transit a copy is held whatever the decoded gate said: one the
+        // present need wants that the gate has not admitted asks it here,
+        // with the room a hole or the floor may take from copies of lower
+        // urgency (`claim_admitted`), wherever its delivery was found — a
+        // ranked one, one waiting ahead in a lane. Refused, it stays a copy
+        // the tier may release, and asks again at the next delivery.
+        if !self.claim_admitted(eff, r, w, wants, d, st) {
             return Tried::Own;
         }
         let class = self.arena.class(s);
