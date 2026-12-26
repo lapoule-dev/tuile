@@ -34,7 +34,7 @@ impl Budget {
         for &ev in &events {
             match ev {
                 Event::Loaded(r, g, cost) => self.apply_loaded(now, r, g, cost, &mut back, st),
-                Event::Failed(r, g, why) => self.apply_failed(now, r, g, why, st),
+                Event::Failed(r, g, why) => self.apply_failed(now, r, g, why, &mut back, st),
                 Event::StoreMiss(r, g) => self.apply_store_miss(r, g, st),
                 Event::Drawable(r, g, actual) => self.apply_drawable(r, g, actual, st),
                 Event::Compressed(r, g, actual) => self.compress_done(r, g, actual, st),
@@ -152,12 +152,15 @@ impl Budget {
 
     /// `r`'s load failed for `why`: its slot or read is given back, and it
     /// backs off before its next attempt — or ends the session, in a batch.
+    /// A load its origin answered as under way is an answer of that origin,
+    /// as a landing is (`back`), not a failure of it.
     fn apply_failed(
         &mut self,
         now: Micros,
         r: ResourceId,
         g: Generation,
         why: Failure,
+        back: &mut Vec<Origin>,
         st: &mut BudgetStats,
     ) {
         let Some(s) = self.arena.find(r) else {
@@ -179,8 +182,14 @@ impl Budget {
             return;
         }
         if source == Source::Network {
-            self.origins
-                .failed(Origin::of(r, class), why, now, &self.cfg.origin);
+            let o = Origin::of(r, class);
+            if why != Failure::UnderWay {
+                self.origins.failed(o, now, &self.cfg.origin);
+            } else if !self.arena.cold(s).store_missed && self.origins.answered(o) {
+                // An origin that says "wait" is alive: up again, as on a
+                // landing (an expired copy's load excepted, as there).
+                back.push(o);
+            }
         }
         let cold = self.arena.cold_mut(s);
         cold.failures += 1;

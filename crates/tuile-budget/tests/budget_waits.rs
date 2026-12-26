@@ -163,7 +163,8 @@ fn a_slow_load_is_loading_between_its_tries() {
     let a = t(3, 2, 2);
     let need = drawn(&[a]);
     r.step(&need);
-    // Often enough for its origin to count as down, too.
+    // Often enough for its origin to count as down, were a late answer a
+    // failure of it (it is not: `an_origin_that_answers_under_way_is_not_down`).
     for _ in 0..6 {
         fail(&mut r, mesh(a), Failure::UnderWay);
         let said = until_tried(&mut r, &need, mesh(a));
@@ -255,40 +256,98 @@ fn the_floor_counts_only_under_ground_not_drawn_yet() {
 }
 
 /// An origin that is down is asked for one thing at a time. What waits for its
-/// turn meanwhile, never tried itself, is as the last answers were: failing, or
-/// only late.
+/// turn meanwhile, never tried itself, is failing: an origin is down only after
+/// loads of it failed.
 #[test]
 fn what_waits_for_an_origin_that_is_down_is_not_forgotten() {
-    for (why, what) in [(Failure::Transient, FAILING), (Failure::UnderWay, LOADING)] {
-        let mut r = Rig::interactive();
-        let row = |y: u64| [0, 1, 2, 3, 4].map(|x| t(3, x, y));
-        let before = drawn(&row(1));
+    let (why, what) = (Failure::Transient, FAILING);
+    let mut r = Rig::interactive();
+    let before = drawn(&row(1));
+    r.step(&before);
+    for id in row(1) {
+        fail(&mut r, mesh(id), why);
+    }
+    // Until something is asked for again, which the origin holds up.
+    while r.pending.is_empty() {
         r.step(&before);
+    }
+    let after = drawn(&row(5));
+    let mut waited = 0;
+    while row(5).iter().all(|id| !r.pending.contains_key(&mesh(*id))) {
+        let d = r.step(&after);
+        let is_tried = !row(5).iter().all(|id| !r.pending.contains_key(&mesh(*id)));
+        assert!(is_tried || waits(&d) == what, "{why:?}: {:?}", waits(&d));
+        waited += 1;
+        assert!(waited < 10_000, "never tried");
+    }
+    assert!(waited > 2, "{why:?}: nothing was held up");
+    // One is tried now, and the others go on waiting.
+    let d = r.step(&after);
+    assert_eq!(waits(&d), BOTH);
+    for _ in 0..3_000 {
+        let d = r.step(&after);
+        r.complete(&d);
+        r.load_where(|_| true);
+    }
+    assert_eq!(waits(&r.step(&after)), NOTHING);
+}
+
+/// The tiles of one row, all of one origin.
+fn row(y: u64) -> [TileId; 5] {
+    [0, 1, 2, 3, 4].map(|x| t(3, x, y))
+}
+
+/// How many of `tiles` are in flight.
+fn tried(r: &Rig, tiles: &[TileId]) -> usize {
+    tiles
+        .iter()
+        .filter(|id| r.pending.contains_key(&mesh(**id)))
+        .count()
+}
+
+/// An origin that answers "under way" has answered: however often it says so
+/// in a row, it is not down, and what else is wanted of it is asked for at
+/// once. The same number of failures takes it down.
+#[test]
+fn an_origin_that_answers_under_way_is_not_down() {
+    for (why, is_down) in [(Failure::Transient, true), (Failure::UnderWay, false)] {
+        let mut r = Rig::interactive();
+        r.step(&drawn(&row(1)));
         for id in row(1) {
             fail(&mut r, mesh(id), why);
         }
-        // Until something is asked for again, which the origin holds up.
-        while r.pending.is_empty() {
-            r.step(&before);
-        }
         let after = drawn(&row(5));
-        let mut waited = 0;
-        while row(5).iter().all(|id| !r.pending.contains_key(&mesh(*id))) {
-            let d = r.step(&after);
-            let is_tried = !row(5).iter().all(|id| !r.pending.contains_key(&mesh(*id)));
-            assert!(is_tried || waits(&d) == what, "{why:?}: {:?}", waits(&d));
-            waited += 1;
-            assert!(waited < 10_000, "never tried");
-        }
-        assert!(waited > 2, "{why:?}: nothing was held up");
-        // One is tried now, and the others go on waiting.
         let d = r.step(&after);
-        assert_eq!(waits(&d), if what == FAILING { BOTH } else { LOADING });
-        for _ in 0..3_000 {
-            let d = r.step(&after);
-            r.complete(&d);
-            r.load_where(|_| true);
+        let n = tried(&r, &row(5));
+        if is_down {
+            assert!(n <= 1, "{why:?}: {n} asked of a down origin");
+        } else {
+            assert_eq!(n, 5, "{why:?}: held back as if down");
+            assert_eq!(waits(&d), LOADING, "late is not failing");
         }
-        assert_eq!(waits(&r.step(&after)), NOTHING);
     }
+}
+
+/// The answer "under way" of a down origin's probe is an answer: the origin is
+/// up again, and what waited for it is asked for at once.
+#[test]
+fn an_answer_under_way_brings_a_down_origin_back() {
+    let mut r = Rig::interactive();
+    r.step(&drawn(&row(1)));
+    for id in row(1) {
+        fail(&mut r, mesh(id), Failure::Transient);
+    }
+    let after = drawn(&row(5));
+    let mut waited = 0;
+    while r.pending.is_empty() {
+        r.step(&after);
+        waited += 1;
+        assert!(waited < 10_000, "never probed");
+    }
+    assert_eq!(r.pending.len(), 1, "one probe at a time: {:?}", r.pending);
+    let probe = *r.pending.keys().next().unwrap();
+    fail(&mut r, probe, Failure::UnderWay);
+    r.step(&after);
+    let n = tried(&r, &row(5));
+    assert!(n >= 4, "{n} asked once the origin answered");
 }

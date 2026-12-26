@@ -515,6 +515,8 @@ pub(super) struct Scratch {
     /// the next walk writes.
     blocked_since: Vec<(ResourceId, Micros)>,
     blocked_next: Vec<(ResourceId, Micros)>,
+    /// The bare ground `say_awaited` reads the floor's need against.
+    awaited_bare: awaited::Bare,
     walked_scale: u32,
     /// The deficit and the selection's counts the last walk was taken
     /// with: a step that moves them is not still for the walk, whatever
