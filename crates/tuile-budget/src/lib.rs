@@ -384,6 +384,10 @@ pub struct Budget {
     down: downstream::Downstream,
     /// A step's buffers, kept across steps.
     scratch: engine::Scratch,
+    /// The resources whose last load did not land, failed or only late:
+    /// what a step looks at to say what the view waits for
+    /// (`engine::awaited`). The step takes out those that landed since.
+    troubled: std::collections::BTreeSet<ResourceId>,
     /// Recently evicted resources and when (the thrash count). An ordered
     /// map of the standard library: on the sorted blocks (tried in O1.5)
     /// the entries that expire scattered by key leave the blocks half full,
@@ -553,6 +557,7 @@ impl Budget {
             smoothed: inputs::Smoothed::default(),
             measured_next: None,
             origins: Default::default(),
+            troubled: Default::default(),
             costed: spec::Specification::for_policy(policy),
         })
         .map(|mut b: Budget| {

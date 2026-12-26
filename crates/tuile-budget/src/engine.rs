@@ -74,6 +74,7 @@ use super::types::{
 use super::{Budget, Event, FrameInput};
 
 mod arrivals;
+mod awaited;
 mod deliveries;
 mod detail;
 mod draw;
@@ -1257,6 +1258,8 @@ impl Budget {
         let (blocked, strained) = self.deliver(
             now, &eff, &jobs, &picked, tiles, coarsening, wants, d, &mut st,
         );
+
+        self.say_awaited(now, wants, tiles, d);
 
         self.pass_done(Pass::Deliver, &mut counted, &mut st);
         // 8. The upload plan (`picked` lent for its order by group).

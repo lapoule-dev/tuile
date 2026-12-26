@@ -1092,6 +1092,11 @@ impl Downstream {
         !self.inflight.is_empty()
     }
 
+    /// What the view waits on in flight or in transit, as of the ranking.
+    pub fn flying(&self) -> impl Iterator<Item = ResourceId> + '_ {
+        self.inflight.keys().copied()
+    }
+
     /// The draw set's meshes and items, in mesh order.
     pub fn items(&self) -> impl Iterator<Item = (&ResourceId, &Item)> + '_ {
         self.items.iter()

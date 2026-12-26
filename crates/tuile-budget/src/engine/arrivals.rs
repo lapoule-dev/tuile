@@ -140,6 +140,7 @@ impl Budget {
         }
         let cold = self.arena.cold_mut(s);
         cold.failures = 0;
+        cold.set_failed(false);
         cold.store_missed = false;
         st.completed += 1;
         st.levels.completions[class][level_index(self.arena.level(s))] += 1;
@@ -183,7 +184,11 @@ impl Budget {
         }
         let cold = self.arena.cold_mut(s);
         cold.failures += 1;
+        if why != Failure::UnderWay {
+            cold.set_failed(true);
+        }
         cold.retry_at = now.plus(backoff(self.cfg.failure, cold.failures, why));
+        self.troubled.insert(r);
     }
 
     /// The local store did not hold `r` after all: its read is given back,

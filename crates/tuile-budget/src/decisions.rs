@@ -311,6 +311,14 @@ pub struct Decisions {
     pub sse_scale_milli: u32,
     /// Batch: every mesh and drape the frame needs is drawable, exactly.
     pub frame_ready: bool,
+    /// Something the view needs is on its way, and has not failed before:
+    /// the picture will still change. False where what it needs waits only
+    /// for room. For whoever looks at the view, read by no decision: out of
+    /// [`Decisions::digest`].
+    pub view_loading: bool,
+    /// Something the view needs has failed, and has not succeeded since.
+    /// As [`Decisions::view_loading`], read by no decision.
+    pub view_failing: bool,
     /// Batch: the session must end.
     pub fatal: Option<SessionError>,
     /// The step's statistics.
@@ -342,6 +350,8 @@ impl Decisions {
         self.compress.clear();
         self.sse_scale_milli = 0;
         self.frame_ready = false;
+        self.view_loading = false;
+        self.view_failing = false;
         self.fatal = None;
         self.stats = BudgetStats::default();
         self.scores.clear();
