@@ -22,8 +22,8 @@ use tuile_core::content::DecodedTileContent;
 use tuile_core::geo::{ecef_to_geodetic, enu_frame, geodetic_to_ecef, Geodetic};
 use tuile_terrain::{fill_content, GeographicTilingScheme, TileCoord};
 use tuile_wgpu::{
-    draw_to_texture, prepare, view_proj_from_world, FrameOnTexture, FrameTargets, GpuContext,
-    PreparedTile, Readback, SkyView, TileRenderer, ViewUniform, NOTHING_AFTER,
+    draw_to_texture, prepare, view_proj_from_world, DayNight, FrameOnTexture, FrameTargets,
+    GpuContext, PreparedTile, Readback, SkyView, TileRenderer, ViewUniform, NOTHING_AFTER,
 };
 
 const WIDTH: u32 = 384;
@@ -1174,4 +1174,47 @@ fn an_atmosphere_set_cleared_and_set_again_takes_effect_at_the_next_frame() {
             "frame {i}: ground {seen:.2}, where a renderer only in that state draws {wanted:.2}"
         );
     }
+}
+
+/// **Under a physical atmosphere, the ground's own day and night change
+/// nothing**: the air's own sunset and twilight light the ground, the
+/// reference. At sunset, where the stated edge is at its steepest, the
+/// ground is the same whether a day and a night are stated or not. Without
+/// the air, the same statement does change it: the test can see one.
+#[test]
+fn a_day_and_night_change_nothing_under_the_air() {
+    let Some(gpu) = gpu() else { return };
+    let (tiles, origin, eye) = pic_du_midi(&gpu);
+    let sunset = sunset_at_the_pic(utc(2026, 6, 21, 12, 0));
+    let frame = view_of(&eye, origin).at(sunset, 0.0);
+    let view = view_for(&eye, origin, &frame);
+    let stated = view.with_day_night(Some(DayNight::new(1.5, 0.2)));
+    let rows = [HEIGHT / 2 + 10, HEIGHT * 3 / 4, HEIGHT - 20];
+    let ground = |view: &ViewUniform, sky: Option<&tuile_wgpu::SkyFrame>, name: &str| {
+        let mut renderer = TileRenderer::new(&gpu, FORMAT);
+        let picture = Picture {
+            rgba: draw(&gpu, &mut renderer, &tiles, view, sky, name),
+            uniform: bytemuck::Zeroable::zeroed(),
+        };
+        rows.map(|row| picture.luma_about(WIDTH / 2, row, 20))
+    };
+    let under_air = [
+        ground(&view, Some(&frame), "day-night-unstated-air"),
+        ground(&stated, Some(&frame), "day-night-stated-air"),
+    ];
+    for ((a, b), row) in under_air[0].iter().zip(&under_air[1]).zip(rows) {
+        assert!(
+            (a - b).abs() <= 0.25,
+            "under the air, row {row}: {a:.2} unstated, {b:.2} stated"
+        );
+    }
+    let airless = [
+        ground(&view, None, "day-night-unstated"),
+        ground(&stated, None, "day-night-stated"),
+    ];
+    let moved = (airless[0].iter().zip(&airless[1])).any(|(a, b)| (a - b).abs() > 2.0);
+    assert!(
+        moved,
+        "without the air the statement changes nothing: {airless:?}"
+    );
 }
