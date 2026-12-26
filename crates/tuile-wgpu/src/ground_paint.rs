@@ -62,7 +62,10 @@ fn mercator(lat: f64) -> f64 {
 impl GroundPaint {
     /// Whether anything of it is seen.
     pub fn is_seen(&self) -> bool {
-        self.strength.iter().zip(self.sheets.iter()).any(|(s, _)| *s > 0.0)
+        self.strength
+            .iter()
+            .zip(self.sheets.iter())
+            .any(|(s, _)| *s > 0.0)
     }
 
     pub(crate) fn uniform(&self, origin: DVec3) -> GroundPaintUniform {
@@ -71,7 +74,11 @@ impl GroundPaint {
         let lon = (west + east) / 2.0;
         let lat = 2.0 * ((m0 + m1) / 2.0).exp().atan() - std::f64::consts::FRAC_PI_2;
         let (sin, cos) = lat.sin_cos();
-        let anchor = geodetic_to_ecef(Geodetic { lon, lat, height: 0.0 }) - origin;
+        let anchor = geodetic_to_ecef(Geodetic {
+            lon,
+            lat,
+            height: 0.0,
+        }) - origin;
         // WGS84's radii of curvature there.
         let (a, e2) = (6_378_137.0_f64, 6.694_379_990_14e-3_f64);
         let w2 = 1.0 - e2 * sin * sin;
@@ -85,8 +92,14 @@ impl GroundPaint {
         GroundPaintUniform {
             anchor: v(anchor, 0.0),
             east: v(DVec3::new(-lon.sin(), lon.cos(), 0.0), lat.tan()),
-            north: v(DVec3::new(-sin * lon.cos(), -sin * lon.sin(), cos), 1.0 / along),
-            up: v(DVec3::new(cos * lon.cos(), cos * lon.sin(), sin), 1.0 / across),
+            north: v(
+                DVec3::new(-sin * lon.cos(), -sin * lon.sin(), cos),
+                1.0 / along,
+            ),
+            up: v(
+                DVec3::new(cos * lon.cos(), cos * lon.sin(), sin),
+                1.0 / across,
+            ),
             map: [
                 (1.0 / (east - west)) as f32,
                 (1.0 / cos) as f32,
@@ -108,10 +121,18 @@ pub(crate) struct PaintTexture {
 
 fn to_linear(c: u8) -> f32 {
     let c = f32::from(c) / 255.0;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 fn to_srgb(c: f32) -> u8 {
-    let c = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    let c = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
     (c * 255.0 + 0.5) as u8
 }
 
@@ -136,7 +157,12 @@ fn levels(sheet: &Sheet) -> Vec<(u32, u32, Vec<u8>)> {
         .chunks_exact(4)
         .map(|t| {
             let a = f32::from(t[3]) / 255.0;
-            [linear[t[0] as usize] * a, linear[t[1] as usize] * a, linear[t[2] as usize] * a, a]
+            [
+                linear[t[0] as usize] * a,
+                linear[t[1] as usize] * a,
+                linear[t[2] as usize] * a,
+                a,
+            ]
         })
         .collect();
     let mut out = vec![(w as u32, h as u32, encode(&texels))];
@@ -146,8 +172,15 @@ fn levels(sheet: &Sheet) -> Vec<(u32, u32, Vec<u8>)> {
         let mut next = Vec::with_capacity(nw * nh);
         for y in 0..nh {
             for x in 0..nw {
-                let four = [at(2 * x, 2 * y), at(2 * x + 1, 2 * y), at(2 * x, 2 * y + 1), at(2 * x + 1, 2 * y + 1)];
-                next.push(std::array::from_fn(|c| four.iter().map(|t| t[c]).sum::<f32>() / 4.0));
+                let four = [
+                    at(2 * x, 2 * y),
+                    at(2 * x + 1, 2 * y),
+                    at(2 * x, 2 * y + 1),
+                    at(2 * x + 1, 2 * y + 1),
+                ];
+                next.push(std::array::from_fn(|c| {
+                    four.iter().map(|t| t[c]).sum::<f32>() / 4.0
+                }));
             }
         }
         texels = next;
@@ -159,13 +192,26 @@ fn levels(sheet: &Sheet) -> Vec<(u32, u32, Vec<u8>)> {
 
 impl PaintTexture {
     pub fn empty(device: &wgpu::Device) -> Self {
-        Self { view: Self::make(device, 1, 1, 1, 1).1, of: None }
+        Self {
+            view: Self::make(device, 1, 1, 1, 1).1,
+            of: None,
+        }
     }
 
-    fn make(device: &wgpu::Device, width: u32, height: u32, sheets: u32, mips: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    fn make(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        sheets: u32,
+        mips: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("tuile ground paint"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: sheets },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: sheets,
+            },
             mip_level_count: mips,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -182,7 +228,9 @@ impl PaintTexture {
 
     /// Whether `paint`'s sheets are the ones held, or can be told as none.
     pub fn holds(&self, paint: &GroundPaint) -> bool {
-        self.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &paint.sheets))
+        self.of
+            .as_ref()
+            .is_some_and(|of| Arc::ptr_eq(of, &paint.sheets))
     }
 
     /// The sheets of `paint`, uploaded: `None` when they are not of one size
@@ -191,7 +239,8 @@ impl PaintTexture {
         let first = paint.sheets.first()?;
         let (w, h) = (first.width, first.height);
         let most = device.limits().max_texture_dimension_2d;
-        let whole = |s: &Sheet| s.width == w && s.height == h && s.rgba.len() == (w * h * 4) as usize;
+        let whole =
+            |s: &Sheet| s.width == w && s.height == h && s.rgba.len() == (w * h * 4) as usize;
         if w == 0 || h == 0 || w > most || h > most || !paint.sheets.iter().all(whole) {
             return None;
         }
@@ -204,16 +253,31 @@ impl PaintTexture {
                     wgpu::TexelCopyTextureInfo {
                         texture: &texture,
                         mip_level: level as u32,
-                        origin: wgpu::Origin3d { x: 0, y: 0, z: z as u32 },
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: z as u32,
+                        },
                         aspect: wgpu::TextureAspect::All,
                     },
                     &rgba,
-                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
-                    wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * width),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
                 );
             }
         }
-        Some(Self { view, of: Some(paint.sheets.clone()) })
+        Some(Self {
+            view,
+            of: Some(paint.sheets.clone()),
+        })
     }
 }
 
@@ -242,19 +306,39 @@ mod tests {
         // Fourteen kilometres of the Alps, sheets four thousand texels wide.
         let paint = GroundPaint {
             bounds: [r(6.20), r(44.94), r(6.38), r(45.07)],
-            sheets: Arc::new(vec![Sheet { width: 1, height: 1, rgba: vec![0; 4] }]),
+            sheets: Arc::new(vec![Sheet {
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+            }]),
             strength: [1.0; 4],
         };
-        let origin = geodetic_to_ecef(Geodetic { lon: r(6.21), lat: r(44.95), height: 4000.0 });
+        let origin = geodetic_to_ecef(Geodetic {
+            lon: r(6.21),
+            lat: r(44.95),
+            height: 4000.0,
+        });
         let u = paint.uniform(origin);
-        assert_eq!(u.strength, [1.0, 0.0, 0.0, 0.0], "a sheet that is not there is not read");
+        assert_eq!(
+            u.strength,
+            [1.0, 0.0, 0.0, 0.0],
+            "a sheet that is not there is not read"
+        );
         let [w, s, e, n] = paint.bounds;
         for i in 0..=4 {
             for j in 0..=4 {
                 for height in [1500.0, 3980.0] {
                     let (fx, fy) = (f64::from(i) / 4.0, f64::from(j) / 4.0);
-                    let lat = 2.0 * (mercator(n) + (mercator(s) - mercator(n)) * fy).exp().atan() - std::f64::consts::FRAC_PI_2;
-                    let p = geodetic_to_ecef(Geodetic { lon: w + (e - w) * fx, lat, height }) - origin;
+                    let lat = 2.0
+                        * (mercator(n) + (mercator(s) - mercator(n)) * fy)
+                            .exp()
+                            .atan()
+                        - std::f64::consts::FRAC_PI_2;
+                    let p = geodetic_to_ecef(Geodetic {
+                        lon: w + (e - w) * fx,
+                        lat,
+                        height,
+                    }) - origin;
                     let got = place(&u, p.as_vec3().to_array());
                     let off = (f64::from(got[0]) - fx).hypot(f64::from(got[1]) - fy) * 4096.0;
                     assert!(off < 0.5, "{fx} {fy} at {height}: {off} texels");
@@ -265,7 +349,11 @@ mod tests {
 
     #[test]
     fn a_colour_s_edge_keeps_its_colour_in_the_mips() {
-        let sheet = Sheet { width: 2, height: 1, rgba: vec![255, 0, 0, 255, 0, 0, 0, 0] };
+        let sheet = Sheet {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 0, 0, 0],
+        };
         let last = levels(&sheet).pop().expect("a last level");
         assert_eq!((last.0, last.1), (1, 1));
         // Half red, half nothing: red at half, premultiplied in linear light.

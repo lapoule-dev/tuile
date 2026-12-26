@@ -361,7 +361,9 @@ impl GpuContext {
             device
                 .limits()
                 .max_sampled_textures_per_shader_stage
-                .saturating_sub(tuile_atmosphere::gpu::GROUND_TEXTURES + SHADOW_TEXTURES + PAINT_TEXTURES),
+                .saturating_sub(
+                    tuile_atmosphere::gpu::GROUND_TEXTURES + SHADOW_TEXTURES + PAINT_TEXTURES,
+                ),
             ceiling,
         );
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {

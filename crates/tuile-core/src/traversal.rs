@@ -549,7 +549,11 @@ impl ViewState {
             .filter(|at| *at > 0.0)
         {
             let near = volume.distance_to_point(self.position) < crate::sun_map::NEAR_CASTERS_M;
-            let at = if near { at / crate::sun_map::NEAR_CASTERS_FINER } else { at };
+            let at = if near {
+                at / crate::sun_map::NEAR_CASTERS_FINER
+            } else {
+                at
+            };
             return at.max(SSE_NEAR_DEPTH);
         }
         let distance = volume.distance_to_point(self.position);
@@ -5528,7 +5532,10 @@ mod casting_tests {
         assert_eq!(casting.sse_depth(&at(14_000.0)), 1_500.0);
         assert_eq!(casting.sse_depth(&at(9_000.0)), 1_500.0);
         // but for the ridges about the eye, whose metres are degrees.
-        assert_eq!(casting.sse_depth(&at(1_000.0)), casting.sse_depth(&at(200.0)));
+        assert_eq!(
+            casting.sse_depth(&at(1_000.0)),
+            casting.sse_depth(&at(200.0))
+        );
         assert!(casting.sse_depth(&at(200.0)) < 1_500.0 / 3.0);
         assert!(view.sse_depth(&at(14_000.0)) > 10_000.0);
     }

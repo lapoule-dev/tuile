@@ -38,8 +38,8 @@ pub use context::{
     adapter_summary, switchable_features, AdapterChoice, ContextError, GpuContext, ImageryTextures,
     DEPTH_FORMAT, PAINT_TEXTURES, SAMPLES, SHADOW_TEXTURES, TEXTURE_FORMAT,
 };
-pub use host::{view_proj_from_world, DepthDirection, HostFrame, HostPass, TargetLayout};
 pub use ground_paint::{GroundPaint, Sheet, PAINT_SHEETS};
+pub use host::{view_proj_from_world, DepthDirection, HostFrame, HostPass, TargetLayout};
 pub use mist::{mist_wgsl, MistFrame, MistRenderer};
 pub use ops::UploadOps;
 pub use overlay::{OverlayMask, OverlayRenderer, OverlayVertex};

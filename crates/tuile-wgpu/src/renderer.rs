@@ -182,10 +182,19 @@ fn view_group(
             entry(0, view),
             entry(1, sea),
             entry(SUN_MAP_BINDING, sun),
-            entry(SUN_MAP_BINDING + 1, wgpu::BindingResource::TextureView(shadow_view)),
-            entry(SUN_MAP_BINDING + 2, wgpu::BindingResource::Sampler(shadow_sampler)),
+            entry(
+                SUN_MAP_BINDING + 1,
+                wgpu::BindingResource::TextureView(shadow_view),
+            ),
+            entry(
+                SUN_MAP_BINDING + 2,
+                wgpu::BindingResource::Sampler(shadow_sampler),
+            ),
             entry(PAINT_BINDING, paint),
-            entry(PAINT_BINDING + 1, wgpu::BindingResource::TextureView(paint_view)),
+            entry(
+                PAINT_BINDING + 1,
+                wgpu::BindingResource::TextureView(paint_view),
+            ),
         ],
     })
 }
@@ -1018,7 +1027,12 @@ impl TileRenderer {
                     self.paint = texture;
                     self.view_bg = view_group(
                         gpu,
-                        [&self.view_buf, &self.sea_buf, &self.sun_buf, &self.paint_buf],
+                        [
+                            &self.view_buf,
+                            &self.sea_buf,
+                            &self.sun_buf,
+                            &self.paint_buf,
+                        ],
                         &self.shadow_view,
                         &self.shadow_sampler,
                         &self.paint.view,
