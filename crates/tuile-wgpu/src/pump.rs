@@ -542,6 +542,37 @@ impl ContentPump {
             .map(|(tile, content)| (*tile, self.level(*tile), content))
     }
 
+    /// The ground as drawn, on the CPU (`tuile_core::surface`): every
+    /// resident ground mesh, answered from the copy it keeps for its own
+    /// stitches — shared, never copied, and already charged with the mesh
+    /// (`mesh_bytes`), so reading it holds nothing more — and those the last
+    /// [`Self::resolve`] drew marked drawn. Made from `previous`, whose tiles
+    /// keep their index and generation where unchanged.
+    ///
+    /// What a shape stood on the ground is placed on
+    /// (`tuile_overlay::ground`), without [`Self::keep_contents`]: a 3D Tiles
+    /// mesh, which keeps no copy, is not part of it.
+    pub fn drawn_surface(
+        &self,
+        previous: &tuile_core::surface::Surface,
+    ) -> tuile_core::surface::Surface {
+        let drawn: HashSet<u64> = self.drawn_tiles.iter().map(|t| t.0).collect();
+        previous.with_kept(
+            self.prepared.iter().filter_map(|(tile, prepared)| {
+                let (meshes, origin, transform) = prepared.kept_meshes()?;
+                Some(tuile_core::surface::Kept {
+                    key: tile.0,
+                    level: self.level(*tile),
+                    meshes,
+                    origin,
+                    transform,
+                    rect: None,
+                })
+            }),
+            &drawn,
+        )
+    }
+
     /// The meshes the last [`Self::resolve`] drew — exact, held and fallback
     /// — not the backdrop behind them.
     pub fn drawn_tiles(&self) -> &std::collections::HashSet<TileId> {

@@ -222,6 +222,7 @@ impl App {
             fading: self.active.as_ref().map_or(0, |a| a.pump.fading()),
             loading: self.loading_now(),
             recording: self.records_every_frame(),
+            placing: self.overlays.grounded_pending(),
         };
         self.demand.saw(Instant::now(), busy);
     }

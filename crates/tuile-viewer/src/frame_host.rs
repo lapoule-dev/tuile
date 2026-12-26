@@ -57,11 +57,18 @@
 //!
 //! # The ground under it
 //!
+//! A shape that stands on the ground is not placed by the host: it is set
+//! with [`OverlayLayers::set_grounded`], each vertex's height stated above
+//! the ellipsoid, the ground under it, the ground under an anchor or the
+//! line between two anchors, and the viewer places it on the triangles it
+//! draws, again whenever they change under it. The film places the same
+//! shapes through the same code (`tuile_overlay::ground::Placer`).
+//!
 //! [`HostFrame::ground_at`] answers how high the relief is at a place, from
 //! the viewer's own terrain — the surface its camera controller keeps a floor
-//! against. A host that puts something *on* the ground needs this, and needs
-//! it from here rather than from a model of its own: two ideas of where the
-//! ground is show up as geometry that floats or sinks into it.
+//! against: the summit of a tile, which keeps a camera out of a mountain and
+//! is no ground to stand a shape on. A host that needs a height for
+//! something else needs it from here rather than from a model of its own.
 //!
 //! It is read fresh every frame on purpose. Terrain streams, so the answer is
 //! `None` over ground that has not arrived and a whole region's summit over
@@ -420,12 +427,40 @@ impl From<Letterbox> for tuile_wgpu::Picture {
 /// Layers are drawn in the order they were first set, and within a layer in
 /// the order the meshes were given. Across the whole frame, every opaque mesh
 /// goes before every translucent one, as `tuile_overlay::OverlayMesh` says.
-#[derive(Debug, Default)]
+///
+/// A shape that stands on the ground is set with [`Self::set_grounded`]:
+/// the host says what each vertex's height is above, and the viewer places
+/// it on the ground it draws — and again, by itself, whenever that ground
+/// changes under it (`tuile_overlay::ground`). Grounded layers are drawn
+/// after the others, in the order they were first set.
+#[derive(Debug)]
 pub struct OverlayLayers {
     /// By name, in the order the names first arrived.
     layers: Vec<(String, Vec<OverlayMesh>)>,
+    /// The shapes stood on the ground, and where they stand.
+    grounded: tuile_overlay::ground::Placer,
+    /// About the most vertices placed on the ground in one frame: see
+    /// [`Self::set_grounded_vertices_per_frame`].
+    grounded_vertices: Option<usize>,
     /// Whether anything changed since the renderer last read it.
     changed: bool,
+}
+
+/// About the most vertices of grounded shapes placed again in one frame
+/// when the ground changes under them, by default: a height a vertex, a
+/// few microseconds each over fine relief, and the frame is for more than
+/// placing shapes. A shape not reached is drawn where it stood.
+pub const GROUNDED_VERTICES_PER_FRAME: usize = 20_000;
+
+impl Default for OverlayLayers {
+    fn default() -> Self {
+        Self {
+            layers: Vec::new(),
+            grounded: tuile_overlay::ground::Placer::default(),
+            grounded_vertices: Some(GROUNDED_VERTICES_PER_FRAME),
+            changed: false,
+        }
+    }
 }
 
 impl OverlayLayers {
@@ -440,18 +475,78 @@ impl OverlayLayers {
         }
     }
 
-    /// Forgets `layer` entirely. Clearing a layer that was never set does
-    /// nothing, so a host may clear unconditionally.
+    /// Replaces the grounded layer `layer` with `meshes`, each vertex's
+    /// height above what its `tuile_overlay::ground::HeightReference` says:
+    /// placed on the ground the viewer draws before it is drawn, and placed
+    /// again whenever that ground changes under it. Until the ground under
+    /// a shape is known it is not drawn, and
+    /// [`Self::grounded_placement`] counts it as waiting.
+    ///
+    /// A faulty mesh (`tuile_overlay::ground::GroundedMesh::fault`) refuses
+    /// the whole set: the layer keeps what it had.
+    pub fn set_grounded(
+        &mut self,
+        layer: &str,
+        meshes: Vec<tuile_overlay::ground::GroundedMesh>,
+    ) -> Result<(), &'static str> {
+        self.grounded.set(layer, meshes)?;
+        self.changed = true;
+        Ok(())
+    }
+
+    /// How many grounded shapes are placed, and how many wait for the
+    /// ground under them: "not drawn yet", told from "nothing to draw".
+    pub fn grounded_placement(&self) -> tuile_overlay::ground::Placement {
+        self.grounded.placement()
+    }
+
+    /// About the most vertices of grounded shapes placed in one frame
+    /// ([`GROUNDED_VERTICES_PER_FRAME`] by default); `None` places every
+    /// shape whose ground changed in the frame it changed. A shape not
+    /// reached this frame is drawn where it stood until a later one.
+    pub fn set_grounded_vertices_per_frame(&mut self, vertices: Option<usize>) {
+        self.grounded_vertices = vertices;
+    }
+
+    /// Whether grounded shapes are left to place on the ground already
+    /// drawn (`tuile_overlay::ground::Placer::pending`): what keeps the
+    /// frames coming until a change spread over several of them is whole.
+    pub(crate) fn grounded_pending(&self) -> bool {
+        self.grounded.pending()
+    }
+
+    /// Whether any grounded layer holds a shape, or placed shapes were let
+    /// go that the next placement is to take off the screen: what decides
+    /// whether the grounded shapes are placed at all.
+    pub(crate) fn has_grounded(&self) -> bool {
+        !self.grounded.is_empty() || self.grounded.pending()
+    }
+
+    /// Places the grounded shapes on `ground`, the ground drawn: those whose
+    /// ground changed, within the frame's share of vertices. Marks the
+    /// layers changed when a placement did.
+    pub(crate) fn place_on(&mut self, ground: &dyn tuile_overlay::ground::DrawnGround) {
+        if self.grounded.place(ground, self.grounded_vertices) {
+            self.changed = true;
+        }
+    }
+
+    /// Forgets `layer` entirely, grounded or not. Clearing a layer that was
+    /// never set does nothing, so a host may clear unconditionally.
     pub fn clear(&mut self, layer: &str) {
         let before = self.layers.len();
         self.layers.retain(|(name, _)| name != layer);
         self.changed |= self.layers.len() != before;
+        // A grounded layer's placed shapes are let go by the next
+        // placement, which says so (`Placer::place`).
+        self.grounded.clear(layer);
     }
 
     /// Forgets every layer.
     pub fn clear_all(&mut self) {
-        self.changed |= !self.layers.is_empty();
+        self.changed |= !self.layers.is_empty() || !self.grounded.is_empty();
         self.layers.clear();
+        self.grounded = tuile_overlay::ground::Placer::default();
     }
 
     /// What `layer` holds, or `None` when it was never set.
@@ -469,7 +564,7 @@ impl OverlayLayers {
 
     /// Whether anything has been set at all.
     pub fn is_empty(&self) -> bool {
-        self.layers.iter().all(|(_, meshes)| meshes.is_empty())
+        self.layers.iter().all(|(_, meshes)| meshes.is_empty()) && self.grounded.is_empty()
     }
 
     /// Whether a host changed anything since the renderer last took it.
@@ -488,6 +583,7 @@ impl OverlayLayers {
         self.layers
             .iter()
             .flat_map(|(_, meshes)| meshes.iter().cloned())
+            .chain(self.grounded.meshes().cloned())
             .collect()
     }
 }
@@ -887,6 +983,136 @@ mod tests {
         assert!(!layers.changed(), "clearing nothing changes nothing");
         layers.clear("hud");
         assert!(layers.changed());
+    }
+
+    /// A flat ground at `height` over the ellipsoid, west of `edge`
+    /// (radians) and nowhere east of it, at `version`.
+    struct Flat {
+        height: f64,
+        edge: f64,
+        version: u64,
+    }
+
+    impl tuile_overlay::ground::DrawnGround for Flat {
+        fn place_of(&self, at: DVec3) -> [f64; 3] {
+            let g = tuile_core::geo::ecef_to_geodetic(at);
+            [g.lon, g.lat, g.height]
+        }
+        fn up_at(&self, lon: f64, lat: f64) -> DVec3 {
+            let height = 0.0;
+            tuile_core::geo::enu_frame(tuile_core::geo::Geodetic { lon, lat, height }).z_axis
+        }
+        fn height_at(&self, lon: f64, _lat: f64) -> Option<f64> {
+            (lon < self.edge).then_some(self.height)
+        }
+        fn version(&self) -> u64 {
+            self.version
+        }
+        fn stamp_over(&self, _rect: [f64; 4]) -> u64 {
+            self.version
+        }
+    }
+
+    /// A post at `lon` degrees on the equator, `top` metres above the
+    /// ground under it.
+    fn post(lon: f64, top: f64) -> tuile_overlay::ground::GroundedMesh {
+        let at = |height: f64| {
+            tuile_core::geo::geodetic_to_ecef(tuile_core::geo::Geodetic {
+                lon: lon.to_radians(),
+                lat: 0.0,
+                height,
+            })
+        };
+        let origin = at(0.0);
+        tuile_overlay::ground::GroundedMesh {
+            mesh: OverlayMesh {
+                origin_ecef: origin.to_array(),
+                positions: vec![[0.0; 3], (at(top) - origin).as_vec3().to_array()],
+                colors: vec![[1.0; 4]; 2],
+                ..Default::default()
+            },
+            heights: vec![tuile_overlay::ground::HeightReference::Ground; 2],
+            anchors: Vec::new(),
+        }
+    }
+
+    fn heights_of(mesh: &OverlayMesh) -> Vec<f64> {
+        let o = DVec3::from_array(mesh.origin_ecef);
+        mesh.positions
+            .iter()
+            .map(|p| {
+                tuile_core::geo::ecef_to_geodetic(o + DVec3::from_array(p.map(f64::from))).height
+            })
+            .collect()
+    }
+
+    /// A grounded layer is drawn once placed, where the ground puts it, and
+    /// placed again when the ground changes; a shape over unknown ground
+    /// waits, counted, and is not drawn on the ellipsoid.
+    #[test]
+    fn a_grounded_layer_is_drawn_where_the_ground_puts_it() {
+        let mut layers = OverlayLayers::default();
+        layers
+            .set_grounded("posts", vec![post(0.0, 10.0), post(1.0, 10.0)])
+            .expect("whole");
+        assert!(layers.has_grounded());
+        assert!(layers.grounded_pending(), "set, not placed: frames wanted");
+        assert!(layers.changed());
+        let _ = layers.taken();
+        let edge = 0.5f64.to_radians();
+        layers.place_on(&Flat {
+            height: 100.0,
+            edge,
+            version: 1,
+        });
+        assert!(
+            !layers.grounded_pending(),
+            "placed as far as the ground goes: no frame wanted for it"
+        );
+        assert!(layers.changed(), "a shape was placed");
+        let drawn = layers.taken();
+        assert_eq!(drawn.len(), 1, "the post over unknown ground is not drawn");
+        for (h, want) in heights_of(&drawn[0]).iter().zip([100.0, 110.0]) {
+            assert!((h - want).abs() < 1e-3, "{h} for {want}");
+        }
+        let placement = layers.grounded_placement();
+        assert_eq!((placement.placed, placement.waiting), (1, 1));
+        // The same ground again: nothing to upload.
+        layers.place_on(&Flat {
+            height: 100.0,
+            edge,
+            version: 1,
+        });
+        assert!(!layers.changed());
+        // The ground refines under the post: placed again, on it.
+        layers.place_on(&Flat {
+            height: 130.0,
+            edge,
+            version: 2,
+        });
+        assert!(layers.changed());
+        let drawn = layers.taken();
+        for (h, want) in heights_of(&drawn[0]).iter().zip([130.0, 140.0]) {
+            assert!((h - want).abs() < 1e-3, "{h} for {want}");
+        }
+        // A faulty set is refused, and the layer keeps what it had.
+        let mut faulty = post(0.0, 1.0);
+        faulty.heights.pop();
+        assert!(layers.set_grounded("posts", vec![faulty]).is_err());
+        assert_eq!(layers.grounded_placement().placed, 1);
+        layers.clear("posts");
+        assert!(layers.is_empty());
+        assert!(layers.has_grounded(), "the cleared post is still on screen");
+        assert!(layers.grounded_pending(), "a frame wanted to take it off");
+        layers.place_on(&Flat {
+            height: 130.0,
+            edge,
+            version: 2,
+        });
+        assert!(layers.changed(), "the placement says the post is gone");
+        assert!(layers.taken().is_empty());
+        assert!(!layers.has_grounded());
+        assert!(!layers.grounded_pending());
     }
 
     #[test]
