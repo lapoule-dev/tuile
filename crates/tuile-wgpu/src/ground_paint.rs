@@ -154,7 +154,9 @@ fn levels(sheet: &Sheet) -> Vec<(u32, u32, Vec<u8>)> {
     let (mut w, mut h) = (sheet.width as usize, sheet.height as usize);
     let mut texels: Vec<[f32; 4]> = sheet
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|t| {
             let a = f32::from(t[3]) / 255.0;
             [

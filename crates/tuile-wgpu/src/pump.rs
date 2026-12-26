@@ -152,7 +152,7 @@ pub const UPLOAD_SHARE_PERMILLE: u16 = 250;
 const ASSUMED_BYTES_PER_MS: f64 = 400_000.0;
 
 /// Says of a mesh whether its decoded content is kept.
-type KeptWhere = Box<dyn Fn(&tuile_core::DecodedTileContent) -> bool>;
+type KeptWhere = Box<dyn Fn(&tuile_core::DecodedTileContent) -> bool + Send>;
 
 pub struct ContentPump {
     /// The f64 world point all tiles and the view matrix are relative to.
@@ -545,7 +545,7 @@ impl ContentPump {
     /// page's heap ends at four gibibytes. Asked once a mesh, as it lands.
     pub fn keep_contents_where(
         &mut self,
-        wanted: impl Fn(&tuile_core::DecodedTileContent) -> bool + 'static,
+        wanted: impl Fn(&tuile_core::DecodedTileContent) -> bool + Send + 'static,
     ) {
         self.keep_contents(true);
         self.kept_where = Some(Box::new(wanted));
