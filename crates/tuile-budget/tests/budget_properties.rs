@@ -1144,10 +1144,17 @@ proptest! {
 /// drape of the floor started as a preload, uncounted; the floor's other
 /// drape started beside it, admitted with nothing counted; both landed,
 /// and at the next step the first, wanted as the floor, was delivered
-/// into transit though the gate had not admitted it. The tier holds the
-/// second; the first is in transit, counted apart.
+/// into transit though the gate had not admitted it.
+///
+/// A delivery now asks the gate for a copy it has not admitted
+/// (`claim_admitted`): the first drape, refused, is not handed to transit
+/// and waits decoded, a copy the tier may release. So the gate refuses a
+/// delivery (`claims_refused`) — at the step where the delivery into
+/// transit used to happen — no step of the script holds a copy in
+/// transit, the tier holds a copy at its end, and on every step the tier
+/// holds its target beside the copies in transit, counted apart.
 #[test]
-fn a_claim_delivered_into_transit_is_counted_apart_from_the_decoded_tier() {
+fn a_claim_the_gate_refused_waits_decoded_and_never_enters_transit() {
     let ops = [
         Op::Step(0),
         Op::Fail(1443572618267882568),
@@ -1165,10 +1172,118 @@ fn a_claim_delivered_into_transit_is_counted_apart_from_the_decoded_tier() {
     let tr = trace(small_decoded_tier(), &ops);
     let last = tr.last().expect("steps");
     assert!(
-        last.d.stats.in_transit > Bytes::ZERO,
-        "the script no longer holds a copy in transit: it proves nothing"
+        last.d.stats.decoded > Bytes::ZERO,
+        "the script no longer lands the floor's drapes: it proves nothing"
     );
-    for rec in &tr {
+    // The step the floor's drapes land at, where the first used to be
+    // delivered into transit: the gate refuses it there.
+    let landing = tr
+        .iter()
+        .position(|rec| rec.landed > Bytes::ZERO)
+        .expect("the floor's drapes land");
+    assert!(
+        tr[landing].d.stats.claims_refused > 0,
+        "step {landing}: the gate refused no delivery, so the script proves nothing"
+    );
+    for (i, rec) in tr.iter().enumerate() {
+        assert_eq!(
+            rec.d.stats.in_transit,
+            Bytes::ZERO,
+            "step {i}: a copy the gate refused went to transit"
+        );
         assert!(within_the_decoded_tier(rec), "{}", decoded_overrun(rec));
+    }
+}
+
+/// #484, the same script as the case above, against the bound without the
+/// copies in transit: the gate refuses the first drape's claim (the second
+/// holds the room), and a claim the gate has not admitted is not delivered,
+/// so the tier never holds two copies over a target smaller than one.
+#[test]
+fn the_decoded_tier_holds_its_target_after_two_landings_and_a_still_step() {
+    let ops = [
+        Op::Step(0),
+        Op::Fail(1443572618267882568),
+        Op::Step(0),
+        Op::Fail(173951777336051317),
+        Op::Step(1404016386473352632),
+        Op::Wait(467),
+        Op::Step(7642892251649169759),
+        Op::Fail(819724592483206189),
+        Op::Step(0),
+        Op::Load(4299885529868051758),
+        Op::Step(9913938083975147423),
+        Op::Step(0),
+    ];
+    let mut cfg = interactive();
+    cfg.decoded_target = Bytes(MESH.0 * 2);
+    let one = est(dr(t(0, 0, 0), 0)).gpu.max(MESH);
+    let tr = trace(cfg.clone(), &ops);
+    for rec in &tr {
+        let bound = cfg.decoded_target.plus(rec.landed).plus(one);
+        assert!(
+            rec.d.stats.decoded <= bound,
+            "decoded {:?} over the target {:?} + landed {:?} + one copy {:?}",
+            rec.d.stats.decoded,
+            cfg.decoded_target,
+            rec.landed,
+            one
+        );
+    }
+}
+
+/// #484, I7: a copy in transit, counted apart from the decoded tier. A
+/// random script (seed 227 of a search over short scripts, kept as it
+/// came) whose steps 4 and 5 (from 0) hold a delivery in transit beside
+/// decoded copies. On every step the decoded tier holds its target, the
+/// copies landed since the step before and one copy, beside the copies in
+/// transit; and, each by itself, the decoded bytes hold that bound without
+/// the transit, and the copies in transit hold the delivery credit, the
+/// consumer's bound.
+#[test]
+fn a_copy_in_transit_is_counted_apart_from_the_decoded_tier() {
+    let ops = [
+        Op::Load(4586724475921752687),
+        Op::Step(4257128463027075981),
+        Op::Load(7702617748583167838),
+        Op::Upload(8470192222394338348),
+        Op::Step(0),
+        Op::Step(852623927850463509),
+        Op::Step(0),
+        Op::Load(15369876122161072906),
+        Op::Step(0),
+        Op::Step(0),
+    ];
+    let cfg = small_decoded_tier();
+    let tr = trace(cfg.clone(), &ops);
+    for i in [4, 5] {
+        let stats = &tr.get(i).expect("six steps").d.stats;
+        assert!(
+            stats.in_transit > Bytes::ZERO && stats.decoded > Bytes::ZERO,
+            "step {i}: no copy in transit beside decoded copies ({:?} in transit, {:?} \
+             decoded): the script proves nothing",
+            stats.in_transit,
+            stats.decoded
+        );
+    }
+    let one = est(dr(t(0, 0, 0), 0)).gpu.max(MESH);
+    for (i, rec) in tr.iter().enumerate() {
+        assert!(
+            within_the_decoded_tier(rec),
+            "step {i}: {}",
+            decoded_overrun(rec)
+        );
+        let tier = cfg.decoded_target.plus(rec.landed).plus(one);
+        assert!(
+            rec.d.stats.decoded <= tier,
+            "step {i}: decoded {:?} over the target + landed + one copy = {tier:?}",
+            rec.d.stats.decoded
+        );
+        assert!(
+            rec.d.stats.in_transit <= cfg.delivery_credit,
+            "step {i}: in transit {:?} over the delivery credit {:?}",
+            rec.d.stats.in_transit,
+            cfg.delivery_credit
+        );
     }
 }

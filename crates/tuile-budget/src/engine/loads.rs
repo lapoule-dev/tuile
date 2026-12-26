@@ -585,6 +585,177 @@ impl Budget {
         }
     }
 
+    /// Whether the copy of `r`, about to be delivered, may go as far as the
+    /// present decoded gate goes: admitted already, not a copy the present
+    /// need waits to upload (`Spare::Claim`), or a batch, which skips the
+    /// gate — or admitted now, at its own size, with the room the gate
+    /// makes for it (`present_has_decoded_room`). A delivery hands its
+    /// copy to transit, where it is held whatever the gate said: so every
+    /// door to transit asks the gate, not only the step's ranked claims.
+    pub(super) fn claim_admitted(
+        &mut self,
+        eff: &Eff,
+        r: ResourceId,
+        w: &Want,
+        wants: Wants<'_>,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) -> bool {
+        let Some(s) = self.arena.find(r) else {
+            return true;
+        };
+        if eff.batch || !self.arena.is_claim(s) {
+            return true;
+        }
+        let copy = self.arena.cpu_bytes(s);
+        let mut run = StartRun::default();
+        if !self.present_has_decoded_room(eff, w, copy, wants, &mut run, d, st) {
+            st.claims_refused += 1;
+            return false;
+        }
+        self.arena.admit(s, true);
+        true
+    }
+
+    /// Whether the copies of a swap group (D-A1), about to be delivered
+    /// together, may all go as far as the present decoded gate goes — and,
+    /// only if they may, admits them. Each member is asked in its order as
+    /// [`Self::claim_admitted`] asks it, with the room the ones before it
+    /// took and the bytes they hold once admitted; but the answer is
+    /// decided whole before anything is done ([`Self::plan_group_room`]):
+    /// a group one member of which is refused withdraws no delivery,
+    /// releases no copy and admits no member. Admitted, the plan is done
+    /// in the order the members' own asks would have done it.
+    pub(super) fn group_admitted(
+        &mut self,
+        eff: &Eff,
+        members: &[(ResourceId, Want)],
+        wants: Wants<'_>,
+        d: &mut Decisions,
+        st: &mut BudgetStats,
+    ) -> bool {
+        let Some(acts) = self.plan_group_room(eff, members, wants, st) else {
+            st.claims_refused += 1;
+            return false;
+        };
+        for act in acts {
+            match act {
+                RoomAct::Exchange => {
+                    // The planned victim: the first of the same order
+                    // (`exchange_transit`), nothing in transit having
+                    // changed since the plan was read.
+                    self.exchange_transit(wants, d, st);
+                }
+                RoomAct::Release(s) => self.release_one(s, d, st),
+                RoomAct::Admit(s) => self.arena.admit(s, true),
+            }
+        }
+        true
+    }
+
+    /// What admitting a swap group's copies takes, read without doing it:
+    /// for each member the gate has not admitted, in the group's order,
+    /// the deliveries out of every need withdrawn (`exchange_transit`),
+    /// then for a hole or the floor the waiting copies of strictly lower
+    /// urgency released, as [`Self::present_has_decoded_room`] would take
+    /// them, then its admission. `None` when a member is refused: nothing
+    /// is to be done.
+    fn plan_group_room(
+        &self,
+        eff: &Eff,
+        members: &[(ResourceId, Want)],
+        wants: Wants<'_>,
+        st: &mut BudgetStats,
+    ) -> Option<Vec<RoomAct>> {
+        let a = &self.arena;
+        let mut acts = Vec::new();
+        if eff.batch {
+            return Some(acts);
+        }
+        let claims = members
+            .iter()
+            .filter_map(|(r, w)| a.find(*r).filter(|&s| a.is_claim(s)).map(|s| (s, w)));
+        if claims.clone().next().is_none() {
+            return Some(acts);
+        }
+        // What a fresh count of the gate gives (`present_has_decoded_room`),
+        // kept up to date as the plan goes.
+        let mut looked = 0u32;
+        let held = a.held_decoded();
+        let flying = a
+            .loading_slots()
+            .inspect(|_| looked += 1)
+            .filter_map(|s| a.counted(s))
+            .fold(Bytes::ZERO, Bytes::plus);
+        let mut counted = Class::ALL
+            .iter()
+            .fold(Bytes::ZERO, |x, c| x.plus(held[*c]))
+            .plus(flying);
+        // The deliveries out of every need, in the order the exchange
+        // withdraws them.
+        let mut victims: Vec<(Micros, ResourceId, Slot)> = if self.scratch.no_transit_exchange {
+            Vec::new()
+        } else {
+            a.transit_slots()
+                .filter(|&s| self.exchangeable(s, wants))
+                .filter_map(|s| a.cold(s).unneeded_since().map(|u| (u, a.id(s), s)))
+                .collect()
+        };
+        victims.sort_unstable();
+        let mut victims = victims.into_iter().map(|(.., s)| s);
+        let mut released: Vec<Slot> = Vec::new();
+        for (s, w) in claims {
+            st.work = st.work.saturating_add(looked);
+            let copy = a.cpu_bytes(s);
+            let fits = |used: Bytes| {
+                used == Bytes::ZERO || crate::regulator::fits(used, copy, eff.decoded, Bytes::ZERO)
+            };
+            let mut used = counted;
+            while !fits(used) {
+                let Some(v) = victims.next() else {
+                    break;
+                };
+                let freed = a.held_share(v).minus(a.held_share_out_of_transit(v));
+                used = used.minus(freed);
+                counted = counted.minus(freed);
+                acts.push(RoomAct::Exchange);
+            }
+            if !fits(used) && w.urgency > Urgency::Hole {
+                return None;
+            }
+            let mut after = None;
+            while !fits(used) {
+                let Some(k) = a.next_spare(Spare::Present, after.as_ref()) else {
+                    break;
+                };
+                after = Some(k);
+                let Some(v) = a.find(k.3) else {
+                    st.work = st.work.saturating_add(1);
+                    continue;
+                };
+                if released.contains(&v) {
+                    continue;
+                }
+                st.work = st.work.saturating_add(1);
+                if a.urgency(v).is_none_or(|u| u <= w.urgency) {
+                    continue;
+                }
+                // What its release takes from the decoded bytes, as the
+                // gate's own release counts it; and from the held bytes.
+                used = used.minus(a.cpu_bytes(v));
+                counted = counted.minus(a.held_share(v));
+                released.push(v);
+                acts.push(RoomAct::Release(v));
+            }
+            if !fits(used) {
+                return None;
+            }
+            counted = counted.plus(a.admission_share(s));
+            acts.push(RoomAct::Admit(s));
+        }
+        Some(acts)
+    }
+
     /// Starts the loads ahead of the view: the first of each lane, in the
     /// order of their keys across the lanes, for as long as the `places`
     /// and the lanes last. A lane whose first load is refused on the lane's
@@ -1144,4 +1315,15 @@ impl Budget {
             Source::Derived => {}
         }
     }
+}
+
+/// One thing a swap group's admission does ([`Budget::group_admitted`]),
+/// in the order its members' asks of the gate would have done it.
+enum RoomAct {
+    /// Withdraws the first delivery out of every need (`exchange_transit`).
+    Exchange,
+    /// Releases a waiting copy of lower urgency.
+    Release(Slot),
+    /// Admits a member's copy.
+    Admit(Slot),
 }

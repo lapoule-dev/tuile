@@ -151,6 +151,17 @@ impl Budget {
                     || a.fresh_cpu(s, self.epoch(m, a.class(s))).is_some()
             })
         });
+        // The members' copies the decoded gate has not admitted ask it
+        // first (`deliver_one`), as one: refused, the group waits whole,
+        // decoded, and nothing was done for it — no delivery withdrawn, no
+        // copy released, no member admitted (`group_admitted`).
+        let ready = ready && {
+            let members: Vec<(ResourceId, Want)> = group
+                .clone()
+                .map(|m| (m, wants.get(&m).copied().unwrap_or(*w)))
+                .collect();
+            self.group_admitted(eff, &members, wants, d, st)
+        };
         if ready {
             for m in group {
                 let mw = wants.get(&m).copied().unwrap_or(*w);
@@ -221,6 +232,15 @@ impl Budget {
         let Some((s, c)) = self.deliverable(r) else {
             return Tried::Own;
         };
+        // In transit a copy is held whatever the decoded gate said: one the
+        // present need wants that the gate has not admitted asks it here,
+        // with the room a hole or the floor may take from copies of lower
+        // urgency (`claim_admitted`), wherever its delivery was found — a
+        // ranked one, one waiting ahead in a lane. Refused, it stays a copy
+        // the tier may release, and asks again at the next delivery.
+        if !self.claim_admitted(eff, r, w, wants, d, st) {
+            return Tried::Own;
+        }
         let class = self.arena.class(s);
         let credit_ok = |b: &Budget| {
             b.ledger.in_transit == Bytes::ZERO

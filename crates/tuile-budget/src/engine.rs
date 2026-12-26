@@ -1809,4 +1809,102 @@ mod tests {
             Some((Class::TerrainMesh, Bytes(105), Bytes(100)))
         );
     }
+
+    /// **A swap group is admitted by the decoded gate whole** (D-A1,
+    /// `group_admitted`). The floor's mesh and drape wait decoded, claims
+    /// the gate has not admitted, beside a blocker's admitted copy. The
+    /// mesh, of the floor, is admitted by releasing the blocker's copy;
+    /// then the drape finds no room left. The group does not go, and
+    /// nothing was done for it: the ledger and the held bytes as they
+    /// were, both members still claims, the blocker's copy still held,
+    /// nothing released, evicted or withdrawn. With a drape that fits,
+    /// the whole group is admitted, the blocker's copy released for it.
+    #[test]
+    fn a_swap_group_refused_by_the_decoded_gate_leaves_everything_as_it_was() {
+        use crate::state::CpuCopy;
+        use crate::types::Generation;
+        for drape_fits in [false, true] {
+            let mut b = Budget::new(BudgetConfig::interactive(Bytes::mib(64))).unwrap();
+            let eff = b.eff();
+            let cap = eff.decoded;
+            assert!(cap > Bytes::mib(1), "a decoded tier to fill: {cap:?}");
+            let tile = TileId::from_terrain(1, 0, 0);
+            let (mesh, drape) = (
+                ResourceId::Mesh(tile),
+                ResourceId::drape(tile, LayerId(0), 1),
+            );
+            let blocker = ResourceId::Mesh(TileId::from_terrain(1, 1, 0));
+            let decoded = |b: &mut Budget, r: ResourceId, class: Class, bytes: Bytes| {
+                b.newest_at(Micros::ZERO);
+                let s = b.arena.find_or_insert(r, class, 1, Micros::ZERO);
+                b.arena.mark(s, Mark::Wanted, true);
+                let copy = CpuCopy {
+                    gen: Generation(1),
+                    cost: Cost::flat(bytes),
+                    epoch: 0,
+                    delivered_before: false,
+                };
+                b.arena.put_cpu(s, &mut b.ledger, copy);
+                s
+            };
+            let bs = decoded(&mut b, blocker, Class::TerrainMesh, cap.scaled(1, 2));
+            let key = PriorityKey {
+                precedence: crate::priority::Precedence::of(Urgency::Blocker),
+                score: std::cmp::Reverse(0),
+                urgency: Urgency::Blocker,
+                tier: Tier::Decoded,
+                resource: blocker,
+            };
+            b.arena
+                .set_rank(bs, Some(Urgency::Blocker), Some(Rank::of(&key)));
+            b.arena.admit(bs, true);
+            let ms = decoded(&mut b, mesh, Class::TerrainMesh, cap.scaled(3, 4));
+            let drape_bytes = if drape_fits {
+                cap.scaled(1, 4)
+            } else {
+                cap.scaled(1, 2)
+            };
+            let ds = decoded(&mut b, drape, Class::Drape, drape_bytes);
+            assert!(b.arena.is_claim(ms) && b.arena.is_claim(ds));
+            let floor = |class| Want {
+                urgency: Urgency::Floor,
+                q: Quantised::default(),
+                class,
+                level: 1,
+            };
+            let members = [
+                (mesh, floor(Class::TerrainMesh)),
+                (drape, floor(Class::Drape)),
+            ];
+            let (ledger, held) = (b.ledger, b.arena.held_decoded());
+            let taken = crate::downstream::Taken::default();
+            let reach = SortedMap::default();
+            let (mut d, mut st) = (Decisions::default(), BudgetStats::default());
+            let admitted = b.group_admitted(&eff, &members, taken.wants(&reach), &mut d, &mut st);
+            assert_eq!(admitted, drape_fits);
+            assert_eq!(st.claims_refused, u32::from(!drape_fits));
+            assert!(
+                d.evict.is_empty() && d.cancel.is_empty(),
+                "evicted {:?}, withdrawn {:?}",
+                d.evict,
+                d.cancel
+            );
+            if drape_fits {
+                assert_eq!(d.release, [blocker]);
+                assert!(b.arena.admitted(ms) && b.arena.admitted(ds));
+                let held: Bytes = Class::ALL
+                    .iter()
+                    .fold(Bytes::ZERO, |x, c| x.plus(b.arena.held_decoded()[*c]));
+                assert_eq!(held, cap.scaled(3, 4).plus(drape_bytes));
+                continue;
+            }
+            assert!(d.release.is_empty(), "released {:?}", d.release);
+            assert_eq!(b.ledger, ledger);
+            for c in Class::ALL {
+                assert_eq!(b.arena.held_decoded()[c], held[c], "{c:?}");
+            }
+            assert!(b.arena.is_claim(ms) && b.arena.is_claim(ds));
+            assert!(b.arena.has_cpu(bs) && b.arena.admitted(bs));
+        }
+    }
 }

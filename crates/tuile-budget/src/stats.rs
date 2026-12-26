@@ -444,6 +444,11 @@ pub struct BudgetStats {
     pub stale: u32,
     /// Resources delivered.
     pub delivered: u32,
+    /// Deliveries the present decoded gate refused (#484): a copy it had
+    /// not admitted, asked for at its delivery — alone, or with its swap
+    /// group — found no room, and waits decoded instead of entering
+    /// transit. Not in [`BudgetStats::digest`].
+    pub claims_refused: u32,
     /// GPU copies evicted.
     pub evicted: u32,
     /// Decoded copies released.
