@@ -6,7 +6,8 @@
 //! and a frame that asks for none, or for a strength of zero, draws the
 //! floor as it always did, byte for byte. The sun's map exists only while
 //! shadows are drawn, and its bytes are what the frame charges the
-//! graphics budget.
+//! graphics budget; a photograph's shading changes nothing unless a look
+//! states it.
 
 use glam::{DVec3, Mat4, Vec3};
 use tuile_core::content::{DecodedMesh, DecodedTexture, DecodedTileContent, MaterialDesc};
@@ -473,5 +474,75 @@ fn a_cast_shadow_takes_the_measured_share_of_the_sun() {
         floor_at(&shaded, before),
         floor_at(&lit, before),
         "the floor the sun reaches is lit as without shadows"
+    );
+}
+
+/// The physical atmosphere over the test's scene, for a look `photo`: the
+/// sun where `TO_SUN` says, the eye above the floor.
+fn under_the_air(
+    gpu: &GpuContext,
+    renderer: &mut TileRenderer,
+    tile: &tuile_wgpu::PreparedTile,
+    photo: Option<tuile_atmosphere::PhotoShade>,
+) -> Vec<u8> {
+    let look = tuile_atmosphere::SkyLook {
+        photo_shade: photo,
+        ..Default::default()
+    };
+    renderer.set_air(tuile_atmosphere::AtmosphereParams::default(), look);
+    let eye = ORIGIN + DVec3::new(0.0, 0.0, f64::from(DISTANCE));
+    let travel = -TO_SUN.normalize().as_dvec3();
+    let frame = tuile_wgpu::SkyFrame {
+        bodies: tuile_wgpu::Lights::fixed(travel, None).at(0.0, eye),
+        view: tuile_wgpu::SkyView {
+            eye,
+            render_origin: ORIGIN,
+            forward: DVec3::NEG_Z,
+            up: DVec3::Y,
+            fov_y: 50f64.to_radians(),
+            aspect: 1.0,
+            height_px: SIZE,
+            ground_height: 0.0,
+        },
+        wall: 0.0,
+    };
+    renderer.set_sky(gpu, Some(&frame));
+    let mut uniform = view_with([0.25, 0.0, 0.0, 0.0]);
+    let centre = -ORIGIN;
+    uniform.atmosphere.earth = [
+        centre.x as f32,
+        centre.y as f32,
+        centre.z as f32,
+        tuile_core::geo::WGS84_A as f32,
+    ];
+    render_with(gpu, renderer, tile, None, &uniform)
+}
+
+/// **A photograph's shading changes nothing unless a look states it.**
+/// Under the physical atmosphere, imagery drawn with no statement is drawn
+/// the same whether or not a statement came and went before; stated, the
+/// picture moves — the statement is heard, at run time, through the look.
+#[test]
+fn a_photographs_shading_changes_nothing_unless_stated() {
+    let Some(gpu) = gpu() else { return };
+    let mut renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let floor = prepare(&gpu, &scene(true), ORIGIN);
+    let plain = under_the_air(&gpu, &mut renderer, &floor, None);
+    let stated = under_the_air(
+        &gpu,
+        &mut renderer,
+        &floor,
+        Some(tuile_atmosphere::PhotoShade::default()),
+    );
+    let again = under_the_air(&gpu, &mut renderer, &floor, None);
+    assert_eq!(again, plain, "withdrawn, the statement leaves no trace");
+    let moved = plain
+        .chunks(4)
+        .zip(stated.chunks(4))
+        .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 2))
+        .count();
+    assert!(
+        moved > (SIZE * SIZE / 10) as usize,
+        "stated, the shading is drawn: {moved} pixels moved"
     );
 }

@@ -163,7 +163,8 @@ pub struct TileRenderer {
 }
 
 /// `SunMap` in `shader.wgsl`, byte for byte: the sun's view of the frame
-/// and what its map is. Zero — the default — is a frame without shadows.
+/// and what its map is, then how a photograph is shaded. Zero — the
+/// default — is a frame without shadows and without that shading.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct SunMapUniform {
@@ -172,7 +173,42 @@ struct SunMapUniform {
     /// y: a texel of the map on the ground, in metres; z: its side, in
     /// texels; w: how far from the render origin shadows reach, in metres.
     shadow: [f32; 4],
+    /// [`PhotoUniform`]: written apart from the shadows, at its own
+    /// offset ([`PHOTO_OFFSET`]).
+    photo: PhotoUniform,
 }
+
+/// How a photograph is shaded ([`tuile_atmosphere::PhotoShade`]), as
+/// `SunMap` in `shader.wgsl` carries it. Zero is no statement: the
+/// imagery is lit as it always was.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct PhotoUniform {
+    /// x: 1 where the shading is stated, 0 where not; y: `own_facing`;
+    /// z: `most_gain`; w: `reference_facing`.
+    shade: [f32; 4],
+    /// x: `shade_tint`; y: `sunlit_tint`; z: `light_colour`;
+    /// w: `terminator`.
+    tint: [f32; 4],
+    /// xy: `highlight`.
+    band: [f32; 4],
+}
+
+impl PhotoUniform {
+    fn of(stated: Option<&tuile_atmosphere::PhotoShade>) -> Self {
+        let Some(p) = stated else {
+            return Self::default();
+        };
+        Self {
+            shade: [1.0, p.own_facing, p.most_gain, p.reference_facing],
+            tint: [p.shade_tint, p.sunlit_tint, p.light_colour, p.terminator],
+            band: [p.highlight[0], p.highlight[1], 0.0, 0.0],
+        }
+    }
+}
+
+/// Where [`PhotoUniform`] starts in the sun's uniform.
+const PHOTO_OFFSET: u64 = std::mem::offset_of!(SunMapUniform, photo) as u64;
 
 /// Cast shadows a host asks a frame for: the ground shaded where other
 /// ground stands between it and the sun (`HostFrame::shadows` in the
@@ -913,6 +949,17 @@ impl TileRenderer {
         queue.write_buffer(&self.sun_buf, 0, bytemuck::bytes_of(&bytes));
     }
 
+    /// How a photograph is shaded from the next frame on
+    /// ([`tuile_atmosphere::PhotoShade`]): stated, or not (`None`, the
+    /// default), which lights the imagery exactly as it always was.
+    fn set_photo_shade(&self, queue: &wgpu::Queue, stated: Option<&tuile_atmosphere::PhotoShade>) {
+        queue.write_buffer(
+            &self.sun_buf,
+            PHOTO_OFFSET,
+            bytemuck::bytes_of(&PhotoUniform::of(stated)),
+        );
+    }
+
     /// Draws the sun's map, where one is held: `tiles`' depth down the
     /// sun's rays, through the view [`Self::set_shadows`] was last given — on its own encoder,
     /// submitted here, so that the frame's pass that follows reads it.
@@ -1016,6 +1063,10 @@ impl TileRenderer {
     /// frame, after [`Self::set_view`]: the light and the sky-view are made
     /// on the GPU every frame, from that frame alone (see `sky.rs`).
     pub fn set_sky(&mut self, gpu: &GpuContext, sky: Option<&crate::sky::SkyFrame>) {
+        // A photograph's shading is the physical atmosphere's: stated in
+        // its look, read only under it.
+        let photo = sky.and(self.sky.look().photo_shade);
+        self.set_photo_shade(&gpu.queue, photo.as_ref());
         match sky {
             None => self.sky.off(&gpu.queue),
             Some(frame) => {
