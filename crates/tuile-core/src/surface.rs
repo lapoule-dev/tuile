@@ -43,7 +43,7 @@ use std::sync::{Arc, OnceLock};
 
 use glam::{DMat4, DVec3};
 
-use crate::content::DecodedTileContent;
+use crate::content::{DecodedMesh, DecodedTileContent};
 use crate::geo::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
 
 /// Triangles a cell of a tile's index holds, about: the index is as fine as
@@ -97,7 +97,7 @@ pub struct SurfaceTile {
     rect: [f64; 4],
     /// Positions to ECEF.
     to_ecef: DMat4,
-    content: Arc<DecodedTileContent>,
+    geometry: Geometry,
     /// Built on the first height asked of the tile: most resident tiles are
     /// never under anything a host places.
     index: OnceLock<Index>,
@@ -113,8 +113,35 @@ struct Index {
     triangles: Vec<(u32, u32)>,
 }
 
-fn to_ecef_of(content: &DecodedTileContent) -> DMat4 {
-    DMat4::from_translation(content.local_origin_ecef) * content.transform_local.as_dmat4()
+/// The triangles a tile answers from: a decoded content whole, or the
+/// meshes a renderer keeps of one.
+#[derive(Clone)]
+enum Geometry {
+    Content(Arc<DecodedTileContent>),
+    Kept(Arc<[DecodedMesh]>),
+}
+
+impl Geometry {
+    fn meshes(&self) -> &[DecodedMesh] {
+        match self {
+            Geometry::Content(content) => &content.meshes,
+            Geometry::Kept(meshes) => meshes,
+        }
+    }
+
+    /// The same allocation: what keeps a tile's index from one snapshot to
+    /// the next.
+    fn same(&self, other: &Geometry) -> bool {
+        match (self, other) {
+            (Geometry::Content(a), Geometry::Content(b)) => Arc::ptr_eq(a, b),
+            (Geometry::Kept(a), Geometry::Kept(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+fn to_ecef_of(origin: DVec3, transform: glam::Mat4) -> DMat4 {
+    DMat4::from_translation(origin) * transform.as_dmat4()
 }
 
 fn point(to_ecef: &DMat4, m: &crate::content::DecodedMesh, i: u32) -> DVec3 {
@@ -138,12 +165,37 @@ impl SurfaceTile {
         generation: u64,
         rect: Option<[f64; 4]>,
     ) -> Option<Self> {
-        let to_ecef = to_ecef_of(&content);
+        let to_ecef = to_ecef_of(content.local_origin_ecef, content.transform_local);
+        Self::of(Geometry::Content(content), to_ecef, level, generation, rect)
+    }
+
+    /// [`Self::new`], from meshes a renderer keeps of a tile's content
+    /// rather than the content itself: their positions about `origin`,
+    /// through `transform`, as the content's are.
+    pub fn kept(
+        meshes: Arc<[DecodedMesh]>,
+        origin: DVec3,
+        transform: glam::Mat4,
+        level: u32,
+        generation: u64,
+        rect: Option<[f64; 4]>,
+    ) -> Option<Self> {
+        let to_ecef = to_ecef_of(origin, transform);
+        Self::of(Geometry::Kept(meshes), to_ecef, level, generation, rect)
+    }
+
+    fn of(
+        geometry: Geometry,
+        to_ecef: DMat4,
+        level: u32,
+        generation: u64,
+        rect: Option<[f64; 4]>,
+    ) -> Option<Self> {
         let rect = match rect {
             Some(rect) => rect,
             None => {
                 let mut rect = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-                for m in &content.meshes {
+                for m in geometry.meshes() {
                     for i in 0..m.positions.len() as u32 {
                         let g = ecef_to_geodetic(point(&to_ecef, m, i));
                         rect = [
@@ -165,7 +217,7 @@ impl SurfaceTile {
             generation,
             rect,
             to_ecef,
-            content,
+            geometry,
             index: OnceLock::new(),
         })
     }
@@ -181,8 +233,8 @@ impl SurfaceTile {
             (rect[3] - rect[1]).max(1e-12),
         );
         let count: usize = self
-            .content
-            .meshes
+            .geometry
+            .meshes()
             .iter()
             .map(|m| m.indices.len() / 3)
             .sum();
@@ -197,7 +249,7 @@ impl SurfaceTile {
             (x as usize, y as usize)
         };
         let mut binned: Vec<Vec<(u32, u32)>> = vec![Vec::new(); grid * grid];
-        for (mi, mesh) in self.content.meshes.iter().enumerate() {
+        for (mi, mesh) in self.geometry.meshes().iter().enumerate() {
             // Every vertex's place, once.
             let places: Vec<(f64, f64)> = (0..mesh.positions.len() as u32)
                 .map(|i| {
@@ -259,7 +311,7 @@ impl SurfaceTile {
     }
 
     fn corners(&self, mesh: u32, first: u32) -> [DVec3; 3] {
-        let m = &self.content.meshes[mesh as usize];
+        let m = &self.geometry.meshes()[mesh as usize];
         [0, 1, 2].map(|k| {
             let p = m.positions[m.indices[(first + k) as usize] as usize];
             self.to_ecef.transform_point3(DVec3::new(
@@ -356,6 +408,33 @@ pub struct Resident<'a> {
     pub rect: Option<[f64; 4]>,
 }
 
+/// One resident tile as a renderer keeps it — the meshes it keeps of the
+/// content for its own use (a ground tile's copy for its stitches), rather
+/// than the content — as [`Surface::with_kept`] is told of it.
+#[derive(Clone, Copy)]
+pub struct Kept<'a> {
+    /// What the renderer calls the tile: the same key, frame after frame.
+    pub key: u64,
+    pub level: u32,
+    pub meshes: &'a Arc<[DecodedMesh]>,
+    /// The content's origin and transform, which the meshes' positions are
+    /// about: [`DecodedTileContent::local_origin_ecef`] and
+    /// [`DecodedTileContent::transform_local`].
+    pub origin: DVec3,
+    pub transform: glam::Mat4,
+    /// As [`Resident::rect`].
+    pub rect: Option<[f64; 4]>,
+}
+
+/// A tile [`Surface::next`] is told of, whatever holds its triangles.
+struct Told {
+    key: u64,
+    level: u32,
+    geometry: Geometry,
+    to_ecef: DMat4,
+    rect: Option<[f64; 4]>,
+}
+
 /// The resident meshes, finest drawn first: see the module.
 #[derive(Clone, Default)]
 pub struct Surface {
@@ -381,6 +460,43 @@ impl Surface {
         resident: impl IntoIterator<Item = Resident<'a>>,
         drawn: &std::collections::HashSet<u64>,
     ) -> Self {
+        self.next(
+            resident.into_iter().map(|r| Told {
+                key: r.key,
+                level: r.level,
+                to_ecef: to_ecef_of(r.content.local_origin_ecef, r.content.transform_local),
+                geometry: Geometry::Content(Arc::clone(r.content)),
+                rect: r.rect,
+            }),
+            drawn,
+        )
+    }
+
+    /// [`Self::with`], of the meshes a renderer keeps of each resident
+    /// tile's content rather than the content: what answers from a copy the
+    /// renderer holds anyway, at no memory of its own.
+    pub fn with_kept<'a>(
+        &self,
+        resident: impl IntoIterator<Item = Kept<'a>>,
+        drawn: &std::collections::HashSet<u64>,
+    ) -> Self {
+        self.next(
+            resident.into_iter().map(|k| Told {
+                key: k.key,
+                level: k.level,
+                to_ecef: to_ecef_of(k.origin, k.transform),
+                geometry: Geometry::Kept(Arc::clone(k.meshes)),
+                rect: k.rect,
+            }),
+            drawn,
+        )
+    }
+
+    fn next(
+        &self,
+        resident: impl Iterator<Item = Told>,
+        drawn: &std::collections::HashSet<u64>,
+    ) -> Self {
         let mut next = Self {
             order: Vec::new(),
             tiles: HashMap::new(),
@@ -388,23 +504,24 @@ impl Surface {
             next_generation: self.next_generation,
             version: self.version,
         };
-        for Resident {
+        for Told {
             key,
             level,
-            content,
+            geometry,
+            to_ecef,
             rect,
         } in resident
         {
             let kept = self
                 .tiles
                 .get(&key)
-                .filter(|t| t.level == level && Arc::ptr_eq(&t.content, content))
+                .filter(|t| t.level == level && t.geometry.same(&geometry) && t.to_ecef == to_ecef)
                 .cloned();
             let tile = match kept {
                 Some(tile) => tile,
                 None => {
                     next.next_generation += 1;
-                    match SurfaceTile::new(Arc::clone(content), level, next.next_generation, rect) {
+                    match SurfaceTile::of(geometry, to_ecef, level, next.next_generation, rect) {
                         Some(tile) => Arc::new(tile),
                         None => continue,
                     }
@@ -443,6 +560,34 @@ impl Surface {
 
     pub fn len(&self) -> usize {
         self.order.len()
+    }
+
+    /// A number that is the same in two snapshots whenever every answer
+    /// [`Self::height_at`] gives inside `rect` (radians: west, south, east,
+    /// north) is the same: the tiles over it, their generations, whether
+    /// each is drawn, and their order. What lets a caller that placed
+    /// something over `rect` leave it where it is when the surface changed
+    /// elsewhere. Two different numbers say only that an answer *may*
+    /// differ.
+    pub fn stamp_over(&self, rect: [f64; 4]) -> u64 {
+        // FNV-1a over what answers, in the order it answers: the same on
+        // every target, and no allocation.
+        let mut stamp: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut mix = |v: u64| {
+            for byte in v.to_le_bytes() {
+                stamp ^= u64::from(byte);
+                stamp = stamp.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for (tile, drawn) in &self.ranked {
+            let r = tile.rect;
+            if r[0] > rect[2] || r[2] < rect[0] || r[1] > rect[3] || r[3] < rect[1] {
+                continue;
+            }
+            mix(tile.generation);
+            mix(u64::from(*drawn));
+        }
+        stamp
     }
 
     pub fn is_empty(&self) -> bool {
@@ -539,6 +684,38 @@ impl Surface {
     }
 }
 
+/// The drawn surface, as a placement on the ground asks it
+/// ([`tuile_overlay::ground`]): a place with no resident tile over it has no
+/// ground — the ellipsoid is no answer to stand a shape on.
+impl tuile_overlay::ground::DrawnGround for Surface {
+    fn place_of(&self, at: DVec3) -> [f64; 3] {
+        let g = ecef_to_geodetic(at);
+        [g.lon, g.lat, g.height]
+    }
+
+    fn up_at(&self, lon: f64, lat: f64) -> DVec3 {
+        crate::geo::enu_frame(Geodetic {
+            lon,
+            lat,
+            height: 0.0,
+        })
+        .z_axis
+    }
+
+    fn height_at(&self, lon: f64, lat: f64) -> Option<f64> {
+        let h = Surface::height_at(self, lon, lat);
+        h.level.map(|_| h.height)
+    }
+
+    fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn stamp_over(&self, rect: [f64; 4]) -> u64 {
+        Surface::stamp_over(self, rect)
+    }
+}
+
 /// The steepest ground [`Surface::pick`] steps over without missing it:
 /// rise over run, 3 (72°).
 pub const MAX_SLOPE: f64 = 3.0;
@@ -546,7 +723,7 @@ pub const MAX_SLOPE: f64 = 3.0;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::{DecodedMesh, MaterialDesc};
+    use crate::content::MaterialDesc;
 
     /// A square of `side` metres centred under `lon`/`lat` (degrees), its
     /// corners at the heights given (sw, se, ne, nw), two triangles.
@@ -758,6 +935,138 @@ mod tests {
         let d = c.with([r(1, 10, &coarse)], &drawn(&[1]));
         assert_eq!(here(&d).generation, here(&a).generation);
         assert!(d.version() > c.version());
+    }
+
+    fn rect_deg(west: f64, south: f64, east: f64, north: f64) -> [f64; 4] {
+        [west, south, east, north].map(f64::to_radians)
+    }
+
+    /// The stamp over a rectangle stands while the surface changes
+    /// elsewhere, and moves when what answers inside it changes: a finer
+    /// tile over it, or a tile over it no longer drawn.
+    #[test]
+    fn the_stamp_over_a_rectangle_moves_with_what_answers_in_it() {
+        let here = square(10.0, 45.0, 1_000.0, [60.0; 4]);
+        let finer = square(10.0, 45.0, 500.0, [70.0; 4]);
+        let away = square(11.0, 45.0, 1_000.0, [80.0; 4]);
+        let other = square(11.0, 45.0, 1_000.0, [85.0; 4]);
+        let rect = rect_deg(9.999, 44.999, 10.001, 45.001);
+        let a = Surface::default().with([r(1, 12, &here), r(2, 12, &away)], &drawn(&[1, 2]));
+        let b = a.with([r(1, 12, &here), r(2, 12, &other)], &drawn(&[1, 2]));
+        assert!(b.version() > a.version());
+        assert_eq!(a.stamp_over(rect), b.stamp_over(rect), "changed elsewhere");
+        let c = b.with(
+            [r(1, 12, &here), r(2, 12, &other), r(3, 13, &finer)],
+            &drawn(&[1, 2, 3]),
+        );
+        assert_ne!(b.stamp_over(rect), c.stamp_over(rect), "a finer tile");
+        let d = c.with(
+            [r(1, 12, &here), r(2, 12, &other), r(3, 13, &finer)],
+            &drawn(&[1, 2]),
+        );
+        assert_ne!(c.stamp_over(rect), d.stamp_over(rect), "no longer drawn");
+    }
+
+    /// The meshes a renderer keeps of a content answer as the content does,
+    /// and keep their generation while the same copy is kept.
+    #[test]
+    fn kept_meshes_answer_as_their_content() {
+        let tile = square(10.0, 45.0, 1_000.0, [0.0, 200.0, 200.0, 0.0]);
+        let meshes: Arc<[DecodedMesh]> = tile.meshes.clone().into();
+        let by_content = Surface::default().with([r(1, 12, &tile)], &drawn(&[1]));
+        let by_copy = Surface::default().with_kept(
+            [Kept {
+                key: 1,
+                level: 12,
+                meshes: &meshes,
+                origin: tile.local_origin_ecef,
+                transform: tile.transform_local,
+                rect: None,
+            }],
+            &drawn(&[1]),
+        );
+        for lon in [9.998f64, 10.0, 10.003] {
+            let (lon, lat) = (lon.to_radians(), 45f64.to_radians());
+            assert_eq!(
+                by_content.height_at(lon, lat).height,
+                by_copy.height_at(lon, lat).height
+            );
+        }
+        let again = by_copy.with_kept(
+            [Kept {
+                key: 1,
+                level: 12,
+                meshes: &meshes,
+                origin: tile.local_origin_ecef,
+                transform: tile.transform_local,
+                rect: None,
+            }],
+            &drawn(&[1]),
+        );
+        assert_eq!(again.version(), by_copy.version(), "the same copy");
+    }
+
+    /// A mesh stated ten metres above the ground stands ten metres above the
+    /// drawn surface at every vertex, on a slope — and on the finer surface
+    /// once a finer tile is drawn there.
+    #[test]
+    fn a_grounded_mesh_stands_on_the_drawn_surface_before_and_after_a_refinement() {
+        use tuile_overlay::ground::{GroundedMesh, HeightReference, Placer};
+        use tuile_overlay::OverlayMesh;
+        let coarse = square(10.0, 45.0, 4_000.0, [0.0, 400.0, 400.0, 0.0]);
+        // Finer, and not the coarse tile's plane: 60 m over it at its centre.
+        let fine = square(10.0, 45.0, 1_000.0, [210.0, 310.0, 310.0, 210.0]);
+        let places: Vec<(f64, f64)> = (0..6)
+            .map(|i| {
+                (
+                    10.0 + 0.0012 * (f64::from(i) - 2.5),
+                    45.0 + 0.0003 * f64::from(i % 2),
+                )
+            })
+            .collect();
+        let at = |(lon, lat): (f64, f64), height: f64| {
+            geodetic_to_ecef(Geodetic {
+                lon: lon.to_radians(),
+                lat: lat.to_radians(),
+                height,
+            })
+        };
+        let origin = at(places[0], 0.0);
+        let mesh = GroundedMesh {
+            mesh: OverlayMesh {
+                origin_ecef: origin.to_array(),
+                positions: places
+                    .iter()
+                    .map(|p| (at(*p, 10.0) - origin).as_vec3().to_array())
+                    .collect(),
+                colors: vec![[1.0; 4]; places.len()],
+                ..Default::default()
+            },
+            heights: vec![HeightReference::Ground; places.len()],
+            anchors: Vec::new(),
+        };
+        let mut placer = Placer::default();
+        placer.set("ribbon", vec![mesh]).expect("whole");
+        let check = |placer: &Placer, surface: &Surface, level: u32| {
+            let placed = placer.meshes().next().expect("placed");
+            let o = DVec3::from_array(placed.origin_ecef);
+            for p in &placed.positions {
+                let g = ecef_to_geodetic(o + DVec3::from_array(p.map(f64::from)));
+                let under = surface.height_at(g.lon, g.lat);
+                assert_eq!(under.level, Some(level));
+                // f32 offsets of a few hundred metres: a millimetre.
+                assert!(
+                    (g.height - under.height - 10.0).abs() < 1e-3,
+                    "{g:?} {under:?}"
+                );
+            }
+        };
+        let a = Surface::default().with([r(1, 10, &coarse)], &drawn(&[1]));
+        assert!(placer.place(&a, None));
+        check(&placer, &a, 10);
+        let b = a.with([r(1, 10, &coarse), r(2, 12, &fine)], &drawn(&[1, 2]));
+        assert!(placer.place(&b, None), "placed again on the finer tile");
+        check(&placer, &b, 12);
     }
 
     /// A ray from above meets the ground where it should, on a slope too.
