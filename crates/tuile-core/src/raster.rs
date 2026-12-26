@@ -46,6 +46,11 @@ pub enum RasterError {
     /// The tile is not here yet and is still being fetched: whoever asks
     /// again may find it. Not a failure of the tile: nobody said that it
     /// cannot be had.
+    ///
+    /// For a provider that knows it. No fetcher of this workspace produces
+    /// it yet: a fetch that ends on its own time limit, or on an origin's
+    /// answer that the tile is not ready, comes back as
+    /// [`RasterError::Fetch`], a failure.
     #[error("still under way: {0}")]
     UnderWay(String),
 }
