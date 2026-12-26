@@ -66,11 +66,12 @@ fn unpacked(packed: Vec<u8>, bits: usize, width: usize) -> Vec<u8> {
     let rows = packed.chunks_exact((width * bits).div_ceil(8));
     let mut numbers = Vec::with_capacity(rows.len() * width);
     for row in rows {
-        let row = row.iter().flat_map(|byte| {
-            let shifts = (0..8).step_by(bits).rev();
-            shifts.map(move |shift| (byte >> shift) & mask)
-        });
-        numbers.extend(row.take(width));
+        // By index: as an iterator over the numbers of each byte this took longer than
+        // all the rest of the decoding.
+        numbers.extend((0..width).map(|x| {
+            let bit = x * bits;
+            (row[bit / 8] >> (8 - bits - bit % 8)) & mask
+        }));
     }
     numbers
 }
