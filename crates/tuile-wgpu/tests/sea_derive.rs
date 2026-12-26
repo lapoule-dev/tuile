@@ -339,7 +339,11 @@ fn open_water_at_coarse_texels_is_as_deep_as_its_colour_says() {
     );
     let texture = tile.sea_texture().expect("a derived sea texture");
     let side = texture.width();
-    assert_eq!(side, tuile_sea::DERIVED_SIDE_OPEN, "all water: the open side");
+    assert_eq!(
+        side,
+        tuile_sea::DERIVED_SIDE_OPEN,
+        "all water: the open side"
+    );
     let bytes = read_back(&gpu, texture);
     // The waterline's ramp held every texel of the open sea, three
     // hundred metres each and no shore within the farthest ring, to a
@@ -351,7 +355,12 @@ fn open_water_at_coarse_texels_is_as_deep_as_its_colour_says() {
         let t = ((f32::from(DEEP[1]) - 15.0) / 155.0).clamp(0.0, 1.0);
         150.0 * (1.0f32 / 150.0).powf(t)
     };
-    for (x, y) in [(0, 0), (side / 2, side / 2), (side - 1, side - 1), (3, side / 3)] {
+    for (x, y) in [
+        (0, 0),
+        (side / 2, side / 2),
+        (side - 1, side - 1),
+        (3, side / 3),
+    ] {
         let depth = depth_at(x, y);
         assert!(
             (depth - said).abs() < said * 0.1,
