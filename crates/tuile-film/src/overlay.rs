@@ -12,6 +12,7 @@ use tuile_pack::BakedView;
 
 use crate::{EyePair, FrameCamera, FrameLight};
 
+pub use tuile_overlay::ground::{GroundedMesh, HeightReference, Placement, Placer};
 pub use tuile_overlay::{
     Eye, OverlayBlend, OverlayDepth, OverlayEyes, OverlayMesh, OverlayShadow, MIN_SHADOW_TEXELS,
 };
@@ -76,6 +77,18 @@ pub trait Overlays {
     /// comes in empty.
     fn frame(&mut self, frame: u32, camera: &OverlayCamera, out: &mut Vec<OverlayMesh>);
 
+    /// The shapes that stand on the ground, by layer, asked once a frame
+    /// after [`Self::frame`]: a layer set stays until it is set again or
+    /// cleared, as the interactive viewer's grounded layers do. The film
+    /// places them on the ground the frame draws — its stitched tiles — by
+    /// the same code the viewer places them with
+    /// ([`tuile_overlay::ground::Placer`]), and draws them with the frame's
+    /// other overlays. A frame on which one cannot stand on the ground as
+    /// it is drawn fails: a film is exact. The default sets nothing.
+    fn grounded(&mut self, frame: u32, layers: &mut tuile_overlay::ground::Placer) {
+        let _ = (frame, layers);
+    }
+
     /// The light `frame` is lit by, asked once a frame before anything of
     /// it is drawn — before its overlays, and before the sun's map is
     /// fitted, so that the shadows fall from this sun — and shared by both
@@ -112,6 +125,13 @@ mod tests {
             indices: vec![0, 1, 2],
             ..OverlayMesh::default()
         }
+    }
+
+    #[test]
+    fn a_host_that_says_nothing_of_the_ground_stands_nothing_on_it() {
+        let mut layers = Placer::default();
+        ().grounded(7, &mut layers);
+        assert!(layers.is_empty());
     }
 
     #[test]

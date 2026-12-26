@@ -25,8 +25,8 @@ pub use cursor::{
 pub use look::{FrameAir, FrameLight, Haze, HazeAt, Imagery, Look};
 pub use mesh::{texture, texture_of_span, Mesh};
 pub use overlay::{
-    OverlayBlend, OverlayCamera, OverlayDepth, OverlayEyes, OverlayMesh, OverlayShadow, Overlays,
-    MIN_SHADOW_TEXELS,
+    GroundedMesh, HeightReference, OverlayBlend, OverlayCamera, OverlayDepth, OverlayEyes,
+    OverlayMesh, OverlayShadow, Overlays, Placement, Placer, MIN_SHADOW_TEXELS,
 };
 pub use ranges::{block_plan, coalesce, file_reads, Fetch};
 pub use slice::slice;

@@ -90,6 +90,10 @@ const ABOVE_M: f64 = 12_000.0;
 /// A tile as drawn, kept for its heights alone: where its vertices are, how
 /// they make triangles, and which triangles lie over which part of it.
 pub(crate) struct Drawn {
+    /// Different for every tile ever built, in this process: what tells a
+    /// ground made of it from one made of another
+    /// ([`Ground::stamp_over`]).
+    generation: u64,
     rect: GeoRect,
     origin: DVec3,
     positions: Part<[f32; 3]>,
@@ -183,6 +187,7 @@ impl Drawn {
             Cells::Wide(Grid::of(rect, side, &boxes))
         };
         Self {
+            generation: GENERATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             rect,
             origin,
             positions,
@@ -289,6 +294,21 @@ const TRIANGLES_A_CELL: f64 = 8.0;
 /// The most cells a side of a tile.
 const MOST_A_SIDE: usize = 128;
 
+/// The next [`Drawn::generation`].
+static GENERATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// FNV-1a, one value after another: the same on every target.
+fn mixed(values: impl Iterator<Item = u64>) -> u64 {
+    let mut out: u64 = 0xcbf2_9ce4_8422_2325;
+    for v in values {
+        for byte in v.to_le_bytes() {
+            out ^= u64::from(byte);
+            out = out.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    out
+}
+
 /// The ground of one frame: the meshes of the tiles it draws, as drawn.
 ///
 /// A view: each tile is built once by the [`Stitching`] that holds it and
@@ -393,6 +413,31 @@ impl Ground {
         Self { tiles, by_place }
     }
 
+    /// The same number for two grounds made of the same tiles, built the
+    /// same: what a shape stood on the ground asks before anything else
+    /// (`tuile_overlay::ground::DrawnGround::version`).
+    pub fn version(&self) -> u64 {
+        mixed(self.tiles.iter().map(|t| t.generation))
+    }
+
+    /// The same number for two grounds whose tiles over `rect` (radians:
+    /// west, south, east, north) are the same, built the same: every height
+    /// inside it is then the same.
+    pub fn stamp_over(&self, rect: [f64; 4]) -> u64 {
+        mixed(
+            self.tiles
+                .iter()
+                .filter(|t| {
+                    let r = t.rect;
+                    !(r.west - ON > rect[2]
+                        || r.east + ON < rect[0]
+                        || r.south - ON > rect[3]
+                        || r.north + ON < rect[1])
+                })
+                .map(|t| t.generation),
+        )
+    }
+
     /// The tiles this ground is made of.
     pub fn len(&self) -> usize {
         self.tiles.len()
@@ -446,6 +491,33 @@ impl Ground {
             .filter_map(|t| t.first_hit(lon, lat, top - t.origin, down))
             .map(|along| ABOVE_M - along)
             .reduce(f64::max)
+    }
+}
+
+/// The ground a film draws, as a shape stood on it asks
+/// ([`tuile_overlay::ground`]): the same placement as the interactive
+/// viewer's, on the film's own stitched ground.
+impl tuile_overlay::ground::DrawnGround for Ground {
+    fn place_of(&self, at: DVec3) -> [f64; 3] {
+        let g = tuile_core::geo::ecef_to_geodetic(at);
+        [g.lon, g.lat, g.height]
+    }
+
+    fn up_at(&self, lon: f64, lat: f64) -> DVec3 {
+        let height = 0.0;
+        tuile_core::geo::enu_frame(Geodetic { lon, lat, height }).z_axis
+    }
+
+    fn height_at(&self, lon: f64, lat: f64) -> Option<f64> {
+        Ground::height_at(self, lon, lat)
+    }
+
+    fn version(&self) -> u64 {
+        Ground::version(self)
+    }
+
+    fn stamp_over(&self, rect: [f64; 4]) -> u64 {
+        Ground::stamp_over(self, rect)
     }
 }
 
@@ -1593,5 +1665,124 @@ mod tests {
             .normals
             .expect("the ground handed over with normals");
         assert_eq!(got, want);
+    }
+
+    /// **The film and the interactive viewer stand a shape at the same
+    /// heights on the same drawn ground.** One tile, with relief, drawn by
+    /// both: the film's ground (stitched, as a film draws it) and the
+    /// viewer's (`tuile_core::surface`, from the same mesh). The same
+    /// grounded shape — a draped line, a column on an anchor, a line hung
+    /// between two anchors — placed through the one placement on each comes
+    /// out vertex for vertex within a millimetre, and ten metres above the
+    /// film's ground where it was stated so.
+    #[test]
+    fn the_film_and_the_viewer_place_a_shape_at_the_same_heights() {
+        use tuile_core::surface::{Resident, Surface};
+        use tuile_overlay::ground::{GroundedMesh, HeightReference, Placer};
+        use tuile_overlay::OverlayMesh;
+        let (level, x, y) = (12, 2_100, 3_000);
+        let relief =
+            |u: f64, north: f64| 400.0 + 120.0 * (u * 7.0).sin() * (north * 5.0).cos() + 60.0 * u;
+        let (key, mesh) = tile(level, x, y, 16, relief);
+        let how = Prepare {
+            skirts: true,
+            smooth: Smooth::Off,
+        };
+        let film = ground_of(&[(key, mesh.clone())], how);
+        let drawn = prepared(mesh, how).0;
+        let content = Arc::new(tuile_core::DecodedTileContent {
+            points: Vec::new(),
+            meshes: vec![decoded(&drawn)],
+            textures: Vec::new(),
+            imagery: Vec::new(),
+            shed: Vec::new(),
+            apart: None,
+            water: None,
+            withheld_drape: None,
+            copyright: None,
+            local_origin_ecef: DVec3::from_array(drawn.origin_ecef),
+            transform_local: glam::Mat4::IDENTITY,
+        });
+        let viewer = Surface::default().with(
+            [Resident {
+                key: key.id,
+                level,
+                content: &content,
+                rect: None,
+            }],
+            &[key.id].into_iter().collect(),
+        );
+
+        // Twelve vertices draped 10 m up along a diagonal, a column of four
+        // on anchor 0, and a line of five hung from anchor 0 to anchor 1.
+        let ecef =
+            |(lon, lat): (f64, f64), height: f64| geodetic_to_ecef(Geodetic { lon, lat, height });
+        let a0 = place(level, x, y, 0.3, 0.4);
+        let a1 = place(level, x, y, 0.7, 0.6);
+        let mut stated = Vec::new();
+        let mut heights = Vec::new();
+        for i in 0..12 {
+            let t = 0.1 + 0.8 * f64::from(i) / 11.0;
+            stated.push(ecef(place(level, x, y, t, t), 10.0));
+            heights.push(HeightReference::Ground);
+        }
+        for (de, h) in [(0.0, 0.0), (1e-6, 0.0), (0.0, 30.0), (1e-6, 30.0)] {
+            stated.push(ecef((a0.0 + de, a0.1), h));
+            heights.push(HeightReference::Anchor(0));
+        }
+        for i in 0..5 {
+            let t = f64::from(i) / 4.0;
+            let sag = 6.0 * 4.0 * t * (1.0 - t);
+            stated.push(ecef(
+                (a0.0 + (a1.0 - a0.0) * t, a0.1 + (a1.1 - a0.1) * t),
+                30.0 - sag,
+            ));
+            heights.push(HeightReference::Span {
+                from: 0,
+                to: 1,
+                at: t as f32,
+            });
+        }
+        let origin = stated[0];
+        let shape = GroundedMesh {
+            mesh: OverlayMesh {
+                origin_ecef: origin.to_array(),
+                positions: stated
+                    .iter()
+                    .map(|p| (*p - origin).as_vec3().to_array())
+                    .collect(),
+                colors: vec![[1.0; 4]; stated.len()],
+                ..Default::default()
+            },
+            heights,
+            anchors: vec![[a0.0, a0.1], [a1.0, a1.1]],
+        };
+        let placed_on = |ground: &dyn tuile_overlay::ground::DrawnGround| {
+            let mut placer = Placer::default();
+            placer.set("shape", vec![shape.clone()]).expect("whole");
+            placer.place(ground, None);
+            assert!(placer.placement().is_exact());
+            let m = placer.meshes().next().expect("placed").clone();
+            let o = DVec3::from_array(m.origin_ecef);
+            m.positions
+                .iter()
+                .map(|p| o + DVec3::from_array(p.map(f64::from)))
+                .collect::<Vec<_>>()
+        };
+        let (by_film, by_viewer) = (placed_on(&film), placed_on(&viewer));
+        let worst = by_film
+            .iter()
+            .zip(&by_viewer)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0, f64::max);
+        assert!(
+            worst < 1e-3,
+            "{worst} m between the film's and the viewer's"
+        );
+        for p in &by_film[..12] {
+            let g = tuile_core::geo::ecef_to_geodetic(*p);
+            let under = film.height_at(g.lon, g.lat).expect("drawn");
+            assert!((g.height - under - 10.0).abs() < 1e-3, "{g:?} over {under}");
+        }
     }
 }

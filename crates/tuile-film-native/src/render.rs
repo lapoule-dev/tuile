@@ -114,6 +114,31 @@ pub struct Order {
     pub night_plan: Option<std::sync::Arc<tuile_bake::open::NightPlan>>,
 }
 
+/// Places the host's grounded shapes on the ground frame `frame` draws —
+/// its selected tiles, as stitched — through the placement the interactive
+/// viewer shares ([`tuile_film::Placer`]). A film is exact: a frame on which
+/// a shape cannot stand on the ground as drawn — a height it needs that no
+/// drawn tile gives — fails, rather than draw it where it stood on an
+/// earlier frame's ground or leave it out.
+fn stand_on_the_ground(
+    grounded: &mut tuile_film::Placer,
+    stitching: &Stitching,
+    selection: &[TileKey],
+    frame: u32,
+) -> Result<(), Error> {
+    let ground = tuile_film::ground::Ground::of(stitching, selection);
+    grounded.place(&ground, None);
+    let placement = grounded.placement();
+    if !placement.is_exact() {
+        return Err(format!(
+            "frame {frame}: {} grounded shapes stand on no drawn ground and {} on an earlier frame's",
+            placement.waiting, placement.behind
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// What a frame draws: the pack's selection, and after it the tileset's
 /// tiles when there is one.
 fn with_covering(
@@ -750,6 +775,9 @@ pub async fn render(
     let mut textures: HashMap<(u8, u32, u32), (wgpu::Texture, bool)> = HashMap::new();
     // The frame's overlays, the same allocation from one frame to the next.
     let mut shapes = Vec::new();
+    // The shapes the host stands on the ground, kept from frame to frame as
+    // it sets them, and placed again only where the ground drawn changed.
+    let mut grounded = tuile_film::Placer::default();
     let mut index = 0u32;
 
     for file in &film.packs {
@@ -1523,6 +1551,11 @@ pub async fn render(
                 shadow_texel: gpu.shadow_texel_for(&camera, &drawn_keys)?,
             };
             overlays.frame(diff.frame, &seen, &mut shapes);
+            overlays.grounded(diff.frame, &mut grounded);
+            if !grounded.is_empty() {
+                stand_on_the_ground(&mut grounded, &stitching, &diff.selection, diff.frame)?;
+                shapes.extend(grounded.meshes().cloned());
+            }
             timings.overlays += ms(t);
             // For two eyes: each eye apart, the pair, the left eye's camera.
             let mut apart = None;
@@ -1723,6 +1756,45 @@ mod tests {
             Smooth::Geometry {
                 bound: tuile_film::smoothing::DEFAULT_BOUND_M
             }
+        );
+    }
+
+    /// A frame on which a grounded shape stands on no drawn ground fails,
+    /// and says how many shapes did not stand: a film never draws one where
+    /// it stood on another frame's ground, nor leaves it out. A frame with
+    /// no grounded shape asks the ground nothing.
+    #[test]
+    fn a_frame_whose_grounded_shape_has_no_ground_fails() {
+        let at = tuile_core::geo::geodetic_to_ecef(tuile_core::geo::Geodetic {
+            lon: 0.1,
+            lat: 0.7,
+            height: 10.0,
+        });
+        let shape = tuile_film::GroundedMesh {
+            mesh: OverlayMesh {
+                origin_ecef: at.to_array(),
+                positions: vec![[0.0; 3]],
+                colors: vec![[1.0; 4]],
+                ..Default::default()
+            },
+            heights: vec![tuile_film::HeightReference::Ground],
+            anchors: Vec::new(),
+        };
+        let mut grounded = tuile_film::Placer::default();
+        grounded.set("posts", vec![shape]).expect("whole");
+        let stitching = Stitching::default();
+        let err = stand_on_the_ground(&mut grounded, &stitching, &[], 7)
+            .expect_err("no ground under the shape");
+        let said = err.to_string();
+        assert!(said.contains("frame 7"), "{said}");
+        assert!(
+            said.contains("1 grounded shapes stand on no drawn ground"),
+            "{said}"
+        );
+        assert_eq!(
+            grounded.meshes().count(),
+            0,
+            "nothing drawn on the ellipsoid"
         );
     }
 
