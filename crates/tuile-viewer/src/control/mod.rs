@@ -288,6 +288,7 @@ pub fn configured(
         Some(path),
         &crate::host::Machine,
         &identity.name,
+        crate::import::DEFAULT_CONFIG_FILE,
     )
     .map_err(|e| e.to_string())?;
     Ok(crate::native::configured::Configured::wrap(host, settings))
