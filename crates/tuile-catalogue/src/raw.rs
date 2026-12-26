@@ -98,6 +98,8 @@ pub(crate) struct RawSource {
     #[serde(default)]
     pub vertical_datum: Option<String>,
     #[serde(default)]
+    pub vertical_grid: Option<RawVerticalGrid>,
+    #[serde(default)]
     pub elevation_encoding: Option<String>,
 
     // Coverage.
@@ -163,6 +165,18 @@ pub(crate) struct RawCredential {
 pub(crate) struct RawMeasure {
     pub measure: String,
     pub value_m: f64,
+}
+
+/// A terrain's vertical datum, as a grid of offsets.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawVerticalGrid {
+    pub url: String,
+    pub columns: usize,
+    pub rows: usize,
+    pub bbox: [f64; 4],
+    #[serde(default)]
+    pub no_data: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]

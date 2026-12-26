@@ -592,6 +592,135 @@ mod tests {
         assert_eq!(asset.field.as_deref(), Some("url"));
     }
 
+    const QUANTIZED: &str =
+        "kind = \"terrain\"\nreader = \"quantized-mesh\"\nurl = \"https://t.example.org/layer.json\"\n";
+    const DATUM_GRID: &str = "vertical_grid = { url = \"https://grids.example.org/datum.f32\", \
+         columns = 2, rows = 2, bbox = [2.0, 44.0, 6.0, 47.0], no_data = -88.888 }\n";
+
+    fn one_source(extra: &str) -> crate::entry::Source {
+        let text = format!(
+            "schema_version = 1\n[[source]]\nid = \"example.one\"\nname = \"One\"\nlicence = \"CC0-1.0\"\n\
+             attribution = \"x\"\n{extra}"
+        );
+        let loaded = read(&text);
+        assert!(loaded.refusals.is_empty(), "{:?}", loaded.refusals);
+        loaded.catalogue.get("example.one").expect("loaded").clone()
+    }
+
+    /// Serves a 2 × 2 grid of 50 m offsets at the one address it knows, and
+    /// counts what it is asked.
+    struct GridServer {
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl tuile_core::fetch::TileFetcher for GridServer {
+        async fn fetch(
+            &self,
+            url: &url::Url,
+        ) -> Result<bytes::Bytes, tuile_core::fetch::FetchError> {
+            self.asked.lock().unwrap().push(url.to_string());
+            if url.as_str() == "https://grids.example.org/datum.f32" {
+                Ok(bytes::Bytes::from(50f32.to_le_bytes().repeat(4)))
+            } else {
+                Err(tuile_core::fetch::FetchError::NotFound(url.clone()))
+            }
+        }
+    }
+
+    /// A terrain above a national datum gives its grid: a model is made of
+    /// it through the host's fetcher, the grid answering inside its box and
+    /// the world geoid outside. Its heights are still not ellipsoidal as
+    /// given, for a host that converts nothing.
+    #[test]
+    fn a_terrain_above_a_datum_is_made_ellipsoidal_by_its_grid() {
+        let source = one_source(&format!(
+            "{QUANTIZED}vertical_datum = \"EPSG:5720\"\n{DATUM_GRID}"
+        ));
+        let Ok(tuile_geoid::VerticalReference::Grid { epsg, source: grid }) =
+            source.vertical_reference()
+        else {
+            panic!("a grid: {:?}", source.vertical_reference())
+        };
+        assert_eq!((epsg, grid.columns, grid.rows), (5720, 2, 2));
+        assert_eq!(
+            (grid.west, grid.north, grid.no_data),
+            (2.0, 47.0, Some(-88.888))
+        );
+        assert!(source.ellipsoidal_heights().is_err());
+
+        let server = std::sync::Arc::new(GridServer {
+            asked: std::sync::Mutex::new(Vec::new()),
+        });
+        let model =
+            futures_executor::block_on(source.vertical_model(server.clone())).expect("model");
+        assert_eq!(server.asked.lock().unwrap().len(), 1);
+        assert!((model.ellipsoidal(3.0, 45.0, 1000.0) - 1050.0).abs() < 1e-9);
+        let world = tuile_geoid::WorldGeoid::new();
+        assert_eq!(model.offset(10.0, 45.0), world.undulation(10.0, 45.0));
+    }
+
+    /// EGM96 heights are made ellipsoidal with no grid and no download; a
+    /// datum given with no grid has no model, and says why.
+    #[test]
+    fn egm96_needs_no_grid_and_another_datum_does() {
+        let geoid = one_source(&format!("{QUANTIZED}vertical_datum = \"EPSG:5773\"\n"));
+        assert_eq!(
+            geoid.vertical_reference(),
+            Ok(tuile_geoid::VerticalReference::Egm96)
+        );
+        let server = std::sync::Arc::new(GridServer {
+            asked: std::sync::Mutex::new(Vec::new()),
+        });
+        let model =
+            futures_executor::block_on(geoid.vertical_model(server.clone())).expect("model");
+        assert!(server.asked.lock().unwrap().is_empty(), "nothing fetched");
+        // About 17 m at 0° 0° (NGA's test value nearby: 17.329 m).
+        assert!((model.offset(0.0, 0.0) - 17.2).abs() < 0.5);
+
+        let bare = one_source(&format!("{QUANTIZED}vertical_datum = \"EPSG:5720\"\n"));
+        let refused = bare.vertical_reference().unwrap_err();
+        assert!(refused.contains("vertical_grid"), "{refused}");
+        let flat = one_source(&format!("{QUANTIZED}vertical_datum = \"ellipsoid\"\n"));
+        assert_eq!(
+            flat.vertical_reference(),
+            Ok(tuile_geoid::VerticalReference::Ellipsoid)
+        );
+    }
+
+    /// A grid is given only above a datum that needs one, and described as
+    /// a grid can be: each refused by its field.
+    #[test]
+    fn a_vertical_grid_is_held_to_its_datum_and_its_layout() {
+        let cases = [
+            format!("{QUANTIZED}vertical_datum = \"ellipsoid\"\n{DATUM_GRID}"),
+            format!("{QUANTIZED}vertical_datum = \"EPSG:5773\"\n{DATUM_GRID}"),
+            format!(
+                "{QUANTIZED}vertical_datum = \"EPSG:5720\"\n{}",
+                DATUM_GRID.replace("columns = 2", "columns = 1")
+            ),
+            format!(
+                "{QUANTIZED}vertical_datum = \"EPSG:5720\"\n{}",
+                DATUM_GRID.replace("[2.0, 44.0", "[6.0, 44.0")
+            ),
+        ];
+        for extra in &cases {
+            assert_eq!(
+                refusal_of(extra).field.as_deref(),
+                Some("vertical_grid"),
+                "{extra}"
+            );
+        }
+        let badly = format!(
+            "{QUANTIZED}vertical_datum = \"EPSG:5720\"\n{}",
+            DATUM_GRID.replace("https://grids.example.org/datum.f32", "not a url")
+        );
+        assert_eq!(
+            refusal_of(&badly).field.as_deref(),
+            Some("vertical_grid.url")
+        );
+    }
+
     /// What the schema holds a source to, each refused by its field.
     #[test]
     fn each_field_is_held_to_the_schema() {

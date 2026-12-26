@@ -28,6 +28,9 @@ thiserror = { workspace = true }
 # into the same value. The TOML project's own crate, already in the graph
 # (the viewer's configuration file); pure Rust, builds for wasm32.
 toml = "1.1"
+# A terrain given above a geoid or a national datum: the vertical model
+# its entry designates, its grid fetched through the host's fetcher.
+tuile-geoid = { version = "0.19.0", path = "../tuile-geoid" }
 # The tile template, the grid, the fetch trait and the address key.
 tuile-core = { version = "0.19.0", path = "../tuile-core" }
 url = { workspace = true }
