@@ -1,0 +1,32 @@
+[package]
+name = "tuile-geoid"
+description = "Heights above a geoid or a national vertical datum made ellipsoidal: the EGM96 world geoid, and offset grids fetched at run time through the host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The grid's fetch is a trait the host implements: no runtime, no transport
+# here.
+async-trait = { workspace = true }
+bytes = { workspace = true }
+# The world geoid, computed from EGM96's spherical harmonics. Without its
+# default features: those download rasters at build time (`fetch-maps`,
+# reqwest) and decode them (`raster_*`, png). Without them it has no
+# dependency, no network at build, and builds for wasm32; it embeds the
+# model's coefficients (Zlib for the code; the EGM96 model is NGA's).
+egm96 = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+futures-executor = { workspace = true }

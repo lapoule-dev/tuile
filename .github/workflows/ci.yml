@@ -299,6 +299,7 @@ jobs:
           -p tuile-ground
           -p tuile-core
           -p tuile-catalogue
+          -p tuile-geoid
           -p tuile-datasets
           -p tuile-sea
           -p tuile-web

@@ -26,6 +26,7 @@
 //! | `connector`, `options` | a connector's name and its options, text |
 //! | `elevation_encoding` | a terrain read from image tiles (`tile-template`, `tilejson`): `terrarium` or `terrain-rgb`, how a pixel's colour is a height |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
+//! | `vertical_grid` | a terrain above `EPSG:<code>` other than EGM96's 5773: where its datum's grid of offsets is and how it is laid out — `url`, `columns`, `rows`, `bbox` (the first and last samples' edges, degrees), `no_data`; little-endian `f32`, row 0 to the north ([`tuile_geoid::OffsetGridSource`]); fetched by the host at run time ([`Source::vertical_model`]) |
 //! | `zoom`, `bbox` | the levels served, `[min, max]`; the area covered, `[west, south, east, north]` in degrees (west past east crosses the antimeridian) |
 //! | `licence`, `attribution` | SPDX identifier where one exists; the credit kept on screen |
 //! | `permissions` | `may_store` (kept beyond the response's own cache headers: on disk, offline, in bulk), `may_derive`, `may_mix_with_others`, `may_use_commercially`, `may_prefetch` (asked a little ahead of the view, held in memory and on the GPU for the session, within the budget): `yes`, `no` or `unknown` (the default) |
@@ -41,15 +42,20 @@
 //! ISO 19157.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::date::{read_date, Asked, DateDimension};
+use tuile_core::fetch::TileFetcher;
 use tuile_core::raster::{template_tiling, LevelFormat, TileTemplate, TilingScheme};
 use tuile_core::template::AxisOrder;
 use tuile_core::wms::{GetMap, WmsVersion};
 use url::Url;
 
-use crate::raw::{RawAccuracy, RawCapture, RawMeasure, RawPermissions, RawSource};
+use crate::raw::{RawAccuracy, RawCapture, RawMeasure, RawPermissions, RawSource, RawVerticalGrid};
 use crate::time::{parse_instant, parse_period, Period};
+use tuile_geoid::{
+    GridFetchError, GridFetcher, OffsetGridSource, VerticalModel, VerticalReference, EGM96_EPSG,
+};
 
 /// What a source gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +413,8 @@ pub struct Source {
     pub in_account: bool,
     pub reader: Reader,
     pub vertical_datum: Option<VerticalDatum>,
+    /// A terrain above a national or regional datum: its grid of offsets.
+    pub vertical_grid: Option<OffsetGridSource>,
     /// A terrain read from image tiles: how their colours are heights.
     pub elevation_encoding: Option<ElevationEncoding>,
     pub coverage: Coverage,
@@ -506,6 +514,10 @@ impl Source {
         let elevation_encoding = read_encoding(kind, &reader, raw.elevation_encoding.as_deref())?;
         check_kind_and_reader(kind, &reader, elevation_encoding.is_some())?;
         let vertical_datum = read_datum(kind, raw.vertical_datum.as_deref())?;
+        let vertical_grid = raw
+            .vertical_grid
+            .map(|g| read_vertical_grid(vertical_datum, g))
+            .transpose()?;
         if raw.attribution.trim().is_empty() {
             return Err(Fault::at("attribution", "a source credits its owner"));
         }
@@ -525,6 +537,7 @@ impl Source {
             in_account: raw.in_account.unwrap_or(true),
             reader,
             vertical_datum,
+            vertical_grid,
             elevation_encoding,
             coverage: read_coverage(raw.zoom, raw.bbox)?,
             licence: raw.licence,
@@ -604,22 +617,107 @@ impl Source {
         needs
     }
 
-    /// Whether its heights can be placed by an engine that measures them
-    /// from the WGS 84 ellipsoid and holds no model of any other vertical
-    /// reference: yes for a terrain whose entry says `ellipsoid`, and the
-    /// sentence that says why not otherwise. Never guessed: a terrain
-    /// states its datum ([`Self::vertical_datum`]).
+    /// Whether its heights are already above the WGS 84 ellipsoid, as an
+    /// engine that converts nothing places them: yes for a terrain whose
+    /// entry says `ellipsoid`, and the sentence that says why not otherwise.
+    /// Never guessed: a terrain states its datum ([`Self::vertical_datum`]).
+    /// A host that converts heights reads [`Self::vertical_reference`]
+    /// instead, and makes the conversion with [`Self::vertical_model`].
     pub fn ellipsoidal_heights(&self) -> Result<(), String> {
         match self.vertical_datum {
             Some(VerticalDatum::Ellipsoid) => Ok(()),
             Some(VerticalDatum::Epsg(code)) => Err(format!(
-                "{}: its heights are above EPSG:{code}, and heights are placed above the WGS 84 \
-                 ellipsoid with no model of that reference",
+                "{}: its heights are above EPSG:{code}, not the WGS 84 ellipsoid; they are \
+                 placed only once converted (its vertical model)",
                 self.id
             )),
             None => Err(format!("{}: not a terrain", self.id)),
         }
     }
+
+    /// What its heights are measured from, as a model can be made of it:
+    /// the ellipsoid, the EGM96 geoid (EPSG:5773, no download), or another
+    /// datum by the grid its entry gives (`vertical_grid`). The sentence
+    /// that says why not for a datum given with no grid, or a source that
+    /// is not a terrain.
+    pub fn vertical_reference(&self) -> Result<VerticalReference, String> {
+        match (self.vertical_datum, &self.vertical_grid) {
+            (Some(VerticalDatum::Ellipsoid), _) => Ok(VerticalReference::Ellipsoid),
+            (Some(VerticalDatum::Epsg(EGM96_EPSG)), _) => Ok(VerticalReference::Egm96),
+            (Some(VerticalDatum::Epsg(epsg)), Some(source)) => Ok(VerticalReference::Grid {
+                epsg,
+                source: source.clone(),
+            }),
+            (Some(VerticalDatum::Epsg(code)), None) => Err(format!(
+                "{}: its heights are above EPSG:{code}, and its entry gives no grid of that \
+                 datum (vertical_grid)",
+                self.id
+            )),
+            (None, _) => Err(format!("{}: not a terrain", self.id)),
+        }
+    }
+
+    /// The model that makes its heights ellipsoidal, the datum's grid, if
+    /// it has one, fetched now through the host's `fetcher` — where the
+    /// host keeps its cache.
+    pub async fn vertical_model<F: TileFetcher + ?Sized>(
+        &self,
+        fetcher: Arc<F>,
+    ) -> Result<VerticalModel, String> {
+        let reference = self.vertical_reference()?;
+        VerticalModel::new(&reference, &GridThrough(fetcher))
+            .await
+            .map_err(|e| format!("{}: {e}", self.id))
+    }
+}
+
+/// Any [`TileFetcher`] as the [`GridFetcher`] a vertical model fetches its
+/// grid through.
+pub struct GridThrough<F: ?Sized>(pub Arc<F>);
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl<F: TileFetcher + ?Sized> GridFetcher for GridThrough<F> {
+    async fn fetch_grid(&self, url: &Url) -> Result<bytes::Bytes, GridFetchError> {
+        // The error's words withhold every query value (`FetchError`).
+        self.0
+            .fetch(url)
+            .await
+            .map_err(|e| GridFetchError(e.to_string()))
+    }
+}
+
+/// A terrain's `vertical_grid`: only above a datum EGM96 is not, which the
+/// grid is of; its layout checked here, its bytes when it is fetched.
+fn read_vertical_grid(
+    datum: Option<VerticalDatum>,
+    raw: RawVerticalGrid,
+) -> Result<OffsetGridSource, Fault> {
+    match datum {
+        Some(VerticalDatum::Epsg(code)) if code != EGM96_EPSG => {}
+        _ => {
+            return Err(Fault::at(
+                "vertical_grid",
+                "a grid of offsets is given for a terrain above EPSG:<code>, other than EGM96's \
+                 5773, which needs none",
+            ))
+        }
+    }
+    let [west, south, east, north] = raw.bbox;
+    let source = OffsetGridSource {
+        url: url_at("vertical_grid.url", &raw.url)?,
+        columns: raw.columns,
+        rows: raw.rows,
+        west,
+        south,
+        east,
+        north,
+        no_data: raw.no_data,
+    };
+    source
+        .check()
+        .map_err(|e| Fault::at("vertical_grid", e.to_string()))?;
+    Ok(source)
 }
 
 fn check_id(id: &str) -> Result<(), Fault> {
