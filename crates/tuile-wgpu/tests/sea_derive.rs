@@ -105,6 +105,27 @@ fn drape_of(gpu: &GpuContext, id: TileId, with_imagery: bool) -> (ResourceId, Pr
     (resource, prepare_drape(gpu, &content))
 }
 
+/// A tile twenty kilometres across that is all water, and a drape of deep
+/// water's colour over it: a far tile of the open sea, which derives at
+/// the open side — sixty-four texels, three hundred metres each.
+const OPEN_HALF: f32 = 10_000.0;
+fn open_sea() -> DecodedTileContent {
+    let mut content = coast();
+    content.water = Some(WaterMask::Uniform(WaterMask::WATER));
+    for p in &mut content.meshes[0].positions {
+        p[0] = p[0].signum() * OPEN_HALF;
+        p[1] = p[1].signum() * OPEN_HALF;
+    }
+    content
+}
+
+fn drape_deep(gpu: &GpuContext, id: TileId) -> (ResourceId, PreparedDrape) {
+    let texture = painted(gpu, 256, 256, |_, _| [DEEP[0], DEEP[1], DEEP[2], 255]);
+    let content = whole_drape(id, 5, texture);
+    let resource = ResourceId::drape(id, content.layer, content.level);
+    (resource, prepare_drape(gpu, &content))
+}
+
 /// A drape of imagery that is black everywhere over `id`: what Bing serves
 /// over the open sea at many levels.
 fn drape_black(gpu: &GpuContext, id: TileId) -> (ResourceId, PreparedDrape) {
@@ -122,8 +143,8 @@ fn derived(gpu: &GpuContext, with_imagery: bool) -> (PreparedTile, Vec<u8>) {
     let charged = drape.derive_sea(gpu, &tile, [None; 4]);
     assert_eq!(
         charged,
-        (SIDE * SIDE * 4) as isize,
-        "charged once, at the coarse side"
+        (SIDE * SIDE * 4 + SIDE * SIDE) as isize,
+        "charged once, at the coarse side, the gain level with it"
     );
     assert_eq!(
         drape.derive_sea(gpu, &tile, [None; 4]),
@@ -144,7 +165,13 @@ fn derived(gpu: &GpuContext, with_imagery: bool) -> (PreparedTile, Vec<u8>) {
 }
 
 fn read_back(gpu: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
-    let side = texture.width();
+    read_back_level(gpu, texture, 0)
+}
+
+/// The texture's `level` read back: RGBA8, its side square — the gain
+/// level, 1, at half the side.
+fn read_back_level(gpu: &GpuContext, texture: &wgpu::Texture, level: u32) -> Vec<u8> {
+    let side = (texture.width() >> level).max(1);
     let bytes_per_row = side * 4;
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sea derive readback"),
@@ -156,7 +183,7 @@ fn read_back(gpu: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture,
-            mip_level: 0,
+            mip_level: level,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
@@ -190,9 +217,24 @@ fn texel(bytes: &[u8], u: f32) -> [u8; 4] {
     [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]
 }
 
+/// The gain the gain level (`read_back_level(.., 1)`) encodes at `u`
+/// across, on its middle row: `sea_gain_of` in sea.wgsl.
+fn gain_at(level: &[u8], u: f32) -> [f32; 3] {
+    let side = SIDE / 2;
+    let x = ((u * side as f32) as u32).min(side - 1);
+    let i = ((side / 2 * side + x) * 4) as usize;
+    let of = |b: u8| 2f32.powf((f32::from(b) - 127.0) / 127.0);
+    [of(level[i]), of(level[i + 1]), of(level[i + 2])]
+}
+
+/// The alpha under which a texel is land, as a byte: `SEA_SHORE_ALPHA` in
+/// sea.wgsl. The waterline is a ramp about it, so a land texel at the
+/// water's edge is under it, not at zero.
+const SHORE: u8 = 31;
+
 /// The depth a texel's alpha says, metres: `sea_depth_of` in sea.wgsl.
 fn depth_of(a: u8) -> f32 {
-    if a == 0 {
+    if a < SHORE {
         return -1.0;
     }
     0.1 * 2000f32.powf((f32::from(a) - 1.0) / 254.0)
@@ -225,7 +267,7 @@ fn the_waterline_is_the_imagerys_within_the_band_about_the_masks() {
     // The strip of sand the mask called water, within the band: land, and
     // it borrows the water's colour so the filtered texture stays the sea's.
     let strip = texel(&bytes, 0.51);
-    assert_eq!(strip[3], 0, "sand within the band is land: {strip:?}");
+    assert!(strip[3] < SHORE, "sand within the band is land: {strip:?}");
     assert!(
         close(strip, LAGOON, 30),
         "land at the waterline borrows the water's colour: {strip:?}"
@@ -285,6 +327,49 @@ fn without_imagery_the_mask_alone_gives_a_shore_that_deepens_to_open_water() {
 }
 
 #[test]
+fn open_water_at_coarse_texels_is_as_deep_as_its_colour_says() {
+    let Some(gpu) = gpu() else { return };
+    let mut tile = prepare(&gpu, &open_sea(), ORIGIN);
+    let (resource, drape) = drape_deep(&gpu, TileId::from_terrain(5, 3, 7));
+    drape.derive_sea(&gpu, &tile, [None; 4]);
+    tile.dress(
+        &gpu,
+        &[(resource, &drape, UvTransform::IDENTITY)],
+        Levels::default(),
+    );
+    let texture = tile.sea_texture().expect("a derived sea texture");
+    let side = texture.width();
+    assert_eq!(
+        side,
+        tuile_sea::DERIVED_SIDE_OPEN,
+        "all water: the open side"
+    );
+    let bytes = read_back(&gpu, texture);
+    // The waterline's ramp held every texel of the open sea, three
+    // hundred metres each and no shore within the farthest ring, to a
+    // metre and a half: the swell dead over the whole tile, and the sea
+    // beside a tile with a shore a patchwork of squares.
+    let depth_at = |x: u32, y: u32| depth_of(bytes[((y * side + x) * 4 + 3) as usize]);
+    let said = {
+        // `sea_depth_of_colour` in derive.wgsl, of the deep water's green.
+        let t = ((f32::from(DEEP[1]) - 15.0) / 155.0).clamp(0.0, 1.0);
+        150.0 * (1.0f32 / 150.0).powf(t)
+    };
+    for (x, y) in [
+        (0, 0),
+        (side / 2, side / 2),
+        (side - 1, side - 1),
+        (3, side / 3),
+    ] {
+        let depth = depth_at(x, y);
+        assert!(
+            (depth - said).abs() < said * 0.1,
+            "the depth the colour says, {said:.1} m, at ({x}, {y}): {depth:.1} m"
+        );
+    }
+}
+
+#[test]
 fn the_same_tile_derives_the_same_bytes() {
     let Some(gpu) = gpu() else { return };
     let (_a, first) = derived(&gpu, true);
@@ -318,7 +403,7 @@ fn a_tile_standing_in_wears_its_ancestors_sea_through_the_same_transform() {
         finer.sea_texture().expect("the stand-in's sea"),
     );
     assert!(std::ptr::eq(a, b), "one texture, worn by both");
-    assert_eq!(drape.sea_bytes(), (SIDE * SIDE * 4) as usize);
+    assert_eq!(drape.sea_bytes(), (SIDE * SIDE * 4 + SIDE * SIDE) as usize);
     // Undressed, it wears none.
     finer.undress(&gpu);
     assert!(finer.sea_texture().is_none());
@@ -428,6 +513,136 @@ fn a_shore_just_past_the_edge_is_seen_through_the_neighbours_mask() {
     assert_eq!(texel(&lent, 0.7), texel(&alone, 0.7));
     // Asked again with the same neighbours, nothing is derived.
     assert_eq!(drape.derive_sea(&gpu, &tile, east), 0);
+}
+
+/// Darker than the lagoon by the same share in every channel: the same
+/// water under another acquisition — a fifth under, as an acquisition
+/// differs; past a third the match fades out, the difference being a
+/// reef's, not a tone's.
+const DARK: [u8; 3] = [64, 96, 128];
+
+/// A drape of one colour everywhere over `id`.
+fn drape_tinted(gpu: &GpuContext, id: TileId, [r, g, b]: [u8; 3]) -> (ResourceId, PreparedDrape) {
+    let texture = painted(gpu, 256, 256, |_, _| [r, g, b, 255]);
+    let content = whole_drape(id, 5, texture);
+    let resource = ResourceId::drape(id, content.layer, content.level);
+    (resource, prepare_drape(gpu, &content))
+}
+
+/// Two tiles of the same water under two acquisitions, the west one
+/// darker: derived alone, each keeps its tone to its edge, and the edge
+/// between them is a step. With the east tile's sea lent, the west tile's
+/// colour is read across the edge and its tone matched to the east's: at
+/// the edge the two agree, a ramp in the west tile is its own again, and
+/// the depth read off the colour follows. Derived the other way round, the
+/// east tile reads its own tone past the edge and moves nothing.
+#[test]
+fn the_tone_is_matched_to_a_neighbour_whose_sea_lends_its_colour() {
+    let Some(gpu) = gpu() else { return };
+    // The west tile as `coast`, land then water; the east tile mirrored,
+    // water then land, so that the two meet on water.
+    let mut mirrored = coast();
+    let coverage: Vec<u8> = (0..MASK_SIDE * MASK_SIDE)
+        .map(|i| {
+            if i % MASK_SIDE < MASK_SIDE / 2 {
+                WaterMask::WATER
+            } else {
+                WaterMask::LAND
+            }
+        })
+        .collect();
+    mirrored.water = Some(WaterMask::grid(MASK_SIDE, coverage).expect("a grid"));
+    let mut west = prepare(&gpu, &coast(), ORIGIN);
+    let mut east = prepare(&gpu, &mirrored, ORIGIN);
+    let (west_resource, west_drape) = drape_tinted(&gpu, TileId::from_terrain(5, 3, 7), DARK);
+    let (east_resource, east_drape) = drape_tinted(&gpu, TileId::from_terrain(5, 4, 7), LAGOON);
+    // The east tile derived alone and dressed: it wears its sea.
+    east_drape.derive_sea(&gpu, &east, [None; 4]);
+    east.dress(
+        &gpu,
+        &[(east_resource, &east_drape, UvTransform::IDENTITY)],
+        Levels::default(),
+    );
+    let east_alone = read_back(&gpu, east.sea_texture().expect("a sea"));
+    // The west tile derived without it: dark to its edge.
+    west_drape.derive_sea(&gpu, &west, [None; 4]);
+    west.dress(
+        &gpu,
+        &[(west_resource, &west_drape, UvTransform::IDENTITY)],
+        Levels::default(),
+    );
+    let alone = read_back(&gpu, west.sea_texture().expect("a sea"));
+    assert!(
+        close(texel(&alone, 0.995), DARK, 6),
+        "dark to the edge alone: {:?}",
+        texel(&alone, 0.995)
+    );
+    // With the east tile lent, the edge takes the east's tone, the tile
+    // well inside keeps its own, and the east side no longer lacks.
+    let lent = [None, Some((&east, SeaNeighbour::WHOLE)), None, None];
+    west_drape.derive_sea(&gpu, &west, lent);
+    assert_eq!(west_drape.sea_lacking(), 0b1101);
+    west.dress(
+        &gpu,
+        &[(west_resource, &west_drape, UvTransform::IDENTITY)],
+        Levels::default(),
+    );
+    let matched = read_back(&gpu, west.sea_texture().expect("a sea"));
+    assert!(
+        close(texel(&matched, 0.995), LAGOON, 8),
+        "the east's tone at the edge: {:?}",
+        texel(&matched, 0.995)
+    );
+    assert!(
+        close(texel(&matched, 0.7), DARK, 6),
+        "its own well inside: {:?}",
+        texel(&matched, 0.7)
+    );
+    let depth = |bytes: &[u8], u: f32| depth_of(texel(bytes, u)[3]);
+    assert!(
+        depth(&matched, 0.995) < 8.0 && depth(&matched, 0.7) > 1.5 * depth(&matched, 0.995),
+        "a lagoon's depth at the edge, deeper inside: {} m, {} m",
+        depth(&matched, 0.995),
+        depth(&matched, 0.7)
+    );
+    // The gain level says by how much: the lagoon over the dark at the
+    // edge — its last texel a texel and a half in, a little down the ramp
+    // — one well inside: what the imagery seen through the water is read
+    // by.
+    let level = read_back_level(&gpu, west.sea_texture().expect("a sea"), 1);
+    let at_edge = gain_at(&level, 0.999);
+    let inside = gain_at(&level, 0.7);
+    for c in 0..3 {
+        let expected = f32::from(LAGOON[c]) / f32::from(DARK[c]);
+        assert!(
+            at_edge[c] > expected * 0.85 && at_edge[c] < expected + 0.02,
+            "the gain at the edge: {at_edge:?}, the lagoon over the dark {expected}"
+        );
+        assert!((inside[c] - 1.0).abs() < 0.01, "one inside: {inside:?}");
+    }
+    // Asked again with the same neighbours, nothing is derived.
+    assert_eq!(west_drape.derive_sea(&gpu, &west, lent), 0);
+    // The east tile, derived again with the west lent: its own tone past
+    // the edge, nothing moved.
+    east_drape.derive_sea(
+        &gpu,
+        &east,
+        [Some((&west, SeaNeighbour::WHOLE)), None, None, None],
+    );
+    assert_eq!(east_drape.sea_lacking(), 0b1110);
+    east.dress(
+        &gpu,
+        &[(east_resource, &east_drape, UvTransform::IDENTITY)],
+        Levels::default(),
+    );
+    let east_matched = read_back(&gpu, east.sea_texture().expect("a sea"));
+    let was = texel(&east_alone, 0.005);
+    assert!(
+        close(texel(&east_matched, 0.005), [was[0], was[1], was[2]], 4),
+        "the east keeps its tone at the edge: {:?} was {:?}",
+        texel(&east_matched, 0.005),
+        was
+    );
 }
 
 /// A session's turn on a scripted stream: the messages handed in, two
@@ -738,4 +953,30 @@ fn a_watery_mesh_is_acknowledged_at_its_estimate() {
     // mask, or one of a single value, which the estimate leaves out. The
     // sea of the mask alone is 256² or 64² texels of four bytes.
     assert!(offsets.iter().all(|o| o.abs() <= 4), "{offsets:?}");
+}
+
+#[test]
+fn the_waterline_is_ramped_a_few_texels_either_way() {
+    let Some(gpu) = gpu() else { return };
+    let (_tile, bytes) = derived(&gpu, true);
+    let alpha = |x: u32| texel(&bytes, (x as f32 + 0.5) / SIDE as f32)[3];
+    let strip_end = (SAND_STRIP.1 * SIDE as f32) as u32;
+    let first = (strip_end - 2..strip_end + 3)
+        .find(|x| alpha(*x) >= SHORE)
+        .expect("water east of the sand strip");
+    let land: Vec<u8> = (1..4).map(|k| alpha(first - k)).collect();
+    let water: Vec<u8> = (0..4).map(|k| alpha(first + k)).collect();
+    eprintln!("land side (nearest first): {land:?}; water side: {water:?}; shore {SHORE}");
+    // The land side ramps down from the shore alpha over the ramp's texels:
+    // over nought at a texel from the water.
+    assert!(
+        land[0] > 0 && land[0] < SHORE,
+        "a texel of land from the water is on the ramp: {land:?}"
+    );
+    // The water side ramps up from the shore alpha: under a quarter at a
+    // texel from the land.
+    assert!(
+        water[0] < 64,
+        "a texel of water from the land is on the ramp: {water:?}"
+    );
 }

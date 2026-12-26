@@ -11,17 +11,87 @@
 
 use wgpu::util::DeviceExt;
 
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+
 use crate::{
-    SeaDeriveParams, SeaNeighbour, DERIVE_BAKED_BINDING, DERIVE_IMAGERY_BINDING_0,
-    DERIVE_MASK_BINDING, DERIVE_NEIGHBOUR_BINDING_0, DERIVE_OUT_BINDING, DERIVE_PARAMS_BINDING,
-    DERIVE_SAMPLER_BINDING, DERIVE_TABLE_BINDING,
+    SeaDeriveParams, SeaNeighbour, DERIVE_BAKED_BINDING, DERIVE_BLIND_BINDING, DERIVE_GAIN_BINDING,
+    DERIVE_IMAGERY_BINDING_0, DERIVE_MASK_BINDING, DERIVE_NEIGHBOUR_BINDING_0, DERIVE_OUT_BINDING,
+    DERIVE_PARAMS_BINDING, DERIVE_SAMPLER_BINDING, DERIVE_TABLE_BINDING,
 };
+
+/// How many water texels a derivation found no colour about, read back
+/// from the GPU once it has run: the count of [`DERIVE_BLIND_BINDING`].
+/// Mapped after the submit that ran the derivation ([`SeaDerive::run`]);
+/// the map calls back on a later submit or poll, and [`Self::take`] gives
+/// the count once, then nothing.
+pub struct SeaBlind {
+    buffer: wgpu::Buffer,
+    state: Arc<AtomicU8>,
+    texels: u32,
+}
+
+const BLIND_UNMAPPED: u8 = 0;
+const BLIND_MAPPING: u8 = 1;
+const BLIND_READY: u8 = 2;
+const BLIND_TAKEN: u8 = 3;
+
+impl SeaBlind {
+    /// Asks the GPU for the count: after the submit that ran the
+    /// derivation and copied it.
+    pub fn map(&self) {
+        if self.state.load(Ordering::Acquire) != BLIND_UNMAPPED {
+            return;
+        }
+        self.state.store(BLIND_MAPPING, Ordering::Release);
+        let state = Arc::clone(&self.state);
+        self.buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |done| {
+                state.store(
+                    if done.is_ok() {
+                        BLIND_READY
+                    } else {
+                        BLIND_TAKEN
+                    },
+                    Ordering::Release,
+                );
+            });
+    }
+
+    /// The count, once: `None` until the GPU has answered, and after it
+    /// was taken.
+    pub fn take(&self) -> Option<u32> {
+        if self.state.load(Ordering::Acquire) != BLIND_READY {
+            return None;
+        }
+        let count = self
+            .buffer
+            .slice(..)
+            .get_mapped_range()
+            .ok()
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+        self.buffer.unmap();
+        self.state.store(BLIND_TAKEN, Ordering::Release);
+        count
+    }
+
+    /// How many texels the derivation wrote: what the count is out of.
+    pub fn texels(&self) -> u32 {
+        self.texels
+    }
+}
 
 /// The format of a tile's sea texture — the derived one's, a land texel's
 /// and, on a device that cannot derive, the mask's: plain bytes, the colour
 /// display-encoded (the shader decodes it), the alpha the depth ladder. Not
 /// sRGB, which a storage texture cannot be.
 pub const SEA_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The levels of a derived sea texture: the colour and depth, and under
+/// them at half the side the gain the imagery seen through the water is
+/// read by (`sea_gain_of`), written by the same pass.
+pub const SEA_TEXTURE_LEVELS: u32 = 2;
 
 const WORKGROUP: u32 = 8;
 
@@ -170,6 +240,26 @@ impl SeaDerive {
             texture(DERIVE_BAKED_BINDING),
         ];
         entries.extend((0..4).map(|side| texture(DERIVE_NEIGHBOUR_BINDING_0 + side)));
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: DERIVE_GAIN_BINDING,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: SEA_TEXTURE_FORMAT,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: DERIVE_BLIND_BINDING,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        });
         entries.extend((0..slots).map(|slot| texture(DERIVE_IMAGERY_BINDING_0 + slot)));
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile sea derive"),
@@ -235,16 +325,31 @@ impl SeaDerive {
     }
 
     /// Records the derivation of one tile's sea texture onto `encoder` and
-    /// returns the texture with its view: complete once the encoder's
-    /// commands have run, before anything submitted after them binds it.
+    /// returns the texture with its view — its [`SEA_TEXTURE_LEVELS`], the
+    /// colour and depth over the gain: complete once the encoder's
+    /// commands have run, before anything submitted after them binds it —
+    /// and the count of its blind texels, to map once that submit is made
+    /// ([`SeaBlind::map`]).
     pub fn record(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         job: &SeaDeriveJob<'_>,
-    ) -> (wgpu::Texture, wgpu::TextureView) {
+    ) -> (wgpu::Texture, wgpu::TextureView, SeaBlind) {
         let side = job.side;
-        let texture = |label, usage| {
+        // The blind count: zero before the passes, copied out after them.
+        let blind = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("tuile sea derive blind"),
+            contents: &[0u8; 4],
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let blind_read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tuile sea derive blind, read back"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let texture = |label, levels, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -252,7 +357,7 @@ impl SeaDerive {
                     height: side,
                     depth_or_array_layers: 1,
                 },
-                mip_level_count: 1,
+                mip_level_count: levels,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: SEA_TEXTURE_FORMAT,
@@ -262,16 +367,28 @@ impl SeaDerive {
         };
         let baked = texture(
             "tuile sea baked",
+            1,
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let out = texture(
             "tuile sea derived",
+            SEA_TEXTURE_LEVELS,
             wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
         );
         let baked_view = baked.create_view(&wgpu::TextureViewDescriptor::default());
         let out_view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        // The passes write a level each through a view of it alone.
+        let level_view = |level| {
+            out.create_view(&wgpu::TextureViewDescriptor {
+                base_mip_level: level,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let colour_view = level_view(0);
+        let gain_view = level_view(1);
         let none: [&wgpu::TextureView; 0] = [];
         let batches: Vec<(&wgpu::Buffer, &[&wgpu::TextureView])> = if job.batches.is_empty() {
             vec![(&self.empty_table, &none[..])]
@@ -318,6 +435,15 @@ impl SeaDerive {
                 wgpu::BindGroupEntry {
                     binding: DERIVE_BAKED_BINDING,
                     resource: wgpu::BindingResource::TextureView(baked),
+                },
+                // Bound to both passes; the bake writes nothing to it.
+                wgpu::BindGroupEntry {
+                    binding: DERIVE_GAIN_BINDING,
+                    resource: wgpu::BindingResource::TextureView(&gain_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: DERIVE_BLIND_BINDING,
+                    resource: blind.as_entire_binding(),
                 },
             ];
             // A side with no neighbour binds the tile's own mask, unread:
@@ -366,7 +492,7 @@ impl SeaDerive {
         }
         {
             let p = params(false);
-            let bg = bind(&p, batches[0].0, &[], &out_view, &baked_view);
+            let bg = bind(&p, batches[0].0, &[], &colour_view, &baked_view);
             {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("tuile sea derive"),
@@ -379,22 +505,33 @@ impl SeaDerive {
             held.push((p, bg));
         }
         drop(held);
-        (out, out_view)
+        encoder.copy_buffer_to_buffer(&blind, 0, &blind_read, 0, 4);
+        (
+            out,
+            out_view,
+            SeaBlind {
+                buffer: blind_read,
+                state: Arc::new(AtomicU8::new(BLIND_UNMAPPED)),
+                texels: side * side,
+            },
+        )
     }
 
     /// [`Self::record`] in an encoder of its own, submitted before this
-    /// returns: what binds the texture next draws the result.
+    /// returns: what binds the texture next draws the result. The blind
+    /// count is asked for; it comes with a later submit.
     pub fn run(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         job: &SeaDeriveJob<'_>,
-    ) -> (wgpu::Texture, wgpu::TextureView) {
+    ) -> (wgpu::Texture, wgpu::TextureView, SeaBlind) {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("tuile sea derive"),
         });
         let out = self.record(device, &mut encoder, job);
         queue.submit([encoder.finish()]);
+        out.2.map();
         out
     }
 }

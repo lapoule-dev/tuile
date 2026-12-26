@@ -26,6 +26,9 @@ bytemuck = { workspace = true }
 futures-util = { workspace = true }
 glam = { workspace = true }
 thiserror = { workspace = true }
+# One warning, said once per sea derived under a drape that leaves part of
+# its tile without a picture (`PreparedDrape::derive_sea_at`).
+tracing = { workspace = true }
 tuile-atmosphere = { version = "0.19.0", path = "../tuile-atmosphere", features = ["wgpu"] }
 tuile-core = { version = "0.19.0", path = "../tuile-core" }
 tuile-sea = { version = "0.19.0", path = "../tuile-sea", features = ["wgpu"] }

@@ -245,21 +245,25 @@ pub const fn sea_side(water: crate::Water, imagery_finer_by: u32) -> u32 {
     }
 }
 
-/// A drape's sea derived on the GPU, `side × side`, RGBA8, one level: the
-/// texture it keeps, and as much again held while it is derived (the
-/// derivation's baked scratch). Nothing crosses from the CPU, so nothing is
-/// staged or transferred; the derivation's work is counted as the blocks a
-/// texture of its side holds, so the encode lane paces derivations as it
-/// paces encodes. The consumer that derives it acknowledges these bytes.
+/// A drape's sea derived on the GPU, `side × side`, RGBA8, two levels —
+/// the colour and depth, and under them at half the side the gain that
+/// matches the tone of the imagery seen through the water to the
+/// neighbours' — a quarter again: the texture it keeps, and a level's
+/// worth held while it is derived (the derivation's baked scratch).
+/// Nothing crosses from the CPU, so nothing is staged or transferred; the
+/// derivation's work is counted as the blocks a texture of its side holds,
+/// so the encode lane paces derivations as it paces encodes. The consumer
+/// that derives it acknowledges these bytes.
 pub const fn sea_cost(side: u32) -> Cost {
     let side = side as u64;
     let texels = side.saturating_mul(side);
-    let bytes = Bytes(texels.saturating_mul(4));
+    let level = Bytes(texels.saturating_mul(4));
+    let gain = Bytes((side / 2).saturating_mul(side / 2).saturating_mul(4));
     Cost {
-        gpu: bytes,
+        gpu: Bytes(level.0.saturating_add(gain.0)),
         staging: Bytes::ZERO,
         transfer: Bytes::ZERO,
-        transient: bytes,
+        transient: level,
         encode_blocks: side.div_ceil(4).saturating_mul(side.div_ceil(4)),
         compressed: Bytes::ZERO,
         compress_blocks: 0,
