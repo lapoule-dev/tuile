@@ -218,7 +218,9 @@ impl TileRenderer {
             Solid,
             /// Neither writes nor tests depth. What is behind everything.
             Backdrop,
-            /// An ancestor standing in for ground that is not its own.
+            /// An ancestor standing in for ground that is not its own, over
+            /// ground it shares with finer tiles. One alone on its ground is
+            /// drawn as `Solid`: see [`TileRenderer::render_fallback`].
             ///
             /// It **tests** depth and never **writes** it, and it is drawn after
             /// the surfaces that own their ground. Testing is what keeps it on
@@ -807,10 +809,21 @@ impl TileRenderer {
     /// that terrain's triangulation is — which a depth-tested shell did, in
     /// bands of spikes, because a level-2 tile's flat triangles cut a chord
     /// kilometres below the ellipsoid the shell was following.
-    /// Draws ancestors standing in for ground that is not their own.
+    /// Draws ancestors standing in for ground that is not their own, after the
+    /// surfaces that own theirs.
     ///
-    /// **After** the surfaces that own their ground, testing depth and never
-    /// writing it. Both halves matter and each was got wrong once:
+    /// **One that is the only surface on its ground is drawn as ground**: by
+    /// depth, which it writes. That is every ancestor cut to what is missing
+    /// (`tuile_core::stitch::plan_cut`), or with nothing finer drawn within
+    /// it. Nothing is there for it to paint over, and what is behind it must
+    /// be hidden: the mark says which pixels owned ground took, not which
+    /// ground, and an ancestor kept out of all of them let a valley be seen
+    /// through the mountain in front of it, in holes with straight tile edges.
+    ///
+    /// **The others share their ground** with finer tiles (a mesh the stitch
+    /// cannot cut, or a pump that stitches nothing): kept out of every pixel
+    /// owned, testing depth and never writing it. Both halves matter and each
+    /// was got wrong once:
     ///
     /// - drawn with the shell, taking no part in depth, a fallback paints
     ///   through the planet. Not the tile — back-face culling removes that —
@@ -820,28 +833,30 @@ impl TileRenderer {
     /// - writing depth, a fallback blocks the surfaces that own the ground it
     ///   is only borrowing.
     ///
-    /// What this does not fix, said plainly: where a coarse ancestor's surface
-    /// rises *above* the fine tiles under it — which real relief does — it still
-    /// passes `Less` and paints over them. Testing depth cannot express "lose to
-    /// that surface but be occluded by it"; only a per-pixel mark can, and that
-    /// is a stencil the depth format does not currently carry.
+    /// What this does not fix, said plainly: such an ancestor gives way to owned
+    /// ground *behind* it too. Neither depth nor the mark can express "lose to
+    /// that surface, hide this one".
     pub fn render_fallback<'t>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         tiles: impl Iterator<Item = &'t PreparedTile>,
     ) {
+        let ground = self.ground();
+        let (alone, sharing): (Vec<_>, Vec<_>) = tiles.partition(|t| t.alone);
         pass.set_stencil_reference(OWNED);
-        pass.set_pipeline(&self.ground().fallback);
         pass.set_bind_group(0, &self.view_bg, &[]);
         pass.set_bind_group(3, &self.ground_air_bg, &[]);
-        for tile in tiles {
-            pass.set_bind_group(1, &tile.tile_bg, &[]);
-            for mesh in &tile.meshes {
-                let Some(first) = mesh.material_bgs.first() else {
-                    continue;
-                };
-                pass.set_bind_group(2, first, &[]);
-                draw_mesh(pass, &tile.tile_bg, mesh);
+        for (pipeline, tiles) in [(&ground.pipeline, alone), (&ground.fallback, sharing)] {
+            pass.set_pipeline(pipeline);
+            for tile in tiles {
+                pass.set_bind_group(1, &tile.tile_bg, &[]);
+                for mesh in &tile.meshes {
+                    let Some(first) = mesh.material_bgs.first() else {
+                        continue;
+                    };
+                    pass.set_bind_group(2, first, &[]);
+                    draw_mesh(pass, &tile.tile_bg, mesh);
+                }
             }
         }
     }

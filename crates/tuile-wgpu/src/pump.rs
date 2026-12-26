@@ -354,6 +354,15 @@ fn touches(a: (u32, u64, u64), b: (u32, u64, u64)) -> bool {
     ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1
 }
 
+/// Whether `cell` is a finer cell of the grid inside `of`, both given as
+/// level, x, y.
+fn within(cell: (u32, u64, u64), of: (u32, u64, u64)) -> bool {
+    cell.0 > of.0 && {
+        let up = cell.0 - of.0;
+        (cell.1 >> up, cell.2 >> up) == (of.1, of.2)
+    }
+}
+
 /// How many seas a frame derives, at most ([`ContentPump::set_sea_pacing`]):
 /// each is a compute pass over the drape's imagery and four masks, a
 /// fraction of a millisecond.
@@ -722,9 +731,11 @@ impl ContentPump {
                     }
                 });
                 let level = self.level(*id);
+                let alone = plan.cut.is_some() || !located.iter().any(|(_, c)| within(*c, *cell));
                 let mut resized = None;
                 if let Some(tile) = self.prepared.get_mut(id) {
                     let before = tile.gpu_bytes;
+                    tile.alone = alone;
                     if tile.restitch(gpu, plan, eye, driver, now) {
                         m.restitched.inc();
                     }
@@ -745,6 +756,7 @@ impl ContentPump {
                 if exact.binary_search(id).is_err() {
                     if let Some(tile) = self.prepared.get_mut(id) {
                         let before = tile.gpu_bytes;
+                        tile.alone = false;
                         tile.restitch(gpu, &nothing, eye, None, now);
                         resized.push((*id, before, tile.gpu_bytes));
                     }

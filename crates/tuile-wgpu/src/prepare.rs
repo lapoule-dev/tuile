@@ -459,6 +459,12 @@ pub struct PreparedTile {
     source: Vec<DecodedMesh>,
     /// How the tile is stitched: see [`Self::restitch`].
     stitching: Stitching,
+    /// Whether what the tile draws is ground no finer tile drawn is on:
+    /// drawn whole with none within it, or cut to what they leave
+    /// (`tuile_core::stitch::plan_cut`). An ancestor standing in is then the
+    /// one surface there, and is drawn as such
+    /// ([`crate::TileRenderer::render_fallback`]).
+    pub(crate) alone: bool,
     /// The lattice point the uniform's model is placed against, and the
     /// render origin its remainder is for (`tuile_core::stitch::placed`).
     ///
@@ -1414,6 +1420,7 @@ pub(crate) fn prepare_in(
         edges,
         cell,
         source,
+        alone: false,
         stitching: Stitching::default(),
         origin_ecef: content.local_origin_ecef,
         transform_local: content.transform_local,

@@ -80,6 +80,17 @@ fn ground(lon: f64, lat: f64) -> f64 {
 
 /// A tile tessellated `steps × steps`, following [`ground`].
 fn relief_mesh(rect: &GeoRect, steps: usize) -> QuantizedMesh {
+    surface_mesh(rect, steps, RELIEF, &ground)
+}
+
+/// A tile tessellated `steps × steps`, following `surface`, whose heights are
+/// within `range` metres of the ellipsoid.
+fn surface_mesh(
+    rect: &GeoRect,
+    steps: usize,
+    range: f64,
+    surface: &dyn Fn(f64, f64) -> f64,
+) -> QuantizedMesh {
     let (lon, lat) = rect.center();
     let c = geodetic_to_ecef(Geodetic {
         lon,
@@ -97,11 +108,11 @@ fn relief_mesh(rect: &GeoRect, steps: usize) -> QuantizedMesh {
             // Normalised into the header's own range, which `to_decoded`
             // undoes — so every mesh here must declare the same range or the
             // same normalised value would mean different metres.
-            let metres = ground(
+            let metres = surface(
                 rect.west + fu * rect.width(),
                 rect.south + fv * rect.height(),
             );
-            height.push((metres + RELIEF) / (2.0 * RELIEF));
+            height.push((metres + range) / (2.0 * range));
         }
     }
     let mut indices = Vec::with_capacity(steps * steps * 6);
@@ -116,8 +127,8 @@ fn relief_mesh(rect: &GeoRect, steps: usize) -> QuantizedMesh {
     QuantizedMesh {
         header: Header {
             center: [c.x, c.y, c.z],
-            min_height: -RELIEF as f32,
-            max_height: RELIEF as f32,
+            min_height: -range as f32,
+            max_height: range as f32,
             bounding_sphere_center: [c.x, c.y, c.z],
             bounding_sphere_radius: 1.0e6,
             horizon_occlusion: [0.0; 3],
@@ -161,7 +172,17 @@ fn painted(colour: [u8; 3], key: u64) -> ImageryLayer {
 
 fn content(tile: TileId, steps: usize, colour: [u8; 3], key: u64) -> DecodedTileContent {
     let rect = rect_of(tile);
-    let mut c = to_decoded(&relief_mesh(&rect, steps), &rect, skirt_height(&rect));
+    painted_content(&relief_mesh(&rect, steps), &rect, colour, key)
+}
+
+/// `mesh` over `rect`, in one flat colour.
+fn painted_content(
+    mesh: &QuantizedMesh,
+    rect: &GeoRect,
+    colour: [u8; 3],
+    key: u64,
+) -> DecodedTileContent {
+    let mut c = to_decoded(mesh, rect, skirt_height(rect));
     for mesh in &mut c.meshes {
         mesh.material.base_color_texture = None;
     }
@@ -410,6 +431,76 @@ fn an_ancestor_drawn_for_a_late_sibling_does_not_show_over_the_others() {
          won by the ancestor drawn for its late sibling — two surfaces on one \
          patch of ground, decided per pixel. That is the interleaving of sharp \
          and blurry imagery in ragged outlines that follow the relief."
+    );
+}
+
+/// **An ancestor standing in hides the ground behind it.**
+///
+/// The other half of the rule above, and the one that was missing: the mark a
+/// tile leaves says "this ground is mine", and it was read as "this *pixel* is
+/// mine". Seen from low over relief the two differ. A mountain whose own tile
+/// has not landed is drawn by its ancestor; the valley behind it is there, has
+/// stamped its pixels, and was seen **through** the mountain, in holes with
+/// straight tile edges, for as long as the load took. Nothing counted it:
+/// no tile was lost, none was bare.
+///
+/// The fixture: a ridge higher than the eye, in the quarter of an ancestor
+/// whose tile is late, and flat ground in the quarter behind it, which has
+/// arrived. The middle of the frame looks at the flat ground, through the
+/// ridge.
+#[test]
+fn an_ancestor_standing_in_hides_the_ground_behind_it() {
+    let Some(gpu) = gpu() else { return };
+
+    const RIDGE: f64 = 30_000.0;
+    let ancestor = TileId::from_terrain(8, 130, 90);
+    let (az, ax, ay) = ancestor.terrain_coord();
+    let child = |i: u64, j: u64| TileId::from_terrain(az + 1, ax * 2 + i, ay * 2 + j);
+    // The late one is the nearer to an eye in the east that looks west.
+    let (late, behind) = (child(1, 1), child(0, 1));
+
+    let whole = rect_of(ancestor);
+    let ridge = |lon: f64, _: f64| {
+        let across = (lon - whole.west) / whole.width();
+        if (0.7..0.8).contains(&across) {
+            RIDGE
+        } else {
+            0.0
+        }
+    };
+    let tile = |id: TileId, steps, colour, key, height: &dyn Fn(f64, f64) -> f64| {
+        let rect = rect_of(id);
+        painted_content(
+            &surface_mesh(&rect, steps, RIDGE, height),
+            &rect,
+            colour,
+            key,
+        )
+    };
+    let mut stream = Scripted::new(vec![
+        mesh(ancestor, 1, tile(ancestor, 16, ANCESTOR_COLOUR, 0, &ridge)),
+        mesh(behind, 2, tile(behind, 8, CHILD_COLOUR, 1, &|_, _| 0.0)),
+        select(vec![exact(behind), fallback(ancestor, &[late])], 1),
+    ]);
+
+    let (lon, lat) = rect_of(behind).center();
+    let at = |lon: f64, height: f64| geodetic_to_ecef(Geodetic { lon, lat, height });
+    let look_at = at(lon, 0.0);
+    let eye = at(whole.west + 1.05 * whole.width(), RIDGE / 2.0);
+    let mut pump = ContentPump::new(eye);
+    pump.pump(&mut stream, &gpu, FrameDeadline::UNBOUNDED);
+
+    let pixels = render(&gpu, &mut pump, eye, look_at);
+    let (lo, hi) = (SIZE * 7 / 16, SIZE * 9 / 16);
+    let hiding = ancestor_pixels(&pixels, lo, hi);
+    let area = u64::from(hi - lo) * u64::from(hi - lo);
+    assert_eq!(
+        hiding,
+        area,
+        "the ground behind a ridge was seen through it at {} pixels of {area}: \
+         the ancestor standing in for the ridge's own tile gave way to ground \
+         that is not its own, but behind it",
+        area - hiding,
     );
 }
 
