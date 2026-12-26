@@ -52,20 +52,54 @@ impl WorldGeoid {
     }
 
     /// The geoid's height above the ellipsoid at a point (degrees), metres:
-    /// bilinear between the four nodes around it.
+    /// bilinear between the four nodes around it. NaN for a point that is
+    /// not a number or not finite, which computes and keeps no node.
+    ///
+    /// A node not yet kept is computed with the map unlocked (half a
+    /// millisecond each), so readers on other threads are not held behind
+    /// it; two threads may compute the same node, to the same bits, and the
+    /// first kept is the one both read.
     pub fn undulation(&self, lon_deg: f64, lat_deg: f64) -> f64 {
+        if !(lon_deg.is_finite() && lat_deg.is_finite()) {
+            return f64::NAN;
+        }
         let x = (lon_deg + 180.0).rem_euclid(360.0) / NODE_STEP_DEG;
         let y = (lat_deg.clamp(-90.0, 90.0) + 90.0) / NODE_STEP_DEG;
         let (i, j) = (x.floor() as i64, (y.floor() as i64).min(NODE_ROWS - 1));
         let (fx, fy) = (x - i as f64, y - j as f64);
-        let mut nodes = self.lock();
-        let mut node = |i: i64, j: i64| {
-            let key = (i.rem_euclid(NODES_AROUND), j);
-            *nodes.entry(key).or_insert_with(|| node_undulation(key))
-        };
-        let south = node(i, j) * (1.0 - fx) + node(i + 1, j) * fx;
-        let north = node(i, j + 1) * (1.0 - fx) + node(i + 1, j + 1) * fx;
+        // South-west, south-east, north-west, north-east.
+        let keys = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)]
+            .map(|(i, j)| (i.rem_euclid(NODES_AROUND), j));
+        let [sw, se, nw, ne] = self.nodes_at(keys);
+        let south = sw * (1.0 - fx) + se * fx;
+        let north = nw * (1.0 - fx) + ne * fx;
         south * (1.0 - fy) + north * fy
+    }
+
+    /// The values of four nodes: those kept read under the lock, the others
+    /// computed outside it, then kept.
+    fn nodes_at(&self, keys: [(i64, i64); 4]) -> [f64; 4] {
+        let kept = {
+            let nodes = self.lock();
+            keys.map(|key| nodes.get(&key).copied())
+        };
+        let mut values = [0.0; 4];
+        let mut computed = [None; 4];
+        for (k, was) in kept.iter().enumerate() {
+            match was {
+                Some(v) => values[k] = *v,
+                None => computed[k] = Some(node_undulation(keys[k])),
+            }
+        }
+        if computed.iter().any(Option::is_some) {
+            let mut nodes = self.lock();
+            for (k, fresh) in computed.iter().enumerate() {
+                if let Some(v) = fresh {
+                    values[k] = *nodes.entry(keys[k]).or_insert(*v);
+                }
+            }
+        }
+        values
     }
 
     /// The model's own value at a point, from its spherical harmonics, with
@@ -145,6 +179,60 @@ mod tests {
         assert_eq!(east.to_bits(), west.to_bits());
         // On a node, the node.
         assert_eq!(geoid.undulation(0.0, 0.0), WorldGeoid::exact(0.0, 0.0));
+    }
+
+    /// A point that is not a number gives NaN and keeps no node.
+    #[test]
+    fn a_point_that_is_not_a_number_keeps_no_node() {
+        let geoid = WorldGeoid::new();
+        for (lon, lat) in [
+            (f64::NAN, 45.0),
+            (6.0, f64::NAN),
+            (f64::INFINITY, 45.0),
+            (6.0, f64::NEG_INFINITY),
+        ] {
+            assert!(geoid.undulation(lon, lat).is_nan(), "{lon}, {lat}");
+        }
+        assert_eq!(geoid.nodes(), 0);
+        assert!(geoid.undulation(6.0, 45.0).is_finite());
+        assert_eq!(geoid.nodes(), 4);
+    }
+
+    /// Nodes computed with the map unlocked, by threads reading at once,
+    /// give the bits one thread reading alone gets, and are kept once.
+    #[test]
+    fn readers_at_once_read_what_one_reader_reads() {
+        let points: Vec<(f64, f64)> = (0..40)
+            .map(|k| (6.0 + k as f64 * 0.03, 45.0 + k as f64 * 0.02))
+            .collect();
+        let alone = WorldGeoid::new();
+        let expected: Vec<u64> = points
+            .iter()
+            .map(|&(lon, lat)| alone.undulation(lon, lat).to_bits())
+            .collect();
+        let shared = WorldGeoid::new();
+        std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        points
+                            .iter()
+                            .map(|&(lon, lat)| shared.undulation(lon, lat).to_bits())
+                            .collect::<Vec<u64>>()
+                    })
+                })
+                .collect();
+            for reader in readers {
+                assert_eq!(reader.join().expect("reader"), expected);
+            }
+        });
+        assert_eq!(shared.nodes(), alone.nodes());
+        // On a node, the series itself.
+        let (lon, lat) = (6.25, 45.5);
+        assert_eq!(
+            shared.undulation(lon, lat).to_bits(),
+            WorldGeoid::exact(lon, lat).to_bits()
+        );
     }
 
     /// The cost of a point from the series and from the node grid, warm:
