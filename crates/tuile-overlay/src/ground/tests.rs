@@ -338,12 +338,18 @@ fn a_budgeted_placement_never_drops_a_mesh() {
     // A placed set at a version that stands leaves nothing to do.
     placer.place(&ground, Some(4));
     assert!(!placer.pending());
-    // Nor does a set cleared before it was placed.
+    // Clearing placed meshes is pending until a placement says they went.
+    placer.clear("posts");
+    assert!(placer.pending(), "placed meshes let go");
+    assert!(placer.place(&ground, Some(4)));
+    assert!(!placer.pending());
+    // A layer cleared before it was placed leaves nothing: nothing of it
+    // was drawn, so nothing is left to take off.
     placer
-        .set("posts", vec![on_the_ground(&RIBBON)])
+        .set("fresh", vec![on_the_ground(&RIBBON)])
         .expect("whole");
     assert!(placer.pending());
-    placer.clear("posts");
+    placer.clear("fresh");
     assert!(!placer.pending(), "nothing left to place");
 }
 
