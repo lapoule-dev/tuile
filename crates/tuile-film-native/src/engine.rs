@@ -562,7 +562,7 @@ pub fn film_prefix(packs: &str, rendering: &Rendering) -> String {
 #[cfg(test)]
 const FROZEN_DEFAULT_LOOK: &str = "ff9e7af3dbfa95e5";
 
-const LATER_FIELDS: [&str; 15] = [
+const LATER_FIELDS: [&str; 18] = [
     // A film from a tape: no scene, the films there were.
     ", scene: None",
     ", clock: None",
