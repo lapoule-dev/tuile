@@ -449,7 +449,7 @@ impl Tape {
 
     /// Opens a path for a **session** — a recording to be opened wherever
     /// it is looked at, a page's reader included: its chunks are not
-    /// compressed ([`portable_writer`]). Everything else is
+    /// compressed (`portable_writer`). Everything else is
     /// [`Tape::recording`]'s: the journal beside it, the frames run-length
     /// coded, the file closed by [`Tape::finish`].
     ///
