@@ -398,3 +398,36 @@ fn a_faulty_grounded_mesh_is_refused_whole() {
     assert_eq!(placer.meshes().cloned().collect::<Vec<_>>(), before);
     assert_eq!(place(&past, &ground), None, "never placed in part");
 }
+
+/// Clearing a layer, or setting it again — empty included — makes the next
+/// placement say the drawn meshes changed, even on a ground that stands:
+/// a renderer that uploads on change never keeps drawing what was let go.
+#[test]
+fn letting_placed_meshes_go_is_a_change() {
+    let ground = TestGround::new(slope);
+    let mut placer = Placer::default();
+    placer
+        .set("ribbon", vec![on_the_ground(&RIBBON)])
+        .expect("whole");
+    assert!(placer.place(&ground, None));
+    assert!(!placer.place(&ground, None), "the same ground, nothing new");
+
+    placer.clear("ribbon");
+    assert!(placer.pending(), "the change is the next call's to say");
+    assert!(placer.place(&ground, None), "cleared");
+    assert_eq!(placer.meshes().count(), 0);
+    assert!(!placer.pending());
+    assert!(!placer.place(&ground, None), "said once");
+
+    placer
+        .set("ribbon", vec![on_the_ground(&RIBBON)])
+        .expect("whole");
+    assert!(placer.place(&ground, None));
+    placer.set("ribbon", Vec::new()).expect("empty is a set");
+    assert!(placer.place(&ground, None), "set empty");
+    assert_eq!(placer.meshes().count(), 0);
+
+    // Clearing what was never placed changes nothing drawn.
+    placer.clear("never");
+    assert!(!placer.place(&ground, None));
+}

@@ -322,12 +322,18 @@ pub struct Placer {
     /// Meshes are left to place on the ground already given: set since the
     /// last [`Self::place`], or not reached by its share of vertices.
     pending: bool,
+    /// Placed meshes were let go since the last [`Self::place`] — their
+    /// layer cleared, or set again — so [`Self::meshes`] changed whatever
+    /// that call places.
+    dropped: bool,
 }
 
 impl Placer {
     /// Replaces `layer` with `meshes`, to be placed at the next
     /// [`Self::place`]. A faulty mesh refuses the whole set: the layer keeps
-    /// what it had, and is never placed in part.
+    /// what it had, and is never placed in part. Placed meshes the layer
+    /// held are let go, and the next [`Self::place`] says so — an empty
+    /// `meshes` included.
     pub fn set(&mut self, layer: &str, meshes: Vec<GroundedMesh>) -> Result<(), &'static str> {
         if let Some(fault) = meshes.iter().find_map(GroundedMesh::fault) {
             return Err(fault);
@@ -343,7 +349,10 @@ impl Placer {
             })
             .collect();
         match self.layers.iter_mut().find(|(name, _)| name == layer) {
-            Some((_, meshes)) => *meshes = held,
+            Some((_, meshes)) => {
+                self.dropped |= meshes.iter().any(|h| h.placed.is_some());
+                *meshes = held;
+            }
             None => self.layers.push((layer.to_owned(), held)),
         }
         self.seen = None;
@@ -351,9 +360,17 @@ impl Placer {
         Ok(())
     }
 
-    /// Forgets `layer`. Clearing a layer never set does nothing.
+    /// Forgets `layer`: the next [`Self::place`] says [`Self::meshes`]
+    /// changed when the layer held a placed mesh. Clearing a layer never set
+    /// does nothing.
     pub fn clear(&mut self, layer: &str) {
-        self.layers.retain(|(name, _)| name != layer);
+        let mut dropped = false;
+        self.layers.retain(|(name, meshes)| {
+            let gone = name == layer;
+            dropped |= gone && meshes.iter().any(|h| h.placed.is_some());
+            !gone
+        });
+        self.dropped |= dropped;
     }
 
     /// Whether no layer holds a mesh.
@@ -363,7 +380,8 @@ impl Placer {
 
     /// Places on `ground` every mesh whose ground changed since it was last
     /// placed, and those not placed yet; says whether [`Self::meshes`]
-    /// changed.
+    /// changed — by this call, or by a layer cleared or set again since the
+    /// last one.
     ///
     /// Nothing is asked of the ground while its version is the one every
     /// mesh was brought up to date against. A mesh whose ground is not all
@@ -376,11 +394,12 @@ impl Placer {
     /// whose every frame is exact, gives none.
     pub fn place(&mut self, ground: &dyn DrawnGround, vertices: Option<usize>) -> bool {
         let version = ground.version();
+        let dropped = std::mem::take(&mut self.dropped);
         if self.seen == Some(version) {
-            return false;
+            return dropped;
         }
         let mut spent = 0usize;
-        let mut changed = false;
+        let mut changed = dropped;
         let mut whole = true;
         for (_, meshes) in &mut self.layers {
             for held in meshes.iter_mut() {
@@ -422,9 +441,10 @@ impl Placer {
     /// changes keeps drawing while it is true, so that a change spread over
     /// several calls is finished without waiting for another reason to draw.
     /// A mesh waiting for a height no ground gives yet is not pending: it is
-    /// placed when the ground changes.
+    /// placed when the ground changes. Placed meshes let go since the last
+    /// call are: that call is what says they are gone.
     pub fn pending(&self) -> bool {
-        self.pending && !self.is_empty()
+        (self.pending && !self.is_empty()) || self.dropped
     }
 
     /// Every mesh that has a placement, layer by layer in the order the
