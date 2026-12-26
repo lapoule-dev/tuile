@@ -17,17 +17,19 @@ use wgpu::util::DeviceExt;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ViewUniform {
     pub view_proj: [f32; 16],
-    /// Direction the light travels, normalized, w unused.
+    /// Direction the light travels, normalized (xyz); w = the sine of the
+    /// twilight's depth when the ground's own day and night are stated, 0
+    /// otherwise ([`ViewUniform::with_day_night`]).
     pub sun_dir: [f32; 4],
-    /// x = ambient term; y = the diagnostic view (0 the real picture); z =
-    /// the tiles' outlines over the real picture when 1 (the levels written
-    /// on the tiles are read against them); w = the brightness by day.
+    /// x = ambient term, or the brightness by night when the ground's own day
+    /// and night are stated; y = the diagnostic view (0 the real picture); z
+    /// = the tiles' outlines over the real picture when 1 (the levels written
+    /// on the tiles are read against them); w = the brightness by day when
+    /// they are stated, unused otherwise.
     ///
-    /// With w at 0 the ground's light is the ambient term and the sun's
-    /// height over it. Above 0 the ground has one brightness by day, w, and
-    /// one by night, x, either of which may be more than 1; it goes from one
-    /// to the other between sunset and the sun six degrees down. The
-    /// physical atmosphere, when set, lights the ground instead of both.
+    /// Without a day and night stated, the ground's light is the ambient term
+    /// and the sun's height over the facet. The physical atmosphere, when set
+    /// ([`TileRenderer::set_sky`]), lights the ground instead of either.
     pub params: [f32; 4],
     /// The air between the eye and the ground. Off by default — a scene that is
     /// not a planet has no air in it, and the model is
@@ -55,6 +57,71 @@ struct GroundUniform {
     view: ViewUniform,
     /// [`crate::SteepFaces::uniform`]; zeroes read every photograph as it is.
     steep: [[f32; 4]; 2],
+}
+
+/// The ground's own day and night, for a ground drawn without a physical
+/// atmosphere: one brightness by day, one by night, and a twilight between
+/// them, read on the sun's elevation over the local vertical.
+///
+/// With `e` the sine of the sun's elevation over the local horizon and `t`
+/// the sine of [`DayNight::twilight`], the ground's colour is multiplied by
+/// `night + (day - night) * s((e + t) / t)`, where `s(u) = 3u² - 2u³` on
+/// `u` clamped to 0..1: the night's brightness once the sun is the
+/// twilight's depth under the horizon, the day's from the horizon up, and
+/// in between a curve continuous with a continuous slope, rising with the
+/// sun — no step anywhere. The local vertical is the planet's under the eye
+/// ([`AerialPerspective::earth`], as the air reads it), never a facet's: a
+/// slope turned from a high sun is in the day.
+///
+/// The physical atmosphere is the reference: where one is set
+/// ([`TileRenderer::set_sky`]), its own sunset and twilight light the
+/// ground, and this changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DayNight {
+    /// The factor the ground's colour is shown at by day; may be above 1.
+    pub day: f32,
+    /// The factor by night; may be above 1.
+    pub night: f32,
+    /// The twilight's depth, radians: how far under the local horizon the
+    /// sun goes between the day's brightness and the night's. Above 0, or
+    /// no day and night are stated.
+    pub twilight: f32,
+}
+
+impl DayNight {
+    /// Civil twilight, the sun 6° under the horizon: the twilight's depth
+    /// by default.
+    pub const CIVIL_TWILIGHT: f32 = 6.0 * std::f32::consts::PI / 180.0;
+
+    /// A day and a night of these brightnesses, over a civil twilight.
+    pub fn new(day: f32, night: f32) -> Self {
+        Self {
+            day,
+            night,
+            twilight: Self::CIVIL_TWILIGHT,
+        }
+    }
+}
+
+impl ViewUniform {
+    /// This view with the ground's own day and night stated, or not stated
+    /// (`None`: the ambient term and the sun's height over the facet, as
+    /// before). A twilight that is not above 0 states none. Per frame, as
+    /// the whole view is.
+    pub fn with_day_night(mut self, day_night: Option<DayNight>) -> Self {
+        match day_night {
+            Some(d) if d.twilight > 0.0 => {
+                self.params[0] = d.night;
+                self.params[3] = d.day;
+                self.sun_dir[3] = d.twilight.min(std::f32::consts::FRAC_PI_2).sin();
+            }
+            _ => {
+                self.params[3] = 0.0;
+                self.sun_dir[3] = 0.0;
+            }
+        }
+        self
+    }
 }
 
 /// Debug line vertex (bounding volumes).

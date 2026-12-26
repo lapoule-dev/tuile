@@ -5,11 +5,13 @@
 
 struct ViewUniform {
     view_proj: mat4x4f,
-    // xyz = direction the light travels (normalized), w unused.
+    // xyz = direction the light travels (normalized); w = the sine of the
+    // twilight's depth when the ground's own day and night are stated
+    // (`DayNight`), 0 otherwise.
     sun_dir: vec4f,
-    // x = ambient amount, or the brightness by night when w is above 0;
-    // y = the diagnostic view; z = the tiles' outlines; w = the brightness
-    // by day.
+    // x = ambient amount, or the brightness by night when the ground's own
+    // day and night are stated; y = the diagnostic view; z = the tiles'
+    // outlines; w = the brightness by day when they are stated.
     params: vec4f,
     // Aerial perspective. Mirrors tuile_atmosphere::AerialPerspective field for
     // field; that crate owns the physics, this only spends it.
@@ -335,9 +337,6 @@ fn grain(p: vec3f) -> f32 {
     return (grain_at(p, view.steep_cells.x) + 0.5 * grain_at(p, view.steep_cells.y)) / 1.5;
 }
 
-/// sin(6°): between day and night, from sunset to the sun six degrees down.
-const TWILIGHT: f32 = 0.10452846;
-
 /// Diagnostic views, selected by `view.params.y`. Zero is the real picture.
 ///
 /// They exist because "there is black on the globe" is not a diagnosis: a black
@@ -554,13 +553,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         }
         n = normalize(in.world - centre);
     }
-    let height = dot(n, -view.sun_dir.xyz);
-    let lambert = max(height, 0.0);
+    let lambert = max(dot(n, -view.sun_dir.xyz), 0.0);
     let ambient = view.params.x;
+    // The ground's own day and night (`DayNight`), stated where the sine of
+    // the twilight's depth (`sun_dir.w`) is above 0: read on the sun's
+    // elevation over the local vertical — the planet's under the eye, as the
+    // air reads it, never a facet's, so that a slope turned from a high sun
+    // is still in the day — from the night's brightness (x) to the day's
+    // (w), smoothly over the twilight. Drawn only where no physical
+    // atmosphere is set: with one, the air below lights the ground and this
+    // is never read.
+    let up = normalize(in.world - view.air.earth.xyz);
+    let elevation = dot(up, -view.sun_dir.xyz);
+    let twilight = view.sun_dir.w;
     let light = select(
         ambient + (1.0 - ambient) * lambert,
-        mix(ambient, view.params.w, smoothstep(-TWILIGHT, 0.0, height)),
-        view.params.w > 0.0,
+        mix(ambient, view.params.w, smoothstep(-twilight, 0.0, elevation)),
+        twilight > 0.0,
     );
 
     let mode = view.params.y;
