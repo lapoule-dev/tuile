@@ -32,6 +32,20 @@ pub(super) struct Pointer {
     pub(super) chord: bool,
 }
 
+/// The detail a page asks for (`Command::Detail`), as the views keep it:
+/// within [0.25, 4]; `None` for one that is no number above 0, the
+/// profile's own rule.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(super) fn detail_asked(times: f64) -> Option<f64> {
+    (times.is_finite() && times > 0.0).then_some(times.clamp(0.25, 4.0))
+}
+
+/// The scale a view's need is counted in: the display's, over the detail
+/// asked for — twice the detail, each pixel counting as two.
+pub(super) fn need_scale(display: f64, detail: Option<f64>) -> f64 {
+    display / detail.unwrap_or(1.0)
+}
+
 /// What the debug keys have switched on.
 ///
 /// Named on every status line rather than only when it changes: a diagnostic
@@ -293,5 +307,31 @@ impl App {
     #[cfg(feature = "control")]
     pub(crate) fn point_at(&mut self, at: (f64, f64)) {
         self.pointer.cursor = at;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page's detail is kept within [0.25, 4], and one that is no number
+    /// above 0 gives the profile's rule back.
+    #[test]
+    fn a_pages_detail_is_bounded() {
+        assert_eq!(detail_asked(2.0), Some(2.0));
+        assert_eq!(detail_asked(100.0), Some(4.0));
+        assert_eq!(detail_asked(0.01), Some(0.25));
+        for refused in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(detail_asked(refused), None, "{refused}");
+        }
+    }
+
+    /// Twice the detail counts each pixel as two: the need's scale halves;
+    /// none asked, the display's.
+    #[test]
+    fn detail_divides_the_needs_scale() {
+        assert_eq!(need_scale(2.0, None), 2.0);
+        assert_eq!(need_scale(2.0, Some(2.0)), 1.0);
+        assert_eq!(need_scale(1.0, detail_asked(0.5)), 2.0);
     }
 }

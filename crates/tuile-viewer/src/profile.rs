@@ -41,6 +41,12 @@ const MIB: u64 = 1024 * 1024;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const TAB_HEAP_BYTES: u64 = 2048 * MIB;
 
+/// The least graphics memory a page's ground is given, bytes, whatever it
+/// states: what a browser that says nothing of its memory gets as a phone
+/// (`Profile::browser(true, None)`, some 160 MiB and above).
+#[cfg(any(target_arch = "wasm32", test))]
+const PAGE_FLOOR: u64 = 160 * MIB;
+
 /// What a page's own heap holds of the ground at most, bytes, on a graphics
 /// budget of `gpu_bytes`: the meshes' CPU copies, which the page keeps —
 /// at most the terrain's and the 3D Tiles' ceilings of that budget
@@ -171,7 +177,7 @@ impl Profile {
     /// The desktop application: a quarter of the machine's memory for the
     /// GPU's ground, between 1 and 4 GiB — what unified memory carries
     /// beside a compositor and a browser.
-    /// A page's is [`Self::browser`].
+    /// A page's is `Self::browser`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn desktop() -> Self {
         Self::desktop_with(crate::device::memory().physical)
@@ -261,19 +267,7 @@ impl Profile {
     /// the worker, which has one thread.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn browser(handheld: bool, memory_gib: Option<f64>) -> Self {
-        const GIB: f64 = (1u64 << 30) as f64;
-        let base = if handheld {
-            let physical = memory_gib.unwrap_or(4.0).max(1.0) * GIB;
-            Self::handheld(
-                DeviceMemory {
-                    physical: physical as u64,
-                    available: None,
-                },
-                1,
-            )
-        } else {
-            Self::desktop_with((memory_gib.unwrap_or(8.0).max(1.0) * GIB) as u64)
-        };
+        let base = Self::browser_device(handheld, memory_gib);
         // A desktop page near the ground at density 2 wants more than 768 MiB
         // of ground: held at the pool's target there, a drag evicted five
         // thousand tiles in a few seconds and the ground flickered back and
@@ -306,14 +300,75 @@ impl Profile {
         }
     }
 
-    /// The profile with the ground's graphics memory a page states, bounded
-    /// to what a wasm32 heap can hold the meshes' copies of; as it is when
-    /// none is.
+    /// The device a page runs on, as a native session there would be sized:
+    /// a desktop's or a phone's, from the memory the browser reports, before
+    /// a tab's cut (`Self::browser`).
     #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn with_gpu_memory(self, mib: Option<u32>) -> Self {
+    fn browser_device(handheld: bool, memory_gib: Option<f64>) -> Self {
+        const GIB: f64 = (1u64 << 30) as f64;
+        if handheld {
+            let physical = memory_gib.unwrap_or(4.0).max(1.0) * GIB;
+            Self::handheld(
+                DeviceMemory {
+                    physical: physical as u64,
+                    available: None,
+                },
+                1,
+            )
+        } else {
+            Self::desktop_with((memory_gib.unwrap_or(8.0).max(1.0) * GIB) as u64)
+        }
+    }
+
+    /// The most graphics memory a page may state for the ground, bytes: the
+    /// least of what the device gives a session of its kind (the desktop's
+    /// quarter rule or the phone's share, from the memory the browser
+    /// reports) and what a tab's heaps can hold of a budget that large.
+    ///
+    /// A budget puts two things in a wasm32 heap, each growing with it: the
+    /// page keeps the meshes' CPU copies (`page_heap_held`), the worker the
+    /// decoded tier (the budget's decoded target, a quarter of it). The
+    /// heaps' bound is the budget at which the larger of the two fills a
+    /// tab's heap (`TAB_HEAP_BYTES`): today the page's meshes, about 2.6 GiB.
+    /// What else either heap holds is not counted: it is a bound, not a
+    /// target.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn page_gpu_ceiling(handheld: bool, memory_gib: Option<f64>) -> u64 {
+        let probe = 1024 * MIB;
+        let decoded = BudgetConfig::interactive(Bytes(probe)).decoded_target.0;
+        let heaviest = page_heap_held(probe).max(decoded).max(1);
+        let heaps = TAB_HEAP_BYTES * probe / heaviest;
+        Self::browser_device(handheld, memory_gib)
+            .gpu_bytes
+            .min(heaps)
+    }
+
+    /// A page's profile (`Self::browser`) with the ground's graphics memory
+    /// it states, if it does, held to `Self::page_gpu_ceiling`; and the
+    /// statement, bytes, when it was above the ceiling and held to it: what
+    /// the page is told.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn for_a_page(
+        handheld: bool,
+        memory_gib: Option<f64>,
+        stated_mib: Option<u32>,
+    ) -> (Self, Option<u64>) {
+        let ceiling = Self::page_gpu_ceiling(handheld, memory_gib);
+        let profile = Self::browser(handheld, memory_gib).with_gpu_memory(stated_mib, ceiling);
+        let held = stated_mib
+            .map(|mib| u64::from(mib) * MIB)
+            .filter(|stated| *stated > profile.gpu_bytes && *stated > PAGE_FLOOR);
+        (profile, held)
+    }
+
+    /// The profile with the ground's graphics memory a page states, held to
+    /// `ceiling` (`Self::page_gpu_ceiling`) and to the floor a page's own
+    /// profile never goes under; as it is when none is stated.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn with_gpu_memory(self, mib: Option<u32>, ceiling: u64) -> Self {
         match mib {
             Some(mib) => Self {
-                gpu_bytes: (u64::from(mib) * MIB).clamp(160 * MIB, 4096 * MIB),
+                gpu_bytes: (u64::from(mib) * MIB).clamp(PAGE_FLOOR, ceiling.max(PAGE_FLOOR)),
                 ..self
             },
             None => self,
@@ -512,11 +567,73 @@ mod tests {
     /// that states none keeps its profile's.
     #[test]
     fn a_page_may_state_the_grounds_memory() {
+        let ceiling = Profile::page_gpu_ceiling(false, Some(8.0));
         let page = || Profile::browser(false, Some(8.0));
-        assert_eq!(page().with_gpu_memory(None).gpu_bytes, 1536 * MIB);
-        assert_eq!(page().with_gpu_memory(Some(3072)).gpu_bytes, 3072 * MIB);
-        assert_eq!(page().with_gpu_memory(Some(1)).gpu_bytes, 160 * MIB);
-        assert_eq!(page().with_gpu_memory(Some(u32::MAX)).gpu_bytes, 4096 * MIB);
+        assert_eq!(page().with_gpu_memory(None, ceiling).gpu_bytes, 1536 * MIB);
+        assert_eq!(
+            page().with_gpu_memory(Some(1800), ceiling).gpu_bytes,
+            1800 * MIB
+        );
+        assert_eq!(
+            page().with_gpu_memory(Some(1), ceiling).gpu_bytes,
+            PAGE_FLOOR
+        );
+        // Above the ceiling, held to it.
+        assert_eq!(
+            page().with_gpu_memory(Some(u32::MAX), ceiling).gpu_bytes,
+            ceiling
+        );
+    }
+
+    /// The ceiling a page may state is the least of the device's figure and
+    /// what a tab's heaps hold: the page's meshes and the worker's decoded
+    /// tier each fit a tab's heap at it, and no more device gives more than
+    /// the heaps allow.
+    #[test]
+    fn what_a_page_may_state_fits_the_tab_and_the_device() {
+        for (handheld, memory) in [
+            (false, None),
+            (false, Some(4.0)),
+            (false, Some(8.0)),
+            (false, Some(32.0)),
+            (true, Some(2.0)),
+            (true, Some(8.0)),
+        ] {
+            let ceiling = Profile::page_gpu_ceiling(handheld, memory);
+            let device = Profile::browser_device(handheld, memory).gpu_bytes;
+            assert!(ceiling <= device, "{handheld} {memory:?}");
+            assert!(
+                page_heap_held(ceiling) <= TAB_HEAP_BYTES,
+                "{handheld} {memory:?}"
+            );
+            let decoded = BudgetConfig::interactive(Bytes(ceiling)).decoded_target.0;
+            assert!(decoded <= TAB_HEAP_BYTES, "{handheld} {memory:?}");
+            // The figure a page gets unasked is never above what it may ask.
+            assert!(Profile::browser(handheld, memory).gpu_bytes <= ceiling.max(PAGE_FLOOR));
+        }
+        // A desktop of 8 GiB gives a session 2 GiB (its quarter); the heaps
+        // would allow more.
+        assert_eq!(Profile::page_gpu_ceiling(false, Some(8.0)), 2048 * MIB);
+        // However much memory a desktop reports, the heaps bound it.
+        let most = Profile::page_gpu_ceiling(false, Some(64.0));
+        assert!(most < 4096 * MIB && page_heap_held(most) <= TAB_HEAP_BYTES);
+    }
+
+    /// A statement above the ceiling is held to it and said; one within it,
+    /// or none, is not.
+    #[test]
+    fn a_statement_above_the_ceiling_is_held_and_said() {
+        let ceiling = Profile::page_gpu_ceiling(false, Some(8.0));
+        let (profile, held) = Profile::for_a_page(false, Some(8.0), Some(8192));
+        assert_eq!(profile.gpu_bytes, ceiling);
+        assert_eq!(held, Some(8192 * MIB));
+        let (profile, held) = Profile::for_a_page(false, Some(8.0), Some(1800));
+        assert_eq!((profile.gpu_bytes, held), (1800 * MIB, None));
+        let (profile, held) = Profile::for_a_page(true, Some(4.0), None);
+        assert_eq!(profile, Profile::browser(true, Some(4.0)));
+        assert_eq!(held, None);
+        // Under the floor is lifted to it, not "held": nothing to say.
+        assert_eq!(Profile::for_a_page(false, None, Some(1)).1, None);
     }
 
     /// A page fits a wasm32 heap, opens at once on its indicator, draws on

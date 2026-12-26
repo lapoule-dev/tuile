@@ -193,10 +193,7 @@ impl App {
                 }
             }
             #[cfg(target_arch = "wasm32")]
-            Command::Detail(times) => {
-                self.views.detail =
-                    (times.is_finite() && times > 0.0).then_some(times.clamp(0.25, 4.0));
-            }
+            Command::Detail(times) => self.views.detail = super::input::detail_asked(times),
             Command::CopyLink => self.copy_the_link(),
             Command::Snapshot => self.take_a_snapshot(),
             Command::PasteLink => self.go_to_the_copied_link(),

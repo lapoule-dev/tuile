@@ -312,6 +312,45 @@ impl ViewSends {
 mod tests {
     use super::*;
 
+    fn view(x: f64) -> tuile_core::traversal::ViewState {
+        tuile_core::traversal::ViewState::perspective(
+            glam::DVec3::new(x, 0.0, 1_000.0),
+            glam::DVec3::NEG_Z,
+            glam::DVec3::Y,
+            glam::DVec2::new(800.0, 600.0),
+            std::f64::consts::FRAC_PI_3,
+        )
+    }
+
+    /// A page's `picture` says `answered` only of a selection made for the
+    /// views on screen: one made for views the camera has since left does
+    /// not answer them, however late it lands, and a view that stays put
+    /// keeps being answered by every later one.
+    #[test]
+    fn a_picture_is_answered_by_a_selection_for_its_own_views() {
+        let now = Instant::now();
+        let mut sends = ViewSends::default();
+        let here = [view(0.0)];
+        assert!(sends.moved(&here));
+        // The views go out as generation 4.
+        sends.asked_as(4);
+        sends.sent(&here, now);
+        assert!(!sends.answered_by(3), "a selection for earlier views");
+        assert!(sends.answered_by(4));
+        // The same views again: no move, still answered by later ones.
+        assert!(!sends.moved(&here));
+        assert!(sends.answered_by(7));
+        // The camera moves: views out as generation 9.
+        let there = [view(50.0)];
+        assert!(sends.moved(&there));
+        sends.asked_as(9);
+        sends.sent(&there, now);
+        assert!(!sends.answered_by(8), "what was chosen before the move");
+        assert!(sends.answered_by(9));
+        // Two eyes for one: a change of views too.
+        assert!(sends.moved(&[view(50.0), view(51.0)]));
+    }
+
     /// A launch gets full rate for its first seconds, then fifteen frames a
     /// second for as long as it hangs; a running session is never held back.
     #[test]

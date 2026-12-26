@@ -986,7 +986,10 @@ impl App {
     /// asked for (`Command::Detail`) — a finer ground is one whose pixels
     /// count for more.
     pub(super) fn need_scale(&self) -> f64 {
-        self.active.as_ref().map_or(1.0, |a| a.scale) / self.views.detail.unwrap_or(1.0)
+        input::need_scale(
+            self.active.as_ref().map_or(1.0, |a| a.scale),
+            self.views.detail,
+        )
     }
 
     /// Each eye's view, for the traversal: what it is asked to select for.

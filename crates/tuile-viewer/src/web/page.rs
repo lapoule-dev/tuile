@@ -151,8 +151,16 @@ fn start_viewer_with(
     // last chose in the menu, else off — the desktop's order.
     let lighting = options.lighting(|| super::system::lighting_kept(&options.name));
     let handheld = options.profile == ProfileChoice::Handheld;
-    let profile =
-        Profile::browser(handheld, options.device_memory).with_gpu_memory(options.gpu_memory_mib);
+    let (profile, held) =
+        Profile::for_a_page(handheld, options.device_memory, options.gpu_memory_mib);
+    if let Some(stated) = held {
+        tracing::warn!(
+            stated_mib = stated >> 20,
+            given_mib = profile.gpu_bytes >> 20,
+            "the ground's memory the page states is held to what a tab and this device allow"
+        );
+    }
+    super::system::ground_memory(profile.gpu_bytes, held.is_some());
     super::system::tell_every_picture(options.pictures);
     // What a recording in memory may hold at most, from the heap the
     // ground leaves (`crate::recording::memory_ceiling`).

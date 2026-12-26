@@ -196,6 +196,18 @@ pub(crate) fn paste() -> Pasted {
     Pasted::Later
 }
 
+thread_local! {
+    /// The ground's graphics memory, bytes, and whether the page's statement
+    /// was held to it: what `ready` says.
+    static GROUND_MEMORY: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+}
+
+/// The ground's graphics memory the page got, and whether what it stated
+/// was held to it (`crate::profile::Profile::for_a_page`): said with `ready`.
+pub(crate) fn ground_memory(bytes: u64, held: bool) {
+    GROUND_MEMORY.with(|m| m.set((bytes, held)));
+}
+
 /// The window draws: `ready`, with the backend. Or it never will: the note
 /// in the view, and `unsupported`, which the package turns into the typed
 /// error a host catches.
@@ -203,7 +215,12 @@ pub(crate) fn drawing(outcome: Result<&str, &str>) {
     match outcome {
         Ok(backend) => {
             BACKEND.with(|b| *b.borrow_mut() = Some(backend.to_owned()));
-            emit("ready", |o| set(o, "backend", backend));
+            let (bytes, held) = GROUND_MEMORY.with(std::cell::Cell::get);
+            emit("ready", |o| {
+                set(o, "backend", backend);
+                set(o, "gpuMemoryMib", (bytes >> 20) as f64);
+                set(o, "gpuMemoryHeld", JsValue::from_bool(held));
+            });
         }
         Err(why) => {
             super::screen::unsupported(why);
