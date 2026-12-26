@@ -2055,8 +2055,11 @@ impl Budget {
         }
         // A tile's level and item are read by its quadtree parent too when
         // that parent is an ancestor of what is drawn: the stand-in it may
-        // ask for (`Budget::stand_ins_of`). By the id, not the tree: a
-        // child that left the need is read by its parent all the same.
+        // ask for (`Budget::stand_ins_of`); and its membership, when that
+        // parent reads the deficit: a parent whose children load as its
+        // swap's blockers does not fetch its own level (`replacing`). By
+        // the id, not the tree: a child that left the need is read by its
+        // parent all the same.
         if !all {
             let read = dirty.len();
             self.walk(read);
@@ -2064,9 +2067,10 @@ impl Budget {
                 let Some(p) = super::held::geometric_parent(dirty[i]) else {
                     continue;
                 };
-                if tiles
-                    .get(&p)
-                    .is_some_and(|pn| pn.membership == Membership::Ancestor)
+                if self.down.deficit_readers.contains_key(&p)
+                    || tiles
+                        .get(&p)
+                        .is_some_and(|pn| pn.membership == Membership::Ancestor)
                 {
                     dirty.push(p);
                 }

@@ -4616,6 +4616,36 @@ mod stats {
         );
     }
 
+    /// A tile whose replacement is loading — its children wait as the
+    /// blockers of its swap — serves only until they land: its own level,
+    /// a level over the drape it wears, is not worth its restore for that
+    /// time (spec §5.3), however long it has needed it.
+    #[test]
+    fn a_tile_whose_replacement_is_loading_does_not_fetch_its_own_level() {
+        let mut r = Rig::interactive();
+        let a = t(3, 2, 2);
+        r.settle(&drawn_draped(&[a], 3), 20);
+        let kids = children(a);
+        let need = NeedSet {
+            blockers: kids.iter().map(|&k| (k, need(k))).collect(),
+            ..drawn_at_ratio(&[a], 12.)
+        };
+        let began = r.now;
+        let mut d = r.step(&need);
+        assert_eq!(d.stats.deficit.under_tiles(), 1, "a level under its need");
+        while r.now.since(began) < Micros::from_secs(2) {
+            assert!(
+                !d.start.iter().any(|s| s.resource == dr(a, 4))
+                    && !d.deliver.iter().any(|(x, _)| *x == dr(a, 4)),
+                "{RED}: its own level fetched while its children load"
+            );
+            // Its children's loads stay in flight: the swap waits.
+            r.load_where(|x| x.tile() == a);
+            r.upload(&d);
+            d = r.step(&need);
+        }
+    }
+
     /// And a tile whose level moves is not fetched at every one: its dwell
     /// begins again.
     #[test]
