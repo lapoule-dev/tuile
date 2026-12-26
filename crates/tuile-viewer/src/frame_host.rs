@@ -515,10 +515,11 @@ impl OverlayLayers {
         self.grounded.pending()
     }
 
-    /// Whether any grounded layer holds a shape: what decides whether the
-    /// drawn ground is read at all.
+    /// Whether any grounded layer holds a shape, or placed shapes were let
+    /// go that the next placement is to take off the screen: what decides
+    /// whether the grounded shapes are placed at all.
     pub(crate) fn has_grounded(&self) -> bool {
-        !self.grounded.is_empty()
+        !self.grounded.is_empty() || self.grounded.pending()
     }
 
     /// Places the grounded shapes on `ground`, the ground drawn: those whose
@@ -536,9 +537,9 @@ impl OverlayLayers {
         let before = self.layers.len();
         self.layers.retain(|(name, _)| name != layer);
         self.changed |= self.layers.len() != before;
-        let placed = self.grounded.placement();
+        // A grounded layer's placed shapes are let go by the next
+        // placement, which says so (`Placer::place`).
         self.grounded.clear(layer);
-        self.changed |= self.grounded.placement() != placed;
     }
 
     /// Forgets every layer.
@@ -1100,9 +1101,18 @@ mod tests {
         assert!(layers.set_grounded("posts", vec![faulty]).is_err());
         assert_eq!(layers.grounded_placement().placed, 1);
         layers.clear("posts");
-        assert!(layers.changed());
-        assert!(!layers.has_grounded());
         assert!(layers.is_empty());
+        assert!(layers.has_grounded(), "the cleared post is still on screen");
+        assert!(layers.grounded_pending(), "a frame wanted to take it off");
+        layers.place_on(&Flat {
+            height: 130.0,
+            edge,
+            version: 2,
+        });
+        assert!(layers.changed(), "the placement says the post is gone");
+        assert!(layers.taken().is_empty());
+        assert!(!layers.has_grounded());
+        assert!(!layers.grounded_pending());
     }
 
     #[test]
