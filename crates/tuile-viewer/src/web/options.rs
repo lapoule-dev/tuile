@@ -90,6 +90,11 @@ pub(crate) struct Options {
     /// page with a switch of its own.
     #[serde(default = "yes")]
     pub air_toggle: bool,
+    /// Whether the small indicator in the corner is drawn while the view is
+    /// still made of coarser tiles: left out by a page that says so itself,
+    /// from the `loading` event. The launch's own indicator always is.
+    #[serde(default = "yes")]
+    pub refining_indicator: bool,
     /// Which bottom corner the caption — whose pictures these are — keeps to.
     #[serde(default)]
     pub attribution: CaptionSide,
@@ -789,6 +794,14 @@ mod tests {
             ]
         }
     }"#;
+
+    /// The corner's indicator is drawn unless the page says it has its own.
+    #[test]
+    fn a_page_may_leave_the_refining_indicator_out() {
+        assert!(options(CATALOG).expect("a page").refining_indicator);
+        let said = CATALOG.replacen('{', "{ \"refiningIndicator\": false,", 1);
+        assert!(!options(&said).expect("a page").refining_indicator);
+    }
 
     /// A template layer takes a token, under the header the page names, as
     /// another layer's substitute; the token is never printed, and goes

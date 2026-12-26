@@ -575,6 +575,7 @@ fn session(
         window: winit::window::Window::default_attributes(),
         controls: true,
         air_toggle: true,
+        refining_indicator: true,
         backends,
         imagery_compression: compression,
         imagery_encode_level: encode_level,
