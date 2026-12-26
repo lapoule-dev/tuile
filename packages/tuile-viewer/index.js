@@ -30,7 +30,15 @@ export class StartError extends Error {
 /** The phone's launch colour, the colour of the ground before any arrives. */
 const LAUNCH_COLOUR = "rgb(23, 38, 61)";
 
-const EVENTS = ["ready", "loading", "error", "viewChanged", "attributionChanged"];
+const EVENTS = [
+  "ready",
+  "loading",
+  "error",
+  "viewChanged",
+  "attributionChanged",
+  "progress",
+  "recording",
+];
 
 /** The viewer of the moment: one per page, and a new one replaces it. */
 let current = null;
@@ -248,6 +256,25 @@ class Viewer {
    */
   lighting(mode) {
     this.#live().lighting(String(mode));
+  }
+
+  /**
+   * Records the session, or closes the recording. Closed, the recording
+   * comes as a `recording` event: the bytes of an MCAP file in tuile's
+   * session format, for the page to save. It is closed too when it holds
+   * its bound: `boundMib` if given, held to what the page's memory allows,
+   * else that.
+   */
+  record(on, boundMib) {
+    this.#live().record(
+      Boolean(on),
+      boundMib === undefined || boundMib === null ? undefined : Number(boundMib),
+    );
+  }
+
+  /** A few words of the page's onto the recording, on the frame being drawn. */
+  note(text) {
+    this.#live().note(String(text));
   }
 
   /**

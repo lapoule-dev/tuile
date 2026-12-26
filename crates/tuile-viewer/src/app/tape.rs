@@ -61,7 +61,6 @@ pub(super) struct Recording {
     /// `--record` and how its pictures are kept.
     pub(super) settings: crate::recording::RecordSettings,
     /// The pictures of the recording being written.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) pictures: Option<super::pictures::Pictures>,
     /// When the recording began: the wall instant and the frames counted.
     pub(super) began: Option<(f64, u64)>,
@@ -105,6 +104,13 @@ impl App {
         let Some(tape) = self.recording.session.take() else {
             return;
         };
+        // A page's recording lives in memory and goes to the page: it has
+        // no disk to leave it on.
+        if tape.is_in_memory() {
+            let bound = self.recording.settings.memory_bound();
+            hand_over(tape, crate::recording::Closed::Asked, bound);
+            return;
+        }
         match tape.finish() {
             Ok(0) => {}
             Ok(frames) => tracing::info!(frames, "camera path written"),
@@ -112,6 +118,60 @@ impl App {
         }
     }
 
+    /// The bound the page states for its recordings in memory, bytes: held
+    /// to the ceiling its heap allows, and said so when it is.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn bound_the_recording(&mut self, stated: u64) {
+        self.recording.settings.memory_stated = Some(stated);
+        let bound = self.recording.settings.memory_bound();
+        if let Some(bound) = bound.filter(|bound| *bound < stated) {
+            tracing::warn!(stated, bound, "the recording's bound is held to the heap's");
+            self.say(&format!(
+                "a recording holds {} MiB at most here, not {}",
+                bound >> 20,
+                stated >> 20
+            ));
+        }
+    }
+
+    /// Puts a few words onto the recording, on the frame being drawn: what
+    /// the host or the viewer did. Nothing without a recording.
+    pub(super) fn note_on_the_tape(&mut self, text: &str) {
+        let wall = self.recording.wall;
+        if let Some(tape) = self.recording.session.as_mut() {
+            tape.push_note(wall, text);
+        }
+    }
+}
+
+impl Recording {
+    /// Puts the picture's progress — what the status line says once a
+    /// second — onto the recording, on the frame being drawn: what the
+    /// viewer had drawn and was still waiting for when a picture was taken.
+    pub(super) fn record_the_progress(&mut self, p: &crate::desktop::Progress<'_>) {
+        let Some(tape) = self.session.as_mut() else {
+            return;
+        };
+        let json = format!(
+            r#"{{"version":1,"wall":{},"tiles":{},"bare":{},"loading":{},"in_flight":{},"coverage":"{}","sharpness":"{}","converged":{},"mib":{},"scale_milli":{},"held_mib":{},"target_mib":{}}}"#,
+            self.wall,
+            p.tiles,
+            p.bare,
+            p.loading,
+            p.in_flight,
+            p.coverage,
+            p.sharpness,
+            p.converged.map_or("null".to_owned(), |c| c.to_string()),
+            p.mib,
+            p.scale_milli,
+            p.held_mib,
+            p.target_mib,
+        );
+        tape.push_json(PROGRESS_TOPIC, PROGRESS_SCHEMA, PROGRESS_JSON_SCHEMA, &json);
+    }
+}
+
+impl App {
     /// Records this frame's camera, or replaces it with the recorded one.
     ///
     /// Driving the *camera* rather than the view state means the render, the
@@ -253,12 +313,41 @@ impl App {
         tape.push_uploads(&uploads);
         // What the GPU has finished, to the encoders; what they have
         // finished, to the tape.
-        #[cfg(not(target_arch = "wasm32"))]
         if let (Some(pictures), Some(active)) =
             (self.recording.pictures.as_mut(), self.active.as_ref())
         {
             pictures.pump(&active.gpu, tape, false);
         }
+        self.close_the_session_at_its_bound();
+    }
+
+    /// Closes a recording made in memory once it holds its bound
+    /// (`crate::recording::RecordSettings::memory_bound`), and hands it to
+    /// the page with that reason: whole, every frame up to there in it. It
+    /// holds a frame's records and the pictures still in flight past the
+    /// bound at most, and the chunk being filled. The trace and a tape
+    /// flown go on.
+    fn close_the_session_at_its_bound(&mut self) {
+        let Some(bound) = self.recording.settings.memory_bound() else {
+            return;
+        };
+        let full = self
+            .recording
+            .session
+            .as_ref()
+            .and_then(tuile_tape::Tape::held_bytes)
+            .is_some_and(|held| held >= bound);
+        if !full {
+            return;
+        }
+        self.finish_the_pictures();
+        if let Some(tape) = self.recording.session.take() {
+            hand_over(tape, crate::recording::Closed::Bound, Some(bound));
+        }
+        self.say(&format!(
+            "recording closed at its bound of {} MiB",
+            bound >> 20
+        ));
     }
 
     /// What the frame just drawn was drawn under, and what its uploads did:
@@ -293,6 +382,49 @@ impl App {
         Some((context, uploads))
     }
 }
+
+/// Closes a recording made in memory and hands its bytes on, saying why it
+/// was closed and the bound it had.
+fn hand_over(tape: tuile_tape::Tape, why: crate::recording::Closed, bound: Option<u64>) {
+    match tape.finish_in_memory() {
+        Ok((frames, bytes)) => {
+            tracing::info!(
+                frames,
+                bytes = bytes.len(),
+                why = why.word(),
+                "recording closed, handed on"
+            );
+            crate::desktop::recording_finished(frames, bytes, why, bound);
+        }
+        Err(e) => tracing::error!("the recording was not closed: {e}"),
+    }
+}
+
+/// Where the picture's progress goes, once a second: the counts the status
+/// line prints, so a picture of the recording can be read against what the
+/// viewer had drawn and was still waiting for.
+pub(crate) const PROGRESS_TOPIC: &str = "/viewer/progress";
+const PROGRESS_SCHEMA: &str = "tuile.ViewerProgress";
+const PROGRESS_JSON_SCHEMA: &str = r#"{
+  "type": "object",
+  "description": "the picture's progress, as the status line says it once a second",
+  "properties": {
+    "version":     {"type": "integer", "const": 1},
+    "wall":        {"type": "number", "description": "Unix seconds"},
+    "tiles":       {"type": "integer", "description": "tiles drawn"},
+    "bare":        {"type": "integer", "description": "wanted tiles drawn bare"},
+    "loading":     {"type": "integer", "description": "loads requested and not landed"},
+    "in_flight":   {"type": "integer", "description": "of them, in flight"},
+    "coverage":    {"type": "string"},
+    "sharpness":   {"type": "string"},
+    "converged":   {"type": ["boolean", "null"], "description": "whether the budget has converged"},
+    "mib":         {"type": "number", "description": "what the GPU holds for the ground, MiB"},
+    "scale_milli": {"type": "integer", "description": "the budget's LOD relaxation, thousandths; 1000 is none"},
+    "held_mib":    {"type": "number"},
+    "target_mib":  {"type": "number"}
+  },
+  "required": ["version", "wall", "tiles", "bare", "loading", "in_flight", "coverage", "sharpness"]
+}"#;
 
 /// What the atmosphere lit the last frame with, as the renderer has it:
 /// `None` without an atmosphere.
@@ -374,25 +506,33 @@ impl App {
             self.say(&format!("recording closed: {frames} frames"));
             return;
         }
-        if cfg!(target_arch = "wasm32") {
-            self.say("a page has no file to record into");
-            return;
-        }
+        // A page has no file: its recording is made in memory and handed
+        // to the page when it closes (`crate::desktop::recording_finished`).
+        #[cfg(target_arch = "wasm32")]
+        let opened = tuile_tape::Tape::in_memory()
+            .map(|tape| (tape, "recording the session".to_owned()))
+            .map_err(|e| format!("cannot record the session: {e}"));
         // The file `--record` named, the first time; a new one after.
-        let path = self
-            .recording
-            .settings
-            .path
-            .take()
-            .unwrap_or_else(crate::recording::new_recording_path);
-        crate::recording::salvage_any_abandoned_journal(&path.to_string_lossy());
-        match tuile_tape::Tape::recording(&path) {
-            Ok(tape) => {
+        #[cfg(not(target_arch = "wasm32"))]
+        let opened = {
+            let path = self
+                .recording
+                .settings
+                .path
+                .take()
+                .unwrap_or_else(crate::recording::new_recording_path);
+            crate::recording::salvage_any_abandoned_journal(&path.to_string_lossy());
+            tuile_tape::Tape::recording(&path)
+                .map(|tape| (tape, format!("recording to {}", path.display())))
+                .map_err(|e| format!("cannot record to {}: {e}", path.display()))
+        };
+        match opened {
+            Ok((tape, said)) => {
                 self.recording.session = Some(tape);
                 self.start_the_pictures();
-                self.say(&format!("recording to {}", path.display()));
+                self.say(&said);
             }
-            Err(e) => self.say(&format!("cannot record to {}: {e}", path.display())),
+            Err(said) => self.say(&said),
         }
     }
 
@@ -403,16 +543,13 @@ impl App {
             return;
         }
         self.recording.began = Some((super::wall_seconds(), self.stats.frames));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.recording.pictures = Some(super::pictures::Pictures::new(
-                self.recording.settings.pictures,
-            ));
-            if !crate::recording::capturing() {
-                crate::recording::set_capturing(true);
-                if let Some(active) = self.active.as_mut() {
-                    super::setup::configure_surface(active);
-                }
+        self.recording.pictures = Some(super::pictures::Pictures::new(
+            self.recording.settings.pictures,
+        ));
+        if !crate::recording::capturing() {
+            crate::recording::set_capturing(true);
+            if let Some(active) = self.active.as_mut() {
+                super::setup::configure_surface(active);
             }
         }
     }
@@ -420,7 +557,6 @@ impl App {
     /// Waits for the pictures still in flight, writes them, and says what
     /// recording them cost.
     fn finish_the_pictures(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(mut pictures) = self.recording.pictures.take() {
             if let (Some(active), Some(tape)) =
                 (self.active.as_ref(), self.recording.session.as_mut())
@@ -439,15 +575,10 @@ impl App {
     /// Whether the frame about to be drawn is due a picture, and the index
     /// on the tape it is to carry: the frame whose camera was pushed last.
     pub(super) fn picture_due(&mut self) -> Option<u64> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let index = self.recording.session.as_ref()?.frames().checked_sub(1)?;
-            let wall = self.recording.wall;
-            let pictures = self.recording.pictures.as_mut()?;
-            pictures.due(wall).then_some(index)
-        }
-        #[cfg(target_arch = "wasm32")]
-        None
+        let index = self.recording.session.as_ref()?.frames().checked_sub(1)?;
+        let wall = self.recording.wall;
+        let pictures = self.recording.pictures.as_mut()?;
+        pictures.due(wall).then_some(index)
     }
 }
 

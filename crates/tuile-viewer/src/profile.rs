@@ -34,6 +34,25 @@ pub(crate) use tuile_core::budget::{Pressure, Thermal};
 
 const MIB: u64 = 1024 * 1024;
 
+/// What a tab's wasm32 heap holds before the browser ends the tab: half the
+/// four gibibytes a wasm32 address space allows, as `Profile::browser`
+/// says. What a page's recording in memory is bounded under
+/// (`crate::recording::memory_ceiling`).
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const TAB_HEAP_BYTES: u64 = 2048 * MIB;
+
+/// What a page's own heap holds of the ground at most, bytes, on a graphics
+/// budget of `gpu_bytes`: the meshes' CPU copies, which the page keeps —
+/// at most the terrain's and the 3D Tiles' ceilings of that budget
+/// (`BudgetConfig::interactive`). The decoded tier is the worker's heap, not
+/// the page's.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn page_heap_held(gpu_bytes: u64) -> u64 {
+    use tuile_core::budget::Class;
+    let budget = BudgetConfig::interactive(Bytes(gpu_bytes));
+    budget.hard_limit[Class::TerrainMesh].0 + budget.hard_limit[Class::Tiles3dMesh].0
+}
+
 /// What the system says about the memory this process may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeviceMemory {

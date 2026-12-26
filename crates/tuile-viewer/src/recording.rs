@@ -181,7 +181,6 @@ pub(crate) struct PictureSettings {
 }
 
 /// What a recorded picture is encoded as.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PictureCodec {
     Jpeg { quality: u8 },
@@ -200,9 +199,21 @@ impl Default for PictureSettings {
     }
 }
 
-// A page records no pictures: it has no threads to encode them on.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl PictureSettings {
+    /// What a page records: four pictures a second at a third of the frame
+    /// each way, in JPEG. A page encodes on the frame's own thread — it has
+    /// no other — so the pictures are few and small: a 640×360 picture of a
+    /// 1920×1080 frame takes a few milliseconds and some 40 kB, and a minute
+    /// of them some 10 MB in the page's memory.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) const fn for_a_page() -> Self {
+        Self {
+            fps: 4.0,
+            scale: 1.0 / 3.0,
+            codec: PictureCodec::Jpeg { quality: 80 },
+        }
+    }
+
     /// The side of the block of frame pixels a picture's pixel averages.
     pub(crate) fn step(&self) -> u32 {
         (1.0 / self.scale).round().clamp(1.0, 16.0) as u32
@@ -210,6 +221,7 @@ impl PictureSettings {
 
     /// From the text of `--record-fps`, `--record-scale` and
     /// `--record-codec`, each optional.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn parse(
         fps: Option<&str>,
         scale: Option<&str>,
@@ -258,13 +270,70 @@ pub(crate) struct RecordSettings {
     /// the tape states none.
     pub replay_period: Option<tuile_tape::Pace>,
     pub pictures: PictureSettings,
+    /// The most a recording made in memory — a page's — may hold, bytes:
+    /// derived from what the page's heap can take (`memory_ceiling`).
+    /// `None` where recordings go to a file, which has no such bound.
+    pub memory_ceiling: Option<u64>,
+    /// What the page stated, bytes, if it did: held to the ceiling.
+    pub memory_stated: Option<u64>,
+}
+
+impl RecordSettings {
+    /// The bound a recording in memory is closed at: what the page stated,
+    /// held to the ceiling, else the ceiling. `None` without a ceiling.
+    pub(crate) fn memory_bound(&self) -> Option<u64> {
+        let ceiling = self.memory_ceiling?;
+        Some(
+            self.memory_stated
+                .map_or(ceiling, |stated| stated.min(ceiling)),
+        )
+    }
+}
+
+/// The most a recording made in memory may hold, bytes, on a page whose
+/// graphics budget is `gpu_bytes`: what the page's wasm32 heap has left once
+/// the ground's CPU copies are in it, over three.
+///
+/// - The heap is `crate::profile::TAB_HEAP_BYTES`, what a tab holds before
+///   the browser ends it.
+/// - The ground's CPU copies the page keeps are the meshes', at most their
+///   ceilings in the budget (`crate::profile::page_heap_held`).
+/// - A `Vec` that doubles holds its old buffer and one twice as long while
+///   it grows, three times what it holds; and a wasm32 heap never gives
+///   memory back, so that peak is what the heap keeps.
+///
+/// What else the page's heap holds (its decoder's buffers, the runtime) is
+/// not counted: the bound is the most, not a target.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn memory_ceiling(gpu_bytes: u64) -> u64 {
+    crate::profile::TAB_HEAP_BYTES.saturating_sub(crate::profile::page_heap_held(gpu_bytes)) / 3
+}
+
+/// Why a recording made in memory was closed: what the page is told with
+/// its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Closed {
+    /// The page or the person closed it, or the viewer went away.
+    Asked,
+    /// It reached its bound (`RecordSettings::memory_bound`): whole, every
+    /// frame up to there in it, and nothing after.
+    Bound,
+}
+
+impl Closed {
+    /// The word the page reads.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Asked => "asked",
+            Self::Bound => "bound",
+        }
+    }
 }
 
 /// Whether frames are copied off the surface: asked of the surface when it
 /// is configured, so it is set before a recording's first frame.
 static CAPTURING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn set_capturing(on: bool) {
     CAPTURING.store(on, std::sync::atomic::Ordering::Release);
 }
@@ -276,6 +345,7 @@ pub(crate) fn capturing() -> bool {
 /// Where a recording started from the key or the menu goes: the
 /// directory `TUILE_RECORD_DIR` names, else `tuile-recordings` in the home
 /// directory, a file named for the instant it began.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn new_recording_path() -> std::path::PathBuf {
     let dir = std::env::var_os("TUILE_RECORD_DIR")
         .map(std::path::PathBuf::from)
@@ -317,6 +387,49 @@ mod tests {
                 "{fps:?} {scale:?} {codec:?}"
             );
         }
+    }
+
+    /// A page's recording is bounded by what its heap has left once the
+    /// ground is in it: less ground, more room; never more than the heap;
+    /// nothing when the ground takes it all.
+    #[test]
+    fn a_recording_in_memory_is_bounded_by_the_heap_it_lives_in() {
+        const MIB: u64 = 1 << 20;
+        let heap = crate::profile::TAB_HEAP_BYTES;
+        let held = crate::profile::page_heap_held;
+        let desktop = memory_ceiling(1536 * MIB);
+        let phone = memory_ceiling(384 * MIB);
+        assert_eq!(desktop, (heap - held(1536 * MIB)) / 3);
+        assert!(phone > desktop, "less ground, more room");
+        // The meshes are a part of the budget, never more.
+        assert!(held(1536 * MIB) > 0 && held(1536 * MIB) < 1536 * MIB);
+        // Three times the bound — a growing buffer at its peak — fits.
+        assert!(3 * desktop + held(1536 * MIB) <= heap);
+        assert!(3 * phone + held(384 * MIB) <= heap);
+        assert_eq!(memory_ceiling(2 * heap), 0);
+        // The browser's own profiles get a bound of their own.
+        for handheld in [false, true] {
+            let gpu = crate::profile::Profile::browser(handheld, None).gpu_bytes;
+            let bound = memory_ceiling(gpu);
+            assert!(bound > 0 && 3 * bound + held(gpu) <= heap, "{handheld}");
+        }
+    }
+
+    /// What a page states is the bound below the ceiling, and the ceiling
+    /// above it; a file has no bound.
+    #[test]
+    fn a_stated_bound_is_held_to_the_ceiling() {
+        let page = |stated| RecordSettings {
+            memory_ceiling: Some(100),
+            memory_stated: stated,
+            ..RecordSettings::default()
+        };
+        assert_eq!(page(None).memory_bound(), Some(100));
+        assert_eq!(page(Some(40)).memory_bound(), Some(40));
+        assert_eq!(page(Some(400)).memory_bound(), Some(100));
+        assert_eq!(RecordSettings::default().memory_bound(), None);
+        assert_eq!(Closed::Bound.word(), "bound");
+        assert_eq!(Closed::Asked.word(), "asked");
     }
 }
 

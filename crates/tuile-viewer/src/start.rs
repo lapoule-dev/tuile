@@ -720,6 +720,9 @@ where
                 record_scale.as_deref(),
                 record_codec.as_deref(),
             )?,
+            // A file has no bound of a heap's.
+            memory_ceiling: None,
+            memory_stated: None,
         },
         config: config.map(std::path::PathBuf::from),
         scene: scene.map(std::path::PathBuf::from),
