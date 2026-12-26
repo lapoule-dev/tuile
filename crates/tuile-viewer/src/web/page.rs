@@ -241,7 +241,7 @@ fn start_viewer_with(
         },
         tilesets: offered,
         tilesets_on,
-        tileset_detail: Vec::new(),
+        tileset_fit: Vec::new(),
         tileset_filter,
         steep_faces,
         keeps_choices: true,

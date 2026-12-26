@@ -104,14 +104,15 @@ pub(crate) const TILESET_ERROR_PX: f64 = 16.0;
 /// large), whatever the globe's threshold — a terrain's errors are the quantized mesh's, a
 /// tileset's are its author's, and asking the second for the first's pixel or
 /// two loads many times the tiles the screen can show — and standing for the
-/// ground under it, which is then refined coarser, kept as the fallback.
+/// ground under it, which is then refined coarser, kept as the fallback,
+/// unless a scene says its content stands on the ground (`ground: kept`).
 pub(crate) fn options(
     globe: &tuile_core::traversal::Config,
-    detail: f64,
+    fit: crate::scene::TilesetFit,
 ) -> tuile_core::SourceOptions {
     tuile_core::SourceOptions {
-        sse_factor: TILESET_ERROR_PX / detail / globe.maximum_screen_space_error,
-        covers_ground: true,
+        sse_factor: TILESET_ERROR_PX / fit.detail / globe.maximum_screen_space_error,
+        covers_ground: fit.covers_ground,
     }
 }
 
@@ -122,6 +123,7 @@ pub(crate) use tuile_planetary::credit_line;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::TilesetFit;
 
     /// A tileset is traversed at the 3D Tiles convention's error, whatever
     /// the globe's, and stands for the ground under it. (Its budget is the
@@ -133,14 +135,35 @@ mod tests {
                 maximum_screen_space_error: globe,
                 ..tuile_core::traversal::Config::interactive_globe()
             };
-            let o = options(&config, 1.0);
+            let o = options(&config, TilesetFit::default());
             assert_eq!(o.sse_factor * globe, 16.0);
             assert!(o.covers_ground);
             // A detail of 2 refines until the errors are 8 pixels; 0.5
             // stops at 32.
-            assert_eq!(options(&config, 2.0).sse_factor * globe, 8.0);
-            assert_eq!(options(&config, 0.5).sse_factor * globe, 32.0);
+            let detail = |detail| TilesetFit {
+                detail,
+                ..TilesetFit::default()
+            };
+            assert_eq!(options(&config, detail(2.0)).sse_factor * globe, 8.0);
+            assert_eq!(options(&config, detail(0.5)).sse_factor * globe, 32.0);
         }
+    }
+
+    /// A tileset whose content stands on the ground leaves the ground under
+    /// it to be refined as finely as elsewhere; its error is unchanged.
+    #[test]
+    fn a_tileset_that_keeps_the_ground_does_not_cover_it() {
+        let config = tuile_core::traversal::Config::interactive_globe();
+        let kept = TilesetFit {
+            covers_ground: false,
+            ..TilesetFit::default()
+        };
+        let o = options(&config, kept);
+        assert!(!o.covers_ground);
+        assert_eq!(
+            o.sse_factor,
+            options(&config, TilesetFit::default()).sse_factor
+        );
     }
 
     /// A surface leaves the scene when it is dropped, once.

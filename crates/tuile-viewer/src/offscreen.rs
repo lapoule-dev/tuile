@@ -165,9 +165,9 @@ pub struct OffscreenStart {
     pub tilesets: Vec<crate::embed::TilesetChoice>,
     /// Those switched on at the start, by asset number.
     pub tilesets_on: Vec<i64>,
-    /// How finely each is refined, by asset: a scene's `detail`; 1 for
-    /// the rest.
-    pub tileset_detail: Vec<(i64, f64)>,
+    /// How each joins the scene, by asset: a scene's `detail` and
+    /// `ground`; the default for the rest.
+    pub tileset_fit: Vec<(i64, crate::scene::TilesetFit)>,
 }
 
 impl std::fmt::Debug for OffscreenStart {
@@ -340,7 +340,7 @@ pub fn from_command_line(
         controls: false,
         tilesets: taken.offered(Vec::new()),
         tilesets_on: taken.on.clone().unwrap_or_default(),
-        tileset_detail: taken.detail,
+        tileset_fit: taken.fit,
     })))
 }
 
@@ -478,7 +478,7 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         // choice alone.
         tilesets: start.tilesets,
         tilesets_on: start.tilesets_on,
-        tileset_detail: start.tileset_detail,
+        tileset_fit: start.tileset_fit,
         tileset_filter: Default::default(),
         steep_faces: Default::default(),
         keeps_choices: false,

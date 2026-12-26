@@ -140,9 +140,9 @@ pub struct ViewerConfig {
     /// Those on at the start: what the session was started with, else the
     /// last session's choice. The launch opens these.
     pub(crate) tilesets_on: Vec<i64>,
-    /// How finely each tileset is refined, by asset: what a scene says
-    /// (`crate::scene`); 1 for the rest.
-    pub(crate) tileset_detail: Vec<(i64, f64)>,
+    /// How each tileset joins the scene, by asset: what a scene says
+    /// (`crate::scene`); the default for the rest.
+    pub(crate) tileset_fit: Vec<(i64, crate::scene::TilesetFit)>,
     /// What the tilesets state of the filter on a surface whose material
     /// carries its light (`--tileset-filter`, a page's `tilesetFilter`):
     /// each number the law's unless stated — the film's filter, the same
@@ -602,7 +602,7 @@ impl App {
             tilesets: tilesets::Tilesets::new(
                 &config.tilesets,
                 &config.tilesets_on,
-                &config.tileset_detail,
+                &config.tileset_fit,
                 config.keeps_choices,
             ),
             tileset_filter: config.tileset_filter,

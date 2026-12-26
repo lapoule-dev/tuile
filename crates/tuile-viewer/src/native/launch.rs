@@ -88,7 +88,11 @@ impl Started {
     /// Opens the host's tileset `asset` again, after the session is up — a
     /// person switched it back on: added to the scene once its root is in;
     /// the answer arrives on the receiver.
-    pub(crate) fn open_tileset(&self, asset: i64, detail: f64) -> crate::surface::Opening {
+    pub(crate) fn open_tileset(
+        &self,
+        asset: i64,
+        fit: crate::scene::TilesetFit,
+    ) -> crate::surface::Opening {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let sources = Arc::clone(&self.sources);
         let config = self.plan.config.clone();
@@ -99,16 +103,8 @@ impl Started {
         let stored: tuile_core::StoredPlanSource =
             Arc::new(move || handle.stored_or(tuile_core::texels::StoredPlan::OFF));
         self.runtime.spawn(async move {
-            let opened = open_surface(
-                sources.as_ref(),
-                asset,
-                detail,
-                &config,
-                &scene,
-                &gate,
-                stored,
-            )
-            .await;
+            let opened =
+                open_surface(sources.as_ref(), asset, fit, &config, &scene, &gate, stored).await;
             let _ = tx.send(opened);
         });
         rx
@@ -385,7 +381,7 @@ async fn bring_up_now(
 async fn open_surface(
     sources: &dyn crate::embed::Sources,
     asset: i64,
-    detail: f64,
+    fit: crate::scene::TilesetFit,
     globe: &tuile_core::traversal::Config,
     scene: &tuile_core::Composite,
     gate: &Gate,
@@ -414,7 +410,7 @@ async fn open_surface(
         .add(
             Box::new(tuile_core::TilesetTree::new(arena)),
             loader,
-            crate::surface::options(globe, detail),
+            crate::surface::options(globe, fit),
         )
         .map_err(|e| format!("the scene has no room for it: {e}"))?;
     let scene = scene.clone();
@@ -492,7 +488,7 @@ mod tests {
         let surface = futures_executor::block_on(open_surface(
             &sources,
             7,
-            1.0,
+            crate::scene::TilesetFit::default(),
             &globe,
             &scene,
             &Gate::default(),
@@ -510,6 +506,24 @@ mod tests {
         drop(surface);
         assert!(scene.tags().is_empty(), "the tileset still in the scene");
         assert_eq!(scene.retired(), tags, "its tag waits for the session");
+        // One whose content stands on the ground joins the scene so: the
+        // ground under it is not refined coarser.
+        let kept = futures_executor::block_on(open_surface(
+            &sources,
+            8,
+            crate::scene::TilesetFit {
+                covers_ground: false,
+                ..Default::default()
+            },
+            &globe,
+            &scene,
+            &Gate::default(),
+            Arc::new(|| tuile_core::texels::StoredPlan::OFF),
+        ))
+        .expect("opened");
+        let options = scene.options(kept.tag).expect("its options");
+        assert!(!options.covers_ground);
+        assert_eq!(options.sse_factor * globe.maximum_screen_space_error, 16.0);
     }
 
     /// A host whose service never answers — the network a phone has in a

@@ -582,7 +582,7 @@ fn session(
         record,
         tilesets: offered,
         tilesets_on: on.clone(),
-        tileset_detail: taken.detail,
+        tileset_fit: taken.fit,
         tileset_filter,
         steep_faces,
         keeps_choices: true,

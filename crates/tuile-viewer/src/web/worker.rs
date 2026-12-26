@@ -328,7 +328,7 @@ struct Handles {
 impl Handles {
     fn heard(&self, value: JsValue) {
         match serde_wasm_bindgen::from_value::<ToWorker>(value) {
-            Ok(ToWorker::OpenTileset { asset, detail }) => self.open_tileset(asset, detail),
+            Ok(ToWorker::OpenTileset { asset, fit }) => self.open_tileset(asset, fit),
             Ok(ToWorker::CloseTileset { asset }) => {
                 *self.asked.borrow_mut().entry(asset).or_default() += 1;
                 if let Some(tag) = self.tilesets.borrow_mut().remove(&asset) {
@@ -370,9 +370,9 @@ impl Handles {
 impl Handles {
     /// Opens the tileset `asset` as a desktop does — its root, then a source
     /// of the scene, its loads behind the session's gate.
-    fn open_tileset(&self, asset: i64, detail: f64) {
+    fn open_tileset(&self, asset: i64, fit: crate::scene::TilesetFit) {
         let sources = Arc::clone(&self.sources);
-        let options = crate::surface::options(&self.traversal, detail);
+        let options = crate::surface::options(&self.traversal, fit);
         let (scene, gate) = (self.scene.clone(), self.gate.clone());
         let tilesets = Rc::clone(&self.tilesets);
         let asked = Rc::clone(&self.asked);

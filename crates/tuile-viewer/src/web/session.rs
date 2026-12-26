@@ -133,10 +133,14 @@ impl Started {
     /// session's scene: the answer arrives with the worker's
     /// `tilesetOpened`, or its `tilesetFailed`. A request already waiting
     /// for the same tileset is overtaken: its opening ends.
-    pub(crate) fn open_tileset(&self, asset: i64, detail: f64) -> crate::surface::Opening {
+    pub(crate) fn open_tileset(
+        &self,
+        asset: i64,
+        fit: crate::scene::TilesetFit,
+    ) -> crate::surface::Opening {
         let (answer, opening) = tokio::sync::oneshot::channel();
         self.tilesets.borrow_mut().insert(asset, answer);
-        self.link.post(&ToWorker::OpenTileset { asset, detail });
+        self.link.post(&ToWorker::OpenTileset { asset, fit });
         opening
     }
 

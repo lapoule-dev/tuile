@@ -78,8 +78,12 @@ pub(crate) enum ToWorker {
     Pause { paused: bool },
     /// Open the host's 3D Tiles tileset of this asset number: a source of the
     /// session's scene, its tiles on the session's one stream, refined to
-    /// the error its `detail` divides (`crate::surface::options`).
-    OpenTileset { asset: i64, detail: f64 },
+    /// the error its `detail` divides, standing for the ground under it or
+    /// on it (`crate::surface::options`).
+    OpenTileset {
+        asset: i64,
+        fit: crate::scene::TilesetFit,
+    },
     /// Take it out of the scene.
     CloseTileset { asset: i64 },
 }

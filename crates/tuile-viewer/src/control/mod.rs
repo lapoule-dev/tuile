@@ -256,9 +256,9 @@ pub struct Start {
     /// Tilesets on offer beside the host's, switched off unless among
     /// [`Self::tilesets`]: a scene's ([`Self::scene`]).
     pub tilesets_offered: Vec<crate::embed::TilesetChoice>,
-    /// How finely each tileset is refined, by asset: a scene's `detail`; 1
-    /// for the rest.
-    pub tileset_detail: Vec<(i64, f64)>,
+    /// How each tileset joins the scene, by asset: a scene's `detail` and
+    /// `ground`; the default for the rest.
+    pub tileset_fit: Vec<(i64, crate::scene::TilesetFit)>,
     /// Scene seconds for each second of the run: 0, the stated instant held,
     /// unless a scene says otherwise.
     pub pace: f64,
@@ -297,7 +297,7 @@ impl Start {
             imagery_compression: tuile_wgpu::ImageryCompression::Off,
             tilesets: Vec::new(),
             tilesets_offered: Vec::new(),
-            tileset_detail: Vec::new(),
+            tileset_fit: Vec::new(),
             pace: 0.0,
             air: tuile_atmosphere::AirTuning::default(),
             capture: None,
@@ -348,7 +348,7 @@ impl Start {
             self.tilesets = on.clone();
         }
         self.tilesets_offered = taken.offered(std::mem::take(&mut self.tilesets_offered));
-        self.tileset_detail = taken.detail;
+        self.tileset_fit = taken.fit;
         let host = crate::native::configured::Configured::wrap(self.host, settings);
         self.host = crate::native::open::Addressed::wrap(host, addresses);
         Ok(self)
@@ -608,7 +608,7 @@ impl Headless {
                 controls: true,
                 tilesets: start.tilesets_offered.clone(),
                 tilesets_on: start.tilesets.clone(),
-                tileset_detail: start.tileset_detail.clone(),
+                tileset_fit: start.tileset_fit.clone(),
             },
             rig: start.eyes.rig(),
             profile: start.device.profile(),

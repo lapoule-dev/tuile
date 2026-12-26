@@ -805,7 +805,9 @@ impl App {
                 .extend(drawn.exact.iter().map(|t| (t.origin_ecef(), t.levels())));
         }
         // The 3D Tiles over the globe, from the same pump, and what their
-        // tiles drawn credit, for the caption.
+        // tiles drawn credit, for the caption: those that stand for the
+        // ground and those drawn with it, standing on it (a scene's
+        // `ground: kept`).
         let replacing = &drawn.covering;
         let replacing_fallback = &drawn.covering_fallback;
         self.surfaces_drawn.clear();
@@ -813,6 +815,8 @@ impl App {
             replacing
                 .iter()
                 .chain(replacing_fallback.iter())
+                .chain(drawn.exact.iter())
+                .chain(drawn.fallback.iter())
                 .filter_map(|tile| tile.copyright.clone()),
         );
         let rendered = drawn.exact.len() + drawn.fallback.len();

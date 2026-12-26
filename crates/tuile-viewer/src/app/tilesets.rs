@@ -33,9 +33,10 @@ pub(super) struct Slot {
     /// Where it stands in place of the ground: see
     /// `TilesetChoice::footprint`.
     pub footprint: Option<tuile_wgpu::Footprint>,
-    /// How finely it is refined: 1 unless a scene says
+    /// How it joins the scene: refined at the viewer's error and standing
+    /// for the ground under it, unless a scene says
     /// (`crate::surface::options`).
-    pub detail: f64,
+    pub fit: crate::scene::TilesetFit,
     /// Its server on its way up, after it was switched on.
     opening: Option<crate::surface::Opening>,
     /// Whether its last opening failed: it is not tried again until it is
@@ -53,12 +54,12 @@ pub(super) struct Tilesets {
 
 impl Tilesets {
     /// The tilesets `offered`, those among `on` switched on, and any of
-    /// `on` not offered added after them; each refined to its `detail`, 1
-    /// where none is given.
+    /// `on` not offered added after them; each joining the scene as its
+    /// `fit` says, by default where none is given.
     pub(super) fn new(
         offered: &[crate::embed::TilesetChoice],
         on: &[i64],
-        detail: &[(i64, f64)],
+        fit: &[(i64, crate::scene::TilesetFit)],
         keeps: bool,
     ) -> Self {
         Self {
@@ -66,10 +67,11 @@ impl Tilesets {
                 .into_iter()
                 .map(|choice| Slot {
                     on: on.contains(&choice.asset),
-                    detail: detail
+                    fit: fit
                         .iter()
                         .find(|(asset, _)| *asset == choice.asset)
-                        .map_or(1.0, |&(_, detail)| detail),
+                        .map(|&(_, fit)| fit)
+                        .unwrap_or_default(),
                     asset: choice.asset,
                     footprint: choice.footprint.and_then(tuile_wgpu::Footprint::of),
                     name: choice.name,
@@ -219,7 +221,7 @@ impl App {
                 .iter()
                 .any(|surface| surface.asset == slot.asset);
             if slot.on && !slot.failed && !up {
-                slot.opening = Some(session.open_tileset(slot.asset, slot.detail));
+                slot.opening = Some(session.open_tileset(slot.asset, slot.fit));
             }
         }
         if !failures.is_empty() {
@@ -239,6 +241,7 @@ mod tests {
     use super::*;
 
     use crate::embed::TilesetChoice;
+    use crate::scene::TilesetFit;
 
     /// What is offered is off unless it is among those on; one on that is
     /// not offered is listed after the offered ones, by its number.
@@ -248,11 +251,19 @@ mod tests {
         let none = Tilesets::new(&offered, &[], &[], true);
         assert_eq!(none.bits(), 0);
         assert!(none.on().is_empty());
-        let some = Tilesets::new(&offered, &[8, 9], &[(9, 2.0)], true);
+        let kept = TilesetFit {
+            detail: 2.0,
+            covers_ground: false,
+        };
+        let some = Tilesets::new(&offered, &[8, 9], &[(9, kept)], true);
         assert_eq!(some.bits(), 0b110);
         assert_eq!(some.on(), vec![8, 9]);
-        let details: Vec<f64> = some.slots.iter().map(|s| s.detail).collect();
-        assert_eq!(details, [1.0, 1.0, 2.0], "1 where none is given");
+        let fits: Vec<TilesetFit> = some.slots.iter().map(|s| s.fit).collect();
+        assert_eq!(
+            fits,
+            [TilesetFit::default(), TilesetFit::default(), kept],
+            "the default where none is given"
+        );
         let names: Vec<&str> = some.slots.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Mesh", "City", "3D Tiles 9"]);
         assert_eq!(Tilesets::new(&[], &[], &[], false).bits(), 0);

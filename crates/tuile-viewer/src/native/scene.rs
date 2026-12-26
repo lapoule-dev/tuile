@@ -35,8 +35,8 @@ pub(crate) struct Taken {
     /// Those switched on at the start: the scene's visible ones, when it
     /// names tilesets and `--tileset` does not.
     pub on: Option<Vec<i64>>,
-    /// How finely each is refined, by asset (`crate::surface::options`).
-    pub detail: Vec<(i64, f64)>,
+    /// How each joins the scene, by asset (`crate::surface::options`).
+    pub fit: Vec<(i64, crate::scene::TilesetFit)>,
 }
 
 impl Taken {
@@ -197,7 +197,7 @@ pub(crate) fn apply(
     for tileset in &opened.tilesets {
         let asset = of_the_host(&tileset.from, service)?;
         taken.offered.push(TilesetChoice::new(&tileset.name, asset));
-        taken.detail.push((asset, tileset.detail));
+        taken.fit.push((asset, tileset.fit));
     }
     if !opened.tilesets.is_empty() && tilesets.is_none() {
         taken.on = Some(
@@ -217,6 +217,7 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::TilesetFit;
     use crate::start::{parse, StartView};
 
     const VALLEY: &str = include_str!("../../scenes/valley.yaml");
@@ -251,6 +252,35 @@ mod tests {
             &mut settings,
         );
         (invocation, settings, taken)
+    }
+
+    /// A tileset whose content stands on the ground reaches the session
+    /// so: the ground under it is not refined coarser.
+    #[test]
+    fn a_tileset_that_keeps_the_ground_is_taken_so() {
+        let opened = crate::scene::open(
+            "scene: 0\n\
+             layers:\n\
+             \x20 - { name: trees, kind: tileset, from: { asset-service: { service: main, asset: 41 } }, ground: kept }\n\
+             \x20 - { name: face, kind: tileset, from: { asset-service: { service: main, asset: 42 } } }\n",
+            crate::scene::Notation::Yaml,
+        )
+        .expect("opens");
+        let (_, _, taken) = applied(opened, &[]);
+        let taken = taken.expect("applied");
+        assert_eq!(
+            taken.fit,
+            vec![
+                (
+                    41,
+                    TilesetFit {
+                        detail: 1.0,
+                        covers_ground: false
+                    }
+                ),
+                (42, TilesetFit::default())
+            ]
+        );
     }
 
     /// Every part of the scene reaches the path the viewer already has for
@@ -303,7 +333,19 @@ mod tests {
             ]
         );
         assert_eq!(taken.on, Some(vec![96188]), "the dam is switched off");
-        assert_eq!(taken.detail, vec![(96188, 2.0), (75343, 1.0)]);
+        assert_eq!(
+            taken.fit,
+            vec![
+                (
+                    96188,
+                    TilesetFit {
+                        detail: 2.0,
+                        covers_ground: true
+                    }
+                ),
+                (75343, TilesetFit::default())
+            ]
+        );
         // The host's offer comes first; a tileset it has already is not
         // offered twice.
         assert_eq!(
@@ -531,7 +573,19 @@ mod tests {
                 TilesetChoice::new("dam", 75343)
             ]
         );
-        assert_eq!(start.tileset_detail, vec![(96188, 2.0), (75343, 1.0)]);
+        assert_eq!(
+            start.tileset_fit,
+            vec![
+                (
+                    96188,
+                    TilesetFit {
+                        detail: 2.0,
+                        covers_ground: true
+                    }
+                ),
+                (75343, TilesetFit::default())
+            ]
+        );
         let imagery = start.host.imagery();
         assert_eq!(imagery.len(), 1);
         assert_eq!(imagery[0].asset, FIRST_TEMPLATE_ASSET);

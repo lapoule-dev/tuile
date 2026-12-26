@@ -152,9 +152,38 @@ pub struct Tileset {
     pub from: Asset,
     /// Whether it is drawn at the start; the viewer's switch holds it.
     pub visible: bool,
+    /// How it joins the scene: how finely it is refined, and what it does
+    /// to the ground under it.
+    pub fit: TilesetFit,
+}
+
+/// How a tileset joins the viewer's scene, as a document says or by
+/// default (`crate::surface::options`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(
+    target_arch = "wasm32",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct TilesetFit {
     /// How finely it is refined: the screen-space error it is refined to is
     /// the viewer's divided by this. 1 when the document says nothing.
     pub detail: f64,
+    /// Whether its content stands for the ground under it, which is then
+    /// refined coarser (`tuile_core::SourceOptions::covers_ground`): a
+    /// document's `ground: replaced`, the default, or not, `ground: kept`,
+    /// for content that stands on the ground.
+    pub covers_ground: bool,
+}
+
+impl Default for TilesetFit {
+    /// Refined at the viewer's error, standing for the ground under it.
+    fn default() -> Self {
+        Self {
+            detail: 1.0,
+            covers_ground: true,
+        }
+    }
 }
 
 /// A scene the viewer does not open, and why: the node, as a JSON Pointer
@@ -539,7 +568,10 @@ fn tilesets(document: &Document) -> Result<Vec<Tileset>, Refusal> {
                 name: layer.name.clone(),
                 from,
                 visible: layer.visible.unwrap_or(true),
-                detail: layer.detail.unwrap_or(1.0),
+                fit: TilesetFit {
+                    detail: layer.detail.unwrap_or(1.0),
+                    covers_ground: layer.replaces_ground(),
+                },
             })
         })
         .collect()
@@ -617,7 +649,10 @@ mod tests {
                         path: "/layers/1/from/asset-service".into(),
                     },
                     visible: true,
-                    detail: 2.0,
+                    fit: TilesetFit {
+                        detail: 2.0,
+                        covers_ground: true,
+                    },
                 },
                 Tileset {
                     name: "dam".into(),
@@ -627,8 +662,37 @@ mod tests {
                         path: "/layers/2/from/asset-service".into(),
                     },
                     visible: false,
-                    detail: 1.0,
+                    fit: TilesetFit::default(),
                 },
+            ]
+        );
+    }
+
+    /// A tileset says what it does to the ground under it: `kept`, its
+    /// content stands on it; `replaced` or nothing, it stands for it.
+    #[test]
+    fn a_tilesets_ground_is_the_fit_it_opens_with() {
+        let opened = yaml(
+            "scene: 0\n\
+             layers:\n\
+             \x20 - { name: trees, kind: tileset, from: { asset-service: { service: main, asset: 41 } }, ground: kept }\n\
+             \x20 - { name: face, kind: tileset, from: { asset-service: { service: main, asset: 42 } }, ground: replaced, detail: 2 }\n\
+             \x20 - { name: city, kind: tileset, from: { asset-service: { service: main, asset: 43 } } }\n",
+        )
+        .expect("opens");
+        let fits: Vec<TilesetFit> = opened.tilesets.iter().map(|t| t.fit).collect();
+        assert_eq!(
+            fits,
+            [
+                TilesetFit {
+                    detail: 1.0,
+                    covers_ground: false
+                },
+                TilesetFit {
+                    detail: 2.0,
+                    covers_ground: true
+                },
+                TilesetFit::default(),
             ]
         );
     }
