@@ -52,7 +52,7 @@ pub fn map_reaches(height: f64) -> [f64; SUN_MAPS] {
 /// How far from the eye, over its ground by `height`, the relief that casts
 /// is selected for a viewer's maps: three times [`shadow_reach`], so that a
 /// valley past the middle map is shaded by a range off screen too — but no
-/// farther than [`CASTERS_REACH_M`] unless the middle map itself is. The
+/// farther than `CASTERS_REACH_M` unless the middle map itself is. The
 /// ground to select grows as the square of the reach, and past that a view
 /// from a kilometre up gave its budget to ridges nobody sees.
 pub fn casters_reach(height: f64) -> f64 {
@@ -107,7 +107,7 @@ const HORIZON_DIP: f64 = 0.05;
 /// ([`crate::traversal::ViewState::casting`]), and what the sun's map
 /// reaches past the camera's own box ([`SunView::fitted`]): the two agree,
 /// so that a caster selected is a caster drawn. The whole reach while the sun
-/// is under the eye's level but still seen from a height ([`HORIZON_DIP`]):
+/// is under the eye's level but still seen from a height (`HORIZON_DIP`):
 /// casters that came in at the level itself moved every shadow in one frame of
 /// a sunrise. Zero below.
 pub fn casting_extension(to_sun: DVec3, eye: DVec3, reach: f64) -> f64 {
