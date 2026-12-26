@@ -152,6 +152,9 @@ fn start_viewer_with(
     let lighting = options.lighting(|| super::system::lighting_kept(&options.name));
     let handheld = options.profile == ProfileChoice::Handheld;
     let profile = Profile::browser(handheld, options.device_memory);
+    // What a recording in memory may hold at most, from the heap the
+    // ground leaves (`crate::recording::memory_ceiling`).
+    let record_ceiling = crate::recording::memory_ceiling(profile.gpu_bytes);
     tracing::info!(
         handheld,
         gpu_mib = profile.gpu_bytes >> 20,
@@ -220,6 +223,7 @@ fn start_viewer_with(
         // No tape to fly either: a page replays nothing from the start.
         record: crate::recording::RecordSettings {
             pictures: crate::recording::PictureSettings::for_a_page(),
+            memory_ceiling: Some(record_ceiling),
             ..Default::default()
         },
         tilesets: offered,
@@ -367,9 +371,20 @@ impl WebViewer {
     /// ([`WebViewer::note`]) and, once a second, the picture's progress.
     /// Closed, it reaches the page as a `recording` event with the MCAP
     /// file's bytes; the page saves them where it likes. It is closed too
-    /// when the viewer is destroyed.
-    pub fn record(&self, on: bool) -> Result<(), JsError> {
+    /// when the viewer is destroyed, and when it holds its bound: `bound_mib`
+    /// if the page states one, held to what the page's heap allows, else
+    /// that. The event says why it was closed (`asked` or `bound`).
+    pub fn record(&self, on: bool, bound_mib: Option<f64>) -> Result<(), JsError> {
         if self.current() {
+            if let Some(mib) = bound_mib {
+                if !(mib.is_finite() && mib > 0.0) {
+                    return Err(JsError::new(&format!(
+                        "a recording's bound is a number of MiB above 0, got {mib}"
+                    )));
+                }
+                let bytes = (mib * (1u64 << 20) as f64) as u64;
+                crate::desktop::queue(Request::RecordBound(bytes));
+            }
             crate::desktop::queue(Request::Do(Command::Record(on)));
         }
         self.wake(Wake::Poke(self.id))

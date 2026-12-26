@@ -672,9 +672,37 @@ mod tests {
 
         // A tape on disk is not finished this way.
         let dir = tempfile::tempdir().expect("temp dir");
-        let on_disk = Tape::session(dir.path().join("s.mcap")).expect("opens");
+        let on_disk = Tape::recording(dir.path().join("s.mcap")).expect("opens");
         assert!(!on_disk.is_in_memory());
+        assert_eq!(
+            on_disk.held_bytes(),
+            None,
+            "a tape on disk is not bounded so"
+        );
         assert!(on_disk.finish_in_memory().is_err());
+    }
+
+    /// A tape in memory says how many bytes it holds, and they grow with
+    /// what is written: what a host bounds a recording by. What it says is
+    /// never more than the finished file.
+    #[test]
+    fn a_tape_in_memory_says_what_it_holds() {
+        let mut tape = Tape::in_memory().expect("opens");
+        let start = tape.held_bytes().expect("in memory");
+        let picture = vec![7u8; 64 * 1024];
+        for n in 0..64u64 {
+            let (camera, context, _) = awkward(n);
+            tape.push(camera);
+            tape.push_context(&context);
+            tape.push_picture(n, "jpeg", &picture);
+        }
+        let held = tape.held_bytes().expect("in memory");
+        assert!(
+            held > start + 32 * 64 * 1024,
+            "{held} bytes held after 4 MiB of pictures"
+        );
+        let (_, bytes) = tape.finish_in_memory().expect("closes");
+        assert!(held <= bytes.len() as u64);
     }
 
     /// A picture read back frames after its camera was pushed, and written

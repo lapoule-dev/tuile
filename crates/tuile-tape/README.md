@@ -71,13 +71,13 @@ camera and the clocks are what a replay needs to put the renderer back at any
 frame; the pictures are what was seen. `tuile-record` makes a film, a
 Parquet sidecar and a diagnosis of one.
 
-A session is opened with `Tape::session` rather than `Tape::recording`: the
-same file, its chunks **not compressed**, so that a reader built without
-zstd — a page's wasm module has no C to link it against — opens it. A
-trajectory tape keeps `Tape::recording` and its compression: a bake names its
-pack after a digest of it, and its bytes must not move. A host with no file
-to record into, a page, records with `Tape::in_memory` and gets the bytes
-back from `Tape::finish_in_memory`; every reader has a form that takes bytes
+A tape on disk — a trajectory, a desktop's session or trace — is opened with
+`Tape::recording`, its chunks compressed. A host with no file to record
+into, a page, records with `Tape::in_memory` and gets the bytes back from
+`Tape::finish_in_memory`: the same format, its chunks **not compressed**, so
+that a reader built without zstd — a page's wasm module has no C to link it
+against — opens it. `Tape::held_bytes` says how much such a tape holds, for
+the host to bound it. Every reader has a form that takes bytes
 (`Tape::replaying_bytes`, `session::read_bytes`, `messages_in`, …), so a
 tape handed to a page is read where it is.
 

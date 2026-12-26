@@ -261,10 +261,15 @@ class Viewer {
   /**
    * Records the session, or closes the recording. Closed, the recording
    * comes as a `recording` event: the bytes of an MCAP file in tuile's
-   * session format, for the page to save.
+   * session format, for the page to save. It is closed too when it holds
+   * its bound: `boundMib` if given, held to what the page's memory allows,
+   * else that.
    */
-  record(on) {
-    this.#live().record(Boolean(on));
+  record(on, boundMib) {
+    this.#live().record(
+      Boolean(on),
+      boundMib === undefined || boundMib === null ? undefined : Number(boundMib),
+    );
   }
 
   /** A few words of the page's onto the recording, on the frame being drawn. */

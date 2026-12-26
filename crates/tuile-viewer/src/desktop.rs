@@ -147,15 +147,23 @@ pub(crate) fn progress(p: &Progress<'_>) {
 }
 
 /// Hands the embedder a recording made in memory, closed: the bytes of the
-/// MCAP file and how many frames it holds. Only a page records in memory,
-/// and only a page has anybody to hand it to.
-pub(crate) fn recording_finished(frames: u64, bytes: Vec<u8>) {
+/// MCAP file, how many frames it holds, why it was closed and the bound it
+/// had. Only a page records in memory, and only a page has anybody to hand
+/// it to.
+pub(crate) fn recording_finished(
+    frames: u64,
+    bytes: Vec<u8>,
+    why: crate::recording::Closed,
+    bound: Option<u64>,
+) {
     #[cfg(target_arch = "wasm32")]
-    crate::web::system::recording_finished(frames, &bytes);
+    crate::web::system::recording_finished(frames, &bytes, why, bound);
     #[cfg(not(target_arch = "wasm32"))]
     tracing::warn!(
         frames,
         bytes = bytes.len(),
+        why = why.word(),
+        bound,
         "a recording in memory with nobody to hand it to"
     );
 }

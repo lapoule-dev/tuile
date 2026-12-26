@@ -391,6 +391,11 @@ pub(crate) enum Request {
     /// command is `Copy`, and these are words.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Note(String),
+    /// The most the page's next recordings in memory may hold, bytes, as
+    /// the page states it (`WebViewer::record`): held to the ceiling its
+    /// heap allows. Only a page records in memory.
+    #[cfg(target_arch = "wasm32")]
+    RecordBound(u64),
     /// A script's `set imagery to "…"`: a layer by key or name, still to be
     /// looked up in the host's list.
     Imagery(String),

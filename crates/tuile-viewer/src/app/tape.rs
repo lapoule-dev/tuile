@@ -107,19 +107,30 @@ impl App {
         // A page's recording lives in memory and goes to the page: it has
         // no disk to leave it on.
         if tape.is_in_memory() {
-            match tape.finish_in_memory() {
-                Ok((frames, bytes)) => {
-                    tracing::info!(frames, bytes = bytes.len(), "recording closed, handed on");
-                    crate::desktop::recording_finished(frames, bytes);
-                }
-                Err(e) => tracing::error!("the recording was not closed: {e}"),
-            }
+            let bound = self.recording.settings.memory_bound();
+            hand_over(tape, crate::recording::Closed::Asked, bound);
             return;
         }
         match tape.finish() {
             Ok(0) => {}
             Ok(frames) => tracing::info!(frames, "camera path written"),
             Err(e) => tracing::error!("the camera path was not written: {e}"),
+        }
+    }
+
+    /// The bound the page states for its recordings in memory, bytes: held
+    /// to the ceiling its heap allows, and said so when it is.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn bound_the_recording(&mut self, stated: u64) {
+        self.recording.settings.memory_stated = Some(stated);
+        let bound = self.recording.settings.memory_bound();
+        if let Some(bound) = bound.filter(|bound| *bound < stated) {
+            tracing::warn!(stated, bound, "the recording's bound is held to the heap's");
+            self.say(&format!(
+                "a recording holds {} MiB at most here, not {}",
+                bound >> 20,
+                stated >> 20
+            ));
         }
     }
 
@@ -307,6 +318,36 @@ impl App {
         {
             pictures.pump(&active.gpu, tape, false);
         }
+        self.close_the_session_at_its_bound();
+    }
+
+    /// Closes a recording made in memory once it holds its bound
+    /// (`crate::recording::RecordSettings::memory_bound`), and hands it to
+    /// the page with that reason: whole, every frame up to there in it. It
+    /// holds a frame's records and the pictures still in flight past the
+    /// bound at most, and the chunk being filled. The trace and a tape
+    /// flown go on.
+    fn close_the_session_at_its_bound(&mut self) {
+        let Some(bound) = self.recording.settings.memory_bound() else {
+            return;
+        };
+        let full = self
+            .recording
+            .session
+            .as_ref()
+            .and_then(tuile_tape::Tape::held_bytes)
+            .is_some_and(|held| held >= bound);
+        if !full {
+            return;
+        }
+        self.finish_the_pictures();
+        if let Some(tape) = self.recording.session.take() {
+            hand_over(tape, crate::recording::Closed::Bound, Some(bound));
+        }
+        self.say(&format!(
+            "recording closed at its bound of {} MiB",
+            bound >> 20
+        ));
     }
 
     /// What the frame just drawn was drawn under, and what its uploads did:
@@ -339,6 +380,23 @@ impl App {
             upload_wall_us: u.upload_wall_micros,
         };
         Some((context, uploads))
+    }
+}
+
+/// Closes a recording made in memory and hands its bytes on, saying why it
+/// was closed and the bound it had.
+fn hand_over(tape: tuile_tape::Tape, why: crate::recording::Closed, bound: Option<u64>) {
+    match tape.finish_in_memory() {
+        Ok((frames, bytes)) => {
+            tracing::info!(
+                frames,
+                bytes = bytes.len(),
+                why = why.word(),
+                "recording closed, handed on"
+            );
+            crate::desktop::recording_finished(frames, bytes, why, bound);
+        }
+        Err(e) => tracing::error!("the recording was not closed: {e}"),
     }
 }
 
@@ -464,7 +522,7 @@ impl App {
                 .take()
                 .unwrap_or_else(crate::recording::new_recording_path);
             crate::recording::salvage_any_abandoned_journal(&path.to_string_lossy());
-            tuile_tape::Tape::session(&path)
+            tuile_tape::Tape::recording(&path)
                 .map(|tape| (tape, format!("recording to {}", path.display())))
                 .map_err(|e| format!("cannot record to {}: {e}", path.display()))
         };

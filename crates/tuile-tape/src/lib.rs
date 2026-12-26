@@ -294,6 +294,9 @@ enum Inner {
         /// timestamps are frame indices, so a camera and the picture it made
         /// carry the same stamp and no reader has to guess.
         written: u64,
+        /// The bytes a tape in memory holds so far ([`Tape::held_bytes`]):
+        /// counted by its sink as it grows. `None` for a tape on disk.
+        held: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     },
     Replaying {
         frames: Vec<Frame>,
@@ -362,12 +365,13 @@ fn deterministic_writer<W: std::io::Write + std::io::Seek>(
 ///
 /// `mcap` compresses its chunks with zstd wherever that is built, and zstd
 /// is C: a page's module has none, and refuses such a file with
-/// "unsupported compression". A session is recorded to be opened wherever
-/// the fault is looked at — a desktop's tools, a page beside the viewer that
-/// shows it — so its chunks go out as they are. What is lost is small: the
-/// pictures are JPEG already, and the records beside them are a few hundred
-/// bytes a frame. A trajectory tape keeps [`deterministic_writer`]: a bake
-/// names its pack after a digest of it, and its bytes must not move.
+/// "unsupported compression". A tape a page records in memory
+/// ([`Tape::in_memory`]) is read by a page too, so its chunks go out as
+/// they are. What is lost is small: the pictures are JPEG already, and the
+/// records beside them are a few hundred bytes a frame. A tape on disk —
+/// a trajectory, a desktop's session or trace — keeps
+/// [`deterministic_writer`] and its compression: a bake names its pack
+/// after a digest of a trajectory, and its bytes must not move.
 fn portable_writer<W: std::io::Write + std::io::Seek>(w: W) -> Result<mcap::Writer<W>, TapeError> {
     let options = mcap::WriteOptions::default().compression(None);
     Ok(mcap::Writer::with_options(w, options)?)
@@ -380,21 +384,33 @@ fn portable_writer<W: std::io::Write + std::io::Seek>(w: W) -> Result<mcap::Writ
 /// memory and hands the bytes on ([`Tape::finish_in_memory`]).
 enum Sink {
     File(BufWriter<File>),
-    Memory(std::io::Cursor<Vec<u8>>),
+    /// The buffer, and how long it is so far, for [`Tape::held_bytes`] to
+    /// read while the writer owns the sink.
+    Memory(
+        std::io::Cursor<Vec<u8>>,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ),
 }
 
 impl Write for Sink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             Self::File(f) => f.write(buf),
-            Self::Memory(m) => m.write(buf),
+            Self::Memory(m, held) => {
+                let wrote = m.write(buf)?;
+                held.store(
+                    m.get_ref().len() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                Ok(wrote)
+            }
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         match self {
             Self::File(f) => f.flush(),
-            Self::Memory(m) => m.flush(),
+            Self::Memory(m, _) => m.flush(),
         }
     }
 }
@@ -403,7 +419,7 @@ impl std::io::Seek for Sink {
     fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
         match self {
             Self::File(f) => f.seek(pos),
-            Self::Memory(m) => m.seek(pos),
+            Self::Memory(m, _) => m.seek(pos),
         }
     }
 }
@@ -444,42 +460,44 @@ impl Tape {
         let destination = path.as_ref().to_path_buf();
         let writer = deterministic_writer(Sink::File(BufWriter::new(File::create(&destination)?)))?;
         let journal = BufWriter::new(File::create(journal_path(&destination))?);
-        Self::opened(writer, Some(destination), Some(journal))
-    }
-
-    /// Opens a path for a **session** — a recording to be opened wherever
-    /// it is looked at, a page's reader included: its chunks are not
-    /// compressed (`portable_writer`). Everything else is
-    /// [`Tape::recording`]'s: the journal beside it, the frames run-length
-    /// coded, the file closed by [`Tape::finish`].
-    ///
-    /// A trajectory tape — one a bake is named after — is written with
-    /// [`Tape::recording`], whose bytes a reader's needs must not move.
-    pub fn session(path: impl AsRef<Path>) -> Result<Self, TapeError> {
-        let destination = path.as_ref().to_path_buf();
-        let writer = portable_writer(Sink::File(BufWriter::new(File::create(&destination)?)))?;
-        let journal = BufWriter::new(File::create(journal_path(&destination))?);
-        Self::opened(writer, Some(destination), Some(journal))
+        Self::opened(writer, Some(destination), Some(journal), None)
     }
 
     /// A session recorded in memory, for a host with no file to record
     /// into: a page. [`Tape::finish_in_memory`] gives the bytes of the
     /// finished MCAP back, for the host to hand on — a download, a
-    /// message. Its chunks are not compressed, as a [`Tape::session`]'s.
+    /// message. Its chunks are not compressed (`portable_writer`), so a
+    /// page's reader, which has no zstd, opens them.
     ///
     /// No journal: there is no disk for one, and what a kill would lose is
     /// the page itself. A page records minutes, not hours — a session at a
     /// few pictures a second is some twenty megabytes a minute — and holds
-    /// them as a `Vec<u8>` that grows as the session runs.
+    /// them as a `Vec<u8>` that grows as the session runs: a host bounds it
+    /// by [`Tape::held_bytes`].
     pub fn in_memory() -> Result<Self, TapeError> {
-        let writer = portable_writer(Sink::Memory(std::io::Cursor::new(Vec::new())))?;
-        Self::opened(writer, None, None)
+        let held = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let sink = Sink::Memory(std::io::Cursor::new(Vec::new()), held.clone());
+        Self::opened(portable_writer(sink)?, None, None, Some(held))
+    }
+
+    /// The bytes a tape in memory ([`Tape::in_memory`]) holds so far, as
+    /// its buffer has grown: what a host bounds a recording by. The chunk
+    /// being filled is not in it yet, so the tape holds up to one chunk
+    /// more. `None` for a tape on disk, or one flown.
+    pub fn held_bytes(&self) -> Option<u64> {
+        match &self.0 {
+            Inner::Recording {
+                held: Some(held), ..
+            } => Some(held.load(std::sync::atomic::Ordering::Relaxed)),
+            _ => None,
+        }
     }
 
     fn opened(
         mut writer: mcap::Writer<Sink>,
         destination: Option<std::path::PathBuf>,
         journal: Option<BufWriter<File>>,
+        held: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     ) -> Result<Self, TapeError> {
         let camera_schema =
             writer.add_schema(CAMERA_SCHEMA, "jsonschema", CAMERA_JSON_SCHEMA.as_bytes())?;
@@ -499,6 +517,7 @@ impl Tape {
             pending: Vec::with_capacity(BATCH),
             open: None,
             written: 0,
+            held,
         }))
     }
 
@@ -896,7 +915,7 @@ impl Tape {
             ));
         }
         match self.close()? {
-            (frames, Some(Sink::Memory(buffer))) => Ok((frames, buffer.into_inner())),
+            (frames, Some(Sink::Memory(buffer, _))) => Ok((frames, buffer.into_inner())),
             (frames, _) => Ok((frames, Vec::new())),
         }
     }

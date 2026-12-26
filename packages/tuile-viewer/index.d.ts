@@ -229,7 +229,14 @@ export interface ViewerEvents {
    * A recording closed (`record(false)`, or the viewer destroyed): the bytes
    * of an MCAP file in tuile's session format, and the frames it holds.
    */
-  recording: { bytes: Uint8Array; frames: number };
+  recording: {
+    bytes: Uint8Array;
+    frames: number;
+    /** `asked`: closed by `record(false)` or the viewer destroyed; `bound`: it held its bound. */
+    reason: "asked" | "bound";
+    /** The bound it had, bytes. */
+    bound: number | null;
+  };
 }
 
 /** The diagnostic views, in the order the `D` key cycles them. */
@@ -281,7 +288,7 @@ export interface Viewer {
    * `recording` event for the page to save. Readable with tuile's tools
    * (`tuile-record`, Foxglove) and replayable in tuile's viewer.
    */
-  record(on: boolean): void;
+  record(on: boolean, boundMib?: number): void;
   /** A few words of the page's onto the recording, on the frame being drawn. */
   note(text: string): void;
   /** Releases the GPU, the worker and every listener. The viewer is unusable after. */

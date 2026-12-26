@@ -41,6 +41,8 @@ impl App {
                 },
                 Request::Pasted(text) => self.go_to_the_link(text),
                 Request::Note(text) => self.note_on_the_tape(&text),
+                #[cfg(target_arch = "wasm32")]
+                Request::RecordBound(bytes) => self.bound_the_recording(bytes),
                 // Taken above; a page has no files to import.
                 Request::Import { .. } | Request::ImportFile(_) | Request::ImportFailed(_) => {}
             }
