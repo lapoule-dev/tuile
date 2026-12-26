@@ -34,6 +34,10 @@ pub(crate) use tuile_core::budget::{Pressure, Thermal};
 
 const MIB: u64 = 1024 * 1024;
 
+/// The most graphics memory whose uploads are paced for a screen: see
+/// [`Profile::budget`].
+const PACED_UP_TO: u64 = 4_096 * MIB;
+
 /// What the system says about the memory this process may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeviceMemory {
@@ -287,6 +291,20 @@ impl Profile {
         }
     }
 
+    /// The profile with the ground's graphics memory a page states, bounded
+    /// to what a wasm32 heap can hold the meshes' copies of, the budget's
+    /// target being 60 % of it; as it is when none is.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn with_gpu_memory(self, mib: Option<u32>) -> Self {
+        match mib {
+            Some(mib) => Self {
+                gpu_bytes: (u64::from(mib) * MIB).clamp(160 * MIB, 12_288 * MIB),
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// The profile for this build's platform and this device. A page's is
     /// [`Profile::browser`], chosen by the page.
     #[cfg(not(target_arch = "wasm32"))]
@@ -304,6 +322,12 @@ impl Profile {
         }
     }
 
+    /// Whether the host waits for whole pictures rather than flies: a page
+    /// that states more memory than a flown one may.
+    pub(crate) fn waits_for_whole_pictures(&self) -> bool {
+        cfg!(any(target_arch = "wasm32", test)) && self.gpu_bytes > PACED_UP_TO
+    }
+
     /// The graphics budget this profile runs on: the interactive policy over
     /// [`Self::gpu_bytes`], with the profile's floor, local-read quota and
     /// imagery cap. Everything a session may hold, load and upload is in it.
@@ -313,6 +337,16 @@ impl Profile {
         b.max_local_reads = self.max_local_reads;
         b.imagery_over_terrain_cap = self.imagery_over_terrain_cap;
         b.load_timeout = tuile_core::budget::Micros((self.load_timeout_s * 1e6) as u64);
+        if self.waits_for_whole_pictures() {
+            // A page that states this much waits for whole pictures and is
+            // not flown: each of its frames is long, and at a screen's pace
+            // its gigabytes took minutes to reach the GPU, the decoded tier
+            // full of copies waiting and no load starting meanwhile.
+            b.upload_bytes_per_frame = Bytes(64 * MIB);
+            b.delivery_credit = Bytes(256 * MIB);
+            // The worker's heap ends at four gibibytes, whatever the GPU has.
+            b.decoded_target = Bytes(b.decoded_target.0.min(2_048 * MIB));
+        }
         b
     }
 
@@ -472,6 +506,27 @@ mod tests {
         assert_eq!(
             tuile_core::raster::imagery_slots_capped(96, below.imagery_slot_ceiling),
             MIN_IMAGERY_SLOTS
+        );
+    }
+
+    /// The memory a page states is the memory it gets, within bounds; one
+    /// that states none keeps its profile's.
+    #[test]
+    fn a_page_may_state_the_grounds_memory() {
+        let page = || Profile::browser(false, Some(8.0));
+        assert_eq!(page().with_gpu_memory(None).gpu_bytes, 1536 * MIB);
+        assert_eq!(page().with_gpu_memory(Some(3072)).gpu_bytes, 3072 * MIB);
+        assert_eq!(page().with_gpu_memory(Some(1)).gpu_bytes, 160 * MIB);
+        // Past what a flown page has, uploads stop being paced for a screen,
+        // and the worker's copies stay within its heap.
+        let flown = page().with_gpu_memory(Some(4096)).budget();
+        let whole = page().with_gpu_memory(Some(12_288)).budget();
+        assert_eq!(flown.upload_bytes_per_frame, Bytes::mib(8));
+        assert_eq!(whole.upload_bytes_per_frame, Bytes::mib(64));
+        assert_eq!(whole.decoded_target, Bytes::mib(2_048));
+        assert_eq!(
+            page().with_gpu_memory(Some(u32::MAX)).gpu_bytes,
+            12_288 * MIB
         );
     }
 

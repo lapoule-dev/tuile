@@ -1507,6 +1507,9 @@ pub async fn render(
                 None => None,
             };
             let drawn_keys = with_covering(&diff.selection, covered.as_ref());
+            // The mist the frame is seen through, the host's statement:
+            // marched from each eye's own camera when the picture is drawn.
+            gpu.set_mist(overlays.mist(diff.frame));
             let camera = FrameCamera::of(&diff.view, aspect);
             let camera = match covered.as_ref().and_then(|(_, f)| f.clearance) {
                 Some(clearance) => camera.nearer_for(clearance),
@@ -1516,6 +1519,12 @@ pub async fn render(
             // The frame's overlays, once for every picture of it: made for
             // the frame's own camera, drawn into each eye through its own.
             shapes.clear();
+            // The ground the frame draws, for a host that stands shapes on
+            // it: its terrain tiles as stitched for this frame.
+            if overlays.wants_ground(diff.frame) {
+                let ground = tuile_film::ground::Ground::of(&stitching, &diff.selection);
+                overlays.ground(diff.frame, &ground);
+            }
             let seen = OverlayCamera {
                 view: diff.view,
                 camera,

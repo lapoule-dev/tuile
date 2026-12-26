@@ -27,6 +27,13 @@ pub enum OverlayDepth {
     /// lives in the landscape.
     #[default]
     Terrain,
+    /// As [`OverlayDepth::Terrain`], for a thing that stands on the ground:
+    /// its colours are reflectances, under the sun, the sky and the night the
+    /// ground beside it is under, where every other mesh reads alike by day
+    /// and by night. With no normals it is lit as a thin round thing is, on
+    /// the side the eye sees. The interactive viewer lights it so; a film
+    /// draws it as [`OverlayDepth::Terrain`].
+    Scene,
     /// Never hidden: what must stay readable whatever stands before it.
     Always,
     /// Hidden by nearer opaque overlays and never by the ground: shapes

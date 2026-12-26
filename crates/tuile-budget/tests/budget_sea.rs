@@ -295,19 +295,25 @@ mod sea {
     }
 
     /// **A sea costs its texture and as much again while it is derived**:
-    /// RGBA8, one level, nothing staged or crossing, the blocks of its side
-    /// for the encode lane.
+    /// RGBA8, a level and the quarter under it that holds the gain,
+    /// nothing staged or crossing, the blocks of its side for the encode
+    /// lane.
     #[test]
-    fn a_sea_costs_its_side_squared() {
+    fn a_sea_costs_its_side_squared_and_a_quarter() {
         assert_eq!((SEA_SIDE, SEA_SIDE_COARSE, SEA_SIDE_OPEN), (512, 256, 64));
-        for (side, bytes, blocks) in [
+        for (side, level, blocks) in [
             (SEA_SIDE, 1_048_576, 16_384),
             (SEA_SIDE_COARSE, 262_144, 4_096),
             (SEA_SIDE_OPEN, 16_384, 256),
         ] {
             let c = sea_cost(side);
+            let bytes = level + level / 4;
             assert_eq!(c.gpu, Bytes(bytes), "{side}");
-            assert_eq!(c.transient, Bytes(bytes), "{side}: the baked scratch");
+            assert_eq!(
+                c.transient,
+                Bytes(level),
+                "{side}: the baked scratch, one level"
+            );
             assert_eq!(c.staging, Bytes::ZERO);
             assert_eq!(c.transfer, Bytes::ZERO);
             assert_eq!(c.encode_blocks, blocks);

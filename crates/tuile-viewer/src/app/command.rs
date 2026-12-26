@@ -40,6 +40,7 @@ impl App {
                     Err(why) => tracing::error!("steering URL ignored: {why}"),
                 },
                 Request::Pasted(text) => self.go_to_the_link(text),
+                Request::Note(text) => self.note_on_the_tape(&text),
                 // Taken above; a page has no files to import.
                 Request::Import { .. } | Request::ImportFile(_) | Request::ImportFailed(_) => {}
             }
@@ -188,6 +189,19 @@ impl App {
                 if self.keeps_choices {
                     crate::shell::keep_lighting(lighting);
                 }
+            }
+            #[cfg(target_arch = "wasm32")]
+            Command::Detail(times) => {
+                self.views.detail =
+                    (times.is_finite() && times > 0.0).then_some(times.clamp(0.25, 4.0));
+            }
+            #[cfg(target_arch = "wasm32")]
+            Command::Margin(degrees) => {
+                self.views.margin = if degrees.is_finite() {
+                    degrees.clamp(0.0, 45.0).to_radians()
+                } else {
+                    0.0
+                };
             }
             Command::CopyLink => self.copy_the_link(),
             Command::Snapshot => self.take_a_snapshot(),

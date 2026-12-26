@@ -229,6 +229,99 @@ pub(crate) fn loading(shown: bool, progress: Option<f32>) {
     });
 }
 
+/// The picture's progress: `progress`, once a second, with the counts the
+/// status line prints — a page draws the bar a log line cannot.
+pub(crate) fn progress(p: &crate::desktop::Progress<'_>) {
+    emit("progress", |o| {
+        set(o, "tiles", p.tiles);
+        set(o, "bare", p.bare);
+        set(o, "loading", p.loading);
+        set(o, "inFlight", p.in_flight);
+        set(o, "coverage", p.coverage);
+        set(o, "sharpness", p.sharpness);
+        set(
+            o,
+            "converged",
+            p.converged.map_or(JsValue::NULL, JsValue::from_bool),
+        );
+        set(o, "mib", f64::from(p.mib));
+        set(o, "scale", f64::from(p.scale_milli) / 1000.0);
+        set(o, "heldMib", f64::from(p.held_mib));
+        set(o, "targetMib", f64::from(p.target_mib));
+        let pair = |v: &[f32]| js_sys::Float32Array::from(v);
+        set(o, "decodedMib", js_sys::Array::from(&pair(&p.decoded_mib)));
+        let classes: js_sys::Array = p
+            .classes_mib
+            .iter()
+            .map(|c| js_sys::Array::from(&pair(c)))
+            .collect();
+        set(o, "classesMib", classes);
+        #[cfg(target_arch = "wasm32")]
+        set(
+            o,
+            "heapMib",
+            (core::arch::wasm32::memory_size(0) / 16) as f64,
+        );
+    });
+}
+
+thread_local! {
+    static PICTURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether [`picture`] speaks: the page's `pictures` option.
+pub(crate) fn tell_every_picture(on: bool) {
+    PICTURES.with(|p| p.set(on));
+}
+
+/// One turn of the loop: `picture`, called in the same task as the frame it
+/// speaks of, so that a handler can read the canvas before the browser takes
+/// it. `drawn` is false on a turn that kept the picture on screen, which is
+/// then what the counts are of.
+pub(crate) fn picture(p: &crate::desktop::Picture) {
+    if !PICTURES.with(std::cell::Cell::get) {
+        return;
+    }
+    emit("picture", |o| {
+        set(o, "drawn", JsValue::from_bool(p.drawn));
+        set(o, "answered", JsValue::from_bool(p.answered));
+        set(o, "coarser", p.coarser);
+        set(o, "lost", p.lost);
+        set(o, "bare", p.bare);
+        set(o, "underDraped", p.under_draped);
+        set(o, "changing", p.changing);
+        set(o, "former", p.former);
+        let view = js_sys::Object::new();
+        set(
+            &view,
+            "origin",
+            js_sys::Float64Array::from(&p.view.origin[..]),
+        );
+        set(
+            &view,
+            "viewProj",
+            js_sys::Float32Array::from(&p.view.view_proj[..]),
+        );
+        set(
+            &view,
+            "picture",
+            js_sys::Float64Array::from(&p.view.picture[..]),
+        );
+        set(o, "view", view);
+    });
+}
+
+/// A recording closed: `recording`, with the finished MCAP file's bytes as
+/// a `Uint8Array` and the frames it holds. The page is where the file goes
+/// from here — a download, a message to a server — because a page has no
+/// disk of its own to leave it on.
+pub(crate) fn recording_finished(frames: u64, bytes: &[u8]) {
+    emit("recording", |o| {
+        set(o, "frames", frames as f64);
+        set(o, "bytes", js_sys::Uint8Array::from(bytes));
+    });
+}
+
 /// The view: `viewChanged`, `attributionChanged` when the layer's owner
 /// changes — and the view kept for the next viewer, as it moves.
 ///

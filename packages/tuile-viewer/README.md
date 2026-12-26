@@ -80,6 +80,7 @@ is a canvas. It resolves once the viewer draws.
 | `view` | Where the eye opens: `lon`, `lat`, `altitude`, and optionally `heading` and `pitch`. Without it, where the last viewer of this `name` on this site was left. |
 | `maxAltitude` | The highest the eye may go, metres above the ellipsoid (`1` to `1e8`). A zoom out slows into it; a `view`, `setView` or `flyTo` above it is held to it. By default twice the distance at which the whole globe fits the view: 36 043 km. |
 | `ui` | Whether the compass, zoom controls and menu are drawn (`true` by default). |
+| `refiningIndicator` | Whether the small corner indicator is drawn while the view still shows coarser tiles (`true` by default). |
 | `attribution` | The bottom corner of the caption — whose pictures are on screen, and the last thing the viewer said: `bottom-right` (the default) or `bottom-left`. |
 | `showUnsupportedMessage` | Whether a viewer that cannot draw says so in the container (`true` by default). |
 | `rememberView` | Whether a viewer created without `view` opens where the last one was left, kept in the site's local storage (`true` by default). |
@@ -121,6 +122,8 @@ two minutes. In a query `+` reads as a space: write an instant's zone as `Z`
 | `diagnostic(view)` | Draws a diagnostic view until another is asked — `normal`, `unlit`, `coverage`, `geometry`, `levels`, `lag` or `cap`, the views the `D` key cycles. `levels` colours each tile by the imagery level it wears, one hue a level round a wheel of eight (red 8 and 16, orange 9, yellow 10, green 11, cyan 12, blue 13, violet 14, magenta 15); `lag` colours each tile by how far under the level it asked for it wears (green at it, yellow one under, orange two, red three or more, blue finer than asked); `cap` colours each tile by the levels its terrain's level denies its imagery — the screen asks finer than the terrain level plus the imagery cap allows, so the tile is soft while green in `lag` (green none, yellow one, orange two, red three or more). Tiles are edged dark, and a mesh drawn in another's place is hatched. |
 | `lighting(mode)` | Lights the ground (`"on"`) or draws the imagery as sampled (`"off"`, the default), from now on and for the next session, as **View › Lighting** does. |
 | `budget(query)` | Asks the graphics budget what a desktop's `tuile://budget?…` link asks, `query` being the link's query, read by the same parser with the same bounds: `"in_flight_drape=128"` lets 128 drapes load from the network at once (`in_flight_terrain_mesh`, `in_flight_tiles3d_mesh`, `in_flight_overlay` and `in_flight_sea` for the other classes; a class left out keeps the profile's quota), `"spec=fpv&margin=300"` forces a specification with a number, `"spec=auto"` gives the choice back to the context. A diagnostic: it lasts the session. A key or a value the link would refuse throws, and nothing changes. |
+| `record(on)` | Records the session into an MCAP file in tuile's session format — every frame's camera and context, the sky's state, the input, a few pictures a second, the picture's progress once a second, the page's notes — or closes the recording, which then comes as a `recording` event. |
+| `note(text)` | A few words of the page's onto the recording, on the frame being drawn: what the page did. |
 | `destroy()` | Releases the GPU device, the worker and every listener, and removes the canvas the viewer created. |
 
 `debug` is reserved for the graphics budget's control API (budgets, GPU figures, frame
@@ -135,6 +138,12 @@ readback, scripted moves). It is not available yet.
 | `error` | `{ title, message }`: something the person should hear about, such as a session that could not start. It is also shown over the view, and the viewer keeps retrying. |
 | `viewChanged` | `{ lon, lat, altitude, heading, pitch }`, a few times a second at most. |
 | `attributionChanged` | `{ layer, name, attribution }`: whose pictures are on screen. |
+| `progress` | `{ tiles, bare, loading, inFlight, coverage, sharpness, converged, mib, scale, heldMib, targetMib }`, once a second: how far the picture is — what is drawn, what is still to land, and the graphics budget it happens under (`scale` above 1 is a budget that relaxed the detail it asks for). |
+| `recording` | `{ bytes, frames }`: a recording closed, as the bytes of its MCAP file. The page saves them where it likes: a download, a message to a server. |
+
+A recording is made in memory and is a page's to keep: a minute of a session at four
+pictures a second is some 20 to 30 MB. `tuile-record export|diagnose` reads it on a desktop,
+Foxglove opens it as it is, and tuile's viewer replays its camera (`TUILE_REPLAY=<file>`).
 
 Errors:
 

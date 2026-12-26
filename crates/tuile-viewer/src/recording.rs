@@ -16,7 +16,7 @@ pub(crate) fn trace_path() -> Option<String> {
 /// Opens the trace, which records the camera and the frame together.
 pub(crate) fn open_trace() -> Option<tuile_tape::Tape> {
     let path = trace_path()?;
-    match tuile_tape::Tape::recording(&path) {
+    match tuile_tape::Tape::session(&path) {
         Ok(tape) => {
             tracing::info!(path, "tracing the camera and every frame it draws");
             Some(tape)
@@ -119,7 +119,7 @@ fn opened_from(
 /// The session `path` names, opened for writing.
 fn open_session(path: &str) -> Option<tuile_tape::Tape> {
     salvage_any_abandoned_journal(path);
-    match tuile_tape::Tape::recording(path) {
+    match tuile_tape::Tape::session(path) {
         Ok(tape) => {
             tracing::info!(path, "recording the camera path");
             Some(tape)
@@ -181,7 +181,6 @@ pub(crate) struct PictureSettings {
 }
 
 /// What a recorded picture is encoded as.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PictureCodec {
     Jpeg { quality: u8 },
@@ -200,9 +199,21 @@ impl Default for PictureSettings {
     }
 }
 
-// A page records no pictures: it has no threads to encode them on.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl PictureSettings {
+    /// What a page records: four pictures a second at a third of the frame
+    /// each way, in JPEG. A page encodes on the frame's own thread — it has
+    /// no other — so the pictures are few and small: a 640×360 picture of a
+    /// 1920×1080 frame takes a few milliseconds and some 40 kB, and a minute
+    /// of them some 10 MB in the page's memory.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) const fn for_a_page() -> Self {
+        Self {
+            fps: 4.0,
+            scale: 1.0 / 3.0,
+            codec: PictureCodec::Jpeg { quality: 80 },
+        }
+    }
+
     /// The side of the block of frame pixels a picture's pixel averages.
     pub(crate) fn step(&self) -> u32 {
         (1.0 / self.scale).round().clamp(1.0, 16.0) as u32
@@ -210,6 +221,7 @@ impl PictureSettings {
 
     /// From the text of `--record-fps`, `--record-scale` and
     /// `--record-codec`, each optional.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn parse(
         fps: Option<&str>,
         scale: Option<&str>,
@@ -264,7 +276,6 @@ pub(crate) struct RecordSettings {
 /// is configured, so it is set before a recording's first frame.
 static CAPTURING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn set_capturing(on: bool) {
     CAPTURING.store(on, std::sync::atomic::Ordering::Release);
 }
@@ -276,6 +287,7 @@ pub(crate) fn capturing() -> bool {
 /// Where a recording started from the key or the menu goes: the
 /// directory `TUILE_RECORD_DIR` names, else `tuile-recordings` in the home
 /// directory, a file named for the instant it began.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn new_recording_path() -> std::path::PathBuf {
     let dir = std::env::var_os("TUILE_RECORD_DIR")
         .map(std::path::PathBuf::from)

@@ -7,8 +7,10 @@ mod chains;
 mod compress;
 mod context;
 mod encode;
+mod ground_paint;
 mod host;
 mod in_place;
+mod mist;
 mod ops;
 mod overlay;
 mod points;
@@ -34,9 +36,11 @@ pub use compress::{
 };
 pub use context::{
     adapter_summary, switchable_features, AdapterChoice, ContextError, GpuContext, ImageryTextures,
-    DEPTH_FORMAT, SAMPLES, TEXTURE_FORMAT,
+    DEPTH_FORMAT, PAINT_TEXTURES, SAMPLES, SHADOW_TEXTURES, TEXTURE_FORMAT,
 };
+pub use ground_paint::{GroundPaint, Sheet, PAINT_SHEETS};
 pub use host::{view_proj_from_world, DepthDirection, HostFrame, HostPass, TargetLayout};
+pub use mist::{mist_wgsl, MistFrame, MistRenderer};
 pub use ops::UploadOps;
 pub use overlay::{OverlayMask, OverlayRenderer, OverlayVertex};
 pub use points::{points_wgsl, PointSize, PointVertex, PointsFrame, PreparedPoints};
@@ -49,10 +53,14 @@ pub use pump::{
     LANDING_MORPH_SECONDS, UPLOAD_SHARE_PERMILLE,
 };
 pub use readback::{MappedFrame, Readback, ReadbackRing};
-pub use renderer::{sky_wgsl, LineVertex, SeaFrame, SkyLightRead, TileRenderer, ViewUniform};
+pub use renderer::{
+    sky_wgsl, LineVertex, SeaFrame, ShadowFrame, Shadows, SkyLightRead, TileRenderer, ViewUniform,
+    SHADOW_SIDE,
+};
 pub use scene_light::{
     ground_params, ground_view, haze_strength, sky_still, Lighting, SceneLight, GROUND_AMBIENT,
-    HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS, VIEW_REAL, VIEW_UNLIT,
+    GROUND_IS_ALBEDO, HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS, STEEP_FACES_ON,
+    VIEW_REAL, VIEW_UNLIT,
 };
 pub use sky::{ecef_of, Atmosphere, AtmosphereConfig, Bodies, Lights, SkyFrame, SkyView};
 pub use surface::{
@@ -62,4 +70,5 @@ pub use surface::{
 };
 pub use targets::FrameTargets;
 pub use tone::{is_scene_format, scene_features, scene_format, TonePath};
+pub use tuile_core::sun_map::{shadow_reach, SunView};
 pub use world_overlay::{Picture, WorldOverlayError, WorldOverlayRenderer, WorldOverlayView};

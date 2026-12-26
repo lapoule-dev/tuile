@@ -303,6 +303,16 @@ pub(crate) enum Command {
     /// Light the ground, or draw it as sampled: the viewer's setting
     /// (`crate::lighting`), kept for the next session.
     Lighting(crate::lighting::Lighting),
+    /// How finely the ground is chosen, against the profile's own rule: 2 is
+    /// each tile as from half as far. Only a page asks it
+    /// (`WebViewer::detail`).
+    #[cfg(target_arch = "wasm32")]
+    Detail(f64),
+    /// How far beside the view the ground is chosen too, in degrees on every
+    /// side, over the traversal's own margin. Only a page asks it
+    /// (`WebViewer::margin`).
+    #[cfg(target_arch = "wasm32")]
+    Margin(f64),
     /// Put a link to the present view on the clipboard.
     CopyLink,
     /// Go where the link on the clipboard says, if it holds one.
@@ -385,6 +395,12 @@ pub(crate) fn layer_named(
 pub(crate) enum Request {
     Url(String),
     Do(Command),
+    /// A few words from the host onto the recording, on the frame being
+    /// drawn: what it did (`tuile_tape::session::NOTES_TOPIC`). Nothing
+    /// without a recording. A request of its own, not a [`Command`]: a
+    /// command is `Copy`, and these are words.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Note(String),
     /// A script's `set imagery to "…"`: a layer by key or name, still to be
     /// looked up in the host's list.
     Imagery(String),

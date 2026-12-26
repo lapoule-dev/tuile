@@ -107,6 +107,23 @@ pub(crate) const IMAGERY_BINDING_0: u32 = 5;
 /// The tile's sea texture: its water mask, and what is derived from it.
 pub(crate) const SEA_BINDING: u32 = 4;
 
+/// The sun's map in the ground's fragment stage: one depth texture, read
+/// through a comparison sampler (`shader.wgsl`). Counted out of the stage's
+/// textures before the imagery slots are.
+pub const SHADOW_TEXTURES: u32 = 1;
+/// The sheets a host paints the ground with ([`crate::GroundPaint`]), one
+/// array: counted out as the sun's map is.
+pub const PAINT_TEXTURES: u32 = 1;
+/// Where group 0 holds the paint's place on the globe, then its sheets.
+pub(crate) const PAINT_BINDING: u32 = 6;
+/// Where group 0 holds the sun's view (a uniform), then its map at the next
+/// binding and the comparison sampler at the one after.
+pub(crate) const SUN_MAP_BINDING: u32 = 2;
+
+/// The one map a sun pass draws, in that pass's own group (`shader.wgsl`,
+/// `sun_pass`).
+pub(crate) const SUN_PASS_BINDING: u32 = 5;
+
 /// An imagery texture on the GPU, held by every tile that drapes it.
 ///
 /// The view is what a bind group needs; the texture is kept beside it so that
@@ -237,6 +254,8 @@ pub struct GpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub(crate) view_bgl: wgpu::BindGroupLayout,
+    /// Group 0 of the pass that draws the sun's map: the sun's view alone.
+    pub(crate) sun_bgl: wgpu::BindGroupLayout,
     pub(crate) tile_bgl: wgpu::BindGroupLayout,
     pub(crate) material_bgl: wgpu::BindGroupLayout,
     /// A point cloud's own uniform: its spacing (`crate::points`).
@@ -336,13 +355,15 @@ impl GpuContext {
     /// number (`LayerBudget::set_from_device_capped`), or it asks for drapes
     /// of another width than the shader reads.
     pub fn with_slot_ceiling(device: wgpu::Device, queue: wgpu::Queue, ceiling: u32) -> Self {
-        // The physical atmosphere's tables share the ground's fragment
-        // stage with the imagery.
+        // The physical atmosphere's tables and the sun's map share the
+        // ground's fragment stage with the imagery.
         let imagery_slots = tuile_core::raster::imagery_slots_capped(
             device
                 .limits()
                 .max_sampled_textures_per_shader_stage
-                .saturating_sub(tuile_atmosphere::gpu::GROUND_TEXTURES),
+                .saturating_sub(
+                    tuile_atmosphere::gpu::GROUND_TEXTURES + SHADOW_TEXTURES + PAINT_TEXTURES,
+                ),
             ceiling,
         );
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -355,10 +376,48 @@ impl GpuContext {
             },
             count: None,
         };
-        // 0 the view, 1 the sea the frame states.
+        // 0 the view, 1 the sea the frame states, 2 the sun's views, 3 their
+        // maps and 4 the comparison it is read through (`shader.wgsl`).
         let view_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile view"),
-            entries: &[uniform_entry(0), uniform_entry(1)],
+            entries: &[
+                uniform_entry(0),
+                uniform_entry(1),
+                uniform_entry(SUN_MAP_BINDING),
+                wgpu::BindGroupLayoutEntry {
+                    binding: SUN_MAP_BINDING + 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: SUN_MAP_BINDING + 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                uniform_entry(PAINT_BINDING),
+                wgpu::BindGroupLayoutEntry {
+                    binding: PAINT_BINDING + 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        // The sun's view alone, for the pass that draws its map: that pass
+        // cannot bind the map it is drawing into.
+        let sun_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tuile sun"),
+            entries: &[uniform_entry(SUN_PASS_BINDING)],
         });
         let tile_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tuile tile"),
@@ -490,6 +549,7 @@ impl GpuContext {
             device,
             queue,
             view_bgl,
+            sun_bgl,
             tile_bgl,
             material_bgl,
             points_bgl,
@@ -953,7 +1013,7 @@ mod tests {
                     shader.contains(&binding),
                     "budget {slots}: missing {binding}"
                 );
-                let read = format!("layer(ground, img{slot}, in.uv, {slot}u)");
+                let read = format!("layer(ground, img{slot}, in.uv, {slot}u, under)");
                 assert!(
                     shader.contains(&read),
                     "budget {slots}: slot {slot} is declared but never read"

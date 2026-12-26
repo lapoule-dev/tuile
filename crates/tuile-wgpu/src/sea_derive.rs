@@ -52,7 +52,7 @@ impl SeaDerive {
         over: &SeaDeriveOver<'_>,
         passes: &[ImageryPass],
         neighbours: [Option<(&wgpu::TextureView, SeaNeighbour)>; 4],
-    ) -> (wgpu::Texture, wgpu::TextureView) {
+    ) -> (wgpu::Texture, wgpu::TextureView, tuile_sea::gpu::SeaBlind) {
         let views: Vec<Vec<&wgpu::TextureView>> = passes
             .iter()
             .map(|p| {

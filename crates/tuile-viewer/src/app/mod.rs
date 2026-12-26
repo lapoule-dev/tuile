@@ -34,7 +34,6 @@ mod messages;
 #[cfg_attr(not(feature = "control"), allow(dead_code))]
 pub(crate) mod offscreen;
 mod pacing;
-#[cfg(not(target_arch = "wasm32"))]
 mod pictures;
 pub(crate) mod playback;
 mod predicting;
@@ -114,6 +113,10 @@ pub struct ViewerConfig {
     pub(crate) window: winit::window::WindowAttributes,
     /// Whether the on-screen controls are drawn and take the pointer first.
     pub(crate) controls: bool,
+    /// Whether those controls have their atmosphere checkbox.
+    pub(crate) air_toggle: bool,
+    /// Whether the small corner indicator is drawn while the view refines.
+    pub(crate) refining_indicator: bool,
     /// The graphics backends to choose from; `None` is the platform's own
     /// choice. A page may force WebGL2, say, to test it.
     pub(crate) backends: Option<wgpu::Backends>,
@@ -212,6 +215,10 @@ struct Active {
     /// the frame's own camera. Nothing is drawn through it in a session with
     /// no host, and it costs three pipelines.
     world_overlay: tuile_wgpu::WorldOverlayRenderer,
+    /// The mist pass ([`tuile_wgpu::MistRenderer`]), where the device can
+    /// read the frame's depth; nothing is drawn through it until a host
+    /// states a field.
+    mist: Option<tuile_wgpu::MistRenderer>,
     pump: ContentPump,
     /// The multisampled colour target and its depth buffer. The surface itself
     /// has one sample, so the scene is drawn here and *resolved* into it —
@@ -288,7 +295,7 @@ struct Active {
 /// mesh drawn in another's place (held, standing in) is hatched. The log
 /// line gives the same numbers: how many meshes wear each level, how many
 /// wear less than they asked for, how many the terrain caps.
-pub(crate) const DIAGNOSTICS: [(&str, &str); 8] = [
+pub(crate) const DIAGNOSTICS: [(&str, &str); 9] = [
     ("normal", "the real picture"),
     ("unlit", "imagery only; sun and air off"),
     (
@@ -312,6 +319,10 @@ pub(crate) const DIAGNOSTICS: [(&str, &str); 8] = [
         "sea",
         "the sea texture: grey = land, cyan shallow to blue deep, red = water without a colour",
     ),
+    (
+        "shadows",
+        "the sun's map read: white lit, black shaded, red outside the map, blue no map; faces turned from the sun tinted",
+    ),
 ];
 
 pub struct App {
@@ -324,6 +335,16 @@ pub struct App {
     atmosphere: tuile_wgpu::Atmosphere,
     /// The sea a host states ([`crate::HostFrame::sea`]).
     sea: Option<tuile_sea::SeaField>,
+    /// The colours a host lays over the ground.
+    paint: Option<tuile_wgpu::GroundPaint>,
+    /// The mist a host states ([`crate::HostFrame::mist`]).
+    mist: Option<tuile_atmosphere::mist::MistField>,
+    /// The shadows a host asks for ([`crate::HostFrame::shadows`]).
+    shadows: Option<tuile_wgpu::Shadows>,
+    /// The sun's map the last frame was drawn with, for the status line:
+    /// a texel on the ground, the reach, the sun's height over the eye's
+    /// horizon, in metres, metres and degrees — `None` without shadows.
+    sun_map: Option<(f32, f32, f32)>,
     /// The rate the clock ran at before it was paused: what `P` runs it at
     /// again.
     resume_rate: f64,
@@ -456,6 +477,9 @@ pub struct App {
     /// Whether it is drawn at all: a page embedding the globe may bring its
     /// own.
     controls: bool,
+    /// Whether the small corner indicator is drawn while the view refines: a
+    /// page that says what is loading in its own words leaves it out.
+    refining_indicator: bool,
     /// The request for the current location, from the key press or `--here`
     /// to the frame the system's answer arrives on.
     locator: crate::location::Locator,
@@ -581,6 +605,10 @@ impl App {
             sun: tuile_atmosphere::Sun::at_unix_seconds(atmosphere.instant(wall)),
             atmosphere,
             sea: None,
+            paint: None,
+            mist: None,
+            shadows: None,
+            sun_map: None,
             air: config.air.viewer,
             active: None,
             session: None,
@@ -640,7 +668,6 @@ impl App {
                 wall,
                 replay: None,
                 settings: config.record.clone(),
-                #[cfg(not(target_arch = "wasm32"))]
                 pictures: None,
                 began: None,
                 pose: None,
@@ -669,8 +696,9 @@ impl App {
                 silent_passes: 0,
                 last_log: now,
             },
-            nav: NavWidget::new(),
+            nav: NavWidget::new().with_air_toggle(config.air_toggle),
             controls: config.controls,
+            refining_indicator: config.refining_indicator,
             occluded: false,
             // Built with the window rather than here: a status item wants the
             // main thread and an event loop already running.
@@ -912,7 +940,14 @@ impl App {
         let now = web_time::Instant::now();
         self.notice = Some((message.to_owned(), now));
         // Shown on the next turn of the loop, not a quarter of a second on.
-        self.title_at = now - std::time::Duration::from_secs(1);
+        // A browser counts from the page's own start: in its first second there
+        // is no second ago.
+        self.title_at = now
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap_or(now);
+        // And on the tape, when one is being written: what was said is part
+        // of what the session was.
+        self.note_on_the_tape(message);
     }
 
     /// Ends the session: says why, closes the tape, leaves the view for the
@@ -983,18 +1018,49 @@ impl App {
         self.rig.cameras(&self.controller.camera)
     }
 
+    /// The scale a view's need is counted in: the display's, over the detail
+    /// asked for (`Command::Detail`) — a finer ground is one whose pixels
+    /// count for more.
+    pub(super) fn need_scale(&self) -> f64 {
+        self.active.as_ref().map_or(1.0, |a| a.scale) / self.views.detail.unwrap_or(1.0)
+    }
+
     /// Each eye's view, for the traversal: what it is asked to select for.
     fn eye_views(&self) -> Vec<tuile_core::traversal::ViewState> {
         let (width, height) = self.viewport();
         let viewport = glam::DVec2::new(width, height);
         // The display's density: the need is counted in logical pixels
         // (D-L1), so a window moved between displays asks for nothing new.
-        let scale = self.active.as_ref().map_or(1.0, |a| a.scale);
+        let scale = self.need_scale();
         let mut views: Vec<_> = self
             .eyes()
             .iter()
             .map(|eye| eye.view_state(viewport).with_scale(scale))
             .collect();
+        // With shadows drawn, the tiles that cast one into the first eye:
+        // the relief between the sun and the ground seen, on screen or
+        // not (`ViewState::casting`), so that the sun's map holds a ridge
+        // above the frame as well as the ground under it. Priced as the
+        // eye prices; drawn, off screen, and into the sun's map.
+        if let (Some(_), Some(first)) = (
+            self.shadows.filter(|shadows| shadows.strength > 0.0),
+            views.first().copied(),
+        ) {
+            // Over the ground, as the sun's map is fitted (`frame.rs`).
+            let height = self.controller.height_above_ground().max(1.0);
+            views.push(first.casting(tuile_core::traversal::Casting {
+                to_sun: self.sun.direction_ecef,
+                reach: tuile_core::sun_map::casters_reach(height),
+                priced_at: Some(tuile_core::sun_map::casters_priced_at(height)),
+            }));
+        }
+        // Wider than it is drawn, where a page asks: the picture is of a later
+        // camera than the selection's, and what a fast move brings in from
+        // the side is ground nobody chose. After the caster's view, which is
+        // of what is seen.
+        for eye in views.iter_mut().filter(|view| view.casts().is_none()) {
+            *eye = eye.widened_by(self.views.margin);
+        }
         // A host's preload views join the union: traversed, so their tiles
         // are asked for, and never drawn — nothing downstream reads past the
         // eyes. They are added after, so an empty list leaves the selection

@@ -151,6 +151,9 @@ pub const UPLOAD_SHARE_PERMILLE: u16 = 250;
 /// own measure replaces from the first upload on.
 const ASSUMED_BYTES_PER_MS: f64 = 400_000.0;
 
+/// Says of a mesh whether its decoded content is kept.
+type KeptWhere = Box<dyn Fn(&tuile_core::DecodedTileContent) -> bool + Send>;
+
 pub struct ContentPump {
     /// The f64 world point all tiles and the view matrix are relative to.
     pub render_origin: DVec3,
@@ -202,6 +205,8 @@ pub struct ContentPump {
     /// side it was derived at: derived again over the new drape, at the
     /// same bytes, by the next resolves ([`Self::refresh_seas`]).
     sea_refresh: Vec<(ResourceId, u32)>,
+    /// How many seas' blind counts the GPU answered, in all.
+    seas_checked: u32,
     /// True once the server side hung up.
     pub closed: bool,
     /// The floor, as last reported by the server. `None` until it has said
@@ -255,6 +260,8 @@ pub struct ContentPump {
     /// Each resident mesh's decoded content, when kept: see
     /// [`Self::keep_contents`].
     contents: Option<HashMap<TileId, std::sync::Arc<tuile_core::DecodedTileContent>>>,
+    /// Which of them: see [`Self::keep_contents_where`].
+    kept_where: Option<KeptWhere>,
     /// The meshes the last [`Self::resolve`] drew: exact, held and fallback.
     drawn_tiles: std::collections::HashSet<TileId>,
     /// See [`Self::totals`].
@@ -422,6 +429,7 @@ impl ContentPump {
             sea_drawn: false,
             draws_unsent: false,
             sea_refresh: Vec::new(),
+            seas_checked: 0,
             closed: false,
             priming: None,
             errors: Vec::new(),
@@ -444,6 +452,7 @@ impl ContentPump {
             last_upload: None,
             in_place: crate::in_place::Queue::default(),
             contents: None,
+            kept_where: None,
             drawn_tiles: std::collections::HashSet::new(),
             totals: PumpTotals::default(),
             last_uploads: FrameUploads::default(),
@@ -528,6 +537,18 @@ impl ContentPump {
     /// go of its copy, and only until the mesh is evicted. Off by default.
     pub fn keep_contents(&mut self, keep: bool) {
         self.contents = keep.then(|| self.contents.take().unwrap_or_default());
+        self.kept_where = None;
+    }
+
+    /// [`Self::keep_contents`], of the meshes `wanted` says alone: a host
+    /// that reads the ground at a few places has no use for the rest, and a
+    /// page's heap ends at four gibibytes. Asked once a mesh, as it lands.
+    pub fn keep_contents_where(
+        &mut self,
+        wanted: impl Fn(&tuile_core::DecodedTileContent) -> bool + Send + 'static,
+    ) {
+        self.keep_contents(true);
+        self.kept_where = Some(Box::new(wanted));
     }
 
     /// Every resident mesh, its level and its decoded content, when
@@ -837,6 +858,64 @@ impl ContentPump {
     /// whose mask now lends past their edge. The same bytes: a refresh of
     /// what the budget holds, no message.
     fn refresh_seas(&mut self, gpu: &GpuContext) {
+        // The seas the GPU says were blind over much of their tile: derived
+        // over a picture not there yet, derived again once. Said on the
+        // console either way, with what the drape held.
+        let mut checked = 0u32;
+        let blind: Vec<BlindSea> = self
+            .drapes
+            .iter()
+            .filter_map(|(r, d)| {
+                let (count, texels, again) = d.sea_blind(&mut checked)?;
+                Some(BlindSea {
+                    resource: *r,
+                    count,
+                    texels,
+                    again,
+                    side: d.sea_side(),
+                    layers: d.layer_formats(),
+                })
+            })
+            .collect();
+        if checked > 0 {
+            let before = self.seas_checked;
+            self.seas_checked += checked;
+            // Said at one, ten, a hundred...: the GPU's answers come.
+            let mut mark = 1;
+            while mark <= self.seas_checked {
+                if before < mark {
+                    tracing::debug!(seas = self.seas_checked, "seas' blind counts read back");
+                }
+                mark *= 10;
+            }
+        }
+        for BlindSea {
+            resource: r,
+            count,
+            texels,
+            again,
+            side,
+            layers,
+        } in blind
+        {
+            match (again, side) {
+                (true, Some(side)) => {
+                    tracing::warn!(
+                        count,
+                        texels,
+                        ?layers,
+                        "SEA DERIVED BLIND over the tile: derived again"
+                    );
+                    self.sea_refresh.push((r, side));
+                }
+                _ => tracing::warn!(
+                    count,
+                    texels,
+                    ?layers,
+                    "SEA DERIVED BLIND over the tile, still, derived again already"
+                ),
+            }
+        }
         let mut left = self.sea_pacing.refreshes_per_frame;
         let mut waiting = Vec::new();
         for (r, side) in std::mem::take(&mut self.sea_refresh) {
@@ -1280,10 +1359,12 @@ impl ContentPump {
                     prepared.forget_source();
                 }
                 let bytes = mesh_bytes(&prepared, content);
-                let kept = self
-                    .contents
-                    .is_some()
-                    .then(|| std::sync::Arc::clone(content));
+                let kept = (self.contents.is_some()
+                    && self
+                        .kept_where
+                        .as_ref()
+                        .is_none_or(|wanted| wanted(content)))
+                .then(|| std::sync::Arc::clone(content));
                 (
                     bytes,
                     Box::new(move |pump: &mut Self| {
@@ -1334,6 +1415,13 @@ impl ContentPump {
                 let over = limit != Bytes::MAX
                     && self.held_bytes[q.class].saturating_sub(replaced) + estimate > limit.0;
                 let (Some(drape), Some(owner), false) = (drape, owner, over) else {
+                    tracing::debug!(
+                        resource = ?r,
+                        over,
+                        drape = drape.is_some(),
+                        owner = owner.is_some(),
+                        "sea order discarded"
+                    );
                     let _ = stream.send(ClientMessage::Discarded {
                         resource: r,
                         gen: q.gen,
@@ -1549,6 +1637,7 @@ impl ContentPump {
                         ResourceId::Sea { .. } => {
                             let drape = r.sea_drape();
                             if let Some(d) = drape.and_then(|d| self.drapes.get(&d)) {
+                                tracing::debug!(resource = ?r, "sea evicted: let go");
                                 d.forget_sea();
                                 gone = true;
                             }
@@ -2329,6 +2418,18 @@ impl Resolution {
         }
         line
     }
+}
+
+/// A sea the GPU found blind over much of its tile (`refresh_seas`): how
+/// many texels of how many were over no picture, whether it is to be derived
+/// again, at what side, and what the drape held meanwhile.
+struct BlindSea {
+    resource: ResourceId,
+    count: u32,
+    texels: u32,
+    again: bool,
+    side: Option<u32>,
+    layers: Vec<String>,
 }
 
 #[cfg(test)]

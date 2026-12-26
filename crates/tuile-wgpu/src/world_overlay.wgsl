@@ -12,9 +12,9 @@
 // `tuile_overlay::gpu::LIGHT_WGSL`, concatenated ahead of this. The film
 // draws these meshes with the same text, so a shape comes out of both alike.
 //
-// What the film does and this does not: the sun's maps. A shape that casts
-// or receives a shadow is drawn here with neither — the viewer has no map of
-// the sun — so `OVERLAY_RECEIVES` is read and left alone. Depth is the
+// What this does not draw: the sun's shadows. A shape that receives them goes
+// through the ground's shader (`fs_shape_shaded`), which has the maps, so
+// `OVERLAY_RECEIVES` is read and left alone here. Depth is the
 // frame's own, in the viewer's convention: nearer is *less*, and what a mesh
 // is tested against is the pipeline's, not the shader's.
 

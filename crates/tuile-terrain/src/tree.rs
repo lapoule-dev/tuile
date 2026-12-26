@@ -39,10 +39,17 @@ use tuile_core::tileset::Refine;
 const ABSOLUTE_MAX_LEVEL: u32 = 22;
 
 /// The least a tile not decoded yet is allowed above and below its
-/// ancestor's decoded range, metres, besides twice the ancestor's error: a
+/// ancestor's decoded range, metres, besides [`ERRORS_ALLOWED`] times its error: a
 /// floor for the fine levels, where the error is centimetres and a building
 /// the terrain left out is not. See [`TerrainTree::height_range`].
 const RELIEF_FLOOR_M: f64 = 20.0;
+
+/// How many times its ancestor's stated error a tile not decoded yet is
+/// allowed above and below its ancestor's range. The stated error is a
+/// quarter of a sample's spacing; between two samples a cliff climbs more:
+/// over the Mont Blanc massif, a level-14 tile of a 1 m survey rose 73 m out
+/// of the range of the level-13 world tile over it, whose error is 9.4 m.
+const ERRORS_ALLOWED: f64 = 8.0;
 
 /// A terrain quadtree as a [`TileTree`].
 #[derive(Debug, Clone)]
@@ -136,8 +143,8 @@ impl TerrainTree {
     /// **What bounds it instead: its parent's decoded range.** A tile lies
     /// under the surface of its parent, which the parent's mesh approximates
     /// to its geometric error; the parent's header says that mesh's height
-    /// range. So the range is the parent's, widened by twice the parent's
-    /// error and [`RELIEF_FLOOR_M`] (a ridge the coarse mesh shaved off must
+    /// range. So the range is the parent's, widened by [`ERRORS_ALLOWED`]
+    /// times its error and [`RELIEF_FLOOR_M`] (a ridge the coarse mesh shaved off must
     /// not cull ground on screen: a culled tile draws nothing, and nothing
     /// stands in for it), never wider than the global range. The roots span
     /// the global range.
@@ -155,9 +162,10 @@ impl TerrainTree {
     /// decoded ancestor's range `A`, widened so that it holds the range it
     /// keeps. The parent's mesh lies within `A`'s error and its own of the
     /// ground, so within `err(A) + err(P)` of `A`'s range; the range the
-    /// tile keeps is the parent's widened by `2 err(P)` and the relief floor
-    /// on top. So the guess is `A`'s range widened by `err(A) + 3 err(P)`
-    /// and the relief floor: wider than the range kept, never narrower, and
+    /// tile keeps is the parent's widened by [`ERRORS_ALLOWED`] times
+    /// `err(P)` and the relief floor on top. So the guess is `A`'s range
+    /// widened by `err(A) + (ERRORS_ALLOWED + 1) err(P)` and the relief
+    /// floor: wider than the range kept, never narrower, and
     /// what it may be wider by is its thickness. With nothing above decoded
     /// the guess is the global range.
     fn height_range(&self, c: TileCoord) -> (f64, f64) {
@@ -182,11 +190,12 @@ impl TerrainTree {
         let thickness = |(lo, hi): (f64, f64)| (hi - lo).max(0.0);
         match heights.nearest_range(parent) {
             Some((a, range)) if a == parent => (
-                widened(range, 2.0 * error(parent.level) + RELIEF_FLOOR_M),
+                widened(range, ERRORS_ALLOWED * error(parent.level) + RELIEF_FLOOR_M),
                 None,
             ),
             Some((a, range)) => {
-                let slack = error(a.level) + 3.0 * error(parent.level) + RELIEF_FLOOR_M;
+                let slack =
+                    error(a.level) + (ERRORS_ALLOWED + 1.0) * error(parent.level) + RELIEF_FLOOR_M;
                 let guess = widened(range, slack);
                 (guess, Some(thickness(guess)))
             }
@@ -1395,7 +1404,7 @@ mod tests {
         assert_eq!(
             rows,
             [
-                (801, "bottom", 160, 170, 17, 20, 2),
+                (801, "bottom", 160, 170, 17, 21, 3),
                 (801, "middle", 151, 161, 17, 21, 3),
                 (801, "top", 135, 145, 15, 20, 2),
                 (4000, "bottom", 137, 147, 15, 20, 2),
@@ -1511,7 +1520,7 @@ mod tests {
         assert!(!tree.bounds_children(TerrainTree::id(parent)));
         // An ancestor three levels up lands: the guess is made of it.
         heights.record_range(under_the_eye(12), 0.0, 150.0);
-        let wide = error(12) + 3.0 * error(15) + RELIEF_FLOOR_M;
+        let wide = error(12) + (ERRORS_ALLOWED + 1.0) * error(15) + RELIEF_FLOOR_M;
         let guess = tree.height_range(c);
         assert_eq!(guess, (0.0 - wide, 150.0 + wide));
         let thickness = tree.volume_guess(TerrainTree::id(c)).expect("a guess");
@@ -1521,7 +1530,7 @@ mod tests {
         assert_ne!(tree.revision(), r0);
         assert!(tree.bounds_children(TerrainTree::id(parent)));
         assert_eq!(tree.volume_guess(TerrainTree::id(c)), None);
-        let slack = 2.0 * error(15) + RELIEF_FLOOR_M;
+        let slack = ERRORS_ALLOWED * error(15) + RELIEF_FLOOR_M;
         assert_eq!(tree.height_range(c), (10.0 - slack, 90.0 + slack));
         // The guess held the range kept.
         assert!(guess.0 <= 10.0 - slack && 90.0 + slack <= guess.1);

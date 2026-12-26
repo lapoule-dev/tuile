@@ -74,6 +74,12 @@ export interface ViewerOptions {
   /** Whether the on-screen compass, zoom controls and menu are drawn. `true` unless said. */
   ui?: boolean;
   /**
+   * Whether the small indicator in the corner is drawn while the view still
+   * shows coarser tiles. `true` unless said; a page that says so itself, from
+   * the `loading` event, leaves it out.
+   */
+  refiningIndicator?: boolean;
+  /**
    * The bottom corner the caption keeps to: whose pictures are on screen, and
    * the last thing the viewer said. `bottom-right` unless said.
    */
@@ -204,6 +210,32 @@ export interface ViewerEvents {
   viewChanged: Required<View>;
   /** The layer on screen changed, and with it whose pictures these are. */
   attributionChanged: { layer: string; name: string; attribution: string };
+  /**
+   * How far the picture is, once a second: tiles drawn (and among the wanted
+   * ones those drawn bare), loads still to land (and of them in flight), the
+   * coverage and the sharpness in words, whether the graphics budget has
+   * converged (`null` before it says), what the GPU holds for the ground
+   * (MiB), the budget's relaxation (`scale`, 1 is none) and what it holds
+   * against its target (MiB).
+   */
+  progress: {
+    tiles: number;
+    bare: number;
+    loading: number;
+    inFlight: number;
+    coverage: string;
+    sharpness: string;
+    converged: boolean | null;
+    mib: number;
+    scale: number;
+    heldMib: number;
+    targetMib: number;
+  };
+  /**
+   * A recording closed (`record(false)`, or the viewer destroyed): the bytes
+   * of an MCAP file in tuile's session format, and the frames it holds.
+   */
+  recording: { bytes: Uint8Array; frames: number };
 }
 
 /** The diagnostic views, in the order the `D` key cycles them. */
@@ -248,6 +280,16 @@ export interface Viewer {
    * link would refuse.
    */
   budget(query: string): void;
+  /**
+   * Records the session — every frame's camera and context, the sky's state,
+   * the input, a few pictures a second, the picture's progress once a second,
+   * the page's notes — or closes the recording, which then comes as a
+   * `recording` event for the page to save. Readable with tuile's tools
+   * (`tuile-record`, Foxglove) and replayable in tuile's viewer.
+   */
+  record(on: boolean): void;
+  /** A few words of the page's onto the recording, on the frame being drawn. */
+  note(text: string): void;
   /** Releases the GPU, the worker and every listener. The viewer is unusable after. */
   destroy(): void;
   /**

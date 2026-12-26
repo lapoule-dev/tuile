@@ -123,7 +123,12 @@ impl Clock {
     /// The clock the tape at `path` states, if it states one.
     pub fn of_tape(path: impl AsRef<Path>) -> Result<Option<Self>, TapeError> {
         let bytes = std::fs::read(path.as_ref())?;
-        for message in mcap::MessageStream::new(&bytes)? {
+        Self::in_tape(&bytes)
+    }
+
+    /// [`Clock::of_tape`], of a tape already in memory.
+    pub fn in_tape(bytes: &[u8]) -> Result<Option<Self>, TapeError> {
+        for message in mcap::MessageStream::new(bytes)? {
             let message = message?;
             if message.channel.topic == CLOCK_TOPIC {
                 let text = std::str::from_utf8(&message.data)
@@ -259,12 +264,13 @@ pub struct Tape(Inner);
 #[allow(clippy::large_enum_variant)]
 enum Inner {
     Recording {
-        /// Where the MCAP file goes. Written into as the session runs, not at
-        /// the end: an hour of frames does not fit in memory, and a trace whose
-        /// value is highest when the process dies must already be on disk when
-        /// it does.
-        destination: std::path::PathBuf,
-        writer: mcap::Writer<BufWriter<File>>,
+        /// Where the MCAP file goes, when it goes to one. Written into as
+        /// the session runs, not at the end: an hour of frames does not fit
+        /// in memory, and a trace whose value is highest when the process
+        /// dies must already be on disk when it does. `None` for a tape kept
+        /// in memory ([`Tape::in_memory`]), which has no disk to go to.
+        destination: Option<std::path::PathBuf>,
+        writer: mcap::Writer<Sink>,
         camera_channel: u16,
         /// Les canaux autres que celui de la caméra, par sujet, chacun
         /// déclaré au premier message écrit, et pas avant.
@@ -277,8 +283,9 @@ enum Inner {
         channels: std::collections::BTreeMap<String, u16>,
         /// The crash journal: raw, append-only, readable at any byte offset.
         /// Camera only — it is what a replay needs, and it is the part that has
-        /// to survive a kill.
-        journal: BufWriter<File>,
+        /// to survive a kill. A tape in memory keeps none: what it would
+        /// save goes with the process.
+        journal: Option<BufWriter<File>>,
         pending: Vec<Run>,
         /// The run still being extended: the camera has not changed since it
         /// started, so its length is not known yet.
@@ -351,10 +358,72 @@ fn deterministic_writer<W: std::io::Write + std::io::Seek>(
     Ok(mcap::Writer::new(w)?)
 }
 
+/// A writer whose chunks any reader opens.
+///
+/// `mcap` compresses its chunks with zstd wherever that is built, and zstd
+/// is C: a page's module has none, and refuses such a file with
+/// "unsupported compression". A session is recorded to be opened wherever
+/// the fault is looked at — a desktop's tools, a page beside the viewer that
+/// shows it — so its chunks go out as they are. What is lost is small: the
+/// pictures are JPEG already, and the records beside them are a few hundred
+/// bytes a frame. A trajectory tape keeps [`deterministic_writer`]: a bake
+/// names its pack after a digest of it, and its bytes must not move.
+fn portable_writer<W: std::io::Write + std::io::Seek>(w: W) -> Result<mcap::Writer<W>, TapeError> {
+    let options = mcap::WriteOptions::default().compression(None);
+    Ok(mcap::Writer::with_options(w, options)?)
+}
+
+/// Where a recording's bytes go: a file on disk, or a buffer in memory.
+///
+/// One type rather than a generic `Tape<W>`, so a host holds a `Tape`
+/// whatever it records into — and a page, which has no file, records into
+/// memory and hands the bytes on ([`Tape::finish_in_memory`]).
+enum Sink {
+    File(BufWriter<File>),
+    Memory(std::io::Cursor<Vec<u8>>),
+}
+
+impl Write for Sink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::File(f) => f.write(buf),
+            Self::Memory(m) => m.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::File(f) => f.flush(),
+            Self::Memory(m) => m.flush(),
+        }
+    }
+}
+
+impl std::io::Seek for Sink {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::File(f) => f.seek(pos),
+            Self::Memory(m) => m.seek(pos),
+        }
+    }
+}
+
 impl Tape {
     /// Whether this tape is being written rather than flown.
     pub fn is_recording(&self) -> bool {
         matches!(self.0, Inner::Recording { .. })
+    }
+
+    /// Whether this tape is written in memory ([`Tape::in_memory`]): closed
+    /// with [`Tape::finish_in_memory`], which gives the bytes back.
+    pub fn is_in_memory(&self) -> bool {
+        matches!(
+            &self.0,
+            Inner::Recording {
+                destination: None,
+                ..
+            }
+        )
     }
 
     /// Opens a path for writing, truncating anything already there.
@@ -373,7 +442,45 @@ impl Tape {
     /// [`Tape::recover`] still yields every frame that reached the disk.
     pub fn recording(path: impl AsRef<Path>) -> Result<Self, TapeError> {
         let destination = path.as_ref().to_path_buf();
-        let mut writer = deterministic_writer(BufWriter::new(File::create(&destination)?))?;
+        let writer = deterministic_writer(Sink::File(BufWriter::new(File::create(&destination)?)))?;
+        let journal = BufWriter::new(File::create(journal_path(&destination))?);
+        Self::opened(writer, Some(destination), Some(journal))
+    }
+
+    /// Opens a path for a **session** — a recording to be opened wherever
+    /// it is looked at, a page's reader included: its chunks are not
+    /// compressed (`portable_writer`). Everything else is
+    /// [`Tape::recording`]'s: the journal beside it, the frames run-length
+    /// coded, the file closed by [`Tape::finish`].
+    ///
+    /// A trajectory tape — one a bake is named after — is written with
+    /// [`Tape::recording`], whose bytes a reader's needs must not move.
+    pub fn session(path: impl AsRef<Path>) -> Result<Self, TapeError> {
+        let destination = path.as_ref().to_path_buf();
+        let writer = portable_writer(Sink::File(BufWriter::new(File::create(&destination)?)))?;
+        let journal = BufWriter::new(File::create(journal_path(&destination))?);
+        Self::opened(writer, Some(destination), Some(journal))
+    }
+
+    /// A session recorded in memory, for a host with no file to record
+    /// into: a page. [`Tape::finish_in_memory`] gives the bytes of the
+    /// finished MCAP back, for the host to hand on — a download, a
+    /// message. Its chunks are not compressed, as a [`Tape::session`]'s.
+    ///
+    /// No journal: there is no disk for one, and what a kill would lose is
+    /// the page itself. A page records minutes, not hours — a session at a
+    /// few pictures a second is some twenty megabytes a minute — and holds
+    /// them as a `Vec<u8>` that grows as the session runs.
+    pub fn in_memory() -> Result<Self, TapeError> {
+        let writer = portable_writer(Sink::Memory(std::io::Cursor::new(Vec::new())))?;
+        Self::opened(writer, None, None)
+    }
+
+    fn opened(
+        mut writer: mcap::Writer<Sink>,
+        destination: Option<std::path::PathBuf>,
+        journal: Option<BufWriter<File>>,
+    ) -> Result<Self, TapeError> {
         let camera_schema =
             writer.add_schema(CAMERA_SCHEMA, "jsonschema", CAMERA_JSON_SCHEMA.as_bytes())?;
         let camera_channel = writer.add_channel(
@@ -383,7 +490,7 @@ impl Tape {
             &std::collections::BTreeMap::new(),
         )?;
         Ok(Self(Inner::Recording {
-            journal: BufWriter::new(File::create(journal_path(&destination))?),
+            journal,
             destination,
             writer,
             camera_channel,
@@ -436,9 +543,20 @@ impl Tape {
     /// perturbs the thing it is measuring.
     pub fn replaying(path: impl AsRef<Path>) -> Result<Self, TapeError> {
         let bytes = std::fs::read(path.as_ref())?;
+        Self::replaying_bytes(&bytes).map_err(|e| match e {
+            TapeError::NotAPath(why) => {
+                TapeError::NotAPath(format!("{}: {why}", path.as_ref().display()))
+            }
+            other => other,
+        })
+    }
+
+    /// [`Tape::replaying`], from the bytes of a tape already in memory: one
+    /// a page was handed, say, which has no path to read it from.
+    pub fn replaying_bytes(bytes: &[u8]) -> Result<Self, TapeError> {
         let mut frames = Vec::new();
         let mut carried = Vec::new();
-        for message in mcap::MessageStream::new(&bytes)? {
+        for message in mcap::MessageStream::new(bytes)? {
             let message = message?;
             if message.channel.topic.starts_with(CARRIED_PREFIX) {
                 carried.push(carried_of(&message)?);
@@ -457,14 +575,13 @@ impl Tape {
         }
         if frames.is_empty() {
             return Err(TapeError::NotAPath(format!(
-                "{} carries no {CAMERA_TOPIC} messages",
-                path.as_ref().display()
+                "the tape carries no {CAMERA_TOPIC} messages"
             )));
         }
         Ok(Self(Inner::Replaying {
             frames,
             at: 0,
-            pace: stated_pace(&bytes)?,
+            pace: stated_pace(bytes)?,
             carried,
         }))
     }
@@ -524,8 +641,10 @@ impl Tape {
         }
         *written += 1;
         if pending.len() >= BATCH {
-            if let Err(e) = write_journal(journal, pending) {
-                tracing::error!("cannot write the camera journal: {e}");
+            if let Some(journal) = journal.as_mut() {
+                if let Err(e) = write_journal(journal, pending) {
+                    tracing::error!("cannot write the camera journal: {e}");
+                }
             }
             pending.clear();
         }
@@ -676,7 +795,7 @@ impl Tape {
         topic: &str,
         schema: &str,
         json_schema: &str,
-    ) -> Option<(&mut mcap::Writer<BufWriter<File>>, u16, u64)> {
+    ) -> Option<(&mut mcap::Writer<Sink>, u16, u64)> {
         let Inner::Recording {
             writer,
             channels,
@@ -762,13 +881,36 @@ impl Tape {
     /// refuse — leaving that to a `Drop` that cannot report failure would make a
     /// truncated path look like a short one.
     pub fn finish(self) -> Result<u64, TapeError> {
+        self.close().map(|(frames, _)| frames)
+    }
+
+    /// [`Tape::finish`] for a tape written in memory ([`Tape::in_memory`]):
+    /// how many frames it holds, and the bytes of the finished MCAP file,
+    /// which read back as any tape does ([`Tape::replaying_bytes`],
+    /// [`session::read_bytes`]). A tape on disk is finished with
+    /// [`Tape::finish`], and is refused here rather than read back whole.
+    pub fn finish_in_memory(self) -> Result<(u64, Vec<u8>), TapeError> {
+        if !self.is_in_memory() {
+            return Err(TapeError::NotAPath(
+                "not a tape in memory: finish it with finish()".into(),
+            ));
+        }
+        match self.close()? {
+            (frames, Some(Sink::Memory(buffer))) => Ok((frames, buffer.into_inner())),
+            (frames, _) => Ok((frames, Vec::new())),
+        }
+    }
+
+    /// Writes what is buffered and closes the sink: the frames written, and
+    /// the sink itself when there was one to write into.
+    fn close(self) -> Result<(u64, Option<Sink>), TapeError> {
         match self.0 {
-            Inner::Replaying { frames, .. } => Ok(frames.len() as u64),
+            Inner::Replaying { frames, .. } => Ok((frames.len() as u64, None)),
             Inner::Recording {
                 destination,
                 mut writer,
                 camera_channel,
-                mut journal,
+                journal,
                 mut pending,
                 open,
                 written,
@@ -779,22 +921,35 @@ impl Tape {
                     write_camera(&mut writer, camera_channel, &last, started)?;
                     pending.push(last);
                 }
-                if !pending.is_empty() {
-                    write_journal(&mut journal, &pending)?;
+                if let Some(mut journal) = journal {
+                    if !pending.is_empty() {
+                        write_journal(&mut journal, &pending)?;
+                    }
+                    journal.flush()?;
+                    drop(journal);
                 }
-                journal.flush()?;
-                drop(journal);
                 // The summary and footer, which is what makes the file readable
                 // by anything that is not a streaming reader.
                 writer.finish()?;
-                // The file is written and flushed; closed before its summary
-                // is put in order.
-                drop(writer);
-                canonical_summary(&destination)?;
+                let sink = match writer.into_inner() {
+                    // The file is written and flushed; closed before its
+                    // summary is put in order.
+                    Sink::File(mut file) => {
+                        file.flush()?;
+                        drop(file);
+                        None
+                    }
+                    memory => Some(memory),
+                };
+                if let Some(destination) = &destination {
+                    canonical_summary(destination)?;
+                }
                 // Only once the file is complete on disk: a failure above leaves
                 // the journal in place, which is the whole point of having one.
-                let _ = std::fs::remove_file(journal_path(&destination));
-                Ok(written)
+                if let Some(destination) = destination {
+                    let _ = std::fs::remove_file(journal_path(&destination));
+                }
+                Ok((written, sink))
             }
         }
     }
@@ -1123,8 +1278,13 @@ pub struct Message {
 /// do not.
 pub fn messages(path: impl AsRef<Path>) -> Result<Vec<Message>, TapeError> {
     let bytes = std::fs::read(path.as_ref())?;
+    messages_in(&bytes)
+}
+
+/// [`messages`], of a tape already in memory.
+pub fn messages_in(bytes: &[u8]) -> Result<Vec<Message>, TapeError> {
     let mut out = Vec::new();
-    for message in mcap::MessageStream::new(&bytes)? {
+    for message in mcap::MessageStream::new(bytes)? {
         let message = message?;
         out.push(Message {
             topic: message.channel.topic.clone(),

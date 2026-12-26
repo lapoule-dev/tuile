@@ -39,6 +39,16 @@ pub(crate) struct Options {
     /// The device's memory in gibibytes, when the browser says.
     #[serde(default)]
     pub device_memory: Option<f64>,
+    /// The graphics memory the ground may take, in mebibytes, in place of
+    /// the profile's own: for a page that takes pictures of a view — a film
+    /// — and would rather wait for all its detail than draw it coarser.
+    #[serde(default)]
+    pub gpu_memory_mib: Option<u32>,
+    /// Whether the page is told of every frame (`picture`), and not only
+    /// once a second (`progress`): what a page that keeps the frames reads,
+    /// to keep only those drawn at the detail their view asks for.
+    #[serde(default)]
+    pub pictures: bool,
     #[serde(default)]
     pub backend: BackendChoice,
     #[serde(default)]
@@ -50,6 +60,15 @@ pub(crate) struct Options {
     /// Whether the on-screen controls and the menu are drawn.
     #[serde(default = "yes")]
     pub ui: bool,
+    /// Whether those controls have their atmosphere checkbox: left out by a
+    /// page with a switch of its own.
+    #[serde(default = "yes")]
+    pub air_toggle: bool,
+    /// Whether the small indicator in the corner is drawn while the view is
+    /// still made of coarser tiles: left out by a page that says so itself,
+    /// from the `loading` event. The launch's own indicator always is.
+    #[serde(default = "yes")]
+    pub refining_indicator: bool,
     /// Which bottom corner the caption — whose pictures these are — keeps to.
     #[serde(default)]
     pub attribution: CaptionSide,
@@ -481,6 +500,11 @@ pub(crate) struct LayerSpec {
     /// default, substitutes nothing.
     #[serde(default)]
     pub substitute: Option<SubstituteSpec>,
+    /// Its pictures are the ground's own colour, with no light in it, and
+    /// not photographs: lit, the ground takes all of its relief's shading
+    /// (`ImageryChoice::albedo`). `false`, the default, is a photograph.
+    #[serde(default)]
+    pub albedo: bool,
 }
 
 /// A value a page gives that is never printed: a `Debug` that withholds it.
@@ -577,12 +601,10 @@ impl SourcesSpec {
             if layers.iter().any(|l: &ImageryChoice| l.key == layer.key) {
                 return Err(format!("imagery {:?} is listed twice", layer.key));
             }
-            layers.push(ImageryChoice::new(
-                &layer.key,
-                &layer.name,
-                asset,
-                &layer.attribution,
-            ));
+            layers.push(
+                ImageryChoice::new(&layer.key, &layer.name, asset, &layer.attribution)
+                    .with_albedo(layer.albedo),
+            );
         }
         // A substitute is another layer of the list, by its key.
         for (i, layer) in self.imagery.iter().enumerate() {
@@ -722,6 +744,24 @@ mod tests {
             ]
         }
     }"#;
+
+    /// A layer is a photograph unless the page says its colours are the
+    /// ground's own.
+    #[test]
+    fn a_layer_says_when_its_colours_are_albedo() {
+        let said = CATALOG.replace("\"scheme\": \"webmercator\"", "\"albedo\": true");
+        let page = options(&said).expect("a page");
+        let albedo: Vec<bool> = page.sources.imagery.iter().map(|l| l.albedo).collect();
+        assert_eq!(albedo, [false, true]);
+    }
+
+    /// The corner's indicator is drawn unless the page says it has its own.
+    #[test]
+    fn a_page_may_leave_the_refining_indicator_out() {
+        assert!(options(CATALOG).expect("a page").refining_indicator);
+        let said = CATALOG.replacen('{', "{ \"refiningIndicator\": false,", 1);
+        assert!(!options(&said).expect("a page").refining_indicator);
+    }
 
     /// A template layer takes a token, under the header the page names, as
     /// another layer's substitute; the token is never printed, and goes
@@ -933,6 +973,7 @@ mod tests {
             "ui": false, "view": { "lon": 6.86, "lat": 45.83, "altitude": 6000 },
             "attribution": "bottom-left", "showUnsupportedMessage": false, "rememberView": false,
             "decodeWorkers": 0, "imageryCompression": "astc",
+            "gpuMemoryMib": 6144, "pictures": true, "airToggle": false,
             "sources": {
                 "catalog": { "url": "https://catalog.test/" },
                 "terrain": { "asset": 7 },
@@ -950,6 +991,9 @@ mod tests {
         assert!(!o.show_unsupported_message);
         assert!(!o.remember_view);
         assert_eq!(o.decode_workers, Some(0));
+        assert_eq!(o.gpu_memory_mib, Some(6144));
+        assert!(o.pictures);
+        assert!(!o.air_toggle);
         assert_eq!(
             o.imagery_compression,
             tuile_wgpu::ImageryCompression::Format(tuile_core::texels::BlockFormat::Astc4x4)

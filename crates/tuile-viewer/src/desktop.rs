@@ -112,6 +112,102 @@ pub(crate) fn view(snapshot: &Snapshot) {
     system::view(snapshot);
 }
 
+/// How far the picture is, as the status line says it once a second: a page
+/// shows it as a bar, where a log line is read after the fact. Only a page
+/// has anybody to tell.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) struct Progress<'a> {
+    /// Tiles drawn, and among the wanted ones those drawn bare.
+    pub tiles: u32,
+    pub bare: u32,
+    /// Loads requested and not landed; of them, in flight.
+    pub loading: u32,
+    pub in_flight: u32,
+    /// The coverage and the sharpness, in the status line's words.
+    pub coverage: &'a str,
+    pub sharpness: &'a str,
+    /// Whether the budget has converged, once it says.
+    pub converged: Option<bool>,
+    /// What the GPU holds for the ground, MiB.
+    pub mib: f32,
+    /// The budget's LOD relaxation, thousandths (1000 is none), and what it
+    /// holds against its target, MiB: a picture coarse under a green bar is
+    /// a relaxed budget, and these say so.
+    pub scale_milli: u32,
+    pub held_mib: f32,
+    pub target_mib: f32,
+    /// What the decoded copies hold off the GPU, MiB, against their target;
+    /// and, class by class, what each holds on the GPU, its target and its
+    /// ceiling: which limit it is that a picture waits behind.
+    pub decoded_mib: [f32; 2],
+    pub classes_mib: &'a [[f32; 3]],
+}
+
+/// What a frame lacks of the picture its view asks for. All zeros and
+/// `answered`: it is that picture, whole, and depends on the camera alone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Picture {
+    /// Whether this turn drew it, or kept the one on screen.
+    pub drawn: bool,
+    /// Whether its tiles were chosen for this camera, not an earlier one.
+    pub answered: bool,
+    /// Tiles drawn by a coarser one, by nothing, and without a drape.
+    pub coarser: u32,
+    pub lost: u32,
+    pub bare: u32,
+    /// Tiles whose imagery is coarser than they ask for.
+    pub under_draped: u32,
+    /// Tiles whose drape or edge is still on its way to its final state.
+    pub changing: u32,
+    /// Tiles still wearing the layer drawn before the one asked for: all of
+    /// them until that one answers.
+    pub former: u32,
+    /// The eye it was drawn from.
+    pub view: PictureView,
+}
+
+/// The eye of a picture: what puts a point of the world on it, for a page
+/// that lays its own elements over the ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PictureView {
+    /// Where the matrix has its origin, ECEF metres.
+    pub origin: [f64; 3],
+    /// From metres about `origin` to clip space, column-major.
+    pub view_proj: [f32; 16],
+    /// The picture in the canvas: left, top, width and height, as shares.
+    pub picture: [f64; 4],
+}
+
+/// Tells a page of a turn's picture. Only a page is told.
+pub(crate) fn picture(p: &Picture) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::system::picture(p);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = p;
+}
+
+/// Tells the embedder how far the picture is, once a second.
+pub(crate) fn progress(p: &Progress<'_>) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::system::progress(p);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = p;
+}
+
+/// Hands the embedder a recording made in memory, closed: the bytes of the
+/// MCAP file and how many frames it holds. Only a page records in memory,
+/// and only a page has anybody to hand it to.
+pub(crate) fn recording_finished(frames: u64, bytes: Vec<u8>) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::system::recording_finished(frames, &bytes);
+    #[cfg(not(target_arch = "wasm32"))]
+    tracing::warn!(
+        frames,
+        bytes = bytes.len(),
+        "a recording in memory with nobody to hand it to"
+    );
+}
+
 /// Puts a request on the queue the render loop drains: the one way anything
 /// outside the loop — the system's event dispatch, a menu, a fetch on
 /// another thread — acts on the view.

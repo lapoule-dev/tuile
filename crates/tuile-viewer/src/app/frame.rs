@@ -14,6 +14,10 @@ use super::{App, DIAGNOSTICS};
 use std::fmt;
 use tuile_wgpu::OverlayVertex;
 
+/// The refresh the uploads of a host that takes whole pictures are paced
+/// for: a quarter of half a second a frame.
+const WHOLE_PICTURE_HZ: u32 = 2;
+
 impl App {
     /// Renders one frame — unless the window is hidden.
     ///
@@ -95,6 +99,7 @@ impl App {
             // of the picture that is there.
             if !draw {
                 if let Some(resolution) = self.resolution {
+                    self.tell_of_the_picture(false, resolution);
                     self.report_once_a_second(self.drawn.0, resolution);
                 }
             }
@@ -109,6 +114,8 @@ impl App {
         self.read_the_eyes();
         self.render_split.read = super::RenderSplit::lap(&mut last);
         self.resolution = Some(resolution);
+        self.imagery.old = old_imagery;
+        self.tell_of_the_picture(true, resolution);
         self.note_the_turn_over(old_imagery);
         // After the draw, and deliberately: neither of these is drawing, and
         // both want the whole of `self` while the drawn tiles still borrow the
@@ -132,6 +139,43 @@ impl App {
                 .get()
                 .saturating_sub(uploads) as f64,
         );
+    }
+
+    /// Tells the page what this turn's picture lacks, in the task that drew
+    /// it.
+    fn tell_of_the_picture(&self, drawn: bool, resolution: tuile_wgpu::Resolution) {
+        let Some(active) = self.active.as_ref() else {
+            return;
+        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let cam = self.controller.camera;
+        let clearance = self.controller.height_above_ground();
+        // Shares of the whole canvas, the credits' bar included.
+        let (width, height) = self.frame_size();
+        let share = |n: u32, of: f64| f64::from(n) / of.max(1.0);
+        let box_ = self.picture();
+        crate::desktop::picture(&crate::desktop::Picture {
+            drawn,
+            answered: self
+                .view_sends
+                .answered_by(active.pump.generation_selected()),
+            coarser: count(resolution.coarser),
+            lost: count(resolution.lost),
+            bare: count(resolution.bare),
+            under_draped: count(resolution.under_draped),
+            changing: count(active.pump.fading() + active.pump.sliding()),
+            former: count(self.imagery.former(self.drawn.0)),
+            view: crate::desktop::PictureView {
+                origin: cam.position.to_array(),
+                view_proj: cam.view_proj_with_clearance(cam.position, self.aspect(), clearance),
+                picture: [
+                    share(box_.x, width),
+                    share(box_.y, height),
+                    share(box_.width, width),
+                    share(box_.height, height),
+                ],
+            },
+        });
     }
 
     /// Whether every frame is drawn, changed or not: a session being
@@ -235,6 +279,9 @@ impl App {
                 overlays: &mut overlays,
                 atmosphere: &mut self.atmosphere,
                 sea: &mut self.sea,
+                paint: &mut self.paint,
+                mist: &mut self.mist,
+                shadows: &mut self.shadows,
                 wall: super::wall_seconds(),
                 viewport: (w as u32, h as u32),
                 // The viewer's own relief, the one the controller keeps its
@@ -363,7 +410,14 @@ impl App {
         let before = active.pump.prepared_count();
         // This frame's upload deadline, from the display's refresh (I18):
         // only the render side knows its frame.
-        let deadline = active.pump.deadline(self.refresh_hz);
+        // A page that waits for whole pictures: its frames give
+        // their uploads the time they need, not a screen's four milliseconds.
+        let hz = if self.profile.waits_for_whole_pictures() {
+            WHOLE_PICTURE_HZ
+        } else {
+            self.refresh_hz
+        };
+        let deadline = active.pump.deadline(hz);
         // The frame's streaming step, shared with the headless tests — send the
         // camera, take this frame's share of uploads, rebase. Freezing simply
         // withholds the camera, which is what makes `F` a test of the renderer
@@ -378,6 +432,9 @@ impl App {
         // No sea stated, none derived nor held.
         active.pump.set_sea_drawn(&active.gpu, self.sea.is_some());
         let uploaded = if send {
+            if self.view_sends.moved(&views) {
+                self.view_sends.asked_as(active.pump.generation_sent() + 1);
+            }
             self.view_sends.sent(&views, now);
             active
                 .pump
@@ -405,6 +462,7 @@ impl App {
         // The atmosphere checkbox, over what the host asked.
         atmosphere.enabled &= self.nav.atmosphere_enabled();
         let views = self.view_uniforms();
+        let to_sun = atmosphere.lights.at(self.instant, sky.eye).to_sun;
         let eye = self.controller.camera.position;
         let points = self.points_frame();
         let Some(active) = self.active.as_mut() else {
@@ -421,6 +479,20 @@ impl App {
                 eye,
             });
             active.renderer.set_sea(&active.gpu.queue, sea.as_ref());
+            let paint = self.paint.as_ref().map(|paint| (paint, eye));
+            active.renderer.set_paint(&active.gpu, paint);
+            // The mist a host stated, seen from this frame's eye: the
+            // render origin is the eye (`view_uniforms`).
+            if let Some(mist) = active.mist.as_mut() {
+                let frame = self.mist.as_ref().map(|field| tuile_wgpu::MistFrame {
+                    field,
+                    origin: eye,
+                    eye,
+                    view_proj: view.view_proj,
+                    to_sun,
+                });
+                mist.set(&active.gpu.queue, frame.as_ref());
+            }
         }
         active
             .renderer
@@ -490,7 +562,10 @@ impl App {
             fov_y: cam.fovy,
             aspect: f64::from(self.aspect()),
             height_px: h as u32,
-            ground_height: height - self.controller.height_above_ground(),
+            ground_height: self
+                .atmosphere
+                .metered_over
+                .unwrap_or_else(|| height - self.controller.height_above_ground()),
         }
     }
 
@@ -517,6 +592,10 @@ impl App {
             self.views.diagnostic,
             self.views.lighting,
             self.tile_labels.forced,
+            self.imagery
+                .layers
+                .get(self.imagery.layer)
+                .is_some_and(|layer| layer.albedo),
         );
         self.eyes()
             .iter()
@@ -728,6 +807,8 @@ impl App {
         // The same clearance the tiles' view uniform is built with, so an
         // overlay and the ground share one clip space.
         let clearance = self.controller.height_above_ground();
+        // The render origin: the eye (`view_uniforms`).
+        let eye = self.controller.camera.position;
         // Whether this frame is due a picture of the recording, and the
         // frame index it carries.
         let snap = self.picture_due();
@@ -800,6 +881,108 @@ impl App {
             tile.open_under(&active.gpu, opening);
         }
         active.renderer.set_ground_cut(opening.is_some());
+        // What casts a shadow: the surfaces drawn in place of the ground, and
+        // the ground but where they stand. The ground kept beneath one is
+        // never seen, and is not the same shape — a wall's stretched height
+        // stands metres in front of the wall — so left among the casters it
+        // drew the shadow of nothing on the surface seen.
+        let casting: Vec<&tuile_wgpu::PreparedTile> = {
+            let standing: Vec<(glam::DVec3, f64)> = replacing
+                .iter()
+                .chain(replacing_fallback.iter())
+                .map(|tile| tile.bounding_sphere_from(eye))
+                .collect();
+            let seen = |tile: &&&tuile_wgpu::PreparedTile| {
+                // Cut along a stated footprint, the ground is already
+                // told apart to the pixel.
+                opening.is_some()
+                    || standing.is_empty()
+                    || !stands_under(tile.bounding_sphere_from(eye), &standing)
+            };
+            let ground = drawn.exact.iter().chain(drawn.fallback.iter());
+            replacing
+                .iter()
+                .chain(replacing_fallback.iter())
+                .chain(ground.filter(seen))
+                .copied()
+                .collect()
+        };
+        // The sun's maps, when a host asked for shadows: fitted to the ground
+        // this frame draws, as the film fits its own (`tuile_film_gpu`'s
+        // `sun_of`), and drawn before the frame's pass, which reads them. The
+        // render origin is the eye (`view_uniforms`), so the spheres and the
+        // views are from it; how far they reach goes by the eye's height over
+        // the ground under it: over the ellipsoid, an eye 400 m above a
+        // 3 800 m summit got a map 60 km wide, 16 m a texel, and a summit's
+        // shadow redrawn differently as each frame's camera refitted it. A
+        // map reaches past the camera's box toward the sun, for the casters
+        // this frame selected off screen (`ViewState::casting`).
+        let sun_fit = self
+            .shadows
+            .filter(|shadows| shadows.strength > 0.0)
+            .and_then(|shadows| {
+                let view = views.first()?;
+                let to_sun = -glam::Vec3::from_slice(&view.sun_dir[..3]);
+                let rays = camera_rays(&self.controller.camera, picture.aspect() as f32);
+                let height = self.controller.height_above_ground().max(1.0);
+                let mut views = [None; tuile_core::sun_map::SUN_MAPS];
+                let mut fitted = 0;
+                for reach in tuile_core::sun_map::map_reaches(height) {
+                    let spheres = casting.iter().map(|tile| tile.bounding_sphere_from(eye));
+                    // None where nothing drawn stands within its reach: the
+                    // next one is then the finest there is.
+                    if let Some(map) = tuile_wgpu::SunView::fitted(
+                        to_sun,
+                        eye,
+                        spheres,
+                        &rays,
+                        reach,
+                        active.renderer.shadow_side(),
+                    ) {
+                        views[fitted] = Some(map);
+                        fitted += 1;
+                    }
+                }
+                (fitted > 0).then_some(tuile_wgpu::ShadowFrame {
+                    views,
+                    strength: shadows.strength,
+                })
+            });
+        self.sun_map = sun_fit.as_ref().and_then(|fit| {
+            let up = eye.normalize().as_vec3();
+            let to_sun = -glam::Vec3::from_slice(&views[0].sun_dir[..3]);
+            Some((
+                fit.maps().next()?.texel,
+                fit.maps().last()?.reach,
+                up.dot(to_sun.normalize())
+                    .clamp(-1.0, 1.0)
+                    .asin()
+                    .to_degrees(),
+            ))
+        });
+        // The shapes' view, before the sun's maps: those standing in the scene
+        // are drawn into them.
+        active.world_overlay.set_view(
+            &active.gpu.queue,
+            &super::world_overlay_view(
+                self.controller.camera,
+                active.world_overlay.origin(),
+                picture.aspect(),
+                clearance,
+            ),
+        );
+        active
+            .renderer
+            .set_shadows(&active.gpu.queue, sun_fit.as_ref());
+        if let Some(fit) = &sun_fit {
+            active.renderer.render_shadows(
+                &active.gpu,
+                fit,
+                eye,
+                casting.iter().copied(),
+                Some(&active.world_overlay),
+            );
+        }
         // The floor behind the draw set, each tile in its own drape: `resolve`
         // has brought it onto the render origin with everything else.
         let backdrop = crate::backdrop::shell_enabled();
@@ -821,17 +1004,13 @@ impl App {
         // that follows — the overlays' own depth — takes it mutably. The two
         // never run at once, which a cell says and the borrow checker cannot
         // see through two closures.
-        active.world_overlay.set_view(
-            &active.gpu.queue,
-            &super::world_overlay_view(
-                self.controller.camera,
-                active.world_overlay.origin(),
-                picture.aspect(),
-                clearance,
-            ),
-        );
         let world = std::cell::RefCell::new(&mut active.world_overlay);
         let world_gpu = &active.gpu;
+        // The mist, when a host stated one this frame: drawn after the
+        // frame's pass, over the ground and the overlays the ground hides,
+        // and under the never-hidden ones, which then wait for the pass
+        // after it.
+        let mist = active.mist.as_ref().filter(|m| m.is_on());
         // The picture, inside whatever the window is: everything of the scene
         // is drawn in it, and the bars around it keep the clear.
         let box_ = picture;
@@ -880,9 +1059,12 @@ impl App {
             );
             // A host's shapes, after the ground that may hide them. What asked
             // for `OverlaysOnly` is not here: it goes in the pass that
-            // follows, which has a depth of its own.
+            // follows, which has a depth of its own — and so does what is
+            // never hidden, on a frame with mist, to stand in front of it.
             if layers.shapes {
-                world.borrow().render(pass);
+                let world = world.borrow();
+                world.render_in_scene(renderer, pass);
+                world.render_with_shadows(renderer, pass, mist.is_some());
             }
         };
         // What is drawn over the picture once it is written: the display's
@@ -911,23 +1093,68 @@ impl App {
         // The overlays' own pass, on the frame's encoder once its pass has
         // closed: the HUD's mode needs a depth attachment the ground never
         // reached, and that is a second pass or nothing. Nothing when no
-        // overlay asked for it — and then the frame's samples are discarded
-        // once resolved rather than written out for a pass that never comes.
-        let has_after = world.borrow().needs_own_depth();
-        let after = |encoder: &mut wgpu::CommandEncoder, frame: &tuile_wgpu::FramePass<'_>| {
-            world.borrow_mut().render_overlays_only(
-                world_gpu,
-                encoder,
-                frame.colour,
-                Some(frame.resolve),
-                frame.size,
-                // The picture, not the frame: this pass is held to the same
-                // rectangle the frame's own pass was, or a HUD laid out in
-                // fractions of the film would be laid out in fractions of
-                // the window instead.
-                box_.into(),
-            );
+        // overlay asked for it and no mist is drawn — and then the frame's
+        // samples are discarded once resolved rather than written out for a
+        // pass that never comes.
+        let has_after = |layers: crate::photo::Layers| {
+            mist.is_some() || (layers.hud && world.borrow().needs_own_depth())
         };
+        let after_with = |encoder: &mut wgpu::CommandEncoder,
+                          frame: &tuile_wgpu::FramePass<'_>,
+                          layers: crate::photo::Layers| {
+            // The picture, not the frame: these passes are held to the same
+            // rectangle the frame's own pass was, or a HUD laid out in
+            // fractions of the film would be laid out in fractions of the
+            // window instead.
+            let picture: tuile_wgpu::Picture = box_.into();
+            match (mist, frame.depth) {
+                // The mist over the frame, then what stands in front of it:
+                // the never-hidden shapes the frame's pass left, and the HUD.
+                (Some(mist), Some(depth)) => {
+                    mist.render(
+                        world_gpu,
+                        encoder,
+                        frame.colour,
+                        Some(frame.resolve),
+                        depth,
+                        picture,
+                    );
+                    match (layers.shapes, layers.hud) {
+                        (true, hud) => world.borrow_mut().render_after_mist(
+                            world_gpu,
+                            encoder,
+                            frame.colour,
+                            Some(frame.resolve),
+                            frame.size,
+                            picture,
+                            hud,
+                        ),
+                        (false, true) => world.borrow_mut().render_overlays_only(
+                            world_gpu,
+                            encoder,
+                            frame.colour,
+                            Some(frame.resolve),
+                            frame.size,
+                            picture,
+                        ),
+                        (false, false) => {}
+                    }
+                }
+                _ if layers.hud => world.borrow_mut().render_overlays_only(
+                    world_gpu,
+                    encoder,
+                    frame.colour,
+                    Some(frame.resolve),
+                    frame.size,
+                    picture,
+                ),
+                _ => {}
+            }
+        };
+        let after = |encoder: &mut wgpu::CommandEncoder, frame: &tuile_wgpu::FramePass<'_>| {
+            after_with(encoder, frame, on_screen)
+        };
+        let after_on_screen = has_after(on_screen);
         let outcome = match &mut active.screen {
             super::screen::Screen::Window(windowed) => {
                 let surface = windowed.surface.as_ref()?;
@@ -944,23 +1171,15 @@ impl App {
                         clear,
                         trace: trace.then_some(&mut active.readback),
                         record: {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            {
-                                let ring = self.recording.pictures.as_mut().map(|p| &mut p.ring);
-                                ring.zip(snap)
-                            }
-                            #[cfg(target_arch = "wasm32")]
-                            {
-                                let _ = snap;
-                                None
-                            }
+                            let ring = self.recording.pictures.as_mut().map(|p| &mut p.ring);
+                            ring.zip(snap)
                         },
                     },
                     || super::setup::configure(surface, &active.gpu, active.format, active.size),
                     || window.pre_present_notify(),
                     paint,
                     Some(over),
-                    has_after.then_some(after),
+                    after_on_screen.then_some(after),
                 )
             }
             // Every eye, from the one resolved set of tiles, each with its own
@@ -976,7 +1195,7 @@ impl App {
                     &views,
                     |view| renderer.set_view(&gpu.queue, view),
                     clear,
-                    (&paint, &over, has_after.then_some(&after)),
+                    (&paint, &over, after_on_screen.then_some(&after)),
                 );
                 self.render_split.encode = encoding.elapsed();
                 tuile_wgpu::Presented::Yes
@@ -993,7 +1212,12 @@ impl App {
                 (
                     |pass: &mut wgpu::RenderPass<'_>| paint_with(pass, layers),
                     |pass: &mut wgpu::RenderPass<'_>| over_with(pass, layers),
-                    (has_after && layers.hud).then_some(after),
+                    has_after(layers).then_some(
+                        move |encoder: &mut wgpu::CommandEncoder,
+                              frame: &tuile_wgpu::FramePass<'_>| {
+                            after_with(encoder, frame, layers)
+                        },
+                    ),
                 ),
                 exposure,
                 picture,
@@ -1108,6 +1332,16 @@ impl App {
             // numbers a soft picture is read by, beside the counts that say
             // whether it is complete.
             let levels = resolution.levels_line();
+            // The sun's map, when the frame has one: how coarse, how far,
+            // and how high the sun stands — what a shadow's edge and a
+            // missing shadow are both read by.
+            let sun_map = match self.sun_map {
+                Some((texel, reach, elevation)) => format!(
+                    " | sun map: {texel:.0} m/texel, reach {:.0} km, sun {elevation:.0}° up",
+                    reach / 1000.0
+                ),
+                None => String::new(),
+            };
             // Which origins are out of reach: the store serves alone there,
             // and only what it lacks waits for them to answer.
             let offline = match (m.terrain_offline.get() > 0, m.imagery_offline.get() > 0) {
@@ -1116,16 +1350,54 @@ impl App {
                 (false, true) => " | offline: imagery",
                 (true, true) => " | offline: terrain, imagery",
             };
+            let mib = (active.pump.gpu_bytes as f32 + imagery_bytes as f32) / (1024.0 * 1024.0);
+            let in_mib = |bytes: u64| bytes as f32 / (1024.0 * 1024.0);
+            let decoded_target = in_mib(self.profile.budget().decoded_target.0);
+            let classes: Vec<[f32; 3]> = budget.0.as_ref().map_or_else(Vec::new, |b| {
+                b.bytes
+                    .iter()
+                    .zip(b.target_bytes.iter())
+                    .zip(b.hard_limit_bytes.iter())
+                    .map(|(((_, held), (_, target)), (_, hard))| {
+                        [in_mib(held.iter().sum()), in_mib(target), in_mib(hard)]
+                    })
+                    .collect()
+            });
+            let progress = crate::desktop::Progress {
+                tiles: u32::try_from(rendered).unwrap_or(u32::MAX),
+                bare: u32::try_from(resolution.bare).unwrap_or(u32::MAX),
+                loading: s.requested,
+                in_flight: budget
+                    .0
+                    .as_ref()
+                    .map_or(0, |b| b.in_flight.iter().map(|(_, n)| n).sum()),
+                coverage: &complete.to_string(),
+                sharpness: &sharpness.to_string(),
+                converged: budget.0.as_ref().map(|b| b.converged),
+                mib,
+                scale_milli: budget.0.as_ref().map_or(1_000, |b| b.sse_scale_milli),
+                held_mib: budget.0.as_ref().map_or(0.0, |b| {
+                    b.bytes.iter().map(|(_, [d, t])| d + t).sum::<u64>() as f32 / (1024.0 * 1024.0)
+                }),
+                target_mib: budget.1 as f32 / (1024.0 * 1024.0),
+                decoded_mib: budget
+                    .0
+                    .as_ref()
+                    .map_or([0.0; 2], |b| [in_mib(b.decoded_bytes), decoded_target]),
+                classes_mib: &classes,
+            };
+            crate::desktop::progress(&progress);
+            self.recording.record_the_progress(&progress);
             tracing::info!(
                 "alt {:.0} km | ground {:.0} m | {} tiles, {complete}, {sharpness} | \
                  {} bare | {} loading | {:.0} MiB | {budget} | {levels} | \
-                 near {:.0} m far {:.0} km{pacing}{offline}{view}",
+                 near {:.0} m far {:.0} km{pacing}{sun_map}{offline}{view}",
                 cam.altitude() / 1000.0,
                 self.controller.height_above_ground(),
                 rendered,
                 resolution.bare,
                 s.requested,
-                (active.pump.gpu_bytes as f32 + imagery_bytes as f32) / (1024.0 * 1024.0),
+                mib,
                 near,
                 far / 1000.0,
             );
@@ -1287,9 +1559,17 @@ pub(super) fn view_params(
     diagnostic: usize,
     lighting: crate::lighting::Lighting,
     labels: bool,
+    albedo: bool,
 ) -> [f32; 4] {
     let outlines = labels && !super::tile_labels::WITH_LEVEL_VIEWS.contains(&diagnostic);
-    tuile_wgpu::ground_params(lighting, diagnostic, outlines)
+    let mut params = tuile_wgpu::ground_params(lighting, diagnostic, outlines);
+    // The viewer reads a steep face's photograph blurred, with a grain, and
+    // is told by the layer shown whether its pictures are photographs.
+    params[3] = tuile_wgpu::STEEP_FACES_ON;
+    if albedo {
+        params[3] += tuile_wgpu::GROUND_IS_ALBEDO;
+    }
+    params
 }
 
 /// The budget's signals in one clause of the status line: what the GPU holds
@@ -1367,6 +1647,14 @@ impl fmt::Display for BudgetLine {
             s.under_need_tiles[0] + s.under_need_tiles[1],
         )
     }
+}
+
+/// Whether a tile of the ground lies wholly under the surfaces drawn in its
+/// place, by their spheres: its middle within one, and it no larger than it.
+fn stands_under((centre, radius): (glam::DVec3, f64), standing: &[(glam::DVec3, f64)]) -> bool {
+    standing
+        .iter()
+        .any(|(c, r)| radius <= *r && centre.distance(*c) < 0.75 * r)
 }
 
 /// Whether every selected tile was drawn by *something*.
@@ -1477,6 +1765,24 @@ fn overlays_digest(
     h.finish()
 }
 
+/// Unit rays that bound what `camera` sees at `aspect`: its four corners,
+/// the middles of its four edges, and its centre — what the sun's map is
+/// fitted within ([`tuile_wgpu::SunView::fitted`]), the film's
+/// `bounding_rays`.
+fn camera_rays(camera: &tuile_camera::GlobeCamera, aspect: f32) -> [glam::Vec3; 9] {
+    let fwd = camera.direction.normalize().as_vec3();
+    let right = camera.right().as_vec3();
+    let up = right.cross(fwd).normalize();
+    let tan_y = (camera.fovy as f32 * 0.5).tan();
+    let tan_x = tan_y * aspect;
+    let mut rays = [glam::Vec3::ZERO; 9];
+    for (ray, at) in rays.iter_mut().zip(0..9) {
+        let (x, y) = ((at % 3) as f32 - 1.0, (at / 3) as f32 - 1.0);
+        *ray = (fwd + x * tan_x * right + y * tan_y * up).normalize();
+    }
+    rays
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1492,14 +1798,30 @@ mod tests {
         // draws for the real picture when the lighting is off.
         const UNLIT: usize = tuile_wgpu::VIEW_UNLIT;
         assert_eq!(super::super::DIAGNOSTICS[UNLIT].0, "unlit");
-        assert_eq!(view_params(0, Lighting::Off, false)[1], UNLIT as f32);
-        assert_eq!(view_params(0, Lighting::On, false)[1], 0.0);
+        assert_eq!(view_params(0, Lighting::Off, false, false)[1], UNLIT as f32);
+        assert_eq!(view_params(0, Lighting::On, false, false)[1], 0.0);
         // The viewers' default.
-        assert_eq!(view_params(0, Lighting::default(), false)[1], UNLIT as f32);
+        assert_eq!(
+            view_params(0, Lighting::default(), false, false)[1],
+            UNLIT as f32
+        );
         for view in 1..super::super::DIAGNOSTICS.len() {
             for lighting in [Lighting::Off, Lighting::On] {
-                assert_eq!(view_params(view, lighting, false)[1], view as f32);
+                assert_eq!(view_params(view, lighting, false, false)[1], view as f32);
             }
         }
+    }
+
+    /// Ground under a surface drawn in its place casts nothing: it is not
+    /// seen. Ground beside it, and ground wider than it, still does.
+    #[test]
+    fn ground_under_a_surface_drawn_in_its_place_casts_no_shadow() {
+        let at = |x: f64| glam::DVec3::new(x, 0.0, 0.0);
+        let surface = [(at(0.0), 120.0), (at(125.0), 120.0)];
+        assert!(stands_under((at(10.0), 90.0), &surface));
+        assert!(stands_under((at(140.0), 90.0), &surface));
+        assert!(!stands_under((at(400.0), 90.0), &surface));
+        assert!(!stands_under((at(0.0), 900.0), &surface));
+        assert!(!stands_under((at(0.0), 90.0), &[]));
     }
 }

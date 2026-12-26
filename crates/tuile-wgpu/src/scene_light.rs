@@ -133,6 +133,18 @@ impl SceneLight {
     }
 }
 
+/// `params.w` for a host that reads the imagery of a steep face blurred,
+/// with a grain (`STEEP_*` in `shader.wgsl`): an aerial photograph saw a
+/// cliff edge on and stretched its few pixels down the face. Off (0) unless
+/// a host sets it.
+pub const STEEP_FACES_ON: f32 = 1.0;
+
+/// Added to `view.params.w` for ground whose imagery is its own colour, with
+/// no light in it, and not a photograph: lit as a reflectance is, by the sky
+/// and the sun on its own facing. A photograph carries the light and the
+/// shade of its day, and takes a part of the frame's.
+pub const GROUND_IS_ALBEDO: f32 = 2.0;
+
 /// The ground's parameters for the shader ([`ViewUniform::params`]): the
 /// ambient floor, the view drawn and the tiles' outlines.
 ///

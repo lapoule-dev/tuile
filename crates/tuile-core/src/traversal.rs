@@ -9,7 +9,7 @@
 //! streaming sessions share one immutable tile arena (see
 //! `docs/10-crate-core.md`, « Décisions tranchées »).
 
-use crate::math::{Frustum, Occluder};
+use crate::math::{Frustum, Occluder, Plane};
 use crate::source::{Refine, TileId, TileTree};
 use glam::{DMat4, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,11 @@ pub struct ViewState {
     /// every point on screen is at least this fraction of its distance deep.
     /// See [`ViewState::sse_depth`].
     cos_corner: f64,
+    /// What this view casts for, when it is a casting view
+    /// ([`ViewState::casting`]): its frustum is then the sun's box.
+    casting: Option<Casting>,
+    /// Radians it culls wider by on every side ([`ViewState::widened_by`]).
+    widened: f64,
 }
 
 /// The least depth a tile's screen-space error is priced at, metres: the
@@ -113,10 +118,42 @@ pub struct ViewStateParams {
     /// Physical pixels per logical point; 1 when unsaid.
     #[serde(default = "unit_scale")]
     pub scale: f64,
+    /// What casts a shadow into the view, selected with what it sees
+    /// ([`ViewState::casting`]); none when unsaid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub casting: Option<Casting>,
+    /// Radians the view culls wider by on every side
+    /// ([`ViewState::widened_by`]); 0 when unsaid.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub widened: f64,
 }
+
+/// What casts a shadow into a view, for [`ViewState::casting`]: the sun,
+/// and how far from the eye shadows are drawn
+/// ([`crate::sun_map::shadow_reach`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Casting {
+    /// Unit vector toward the sun, ECEF.
+    pub to_sun: DVec3,
+    /// How far from the eye shadows are drawn, metres.
+    pub reach: f64,
+    /// The depth every caster is priced at, metres, wherever it stands: how
+    /// finely relief casts then never depends on where the eye is, and a
+    /// shadow does not jump as the eye nears its ridge. What is on screen is
+    /// priced by the camera's own view too, and is as fine as either asks.
+    /// None: as the camera prices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priced_at: Option<f64>,
+}
+
+pub use crate::sun_map::CASTING_RELIEF_M;
 
 fn unit_scale() -> f64 {
     1.0
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl ViewStateParams {
@@ -136,6 +173,8 @@ impl ViewStateParams {
             fovy_rad,
             fov: None,
             scale: 1.0,
+            casting: None,
+            widened: 0.0,
         }
     }
 }
@@ -146,7 +185,11 @@ impl From<ViewStateParams> for ViewState {
             Some(fov) => Self::from_fov(p.position, p.direction, p.up, p.viewport_px, fov),
             None => Self::perspective(p.position, p.direction, p.up, p.viewport_px, p.fovy_rad),
         };
-        view.with_scale(p.scale)
+        let view = view.with_scale(p.scale).widened_by(p.widened);
+        match p.casting {
+            Some(casting) => view.casting(casting),
+            None => view,
+        }
     }
 }
 
@@ -160,6 +203,8 @@ impl From<ViewState> for ViewStateParams {
             fovy_rad: v.fovy_rad,
             fov: v.fov,
             scale: v.scale,
+            casting: v.casting,
+            widened: v.widened,
         }
     }
 }
@@ -237,6 +282,8 @@ impl ViewState {
                 let up = libm::tan(fovy_rad / 2.0).abs();
                 cos_of_corner(aspect * up, up)
             },
+            casting: None,
+            widened: 0.0,
         }
     }
 
@@ -282,6 +329,8 @@ impl ViewState {
                 libm::tan(fov.left).abs().max(libm::tan(fov.right).abs()),
                 libm::tan(fov.up).abs().max(libm::tan(fov.down).abs()),
             ),
+            casting: None,
+            widened: 0.0,
         }
     }
 
@@ -353,6 +402,69 @@ impl ViewState {
         }
     }
 
+    /// The view that selects what casts a shadow into this one: priced as
+    /// this one prices (the same eye, focal and depth floor, so a caster
+    /// is drawn as finely as it would be on screen), culled by this one's
+    /// volume out to `casting.reach` swept toward the sun — every plane
+    /// that faces away from the sun moved out by what the sweep reaches,
+    /// [`CASTING_RELIEF_M`] of relief over the sine of the sun's elevation
+    /// ([`crate::sun_map::casting_extension`]). What it holds is the ground
+    /// this view shows and whatever stands between that ground and the
+    /// sun: a ridge above the frame, a peak beside it, the slope behind the
+    /// camera when the sun is at its back — and little else, so that the
+    /// off-screen tiles it adds are the casters, not the surroundings.
+    ///
+    /// Traversed with the view itself (several views are a union), it adds
+    /// the relief that shades the ground seen without being on screen,
+    /// which the sun's map is drawn from. Selected from what the camera
+    /// sees alone, that relief enters the map as the camera turns to it
+    /// and leaves it as the camera turns away: its shadow appears and
+    /// vanishes from one frame to the next, cut straight at the tile's
+    /// edge.
+    ///
+    /// Unchanged when the sun is at or below the eye's horizon, when
+    /// `casting.reach` is not a distance, or when there is no sun to look
+    /// from: nothing casts.
+    pub fn casting(mut self, casting: Casting) -> Self {
+        let Some(to_sun) = casting.to_sun.try_normalize() else {
+            return self;
+        };
+        let reach = casting.reach;
+        if !(reach.is_finite() && reach > 0.0) {
+            return self;
+        }
+        // Nothing to reach toward: the sun at or below the eye's horizon.
+        let extension = crate::sun_map::casting_extension(to_sun, self.position, reach);
+        if extension <= 0.0 {
+            return self;
+        }
+        let mut frustum = self.frustum;
+        // Shadows are drawn out to the reach: the far plane stands there.
+        let direction = self.direction.normalize();
+        frustum.planes[5] = Plane {
+            normal: -direction,
+            d: direction.dot(self.position) + reach,
+        };
+        // The sweep: a point of the volume moved up to `extension` toward
+        // the sun still satisfies every plane facing the sun, and fails a
+        // plane facing away by at most the extension's part along its
+        // normal — which that plane gives up.
+        for plane in &mut frustum.planes {
+            let along = plane.normal.dot(to_sun);
+            if along < 0.0 {
+                plane.d -= extension * along;
+            }
+        }
+        self.frustum = frustum;
+        self.casting = Some(casting);
+        self
+    }
+
+    /// What this view casts for, when it is a casting view.
+    pub fn casts(&self) -> Option<Casting> {
+        self.casting
+    }
+
     /// The same view culling `extra` radians wider on every side
     /// (`docs/explorations/budget-preload-by-expected-value.md` §2.2 a): a
     /// predicted pose's frustum widened by its spread. Only what is culled
@@ -364,7 +476,9 @@ impl ViewState {
         } else {
             0.0
         };
-        if extra == 0.0 {
+        // A casting view culls by the sun's box, which a field of view
+        // widened by a spread does not describe: the box stays.
+        if extra == 0.0 || self.casting.is_some() {
             return *self;
         }
         let limit = std::f64::consts::FRAC_PI_2 * 0.98;
@@ -375,6 +489,7 @@ impl ViewState {
         let proj = off_center_rh(-th, th, -tv, tv, 0.05, 1.0e10);
         ViewState {
             frustum: Frustum::from_view_proj(&(proj * view)),
+            widened: extra,
             ..*self
         }
     }
@@ -427,6 +542,20 @@ impl ViewState {
     /// Each view prices with its own depth: a stereo rig's need is the
     /// largest over its eyes (the traversal's `max`).
     pub fn sse_depth(&self, volume: &crate::math::BoundingVolume) -> f64 {
+        // A casting view's own, when it states one.
+        if let Some(at) = self
+            .casting
+            .and_then(|c| c.priced_at)
+            .filter(|at| *at > 0.0)
+        {
+            let near = volume.distance_to_point(self.position) < crate::sun_map::NEAR_CASTERS_M;
+            let at = if near {
+                at / crate::sun_map::NEAR_CASTERS_FINER
+            } else {
+                at
+            };
+            return at.max(SSE_NEAR_DEPTH);
+        }
         let distance = volume.distance_to_point(self.position);
         let (near, far) = volume.depth_range(self.position, self.direction);
         if far <= 0.0 {
@@ -1123,12 +1252,15 @@ fn sort_views(
         if !seen {
             continue;
         }
+        // A casting view is never priced uniformly: the relief it adds
+        // off screen is drawn as finely as its depth earns, not as finely
+        // as the nearest ground on screen.
         let d = match scene.uniform_distance {
-            Some(near) => {
+            Some(near) if v.casting.is_none() => {
                 let d = props.bounding_volume.distance_to_point(v.position());
                 near.max(d - (config.uniform_detail_radius - 1.0).max(0.0) * near)
             }
-            None => v.sse_depth(&props.bounding_volume),
+            _ => v.sse_depth(&props.bounding_volume),
         };
         let sse = v.screen_space_error(props.geometric_error, d + guess);
         if props.has_content && sse <= tau {
@@ -2043,11 +2175,11 @@ fn visit(
         // measured in; the interactive pass prices by view depth
         // (`ViewState::sse_depth`).
         let d = match uniform_distance {
-            Some(near) => {
+            Some(near) if v.casting.is_none() => {
                 let d = props.bounding_volume.distance_to_point(v.position());
                 near.max(d - (config.uniform_detail_radius - 1.0).max(0.0) * near)
             }
-            None => v.sse_depth(&props.bounding_volume),
+            _ => v.sse_depth(&props.bounding_volume),
         };
         let e = v.screen_space_error(props.geometric_error, d);
         if e > sse {
@@ -5284,5 +5416,190 @@ mod ahead_tests {
         assert!(!out.truncated, "{:?}", out.stats);
         assert!(needs.visited <= config.max_visits / AHEAD_VISITS_DIVISOR);
         assert!(needs.truncated, "{needs:?}");
+    }
+}
+
+#[cfg(test)]
+mod casting_tests {
+    use super::*;
+    use crate::math::Sphere;
+    use glam::{dvec2, dvec3};
+
+    /// A camera ten kilometres over null island, looking north and down
+    /// at 45°, and the sun 45° up in the east.
+    fn scene() -> (ViewState, DVec3) {
+        let up = dvec3(1.0, 0.0, 0.0);
+        let (east, north) = (dvec3(0.0, 1.0, 0.0), dvec3(0.0, 0.0, 1.0));
+        let eye = up * (6_378_137.0 + 10_000.0);
+        let direction = (north - up).normalize();
+        let view = ViewState::perspective(
+            eye,
+            direction,
+            up,
+            dvec2(1080.0, 1920.0),
+            60f64.to_radians(),
+        );
+        ((view), (up + east).normalize())
+    }
+
+    fn sphere(center: DVec3) -> Sphere {
+        Sphere {
+            center,
+            radius: 500.0,
+        }
+    }
+
+    fn same_frustum(a: &Frustum, b: &Frustum) -> bool {
+        a.planes
+            .iter()
+            .zip(&b.planes)
+            .all(|(p, q)| (p.normal - q.normal).length() < 1e-9 && (p.d - q.d).abs() < 1e-3)
+    }
+
+    #[test]
+    fn a_casting_view_holds_the_relief_between_the_sun_and_the_ground_seen() {
+        let (view, to_sun) = scene();
+        let casting = view.casting(Casting {
+            to_sun,
+            reach: 100_000.0,
+            priced_at: None,
+        });
+        assert_eq!(
+            casting.casts(),
+            Some(Casting {
+                to_sun,
+                reach: 100_000.0,
+                priced_at: None,
+            })
+        );
+        // Ground on screen, where the view's axis meets it.
+        let ground = view.position() + view.direction() * 14_000.0;
+        assert!(view.frustum().intersects_sphere(&sphere(ground)));
+        assert!(casting.frustum().intersects_sphere(&sphere(ground)));
+        // A peak twelve kilometres up the sun's ray from it: off screen,
+        // and between the sun and that ground — in the casting view.
+        let peak = ground + to_sun * 12_000.0;
+        assert!(!view.frustum().intersects_sphere(&sphere(peak)));
+        assert!(casting.frustum().intersects_sphere(&sphere(peak)));
+        // Past the relief a shadow can be cast from: not in it.
+        let too_far = ground + to_sun * 40_000.0;
+        assert!(!casting.frustum().intersects_sphere(&sphere(too_far)));
+        // Twenty kilometres behind the camera, on no ray to the ground
+        // seen: not in it.
+        let behind = view.position() - dvec3(0.0, 0.0, 20_000.0);
+        assert!(!view.frustum().intersects_sphere(&sphere(behind)));
+        assert!(!casting.frustum().intersects_sphere(&sphere(behind)));
+        // Beside the eye, away from the sun: nothing it shades is seen.
+        let beside = view.position() - dvec3(0.0, 8_000.0, 0.0);
+        assert!(!casting.frustum().intersects_sphere(&sphere(beside)));
+        // Past the reach: not drawn, not selected.
+        let past = view.position() + view.direction() * 120_000.0;
+        assert!(view.frustum().intersects_sphere(&sphere(past)));
+        assert!(!casting.frustum().intersects_sphere(&sphere(past)));
+    }
+
+    #[test]
+    fn a_casting_view_prices_as_its_camera() {
+        let (view, to_sun) = scene();
+        let casting = view.casting(Casting {
+            to_sun,
+            reach: 100_000.0,
+            priced_at: None,
+        });
+        let volume = crate::math::BoundingVolume::Sphere(sphere(
+            view.position() + view.direction() * 14_000.0 + to_sun * 12_000.0,
+        ));
+        assert_eq!(casting.sse_depth(&volume), view.sse_depth(&volume));
+        assert_eq!(
+            casting.screen_space_error(20.0, 14_000.0),
+            view.screen_space_error(20.0, 14_000.0)
+        );
+        assert_eq!(casting.position(), view.position());
+        assert_eq!(casting.half_angles(), view.half_angles());
+    }
+
+    #[test]
+    fn a_casters_level_stops_depending_on_the_eye() {
+        let (view, to_sun) = scene();
+        let casting = view.casting(Casting {
+            to_sun,
+            reach: 100_000.0,
+            priced_at: Some(1_500.0),
+        });
+        let at = |d: f64| {
+            crate::math::BoundingVolume::Sphere(sphere(view.position() + view.direction() * d))
+        };
+        assert_eq!(casting.sse_depth(&at(14_000.0)), 1_500.0);
+        assert_eq!(casting.sse_depth(&at(9_000.0)), 1_500.0);
+        // but for the ridges about the eye, whose metres are degrees.
+        assert_eq!(
+            casting.sse_depth(&at(1_000.0)),
+            casting.sse_depth(&at(200.0))
+        );
+        assert!(casting.sse_depth(&at(200.0)) < 1_500.0 / 3.0);
+        assert!(view.sse_depth(&at(14_000.0)) > 10_000.0);
+    }
+
+    #[test]
+    fn without_a_sun_up_a_view_casts_for_nothing() {
+        let (view, to_sun) = scene();
+        for (to_sun, reach) in [
+            (DVec3::ZERO, 100_000.0),
+            (-to_sun, 100_000.0),
+            (to_sun, 0.0),
+            (to_sun, f64::NAN),
+        ] {
+            let same = view.casting(Casting {
+                to_sun,
+                reach,
+                priced_at: None,
+            });
+            assert_eq!(same.casts(), None, "{to_sun} {reach}");
+            assert!(same_frustum(same.frustum(), view.frustum()));
+        }
+        // Widening a casting view keeps its box.
+        let casting = view.casting(Casting {
+            to_sun,
+            reach: 100_000.0,
+            priced_at: None,
+        });
+        assert!(same_frustum(
+            casting.widened_by(0.2).frustum(),
+            casting.frustum()
+        ));
+    }
+
+    /// A widened view crosses a wire as wide as it was, and one that is not
+    /// says nothing of it.
+    #[test]
+    fn the_widening_travels_with_the_params() {
+        let (view, _) = scene();
+        let wide = view.widened_by(0.2);
+        assert!(!same_frustum(wide.frustum(), view.frustum()));
+        let json = serde_json::to_string(&wide).expect("json");
+        let back: ViewState = serde_json::from_str(&json).expect("a view");
+        assert!(same_frustum(back.frustum(), wide.frustum()));
+        let plain = serde_json::to_string(&view).expect("json");
+        assert!(!plain.contains("widened"), "{plain}");
+    }
+
+    #[test]
+    fn the_casting_travels_with_the_params() {
+        let (view, to_sun) = scene();
+        let casting = view.casting(Casting {
+            to_sun,
+            reach: 100_000.0,
+            priced_at: None,
+        });
+        let params = ViewStateParams::from(casting);
+        assert!(params.casting.is_some());
+        let json = serde_json::to_string(&params).expect("json");
+        let back: ViewStateParams = serde_json::from_str(&json).expect("params");
+        let again = ViewState::from(back);
+        assert!(same_frustum(again.frustum(), casting.frustum()));
+        assert_eq!(again.casts(), casting.casts());
+        // A view without says nothing of it.
+        let plain = serde_json::to_string(&ViewStateParams::from(view)).expect("json");
+        assert!(!plain.contains("casting"), "{plain}");
     }
 }

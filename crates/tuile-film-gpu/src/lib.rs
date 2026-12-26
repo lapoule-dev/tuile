@@ -9,7 +9,7 @@ mod frame;
 
 use std::collections::{BTreeMap, HashMap};
 
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 // The vertex every renderer of overlays packs, and the light they share: the
 // viewer draws these same meshes, and the HUD has to come out of both alike.
 use tuile_film::{
@@ -247,6 +247,8 @@ struct Targets {
     scatter_bg: wgpu::BindGroup,
     resolve_bg: wgpu::BindGroup,
     present_bg: wgpu::BindGroup,
+    /// The mist's field and the ground's depth, for `present`.
+    mist_bg: wgpu::BindGroup,
     y_bg: wgpu::BindGroup,
     uv_bg: wgpu::BindGroup,
 }
@@ -396,6 +398,10 @@ pub struct FilmGpu {
     /// Tiles whose sea is to be derived before the next frame is drawn —
     /// after their drapes and mips, which it reads.
     pending_seas: Vec<TileKey>,
+    /// The mist the frame being drawn is seen through ([`Self::set_mist`]),
+    /// and its uniform, written for every picture's eye.
+    mist: Option<tuile_atmosphere::mist::MistField>,
+    mist_buf: wgpu::Buffer,
     /// The physical atmosphere's tables, uniform and sky-view.
     atmosphere: atmosphere::AtmosphereGpu,
     /// The frame's light, made on the GPU — the viewer's own pass
@@ -659,6 +665,24 @@ fn bind_tile(
             entry(5, wgpu::BindingResource::TextureView(sea.unwrap_or(white))),
         ],
     })
+}
+
+/// Samples along a layer's crossing of the mist, offline: more than the
+/// viewer takes, for a film.
+const MIST_STEPS: u32 = 56;
+/// How far a line of sight that meets nothing is marched for mist, metres.
+const MIST_FARTHEST: f64 = 300_000.0;
+
+/// A projection inverted in f64 and narrowed after: the f32 inverse of a
+/// near-singular projection is not one.
+fn inverse_in_f64(m: &Mat4) -> Mat4 {
+    let inverse = glam::DMat4::from_cols_array(&m.to_cols_array().map(f64::from)).inverse();
+    let inverse = inverse.as_mat4();
+    if inverse.is_finite() {
+        inverse
+    } else {
+        Mat4::IDENTITY
+    }
 }
 
 fn shader(device: &wgpu::Device, name: &str, body: &str) -> wgpu::ShaderModule {
@@ -1238,17 +1262,28 @@ impl FilmGpu {
             &device,
             "film present",
             &format!(
-                "{}{}\n{}{}{}",
+                "{}{}\n{}{}{}{}{}",
                 atmosphere::declarations(1),
                 tuile_atmosphere::hillaire::WGSL,
                 tuile_atmosphere::gpu::SEEN_WGSL,
                 include_str!("shaders/air.wgsl"),
+                // The mist a host states (`tuile_atmosphere::mist`): its
+                // field at group 2, binding 1, the ground's depth beside it.
+                tuile_atmosphere::mist::wgsl_bindings(2, 1),
+                tuile_atmosphere::mist::WGSL,
                 include_str!("shaders/present.wgsl")
             ),
         );
+        let mist_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("film mist"),
+            entries: &[
+                uniform(1, compute_only, false),
+                texture(2, wgpu::TextureSampleType::Depth),
+            ],
+        });
         let present_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("film present"),
-            bind_group_layouts: &[Some(&present_bgl), Some(&atmosphere_bgl)],
+            bind_group_layouts: &[Some(&present_bgl), Some(&atmosphere_bgl), Some(&mist_bgl)],
             immediate_size: 0,
         });
         let linear_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1333,6 +1368,13 @@ impl FilmGpu {
         // The derivation of a tile's sea texture from its mask and its
         // drape: one imagery slot, the drape composed whole.
         let sea_derive = tuile_sea::gpu::SeaDerive::new(&device, 1);
+        // No mist until a frame states a field: a count of zero layers,
+        // which `present` reads and leaves the picture as it was.
+        let mist_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("film mist"),
+            contents: bytemuck::bytes_of(&tuile_atmosphere::mist::MistUniform::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let tiles_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("film tiles"),
             size: u64::from(MAX_SLOTS) * std::mem::size_of::<TileFrame>() as u64,
@@ -1530,6 +1572,7 @@ impl FilmGpu {
             settings,
             &frame_buf,
             &sea_buf,
+            &mist_buf,
             &tiles_buf,
             &counts,
             &starts,
@@ -1579,6 +1622,8 @@ impl FilmGpu {
             land,
             sea_coords: HashMap::new(),
             pending_seas: Vec::new(),
+            mist: None,
+            mist_buf,
             atmosphere,
             frame_light,
             light_pending: false,
@@ -1639,6 +1684,7 @@ impl FilmGpu {
         settings: Settings,
         frame_buf: &wgpu::Buffer,
         sea_buf: &wgpu::Buffer,
+        mist_buf: &wgpu::Buffer,
         tiles_buf: &wgpu::Buffer,
         counts: &wgpu::Buffer,
         starts: &wgpu::Buffer,
@@ -1776,6 +1822,14 @@ impl FilmGpu {
             present_bg: Self::present_bg(
                 device, pipelines, frame_buf, &hdr, &vis, &out_view, blank,
             ),
+            mist_bg: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("film mist"),
+                layout: &pipelines.present.get_bind_group_layout(2),
+                entries: &[
+                    entry(1, mist_buf.as_entire_binding()),
+                    entry(2, wgpu::BindingResource::TextureView(&depth)),
+                ],
+            }),
             y_bg: auto(
                 &pipelines.y_plane,
                 "film y",
@@ -1938,6 +1992,20 @@ impl FilmGpu {
     pub fn set_light(&mut self, light: FrameLight) {
         self.light = light;
         self.lit = self.settings.look.lit_by(light);
+    }
+
+    /// The mist what is drawn from now on is seen through
+    /// ([`tuile_atmosphere::mist`]): a stated field, marched over the
+    /// picture after the ground and under the overlays, once a picture,
+    /// from that picture's own eye. `None`, the default: no mist, and the
+    /// picture to the byte as without.
+    pub fn set_mist(&mut self, field: Option<tuile_atmosphere::mist::MistField>) {
+        self.mist = field.filter(|f| !f.is_empty());
+    }
+
+    /// Whether the frame being drawn has mist to march.
+    fn mist_on(&self) -> bool {
+        self.mist.is_some()
     }
 
     /// The sky-view table of the frame last drawn under a physical
@@ -2644,10 +2712,12 @@ impl FilmGpu {
         self.sea = field.filter(|f| !f.is_empty());
     }
 
-    /// The neighbours of a tile at `coord` that lend their masks to the
-    /// derivation of its sea — west, east, north, south: the resident tile
-    /// at its own level, or its parent's quadrant standing in — and the
-    /// bits of the sides with neither.
+    /// The neighbours of a tile at `coord` that lend to the derivation of
+    /// its sea — west, east, north, south: the resident tile at its own
+    /// level, or its parent's quadrant standing in — its sea once derived,
+    /// its colour with it, its mask until then; and the bits of the sides
+    /// with neither, or with a sea still to be derived, which the tile is
+    /// derived again with when it is.
     fn sea_neighbours(
         &self,
         coord: (u32, u64, u64),
@@ -2664,11 +2734,17 @@ impl FilmGpu {
             (x, (y + 1 < down).then_some(y + 1)),
             (x, y.checked_sub(1)),
         ];
+        // What a tile lends: the view, whether it is a sea derived, and
+        // whether it is settled — a mask lent by a tile whose sea is still
+        // to be derived is not, and the side stays lacking.
         let lent = |at: (u32, u64, u64)| {
             let r = self.resident.get(self.sea_coords.get(&at)?)?;
             match (&r.sea, r.land) {
-                (Some(sea), _) => Some(&sea.mask),
-                (None, true) => Some(&self.land),
+                (Some(sea), _) => Some(match &sea.derived {
+                    Some((_, view)) => (view, true, true),
+                    None => (&sea.mask, false, false),
+                }),
+                (None, true) => Some((&self.land, false, true)),
                 (None, false) => None,
             }
         };
@@ -2676,16 +2752,21 @@ impl FilmGpu {
         let found = std::array::from_fn(|side| {
             let (nx, ny) = sides[side];
             let ny = ny?;
-            if let Some(view) = lent((level, nx, ny)) {
-                return Some((view, tuile_sea::SeaNeighbour::WHOLE));
+            let own = lent((level, nx, ny)).map(|l| (l, tuile_sea::SeaNeighbour::WHOLE));
+            let parent = || {
+                (level > 0)
+                    .then(|| lent((level - 1, nx / 2, ny / 2)))
+                    .flatten()
+                    .map(|l| (l, tuile_sea::SeaNeighbour::quadrant_of_parent(nx, ny)))
+            };
+            let Some(((view, derived, settled), place)) = own.or_else(parent) else {
+                lacking |= 1 << side;
+                return None;
+            };
+            if !settled {
+                lacking |= 1 << side;
             }
-            if level > 0 {
-                if let Some(view) = lent((level - 1, nx / 2, ny / 2)) {
-                    return Some((view, tuile_sea::SeaNeighbour::quadrant_of_parent(nx, ny)));
-                }
-            }
-            lacking |= 1 << side;
-            None
+            Some((view, if derived { place.derived() } else { place }))
         });
         (found, lacking)
     }
@@ -2758,6 +2839,8 @@ impl FilmGpu {
                 r.view.as_ref(),
                 Some(&derived.1),
             );
+            let (derived_texture, derived_view, _blind) = derived;
+            let derived = (derived_texture, derived_view);
             let Some(r) = self.resident.get_mut(&key) else {
                 continue;
             };
@@ -3083,6 +3166,24 @@ impl FilmGpu {
         };
         self.queue
             .write_buffer(&self.sea_buf, 0, bytemuck::bytes_of(&sea_uniform));
+        // The mist, from this picture's eye: an eye-relative frame, so the
+        // render origin is the eye.
+        let mist_uniform = match &self.mist {
+            Some(field) => tuile_atmosphere::mist::MistUniform::of(
+                field,
+                &tuile_atmosphere::mist::MistView {
+                    origin: camera.eye,
+                    eye: camera.eye,
+                    inverse_view_proj: inverse_in_f64(&camera.view_projection()),
+                    to_sun: self.lit.to_sun.as_dvec3(),
+                    farthest: MIST_FARTHEST,
+                    steps: MIST_STEPS,
+                },
+            ),
+            None => tuile_atmosphere::mist::MistUniform::default(),
+        };
+        self.queue
+            .write_buffer(&self.mist_buf, 0, bytemuck::bytes_of(&mist_uniform));
         // The air's sphere, placed for this picture's eye.
         if let Some(light) = &self.atmosphere.light {
             let placed = self.atmosphere.frame_uniform.seen_from(light, camera.eye);
@@ -3186,7 +3287,7 @@ impl FilmGpu {
                         load: wgpu::LoadOp::Clear(0.0),
                         // Kept only for overlays to be tested against, and
                         // for the ground projected shadows fall on.
-                        store: if overlaid || !projected.is_empty() {
+                        store: if overlaid || !projected.is_empty() || self.mist_on() {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -3355,6 +3456,7 @@ impl FilmGpu {
             pass.set_pipeline(&self.pipelines.present);
             pass.set_bind_group(0, &self.targets.present_bg, &[]);
             pass.set_bind_group(1, &self.atmosphere.bind, &[]);
+            pass.set_bind_group(2, &self.targets.mist_bg, &[]);
             pass.dispatch_workgroups(
                 self.settings.width.div_ceil(8),
                 self.settings.height.div_ceil(8),
