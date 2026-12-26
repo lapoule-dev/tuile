@@ -508,6 +508,13 @@ impl OverlayLayers {
         self.grounded_vertices = vertices;
     }
 
+    /// Whether grounded shapes are left to place on the ground already
+    /// drawn (`tuile_overlay::ground::Placer::pending`): what keeps the
+    /// frames coming until a change spread over several of them is whole.
+    pub(crate) fn grounded_pending(&self) -> bool {
+        self.grounded.pending()
+    }
+
     /// Whether any grounded layer holds a shape: what decides whether the
     /// drawn ground is read at all.
     pub(crate) fn has_grounded(&self) -> bool {
@@ -1048,6 +1055,7 @@ mod tests {
             .set_grounded("posts", vec![post(0.0, 10.0), post(1.0, 10.0)])
             .expect("whole");
         assert!(layers.has_grounded());
+        assert!(layers.grounded_pending(), "set, not placed: frames wanted");
         assert!(layers.changed());
         let _ = layers.taken();
         let edge = 0.5f64.to_radians();
@@ -1056,6 +1064,10 @@ mod tests {
             edge,
             version: 1,
         });
+        assert!(
+            !layers.grounded_pending(),
+            "placed as far as the ground goes: no frame wanted for it"
+        );
         assert!(layers.changed(), "a shape was placed");
         let drawn = layers.taken();
         assert_eq!(drawn.len(), 1, "the post over unknown ground is not drawn");

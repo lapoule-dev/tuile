@@ -60,6 +60,10 @@ pub(super) struct Busy {
     pub loading: bool,
     /// A recording that keeps a picture of every frame.
     pub recording: bool,
+    /// Grounded shapes left to place on the ground already drawn: a
+    /// change spread over several frames by their share of vertices, each
+    /// frame the next part of it.
+    pub placing: bool,
 }
 
 impl Busy {
@@ -74,6 +78,7 @@ impl Busy {
             || self.fading > 0
             || self.loading
             || self.recording
+            || self.placing
     }
 }
 
@@ -365,6 +370,10 @@ mod tests {
             },
             Busy {
                 recording: true,
+                ..Busy::default()
+            },
+            Busy {
+                placing: true,
                 ..Busy::default()
             },
         ] {
