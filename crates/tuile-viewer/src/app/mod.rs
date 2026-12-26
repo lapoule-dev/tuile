@@ -991,6 +991,14 @@ impl App {
             .iter()
             .map(|eye| eye.view_state(viewport).with_scale(scale))
             .collect();
+        // Wider than it is drawn, where a page asks: the picture is of a later
+        // camera than the selection's, and what a fast move brings in from
+        // the side is ground nobody chose.
+        if self.views.margin > 0.0 {
+            for eye in &mut views {
+                *eye = eye.widened_by(self.views.margin);
+            }
+        }
         // A host's preload views join the union: traversed, so their tiles
         // are asked for, and never drawn — nothing downstream reads past the
         // eyes. They are added after, so an empty list leaves the selection

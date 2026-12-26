@@ -1433,6 +1433,7 @@ fn dump_frame(path: &std::path::Path, number: u32) -> Result<(), String> {
             fovy_rad: view.fovy_rad,
             fov: None,
             scale: 1.0,
+            widened: 0.0,
         }])
         .map_err(|e| format!("frame {number}: {e}"))?;
 
@@ -1720,6 +1721,7 @@ fn verify(
             fovy_rad: view.fovy_rad,
             fov: None,
             scale: 1.0,
+            widened: 0.0,
         }];
         let from_pack = packed
             .frame(views.clone())

@@ -51,6 +51,8 @@ pub struct ViewState {
     /// every point on screen is at least this fraction of its distance deep.
     /// See [`ViewState::sse_depth`].
     cos_corner: f64,
+    /// Radians it culls wider by on every side ([`ViewState::widened_by`]).
+    widened: f64,
 }
 
 /// The least depth a tile's screen-space error is priced at, metres: the
@@ -113,10 +115,18 @@ pub struct ViewStateParams {
     /// Physical pixels per logical point; 1 when unsaid.
     #[serde(default = "unit_scale")]
     pub scale: f64,
+    /// Radians the view culls wider by on every side
+    /// ([`ViewState::widened_by`]); 0 when unsaid.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub widened: f64,
 }
 
 fn unit_scale() -> f64 {
     1.0
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl ViewStateParams {
@@ -136,6 +146,7 @@ impl ViewStateParams {
             fovy_rad,
             fov: None,
             scale: 1.0,
+            widened: 0.0,
         }
     }
 }
@@ -146,7 +157,7 @@ impl From<ViewStateParams> for ViewState {
             Some(fov) => Self::from_fov(p.position, p.direction, p.up, p.viewport_px, fov),
             None => Self::perspective(p.position, p.direction, p.up, p.viewport_px, p.fovy_rad),
         };
-        view.with_scale(p.scale)
+        view.with_scale(p.scale).widened_by(p.widened)
     }
 }
 
@@ -160,6 +171,7 @@ impl From<ViewState> for ViewStateParams {
             fovy_rad: v.fovy_rad,
             fov: v.fov,
             scale: v.scale,
+            widened: v.widened,
         }
     }
 }
@@ -237,6 +249,7 @@ impl ViewState {
                 let up = libm::tan(fovy_rad / 2.0).abs();
                 cos_of_corner(aspect * up, up)
             },
+            widened: 0.0,
         }
     }
 
@@ -282,6 +295,7 @@ impl ViewState {
                 libm::tan(fov.left).abs().max(libm::tan(fov.right).abs()),
                 libm::tan(fov.up).abs().max(libm::tan(fov.down).abs()),
             ),
+            widened: 0.0,
         }
     }
 
@@ -375,6 +389,7 @@ impl ViewState {
         let proj = off_center_rh(-th, th, -tv, tv, 0.05, 1.0e10);
         ViewState {
             frustum: Frustum::from_view_proj(&(proj * view)),
+            widened: extra,
             ..*self
         }
     }
@@ -5284,5 +5299,48 @@ mod ahead_tests {
         assert!(!out.truncated, "{:?}", out.stats);
         assert!(needs.visited <= config.max_visits / AHEAD_VISITS_DIVISOR);
         assert!(needs.truncated, "{needs:?}");
+    }
+}
+
+#[cfg(test)]
+mod widening_tests {
+    use super::*;
+    use glam::{dvec2, dvec3};
+
+    /// A camera ten kilometres over null island, looking north and down
+    /// at 45°.
+    fn view() -> ViewState {
+        let up = dvec3(1.0, 0.0, 0.0);
+        let north = dvec3(0.0, 0.0, 1.0);
+        let eye = up * (6_378_137.0 + 10_000.0);
+        let direction = (north - up).normalize();
+        ViewState::perspective(
+            eye,
+            direction,
+            up,
+            dvec2(1080.0, 1920.0),
+            60f64.to_radians(),
+        )
+    }
+
+    fn same_frustum(a: &Frustum, b: &Frustum) -> bool {
+        a.planes
+            .iter()
+            .zip(&b.planes)
+            .all(|(p, q)| (p.normal - q.normal).length() < 1e-9 && (p.d - q.d).abs() < 1e-3)
+    }
+
+    /// A widened view crosses a wire as wide as it was, and one that is not
+    /// says nothing of it.
+    #[test]
+    fn the_widening_travels_with_the_params() {
+        let view = view();
+        let wide = view.widened_by(0.2);
+        assert!(!same_frustum(wide.frustum(), view.frustum()));
+        let json = serde_json::to_string(&wide).expect("json");
+        let back: ViewState = serde_json::from_str(&json).expect("a view");
+        assert!(same_frustum(back.frustum(), wide.frustum()));
+        let plain = serde_json::to_string(&view).expect("json");
+        assert!(!plain.contains("widened"), "{plain}");
     }
 }

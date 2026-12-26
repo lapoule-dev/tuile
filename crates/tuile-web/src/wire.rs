@@ -200,6 +200,7 @@ fn write_views(w: &mut Writer, views: &[ViewState]) {
             None => w.u8(0),
         }
         w.f64(p.scale);
+        w.f64(p.widened);
     }
 }
 
@@ -232,6 +233,7 @@ fn read_views(r: &mut Reader<'_>) -> Result<Vec<ViewState>, WireError> {
             ViewStateParams::perspective(position, direction, up, viewport_px, fovy_rad);
         params.fov = fov;
         params.scale = r.f64()?;
+        params.widened = r.f64()?;
         views.push(ViewState::from(params));
     }
     Ok(views)
@@ -2098,7 +2100,8 @@ mod tests {
                 down: -0.95,
             },
         )
-        .with_scale(2.0);
+        .with_scale(2.0)
+        .widened_by(0.25);
         let message = ClientMessage::ViewerState {
             views: vec![view, eye],
             generation: 12,
@@ -2119,6 +2122,7 @@ mod tests {
                 );
                 assert_eq!((a.viewport_px, a.fovy_rad), (b.viewport_px, b.fovy_rad));
                 assert_eq!((a.fov, a.scale), (b.fov, b.scale));
+                assert_eq!(a.widened, b.widened);
             }
         };
         same(&views);

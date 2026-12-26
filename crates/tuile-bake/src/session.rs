@@ -3196,6 +3196,7 @@ pub(crate) mod tests {
             fovy_rad: 45f64.to_radians(),
             fov: None,
             scale: 1.0,
+            widened: 0.0,
         }
     }
 
@@ -3437,6 +3438,7 @@ pub(crate) mod tests {
             fovy_rad: 45f64.to_radians(),
             fov: None,
             scale: 1.0,
+            widened: 0.0,
         }
     }
 
@@ -3687,6 +3689,7 @@ pub(crate) mod tests {
             fovy_rad: 45f64.to_radians(),
             fov: None,
             scale: 1.0,
+            widened: 0.0,
         }
     }
 
