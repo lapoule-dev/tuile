@@ -78,18 +78,24 @@ use tuile_film::ground::Ground;
 /// stitch's rule): the ground read along a seam is the finer tile's. Of the
 /// 768 heights the survey reads, 391 move, by 0.19 m at most and 17 by more
 /// than a centimetre; the pack, the scene and every selection are the same.
+/// And again once a terrain tile not decoded yet may stand eight of its
+/// ancestor's errors out of that ancestor's range rather than two
+/// (`ERRORS_ALLOWED`): the volumes of the tiles under a guess are taller, so
+/// a few more pass the culling. The survey's and the bake's selections move,
+/// four frames' ground with them, and the pack grows from 81 384 bytes to
+/// 82 128; the scene is the same.
 const RECORDED: &str = concat!(
-    "{\"frames\":12,\"viewport\":[960,540],\"scene\":\"cb6dbb6b0f25b499\",\"pack_sha256\":\"a2c",
-    "afb25158470cedc7c98c8f1f3b0e7b48c99d62ed3209e9bda666596904efe\",\"pack_bytes\":81384,\"sur",
-    "vey_selections\":[\"695dfb50e1629ca4\",\"fa2ea7dfb3590923\",\"d67c0f3a55b4823b\",\"d67c0f3",
-    "a55b4823b\",\"d87843c3f9c106a3\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a4\",\"40a650076e0f2",
-    "011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",\"107f35b921999aaf\"]",
-    ",\"grounds\":[\"88ac47c4072eb033\",\"8e8bd02e2759e6fd\",\"827106de6f6d7403\",\"c6271c20c2a",
-    "6e800\",\"a31938fd3e8c23db\",\"6175936aa6e853a4\",\"32a8115ac62dea25\",\"dc1ad0bafc62a3c6",
+    "{\"frames\":12,\"viewport\":[960,540],\"scene\":\"cb6dbb6b0f25b499\",\"pack_sha256\":\"093",
+    "4ed2075bc33c0747b31cd643629455af0e90ad1e0ae8e0479796811e89d70\",\"pack_bytes\":82128,\"sur",
+    "vey_selections\":[\"bb87ce1fe0660525\",\"dc515184cb040bb2\",\"63b4c6c3612ccd98\",\"dfd54d6",
+    "da5550ef3\",\"6e0e8ed4142ee958\",\"af773baa05b6da9f\",\"8ddedd5ee8123123\",\"8ddedd5ee8123",
+    "123\",\"060ea94b45a88b7a\",\"13401b1fae31fad6\",\"6011ec1a3563133c\",\"6011ec1a3563133c\"]",
+    ",\"grounds\":[\"f31d372465b8ec13\",\"8e8bd02e2759e6fd\",\"827106de6f6d7403\",\"c6271c20c2a",
+    "6e800\",\"76ccbf5f1f2890bd\",\"5d2ad1474830329d\",\"32a8115ac62dea25\",\"d12d80fba07a33ed",
     "\",\"b15e74a5af196b9a\",\"55243ea8a5b7552d\",\"9fba99e1feb3d26e\",\"ae3546cb698eaac9\"],\"",
-    "bake_selections\":[\"d230e4cf0d49dd86\",\"792210c85473191b\",\"dbc11687c65471cb\",\"dbc116",
-    "87c65471cb\",\"0577ebb7dd71ddfc\",\"0577ebb7dd71ddfc\",\"d665b9a09809e3a4\",\"40a650076e0f",
-    "2011\",\"40a650076e0f2011\",\"3aa047c5e32091d5\",\"107f35b921999aaf\",\"107f35b921999aaf\"",
+    "bake_selections\":[\"0b23794a1d870705\",\"bc66d487f400b01a\",\"387a0093ab606720\",\"45230d",
+    "bef581d3b3\",\"be1f896004012b7b\",\"af773baa05b6da9f\",\"8ddedd5ee8123123\",\"8ddedd5ee812",
+    "3123\",\"060ea94b45a88b7a\",\"13401b1fae31fad6\",\"6011ec1a3563133c\",\"6011ec1a3563133c\"",
     "]}",
 );
 
