@@ -32,6 +32,37 @@ const PITCH_BELOW_HORIZON: f64 = 0.02;
 /// and comes back up inverted, which no gesture then undoes.
 const MAX_PITCH: f64 = std::f64::consts::FRAC_PI_2;
 
+/// The slant off straight down, as its sine, within which the view direction
+/// does not say which way a view faces: the top of the screen does.
+///
+/// So near the nadir a slant is a hair to some side, and its bearing can be
+/// any. Easing leaves such hairs, and so may a pose from a host. Of a level
+/// view both say the same at any slant, so the size matters only to a view that
+/// is not. Up to 4 000 km high half a degree is more than easing leaves, even
+/// after a drag right across the screen in one frame. From higher such a drag
+/// can leave more, until the eye has settled.
+const NADIR_SLANT: f64 = 0.01;
+
+/// Nearer a pole than this latitude (radians), a zoom from above keeps the
+/// picture and not the bearing: an eye that moves sideways there turns against
+/// north by several times the angle it moves.
+const POLAR_LATITUDE: f64 = 75.0 * std::f64::consts::PI / 180.0;
+
+/// The least pitch (radians) of a view from above, for [`POLAR_LATITUDE`].
+const PITCH_FROM_ABOVE: f64 = 60.0 * std::f64::consts::PI / 180.0;
+
+/// The shortest rotation that takes one unit vector to another.
+///
+/// Unlike glam's, exact for the smallest angles, which add up over a drag.
+fn shortest_arc(from: DVec3, to: DVec3) -> DQuat {
+    let axis = from.cross(to);
+    let q = DQuat::from_xyzw(axis.x, axis.y, axis.z, 1.0 + from.dot(to));
+    if q.length_squared() < 1e-24 {
+        return DQuat::from_rotation_arc(from, to);
+    }
+    q.normalize()
+}
+
 /// Folds an angle into `[0, 2π)`, so a heading is a bearing and never a
 /// negative number a compass would have to interpret.
 fn wrap_angle(radians: f64) -> f64 {
@@ -137,7 +168,11 @@ impl GlobeCamera {
         // for byte.
         let horizontal = north * libm::cos(heading) + east * libm::sin(heading);
         let direction = horizontal * libm::cos(pitch) - up * libm::sin(pitch);
-        Self::from_dir(position, direction, up, fovy)
+        // Straight down the vertical is no hint of the way up the screen: the
+        // heading is all there is to say it.
+        let straight_down = pitch > 0.0 && direction.cross(up).length_squared() < 1e-12;
+        let hint = if straight_down { horizontal } else { up };
+        Self::from_dir(position, direction, hint, fovy)
     }
 
     pub fn right(&self) -> DVec3 {
@@ -224,7 +259,9 @@ impl GlobeCamera {
     ///
     /// Looking straight down, the view direction is parallel to the vertical and
     /// roll about it is undefined, so the cross product below vanishes and this
-    /// leaves the basis alone.
+    /// leaves the basis alone. A hair beside it (`NADIR_SLANT`) roll is
+    /// heading, and turning `up` to where the hair points would spin the map: it
+    /// is the hair that is turned, to where `up` points.
     ///
     /// It once carried a dead zone and a fade around that point, to stop a
     /// near-degenerate cross product from swinging the view. That was the wrong
@@ -235,9 +272,16 @@ impl GlobeCamera {
     /// really protecting against was an unpinned heading, and
     /// [`hold_heading`](Self::hold_heading) pins it now, at the nadir included.
     pub fn level(&mut self) {
-        let right = self.direction.cross(self.up_axis());
+        let vertical = self.up_axis();
+        let mut right = self.direction.cross(vertical);
         if right.length_squared() < 1e-12 {
             return;
+        }
+        if self.is_nadir() {
+            let ahead = (self.up - vertical * self.up.dot(vertical)).normalize_or_zero();
+            self.direction =
+                (vertical * self.direction.dot(vertical) + ahead * right.length()).normalize();
+            right = self.direction.cross(vertical);
         }
         self.up = right
             .normalize()
@@ -254,17 +298,24 @@ impl GlobeCamera {
     ///
     /// Read from the local east-north-up frame under the eye, so it is the
     /// heading a compass held at that point would show — the inverse of what
-    /// [`Self::from_geodetic`] takes.
+    /// [`Self::from_geodetic`] takes. Within `NADIR_SLANT` of straight down it
+    /// is where the top of the screen points.
     pub fn heading(&self) -> f64 {
         let (east, north, _) = self.local_frame();
         let flat = self.direction - self.up_axis() * self.direction.dot(self.up_axis());
-        if flat.length_squared() < 1e-18 {
+        if self.is_nadir() || flat.length_squared() < 1e-18 {
             // Looking straight down or up: the heading is whatever the camera's
             // own up says, since the view direction has stopped choosing one.
             let up_flat = self.up - self.up_axis() * self.up.dot(self.up_axis());
             return wrap_angle(up_flat.dot(east).atan2(up_flat.dot(north)));
         }
         wrap_angle(flat.dot(east).atan2(flat.dot(north)))
+    }
+
+    /// Whether the view is straight down, but for a hair.
+    fn is_nadir(&self) -> bool {
+        let vertical = self.up_axis();
+        self.direction.dot(vertical) < 0.0 && self.direction.cross(vertical).length() < NADIR_SLANT
     }
 
     /// Pitch of the view below **horizontal**, radians: `0` looks level,
@@ -282,7 +333,7 @@ impl GlobeCamera {
     /// nadir and the zenith, where roll is heading.
     pub fn roll(&self) -> f64 {
         let right = self.direction.cross(self.up_axis());
-        if right.length_squared() < 1e-12 {
+        if self.is_nadir() || right.length_squared() < 1e-12 {
             return 0.0;
         }
         let right = right.normalize();
@@ -742,13 +793,20 @@ impl CameraController {
 
     /// Turns the globe under the eye by `scaled_axis` (an axis scaled by
     /// the angle, radians) about its centre: a drag's rotation.
+    ///
+    /// The view keeps its pitch and its roll. On an ellipsoid the vertical at
+    /// the eye does not turn by just the angle the eye does, so the view is
+    /// turned by what is left over too. Without that a view straight down comes
+    /// out of a pan slanted to one side.
     fn spin(&mut self, scaled_axis: DVec3) {
         if scaled_axis.length_squared() < 1e-30 {
             return;
         }
         let q = DQuat::from_scaled_axis(scaled_axis);
         let c = &mut self.target;
+        let carried = q * c.up_axis();
         c.position = q * c.position;
+        let q = shortest_arc(carried, c.up_axis()) * q;
         c.direction = (q * c.direction).normalize();
         c.up = (q * c.up).normalize();
     }
@@ -761,9 +819,9 @@ impl CameraController {
             zoom: delta,
             ..inertia::Rates::default()
         });
-        // Read the orientation before the eye moves, so it can be restated after
+        // Read the heading before the eye moves, so it can be restated after
         // — zooming must not turn the map.
-        let (heading, pitch) = (self.target.heading(), self.target.pitch());
+        let before = self.target;
         let toward = self
             .pick(cursor, viewport)
             .unwrap_or_else(|| self.target.position.normalize() * WGS84_A);
@@ -801,9 +859,26 @@ impl CameraController {
         // the basis it was built against no longer describes the vertical here.
         // Two separate consequences, and they need separate answers: the view
         // has been twisted relative to the ground, and it has been rolled.
-        self.target.hold_heading(heading);
+        self.target.hold_heading(self.heading_since(&before));
         self.target.level();
-        let _ = pitch;
+    }
+
+    /// The heading at which the target, its eye just moved by a zoom, shows the
+    /// ground turned as `before` did: the same bearing, or near a pole, where
+    /// the bearing of one direction differs from place to place, that direction
+    /// carried along the surface.
+    fn heading_since(&self, before: &GlobeCamera) -> f64 {
+        let heading = before.heading();
+        let nearest_pole = |c: &GlobeCamera| c.geodetic().lat.abs();
+        let polar = nearest_pole(before).max(nearest_pole(&self.target)) > POLAR_LATITUDE;
+        if !polar || before.pitch() < PITCH_FROM_ABOVE {
+            return heading;
+        }
+        let (east, north, vertical) = before.local_frame();
+        let ahead = north * heading.cos() + east * heading.sin();
+        let (east, north, here) = self.target.local_frame();
+        let ahead = shortest_arc(vertical, here) * ahead;
+        wrap_angle(ahead.dot(east).atan2(ahead.dot(north)))
     }
 
     /// Trims a zoom's sideways travel to the size of its up-and-down travel.
@@ -877,10 +952,10 @@ impl CameraController {
     }
 
     /// Rotate heading about the surface point under the screen centre (spin the
-    /// view around the local vertical). `delta` radians.
+    /// view around the vertical there). `delta` radians.
     pub fn rotate_heading(&mut self, delta: f64, viewport: (f64, f64)) {
         let center = self.center_of_interest(viewport);
-        let axis = center.normalize();
+        let axis = enu_frame(ecef_to_geodetic(center)).col(2);
         let q = DQuat::from_axis_angle(axis, delta);
         let c = &mut self.target;
         c.position = center + q * (c.position - center);
@@ -1726,6 +1801,8 @@ mod tests {
     fn heading_and_pitch_round_trip_through_from_geodetic() {
         let cases = [
             (0.0, std::f64::consts::FRAC_PI_2),
+            (1.2, std::f64::consts::FRAC_PI_2),
+            (4.0, std::f64::consts::FRAC_PI_2 - 1e-7),
             (std::f64::consts::FRAC_PI_2, 0.3),
             (std::f64::consts::PI, 0.8),
             (4.0, 0.1),
@@ -1744,14 +1821,12 @@ mod tests {
                 "pitch {pitch} read back as {}",
                 cam.pitch()
             );
-            // Straight down has no meaningful heading to compare against.
-            if (pitch - std::f64::consts::FRAC_PI_2).abs() > 1e-6 {
-                assert!(
-                    (cam.heading() - heading).abs() < 1e-6,
-                    "heading {heading} read back as {}",
-                    cam.heading()
-                );
-            }
+            let off = (cam.heading() - heading).rem_euclid(std::f64::consts::TAU);
+            assert!(
+                off.min(std::f64::consts::TAU - off) < 1e-6,
+                "heading {heading} at pitch {pitch} read back as {}",
+                cam.heading()
+            );
         }
     }
 
@@ -2341,5 +2416,318 @@ mod tests {
         let vs = ctrl.target.view_state(dvec2(1024.0, 768.0));
         // The camera looks down: the view position is the eye.
         assert!((vs.position() - ctrl.target.position).length() < 1.0);
+    }
+
+    const SCREEN: (f64, f64) = (1280.0, 800.0);
+    const MIDDLE: (f64, f64) = (640.0, 400.0);
+
+    /// Straight down at `(lat, lon)` in degrees, turned to `heading`.
+    fn straight_down(lat: f64, lon: f64, alt: f64, heading: f64) -> CameraController {
+        let mut cam = GlobeCamera::from_geodetic(
+            lat.to_radians(),
+            lon.to_radians(),
+            alt,
+            0.0,
+            FRAC_PI_2,
+            DEFAULT_GLOBE_FOVY,
+        );
+        let (east, north, _) = cam.local_frame();
+        cam.up = north * heading.cos() + east * heading.sin();
+        CameraController::new(cam)
+    }
+
+    /// Where the top of the screen points along the ground.
+    fn screen_up(cam: &GlobeCamera) -> DVec3 {
+        let vertical = cam.up_axis();
+        (cam.up - vertical * cam.up.dot(vertical)).normalize()
+    }
+
+    /// The bearing of the top of the screen, radians.
+    fn screen_bearing(cam: &GlobeCamera) -> f64 {
+        let (east, north, _) = cam.local_frame();
+        let up = screen_up(cam);
+        up.dot(east).atan2(up.dot(north))
+    }
+
+    /// Degrees between two angles, the short way.
+    fn degrees_apart(a: f64, b: f64) -> f64 {
+        let d = (a - b).rem_euclid(std::f64::consts::TAU);
+        d.min(std::f64::consts::TAU - d).to_degrees()
+    }
+
+    /// Degrees the picture turned on the ground between two views: the angle
+    /// of screen-up to where it was, carried along the shortest way.
+    fn turned_on_the_ground(from: &GlobeCamera, to: &GlobeCamera) -> f64 {
+        let carried = DQuat::from_rotation_arc(from.up_axis(), to.up_axis()) * screen_up(from);
+        carried.angle_between(screen_up(to)).to_degrees()
+    }
+
+    /// Off straight down, radians.
+    fn slant(cam: &GlobeCamera) -> f64 {
+        cam.direction.cross(cam.up_axis()).length().asin()
+    }
+
+    /// Drags from the middle of the screen, 300 pixels toward `bearing` on it.
+    fn pan(ctrl: &mut CameraController, bearing: f64, steps: u32) -> (f64, f64) {
+        let along = |i: u32| {
+            let r = 300.0 * f64::from(i) / f64::from(steps);
+            (MIDDLE.0 + r * bearing.cos(), MIDDLE.1 + r * bearing.sin())
+        };
+        for i in 0..steps {
+            ctrl.drag(along(i), along(i + 1), SCREEN);
+        }
+        along(steps)
+    }
+
+    /// Every pan worth trying from straight down: `check` gets the place, the
+    /// controller after the pan, and where the pointer ended.
+    fn after_each_pan(check: impl Fn(&str, CameraController, (f64, f64))) {
+        let places = [
+            (30.0, -40.0),
+            (-35.0, 18.0),
+            (10.0, 179.9),
+            (-10.0, -179.9),
+            (80.0, 10.0),
+            (89.0, 0.0),
+            (-88.5, 40.0),
+        ];
+        for (lat, lon) in places {
+            for alt in [60_000.0, 600_000.0, 3_000_000.0] {
+                for heading in [0.0, 1.0, 2.5, 4.0] {
+                    for eighth in 0..8 {
+                        let bearing = f64::from(eighth) * std::f64::consts::FRAC_PI_4;
+                        for steps in [1, 12] {
+                            let mut ctrl = straight_down(lat, lon, alt, heading);
+                            let pointer = pan(&mut ctrl, bearing, steps);
+                            let what = format!(
+                                "{lat} N {lon} E, {alt} m, heading {heading}, \
+                                 {steps} drags toward {bearing}"
+                            );
+                            check(&what, ctrl, pointer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// On an ellipsoid the vertical does not turn with the eye about the
+    /// centre, so a drag that turns the view as it turns the eye leaves it
+    /// slanted, toward no side the hand chose.
+    #[test]
+    fn a_pan_keeps_a_view_straight_down() {
+        after_each_pan(|what, ctrl, _| {
+            let slant = slant(&ctrl.target);
+            assert!(slant < 1e-9, "{what}: {slant} rad off straight down");
+        });
+    }
+
+    /// Nor does a slow hand add up what each of its steps is too small to show.
+    #[test]
+    fn a_slow_pan_keeps_a_view_straight_down() {
+        let mut ctrl = straight_down(30.0, -40.0, 60_000.0, 0.0);
+        pan(&mut ctrl, 0.5, 3_000);
+        let slant = slant(&ctrl.target);
+        assert!(slant < 1e-9, "{slant} rad off straight down");
+    }
+
+    /// The same for a tilted one: a pan is no tilt and no roll.
+    #[test]
+    fn a_pan_keeps_a_tilted_view_as_tilted() {
+        let mut ctrl = oblique_over(45f64.to_radians(), 6f64.to_radians(), 300_000.0);
+        let (pitch, rolled) = (ctrl.target.pitch(), roll(&ctrl.target));
+        for (from, to) in [((800.0, 700.0), (300.0, 500.0)); 5] {
+            ctrl.drag(from, to, (1600.0, 900.0));
+        }
+        assert!((ctrl.target.pitch() - pitch).abs() < 1e-9);
+        assert!((roll(&ctrl.target) - rolled).abs() < 1e-9);
+    }
+
+    /// The reported symptom: pan, then one wheel notch, and the map spins by a
+    /// quarter or a half turn. North is what is held, except near a pole, where
+    /// north itself turns as the eye moves: there it is the picture.
+    #[test]
+    fn a_zoom_after_a_pan_does_not_turn_the_view() {
+        after_each_pan(|what, ctrl, pointer| {
+            for delta in [1.0, -1.0, 0.1] {
+                for at in [MIDDLE, pointer] {
+                    let mut ctrl = ctrl.clone();
+                    let before = ctrl.target;
+                    ctrl.zoom(delta, at, SCREEN);
+                    let after = &ctrl.target;
+                    let polar = [&before, after]
+                        .iter()
+                        .any(|c| c.geodetic().lat.abs() > 75f64.to_radians());
+                    let turned = if polar {
+                        turned_on_the_ground(&before, after)
+                    } else {
+                        degrees_apart(screen_bearing(&before), screen_bearing(after))
+                    };
+                    assert!(
+                        turned < 1.0,
+                        "{what}: a zoom of {delta} at {at:?} turned it {turned} degrees"
+                    );
+                }
+            }
+        });
+    }
+
+    /// A whole zoom toward a point beside the pole, not only its first notch.
+    #[test]
+    fn a_long_zoom_beside_a_pole_does_not_turn_the_view() {
+        for alt in [600_000.0, 3_000_000.0] {
+            for pointer in [(940.0, 400.0), (400.0, 200.0), (640.0, 700.0)] {
+                let mut ctrl = straight_down(89.0, 0.0, alt, 1.0);
+                for notch in 0..20 {
+                    let before = ctrl.target;
+                    ctrl.zoom(1.0, pointer, SCREEN);
+                    let turned = turned_on_the_ground(&before, &ctrl.target);
+                    assert!(
+                        turned < 1.0,
+                        "from {alt} m at {pointer:?}, notch {notch} turned it {turned} degrees"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Looking along the ground there is a horizon to steer by, and the bearing
+    /// is what a zoom holds, beside a pole too.
+    #[test]
+    fn a_zoom_of_a_tilted_view_beside_a_pole_holds_the_bearing() {
+        let mut ctrl = oblique_over(88f64.to_radians(), 0.0, 100_000.0);
+        for _ in 0..5 {
+            let before = ctrl.target.heading();
+            ctrl.zoom(1.0, (300.0, 500.0), SCREEN);
+            let turned = degrees_apart(before, ctrl.target.heading());
+            assert!(turned < 1e-6, "turned {turned} degrees");
+        }
+    }
+
+    /// A turn is about the vertical of the ground it turns over, so straight
+    /// down stays straight down and a zoom after it has nothing to turn to.
+    #[test]
+    fn a_zoom_after_a_turn_does_not_turn_the_view() {
+        for alt in [60_000.0, 600_000.0, 3_000_000.0] {
+            for turn in [0.5, -2.0] {
+                let mut ctrl = straight_down(30.0, -40.0, alt, 0.0);
+                pan(&mut ctrl, 0.5, 12);
+                let panned = ctrl.target;
+                ctrl.rotate_heading(turn, SCREEN);
+                let before = ctrl.target;
+                assert!(slant(&before) < 1e-9, "{} rad off", slant(&before));
+                let by = degrees_apart(screen_bearing(&panned), screen_bearing(&before));
+                assert!((by - f64::abs(turn).to_degrees()).abs() < 0.1, "{by}");
+                ctrl.zoom(1.0, MIDDLE, SCREEN);
+                let turned = degrees_apart(screen_bearing(&before), screen_bearing(&ctrl.target));
+                assert!(turned < 1.0, "from {alt} m: turned {turned} degrees");
+            }
+        }
+    }
+
+    /// The wheel while the globe still coasts, as drawn and at every frame.
+    #[test]
+    fn a_zoom_during_a_coast_does_not_turn_the_view() {
+        for bearing in [0.0, 1.6, 3.9] {
+            let mut ctrl = straight_down(30.0, -40.0, 600_000.0, 1.0);
+            ctrl.press();
+            let at = |i: u32| {
+                let r = 12.0 * f64::from(i);
+                (
+                    MIDDLE.0 + r * f64::cos(bearing),
+                    MIDDLE.1 + r * f64::sin(bearing),
+                )
+            };
+            for i in 0..20 {
+                ctrl.drag(at(i), at(i + 1), SCREEN);
+                ctrl.advance(1.0 / 60.0);
+            }
+            ctrl.let_go();
+            assert!(ctrl.is_coasting());
+            for frame in 0..240 {
+                if frame % 8 == 4 && frame < 60 {
+                    ctrl.zoom(1.0, MIDDLE, SCREEN);
+                }
+                let before = ctrl.camera;
+                ctrl.advance(1.0 / 60.0);
+                let turned = turned_on_the_ground(&before, &ctrl.camera);
+                assert!(turned < 0.2, "frame {frame} turned it {turned} degrees");
+            }
+            assert!(!ctrl.is_coasting());
+        }
+    }
+
+    /// While the eye eases to where a pan left it the view is a hair off
+    /// straight down. A compass must not follow that hair.
+    #[test]
+    fn the_heading_is_that_of_the_screen_while_a_pan_settles() {
+        for alt in [600_000.0, 3_000_000.0] {
+            let mut ctrl = straight_down(30.0, -40.0, alt, 1.0);
+            pan(&mut ctrl, 0.5, 12);
+            for frame in 0..120 {
+                ctrl.advance(1.0 / 60.0);
+                let (read, seen) = (ctrl.camera.heading(), screen_bearing(&ctrl.camera));
+                assert!(
+                    degrees_apart(read, seen) < 0.1,
+                    "frame {frame} from {alt} m: reads {read}, shows {seen}"
+                );
+            }
+        }
+    }
+
+    /// The height up to which [`NADIR_SLANT`] is said to cover what easing leaves.
+    #[test]
+    fn easing_after_a_wild_drag_stays_beside_the_nadir() {
+        for lat in [0.0, 30.0, -60.0, 85.0] {
+            for (from, to) in [
+                ((40.0, 400.0), (1240.0, 400.0)),
+                ((1240.0, 400.0), (40.0, 400.0)),
+                ((640.0, 10.0), (640.0, 790.0)),
+                ((640.0, 790.0), (640.0, 10.0)),
+                ((215.0, 10.0), (1065.0, 790.0)),
+            ] {
+                let mut ctrl = straight_down(lat, -40.0, 4_000_000.0, 0.0);
+                ctrl.drag(from, to, SCREEN);
+                for frame in 0..60 {
+                    ctrl.advance(1.0 / 60.0);
+                    let slant = slant(&ctrl.camera);
+                    assert!(slant < NADIR_SLANT, "{lat} N, frame {frame}: {slant} rad");
+                }
+            }
+        }
+    }
+
+    /// A pose a host hands over may be slanted by a hair to any side. That
+    /// hair is what gives way in levelling, not the picture.
+    #[test]
+    fn levelling_beside_the_nadir_keeps_the_screen_where_it_is() {
+        for hair in [1e-5, 1e-4, 1e-3, 5e-3] {
+            for side in 0..8 {
+                let mut cam = straight_down(30.0, -40.0, 600_000.0, 1.0).target;
+                let axis = DQuat::from_axis_angle(cam.direction, f64::from(side)) * cam.up;
+                let lean = DQuat::from_axis_angle(axis, hair);
+                (cam.direction, cam.up) = (lean * cam.direction, lean * cam.up);
+                assert_eq!(cam.roll(), 0.0, "roll is heading here");
+                let (before, slanted) = (cam, slant(&cam));
+                cam.level();
+                let turned = turned_on_the_ground(&before, &cam);
+                assert!(turned < 0.1, "{hair} rad to side {side}: {turned} degrees");
+                assert!(roll(&cam).abs() < 1e-6, "left rolled by {}", roll(&cam));
+                assert!((slant(&cam) - slanted).abs() < 1e-9);
+            }
+        }
+    }
+
+    /// The point under the pointer stays there: a pan before does not cost
+    /// the zoom its aim.
+    #[test]
+    fn a_zoom_after_a_pan_holds_the_point_in_the_middle() {
+        after_each_pan(|what, mut ctrl, _| {
+            let held = ctrl.pick(MIDDLE, SCREEN).unwrap();
+            ctrl.zoom(1.0, MIDDLE, SCREEN);
+            let to = (held - ctrl.target.position).normalize();
+            let off = to.cross(ctrl.target.direction).length();
+            assert!(off < 1e-6, "{what}: the point moved {off} rad");
+        });
     }
 }
