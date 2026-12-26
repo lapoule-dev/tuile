@@ -275,6 +275,25 @@ pub struct Start {
     pub capture: Option<CaptureSettings>,
 }
 
+/// `host` with what the configuration file at `path` names in its place —
+/// its terrain, its layers and their substitutes, its tokens held for this
+/// process only — as a window started with `--config path` has it.
+pub fn configured(
+    host: Arc<dyn ViewerHost>,
+    path: &std::path::Path,
+) -> Result<Arc<dyn ViewerHost>, String> {
+    let identity = host.identity();
+    let settings = crate::import::start(
+        &identity.config_section,
+        Some(path),
+        &crate::host::Machine,
+        &identity.name,
+        crate::import::DEFAULT_CONFIG_FILE,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(crate::native::configured::Configured::wrap(host, settings))
+}
+
 /// Midsummer noon over Greenwich, 2026: the sun high over Europe.
 pub const MIDSUMMER_NOON: f64 = 1_782_043_200.0;
 
