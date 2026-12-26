@@ -423,6 +423,10 @@ pub(crate) struct Sky {
     /// What the light and the tables on the GPU were last made from: a
     /// frame made from the same is not made again.
     made_from: Option<MadeFrom>,
+    /// The scene is drawn in a float target and its highlights rolled off
+    /// by the pass that reads it (`crate::tone`): the uniform's knee is
+    /// then one, which rolls nothing off.
+    pub(crate) defers_roll_off: bool,
 }
 
 /// Everything a frame's light, sky-view and aerial table are made from.
@@ -455,6 +459,7 @@ impl Sky {
             lights: 0,
             views: 0,
             made_from: None,
+            defers_roll_off: false,
         }
     }
 
@@ -540,8 +545,16 @@ impl Sky {
             [1.0; 3],
         );
         let stars = bodies.stars.transpose();
+        let look = if self.defers_roll_off {
+            SkyLook {
+                highlight_knee: 1.0,
+                ..self.look
+            }
+        } else {
+            self.look
+        };
         let placed = inputs
-            .uniform(&self.params, frame.eye, stars, &self.look)
+            .uniform(&self.params, frame.eye, stars, &look)
             .with_planets(&bodies.planets)
             .with_baked(&self.baked)
             .with_eye_from_origin((frame.eye - frame.render_origin).as_vec3());

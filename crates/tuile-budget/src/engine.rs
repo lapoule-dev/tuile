@@ -860,10 +860,11 @@ impl Budget {
         let off = |b: Bytes, r: Bytes| if b == Bytes::MAX { b } else { b.minus(r) };
         let mut pool = pool;
         if let Some(p) = pool.as_mut() {
+            // And the consumer's frame, off the pool alone.
             let members = Class::ALL
                 .iter()
                 .filter(|c| p.members[**c])
-                .fold(Bytes::ZERO, |a, c| a.plus(reserved[*c]));
+                .fold(self.cfg.frame_reserved, |a, c| a.plus(reserved[*c]));
             p.target = off(p.target, members);
             p.overflow = off(p.overflow, members);
             p.hard = off(p.hard, members);
@@ -1563,6 +1564,28 @@ mod tests {
         release(&mut n, &mut under);
         release(&mut n, &mut under);
         assert_eq!((n, under), (0, 1), "saturates at 0, the underflow counted");
+    }
+
+    /// **The frame's reservation comes off the pool**: the local tone's
+    /// scene and grid lower the pool's target, overflow and hard limit by
+    /// their bytes, and a member's own ceilings not at all; more than the
+    /// pool's hard limit is refused and changes nothing.
+    #[test]
+    fn the_frames_reservation_comes_off_the_pool() {
+        let mut b = Budget::new(BudgetConfig::interactive(Bytes::mib(512))).unwrap();
+        let before = b.eff().pool.expect("a viewer's pool");
+        let frame = Bytes::mib(23);
+        b.reserve_frame(frame).unwrap();
+        let after = b.eff().pool.expect("a viewer's pool");
+        assert_eq!(after.target, before.target.minus(frame));
+        assert_eq!(after.overflow, before.overflow.minus(frame));
+        assert_eq!(after.hard, before.hard.minus(frame));
+        assert_eq!(after.ceil_hard, before.ceil_hard);
+        let too_much = Bytes(b.config().pool.hard_limit.0 + 1);
+        assert!(b.reserve_frame(too_much).is_err());
+        assert_eq!(b.config().frame_reserved, frame);
+        b.reserve_frame(Bytes::ZERO).unwrap();
+        assert_eq!(b.eff().pool.expect("a pool").hard, before.hard);
     }
 
     #[test]

@@ -11231,6 +11231,7 @@ dependencies = [
  "futures-executor",
  "futures-util",
  "glam 0.33.2",
+ "half",
  "image",
  "naga",
  "pollster",

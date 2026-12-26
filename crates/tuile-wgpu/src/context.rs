@@ -295,6 +295,8 @@ pub struct GpuContext {
     /// The adapter the device came from, when the context made it
     /// ([`Self::headless_choosing`]); a host's own device says nothing.
     adapter: Option<wgpu::AdapterInfo>,
+    /// See [`Self::with_scene_format`].
+    scene_format: Option<wgpu::TextureFormat>,
 }
 
 impl GpuContext {
@@ -508,6 +510,7 @@ impl GpuContext {
             chains: crate::chains::Chains::default(),
             uploads: Mutex::new(uploads),
             adapter: None,
+            scene_format: None,
         }
     }
 
@@ -572,6 +575,19 @@ impl GpuContext {
     pub fn with_texture_caps(mut self, caps: GpuTextureCaps) -> Self {
         self.texture_caps = caps;
         self
+    }
+
+    /// The float format this device draws a scene in before its picture,
+    /// for the local tone ([`crate::scene_format`], whose feature the device
+    /// was created with); `None`, the default: the frame's one pass.
+    pub fn with_scene_format(mut self, scene: Option<wgpu::TextureFormat>) -> Self {
+        self.scene_format = scene;
+        self
+    }
+
+    /// See [`Self::with_scene_format`].
+    pub fn scene_format(&self) -> Option<wgpu::TextureFormat> {
+        self.scene_format
     }
 
     /// See [`Self::with_texture_caps`].

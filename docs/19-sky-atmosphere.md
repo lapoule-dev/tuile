@@ -558,6 +558,9 @@ when the file was transcribed.
 | `TUILE_LOOK_SUN_LIGHT` | 2.5,2.45,2.3 | 0 – 100 each | the calibration sun (linear RGB) |
 | `TUILE_LOOK_SKY_LIGHT` | 0.72,0.76,0.8 | 0 – 100 each | the calibration dome |
 | `TUILE_LOOK_HIGHLIGHT_KNEE` | 0.5 | 0.05 – 0.95 | where highlights start to roll off |
+| `TUILE_LOOK_LOCAL_TONE` | 0 | 0 – 0.9 | the local tone's strength k: each region pulled towards middle grey (`tuile_atmosphere::tone`); 0: the global picture |
+| `TUILE_LOOK_LOCAL_TONE_CLAMP` | 1.5 | 0 – 4 | the most the local tone moves a region, stops |
+| `TUILE_LOOK_LOCAL_TONE_LATITUDE` | 1.5 | 0 – 4 | stops about middle grey the local tone nearly leaves alone |
 
 Not tuning values, on purpose: `DAYLIGHT_EV100` (a label: it cancels out of
 every exposure), the metering grid (24×14 rays: sampling), the tables' sizes

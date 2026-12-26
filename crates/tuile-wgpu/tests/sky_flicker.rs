@@ -321,6 +321,7 @@ fn fly_clock(
                     false,
                 )
             },
+            tuile_wgpu::NOTHING_OVER,
             NOTHING_AFTER,
         );
         let pixels = readback.take(gpu, size).expect("read back");

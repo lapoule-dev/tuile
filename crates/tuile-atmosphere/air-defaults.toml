@@ -157,6 +157,13 @@ highlight_knee = 0.5
 # at depth steps; the release is not identified with no bound to release.
 veil_bound = 0.0
 veil_release = 1.0
+# The local tone (`tuile_atmosphere::tone`): strength, clamp and latitude in
+# stops. Off (strength 0: today's picture, to the bit) until its values are
+# fitted against a stated objective, as the veil's were; the clamp and the
+# latitude are the guard tests' middle values, inert at strength 0.
+local_tone_strength = 0.0
+local_tone_clamp = 1.5
+local_tone_latitude = 1.5
 march_steps = [12, 24]
 
 # Never written by a fit.

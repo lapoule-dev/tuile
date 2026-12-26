@@ -139,6 +139,13 @@ pub enum ClientMessage {
         class: crate::budget::Class,
         bytes: u64,
     },
+    /// What the consumer's frame holds beyond the attachments every frame
+    /// has — the local tone's scene and grid — from the next step on, off
+    /// the pool's limits ([`crate::budget::BudgetConfig::frame_reserved`]):
+    /// sent when the frame is made and whenever the surface changes size.
+    /// More than the pool's hard limit is refused and the reservation in
+    /// force kept.
+    ReserveFrame { bytes: u64 },
     /// What the consumer draws of the optional layers from the next step
     /// on ([`crate::budget::Draws`]): the procedural sea or not. Nothing by
     /// default: a consumer that draws no sea is asked for none. Turning a

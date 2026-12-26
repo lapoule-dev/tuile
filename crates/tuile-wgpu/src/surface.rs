@@ -90,6 +90,16 @@ pub type After = fn(&mut wgpu::CommandEncoder, &FramePass<'_>);
 /// No pass after the frame: its samples are discarded once resolved.
 pub const NOTHING_AFTER: Option<After> = None;
 
+/// What is drawn over the picture once it is written, the display's own:
+/// the `over` of [`draw_to_surface`] and [`draw_to_texture`]. Under the
+/// local tone ([`crate::TonePath::Local`]) it is drawn after the tone, in
+/// the display's format, and no exposure is its; without, it is drawn last
+/// in the frame's one pass, as `paint`'s last draws were.
+pub type Over = fn(&mut wgpu::RenderPass<'_>);
+
+/// Nothing over the picture.
+pub const NOTHING_OVER: Option<Over> = None;
+
 /// Draws one frame onto the surface and presents it.
 ///
 /// `paint` receives a render pass whose colour attachment is the multisampled
@@ -118,6 +128,7 @@ pub fn draw_to_surface(
     on_lost: impl FnOnce(),
     before_present: impl FnOnce(),
     paint: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    over: Option<impl FnOnce(&mut wgpu::RenderPass<'_>)>,
     after: Option<impl FnOnce(&mut wgpu::CommandEncoder, &FramePass<'_>)>,
 ) -> Presented {
     let FrameOnSurface {
@@ -156,8 +167,7 @@ pub fn draw_to_surface(
         &frame.texture,
         surface_view.as_ref(),
         clear,
-        paint,
-        after,
+        (paint, over, after),
     );
     // Before the frame is handed to the compositor: afterwards the texture
     // belongs to the surface again and there is nothing left to copy.
@@ -203,6 +213,7 @@ pub struct FrameOnTexture<'a> {
 pub fn draw_to_texture(
     into: FrameOnTexture<'_>,
     paint: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    over: Option<impl FnOnce(&mut wgpu::RenderPass<'_>)>,
     after: Option<impl FnOnce(&mut wgpu::CommandEncoder, &FramePass<'_>)>,
 ) {
     let FrameOnTexture {
@@ -212,25 +223,30 @@ pub fn draw_to_texture(
         clear,
         capture,
     } = into;
-    let mut encoder = encode_frame(gpu, targets, texture, None, clear, paint, after);
+    let mut encoder = encode_frame(gpu, targets, texture, None, clear, (paint, over, after));
     if let Some(capture) = capture {
         capture.capture(gpu, &mut encoder, texture, targets.size());
     }
     gpu.queue.submit([encoder.finish()]);
 }
 
-/// The frame's one render pass, into `targets` and resolved into `drawable`
-/// — or into the targets' own resolve texture and encoded into `encoded`,
-/// where the drawable can be neither sRGB nor viewed as sRGB. Returns the
-/// encoder, for whatever the host copies before submitting it.
+/// The frame's passes, into `targets` and resolved into `drawable` — or
+/// into the targets' own resolve texture and encoded into `encoded`, where
+/// the drawable can be neither sRGB nor viewed as sRGB. One pass without
+/// the local tone; with it, the scene's, the grid's and the picture's
+/// ([`crate::tone`]). Returns the encoder, for whatever the host copies
+/// before submitting it.
 fn encode_frame(
     gpu: &GpuContext,
     targets: &FrameTargets,
     drawable: &wgpu::Texture,
     encoded: Option<&wgpu::TextureView>,
     clear: wgpu::Color,
-    paint: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    after: Option<impl FnOnce(&mut wgpu::CommandEncoder, &FramePass<'_>)>,
+    (paint, over, after): (
+        impl FnOnce(&mut wgpu::RenderPass<'_>),
+        Option<impl FnOnce(&mut wgpu::RenderPass<'_>)>,
+        Option<impl FnOnce(&mut wgpu::CommandEncoder, &FramePass<'_>)>,
+    ),
 ) -> wgpu::CommandEncoder {
     let drawable_view;
     let resolve = match targets.encode.as_ref() {
@@ -244,23 +260,39 @@ fn encode_frame(
         }
     };
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    // The samples outlive the frame's pass only when a pass after it draws
-    // over them; otherwise the resolve is all that leaves the GPU's tiles.
-    let colour = targets.samples(gpu, after.is_some());
+    let size = targets.size();
+    // The scene's pass: into the frame's own target and resolved into the
+    // drawable, or — under the local tone — into the float scene and
+    // resolved into the texture the grid reads.
+    let (colour, scene_resolve, format) = match targets.tone.as_ref() {
+        None => (
+            targets.samples(gpu, after.is_some()),
+            resolve,
+            targets.format(),
+        ),
+        Some(tone) => (tone.samples(gpu, after.is_some()), &tone.scene, tone.format),
+    };
+    // Without the local tone what is over the picture is the frame's one
+    // pass's last draws, as it always was; with it, the picture pass's.
+    let (over_scene, over_picture) = if targets.tone.is_none() {
+        (over, None)
+    } else {
+        (None, over)
+    };
     // Our own frame is a host like any other: the pass a host's frame gets is
     // this one. It lends its depth's stencil, so the pass is drawn straight
     // into it, and it asks for a fresh frame.
-    HostPass::new(gpu, TargetLayout::own(targets.format())).encode_kept(
+    HostPass::new(gpu, TargetLayout::own(format)).encode_kept(
         gpu,
         &mut encoder,
         HostFrame {
-            // Draw into the multisampled target and resolve into the
-            // drawable: the samples are averaged on the way out, which is
-            // where the staircase on the limb disappears.
+            // Draw into the multisampled target and resolve: the samples are
+            // averaged on the way out, which is where the staircase on the
+            // limb disappears.
             colour,
-            resolve: Some(resolve),
+            resolve: Some(scene_resolve),
             depth: &targets.depth,
-            size: targets.size(),
+            size,
             clear: Some(clear),
         },
         // Nothing reads the depth after the frame: a pass after it brings
@@ -269,20 +301,58 @@ fn encode_frame(
             samples: after.is_some(),
             depth: false,
         },
-        paint,
+        |pass| {
+            paint(pass);
+            if let Some(over) = over_scene {
+                over(pass);
+            }
+        },
     );
-    // A pass of its own, on the same encoder and before the frame is
-    // encoded: what needs a depth attachment the frame's own pass cannot
-    // offer. See [`FramePass`].
+    // A pass of its own, on the same encoder: what needs a depth attachment
+    // the frame's own pass cannot offer. See [`FramePass`].
     if let Some(after) = after {
         after(
             &mut encoder,
             &FramePass {
                 colour,
-                resolve,
-                size: targets.size(),
+                resolve: scene_resolve,
+                size,
             },
         );
+    }
+    if let Some(tone) = targets.tone.as_ref() {
+        tone.grid.record(&mut encoder);
+        // The picture: the scene through the grid, into the display's
+        // target, then what is drawn over it. Both attachments are the
+        // frame's transient ones, cleared, resolved and discarded here.
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("tuile picture"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &targets.colour,
+                resolve_target: Some(resolve),
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+            }),
+            ..Default::default()
+        });
+        tone.draw(&mut pass);
+        if let Some(over) = over_picture {
+            over(&mut pass);
+        }
     }
     if let (Some(encode), Some(view)) = (targets.encode.as_ref(), encoded) {
         encode.encode(&mut encoder, view);

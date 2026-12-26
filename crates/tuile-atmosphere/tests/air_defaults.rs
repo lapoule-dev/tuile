@@ -315,6 +315,18 @@ fn the_look_and_the_camera_are_todays_to_the_bit() {
     // The veil's law as `veil.rs` fitted it: no bound, a release of one.
     same("veil bound", tuning::DEFAULT_VEIL_BOUND, 0.0f32);
     same("veil release", tuning::DEFAULT_VEIL_RELEASE, 1.0f32);
+    // The local tone off until it is fitted (`tone.rs`).
+    same(
+        "local tone strength",
+        tuning::DEFAULT_LOCAL_TONE.strength,
+        0.0f32,
+    );
+    same("local tone clamp", tuning::DEFAULT_LOCAL_TONE.clamp, 1.5f32);
+    same(
+        "local tone latitude",
+        tuning::DEFAULT_LOCAL_TONE.latitude,
+        1.5f32,
+    );
     same("march steps", tuning::DEFAULT_MARCH_STEPS, [12u32, 24]);
     same("follows", illumination::EXPOSURE_FOLLOWS, 0.75f32);
     same("night depth", illumination::NIGHT_DEPTH_EV, 3.0f32);
@@ -348,6 +360,18 @@ fn the_tuning_values_show_the_files_defaults() {
     assert_eq!(
         number("TUILE_AIR_VEIL_RELEASE") as f32,
         d::LOOK_VEIL_RELEASE
+    );
+    assert_eq!(
+        number("TUILE_LOOK_LOCAL_TONE") as f32,
+        d::LOOK_LOCAL_TONE_STRENGTH
+    );
+    assert_eq!(
+        number("TUILE_LOOK_LOCAL_TONE_CLAMP") as f32,
+        d::LOOK_LOCAL_TONE_CLAMP
+    );
+    assert_eq!(
+        number("TUILE_LOOK_LOCAL_TONE_LATITUDE") as f32,
+        d::LOOK_LOCAL_TONE_LATITUDE
     );
     assert_eq!(
         number("TUILE_AIR_MARCH_STEPS") as u32,

@@ -856,6 +856,21 @@ impl Budget {
         Ok(())
     }
 
+    /// What the consumer's frame holds beyond the attachments every frame
+    /// has, from now on ([`BudgetConfig::frame_reserved`]): the local
+    /// tone's scene and grid, sent again when the surface changes size.
+    /// Replaces what was reserved; off the pool's limits from the next
+    /// step. More than the pool's hard limit is refused, and what was
+    /// reserved is kept.
+    pub fn reserve_frame(&mut self, bytes: Bytes) -> Result<(), ConfigError> {
+        if bytes > self.cfg.pool.hard_limit {
+            return Err(ConfigError::FrameReserved);
+        }
+        self.cfg.frame_reserved = bytes;
+        self.scale_hold = ScaleHold::Free;
+        Ok(())
+    }
+
     /// Whether the device struggles, so that the optional classes
     /// ([`Class::is_optional`]: the procedural sea) are shed: no resource
     /// of theirs is wanted, drawn or protected, and the sweep takes them

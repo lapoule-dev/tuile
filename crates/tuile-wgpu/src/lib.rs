@@ -21,6 +21,7 @@ mod sea_derive;
 mod sky;
 mod surface;
 mod targets;
+mod tone;
 mod upload;
 #[cfg(test)]
 mod webgl2;
@@ -56,7 +57,9 @@ pub use scene_light::{
 pub use sky::{ecef_of, Atmosphere, AtmosphereConfig, Bodies, Lights, SkyFrame, SkyView};
 pub use surface::{
     draw_to_surface, draw_to_texture, opaque_alpha, preferred_format, surface_format, After,
-    FrameOnSurface, FrameOnTexture, FramePass, Presented, SurfaceFormat, NOTHING_AFTER,
+    FrameOnSurface, FrameOnTexture, FramePass, Over, Presented, SurfaceFormat, NOTHING_AFTER,
+    NOTHING_OVER,
 };
 pub use targets::FrameTargets;
+pub use tone::{is_scene_format, scene_features, scene_format, TonePath};
 pub use world_overlay::{Picture, WorldOverlayError, WorldOverlayRenderer, WorldOverlayView};

@@ -52,6 +52,12 @@ pub struct FrameTargets {
     /// pass rather than straight from the resolve: see [`crate::encode`].
     surface: Option<wgpu::TextureFormat>,
     pub(crate) encode: Option<Encode>,
+    /// The scene drawn in a float target and the picture written through
+    /// the local tone, where the device can: see [`crate::tone`].
+    pub(crate) tone: Option<crate::tone::ToneTargets>,
+    /// The local tone's values and the highlight knee, kept across a
+    /// resize.
+    tone_values: (tuile_atmosphere::tone::LocalTone, f32),
 }
 
 impl FrameTargets {
@@ -67,7 +73,72 @@ impl FrameTargets {
             size,
             surface: None,
             encode: None,
+            tone: None,
+            tone_values: (
+                tuile_atmosphere::tone::LocalTone::NONE,
+                tuile_atmosphere::tuning::DEFAULT_HIGHLIGHT_KNEE,
+            ),
         }
+    }
+
+    /// These targets with the scene drawn in `scene`, a float format
+    /// ([`crate::scene_format`]), and the picture written through the local
+    /// tone; `None` keeps the one pass. The scene's pipelines (the
+    /// renderer's, a host's shapes) are then built for
+    /// [`FrameTargets::scene_format`], the controls drawn over the picture
+    /// for [`FrameTargets::format`].
+    pub fn with_scene(mut self, gpu: &GpuContext, scene: Option<wgpu::TextureFormat>) -> Self {
+        self.set_scene(gpu, scene);
+        self
+    }
+
+    fn set_scene(&mut self, gpu: &GpuContext, scene: Option<wgpu::TextureFormat>) {
+        self.tone =
+            scene.map(|f| crate::tone::ToneTargets::new(gpu, f, self.format, self.size, TRANSIENT));
+        let (tone, knee) = self.tone_values;
+        if let Some(t) = &self.tone {
+            t.set(&gpu.queue, tone, knee);
+        }
+    }
+
+    /// The format the scene is drawn in: the float one under the local
+    /// tone, the frame's otherwise.
+    pub fn scene_format(&self) -> wgpu::TextureFormat {
+        self.tone.as_ref().map_or(self.format, |t| t.format)
+    }
+
+    /// Which way the frame is drawn.
+    pub fn tone_path(&self) -> crate::tone::TonePath {
+        self.tone
+            .as_ref()
+            .map_or(crate::tone::TonePath::Global, |t| {
+                crate::tone::TonePath::Local(t.format)
+            })
+    }
+
+    /// The local tone's values, and the knee the picture's highlights are
+    /// rolled off at, from the next frame on. Nothing where the frame has
+    /// no local tone: its scene's shaders roll the highlights off.
+    pub fn set_local_tone(
+        &mut self,
+        gpu: &GpuContext,
+        tone: tuile_atmosphere::tone::LocalTone,
+        knee: f32,
+    ) {
+        if self.tone_values == (tone, knee) {
+            return;
+        }
+        self.tone_values = (tone, knee);
+        if let Some(t) = &self.tone {
+            t.set(&gpu.queue, tone, knee);
+        }
+    }
+
+    /// The GPU bytes the local tone holds resident (the scene resolved,
+    /// the grid, the multisampled scene where it is not transient): what
+    /// the graphics budget takes off its pool. Nought without it.
+    pub fn local_tone_bytes(&self) -> u64 {
+        self.tone.as_ref().map_or(0, |t| t.bytes())
     }
 
     /// The targets for drawing onto a surface of `format`: those of
@@ -98,6 +169,8 @@ impl FrameTargets {
         if size == self.size {
             return false;
         }
+        let scene = self.tone.as_ref().map(|t| t.format);
+        let values = self.tone_values;
         *self = match self.surface {
             Some(surface) => Self::for_surface(
                 gpu,
@@ -113,6 +186,8 @@ impl FrameTargets {
             ),
             None => Self::new(gpu, self.format, size),
         };
+        self.tone_values = values;
+        self.set_scene(gpu, scene);
         true
     }
 

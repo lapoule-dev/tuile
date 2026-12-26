@@ -359,6 +359,7 @@ fn shoot_stated(
                 false,
             )
         },
+        tuile_wgpu::NOTHING_OVER,
         NOTHING_AFTER,
     );
     let pixels = readback.take(gpu, (WIDTH, HEIGHT)).expect("read back");
@@ -884,6 +885,7 @@ fn frame_time_with_and_without_the_atmosphere() {
                             false,
                         )
                     },
+                    tuile_wgpu::NOTHING_OVER,
                     NOTHING_AFTER,
                 );
                 gpu.device

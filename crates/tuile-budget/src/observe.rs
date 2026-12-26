@@ -64,6 +64,8 @@ pub enum BudgetEvent {
     /// `reserve`: what the executor holds of a class outside any resource
     /// from this step on.
     Reserved(Class, Bytes),
+    /// `reserve_frame`: what the consumer's frame holds from this step on.
+    FrameReserved(Bytes),
     /// `new_epoch`.
     NewEpoch(Class, Option<LayerId>),
     /// `release_beyond`, and how many GPU copies it dropped.
@@ -454,6 +456,9 @@ pub struct BudgetSignals {
     pub reserved_bytes: PerClass<u64>,
     /// `decoded_reserved_bytes`: off the decoded tier's target.
     pub decoded_reserved_bytes: u64,
+    /// `frame_reserved_bytes`: the consumer's frame (the local tone's
+    /// scene and grid), off the pool's limits.
+    pub frame_reserved_bytes: u64,
     /// `over_target_seconds_total{class}`, in microseconds.
     pub over_target_micros_total: PerClass<u64>,
     /// `lost_tiles`: wanted tiles with no cover, once the floor is in.
@@ -1262,6 +1267,11 @@ impl BudgetSignals {
             vec![],
             self.decoded_reserved_bytes as f64,
         ));
+        out.push((
+            "frame_reserved_bytes",
+            vec![],
+            self.frame_reserved_bytes as f64,
+        ));
     }
 
     /// The swaps completed on screen.
@@ -1707,6 +1717,7 @@ impl BudgetMeter {
         m.s.floor_level = cfg.pinned_level;
         m.s.reserved_bytes = PerClass::from_fn(|c| cfg.reserved[c].0);
         m.s.decoded_reserved_bytes = cfg.decoded_reserved.0;
+        m.s.frame_reserved_bytes = cfg.frame_reserved.0;
         m
     }
 
@@ -1962,6 +1973,9 @@ impl BudgetMeter {
             // limits: a switch of the consumer's encoder is seen here.
             if let BudgetEvent::Reserved(class, bytes) = e {
                 s.reserved_bytes[*class] = bytes.0;
+            }
+            if let BudgetEvent::FrameReserved(bytes) = e {
+                s.frame_reserved_bytes = bytes.0;
             }
             if let BudgetEvent::Specify(kind, _, overridden) = e {
                 s.spec = *kind;

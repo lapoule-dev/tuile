@@ -121,12 +121,13 @@ impl Shutter {
         clear: wgpu::Color,
         draw: (
             impl FnOnce(&mut wgpu::RenderPass<'_>),
+            impl FnOnce(&mut wgpu::RenderPass<'_>),
             Option<impl FnOnce(&mut wgpu::CommandEncoder, &tuile_wgpu::FramePass<'_>)>,
         ),
         exposure: Exposure,
         picture: Letterbox,
     ) -> bool {
-        let (paint, after) = draw;
+        let (paint, over, after) = draw;
         let size = targets.size();
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("tuile snapshot"),
@@ -151,6 +152,7 @@ impl Shutter {
                 capture: None,
             },
             paint,
+            Some(over),
             after,
         );
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -439,7 +441,11 @@ mod tests {
             &gpu,
             &targets,
             clear,
-            (|_: &mut wgpu::RenderPass<'_>| {}, tuile_wgpu::NOTHING_AFTER),
+            (
+                |_: &mut wgpu::RenderPass<'_>| {},
+                |_: &mut wgpu::RenderPass<'_>| {},
+                tuile_wgpu::NOTHING_AFTER,
+            ),
             exposure(),
             picture,
         );

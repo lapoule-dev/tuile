@@ -529,11 +529,13 @@ fn through_the_air(
 // luminance bends towards white and never reaches past it, colours keeping
 // their ratios. A picture pushed bright keeps what its bright ground
 // showed, where a straight clip turned towns and beaches to flat white.
+// A knee of one or more rolls nothing off: a later pass does (the local
+// tone's, `tone.wgsl`).
 fn roll_off(linear: vec3f, knee: f32) -> vec3f {
     let luma = REC709_LUMA;
     let lit = dot(linear, luma);
     var out = linear;
-    if (lit > knee) {
+    if (knee < 1.0 && lit > knee) {
         // tanh of a large number is 1, but written as a ratio of two
         // exponentials some drivers make it ∞/∞: a sun's disc, thousands of
         // times white, came out black. Past 10 it is 1 to the last bit.
