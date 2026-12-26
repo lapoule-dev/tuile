@@ -562,7 +562,7 @@ async fn resolve(
             // a tile stored compressed is unpacked to RGBA8.
             imagery_plan: ImageryPlanHandle::new(ImageryPlan::RGBA8),
             stored_imagery: StoredPlan::OFF,
-            tones: Arc::default(),
+            tones: Default::default(),
             decode_normals: !names_only(config),
             substitute: None,
             night: None,
@@ -638,7 +638,7 @@ async fn resolve(
                 // a tile stored compressed is unpacked to RGBA8.
                 imagery_plan: ImageryPlanHandle::new(ImageryPlan::RGBA8),
                 stored_imagery: StoredPlan::OFF,
-                tones: Arc::default(),
+                tones: Default::default(),
                 decode_normals: !names_only(config),
                 substitute: None,
                 // No imagery, no drape: nothing for a night layer to lie on.
@@ -678,7 +678,7 @@ async fn resolve(
             // a tile stored compressed is unpacked to RGBA8.
             imagery_plan: ImageryPlanHandle::new(ImageryPlan::RGBA8),
             stored_imagery: StoredPlan::OFF,
-            tones: Arc::default(),
+            tones: Default::default(),
             decode_normals: !names_only(config),
             substitute,
             night: night_of(config),
@@ -724,7 +724,7 @@ async fn resolve(
         // a tile stored compressed is unpacked to RGBA8.
         imagery_plan: ImageryPlanHandle::new(ImageryPlan::RGBA8),
         stored_imagery: StoredPlan::OFF,
-        tones: Arc::default(),
+        tones: Default::default(),
         decode_normals: !names_only(config),
         // A template's layer over ion's imagery; an asset is a host's, and
         // refused here.

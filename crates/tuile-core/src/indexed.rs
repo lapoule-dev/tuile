@@ -12,9 +12,11 @@ use crate::tone::{choose, Tone};
 const LONGEST: u32 = 4096;
 
 /// The picture in one of `tones`, the same as decoding it and then
-/// [`crate::tone::apply`]. `None` is an image this does not take, a damaged one
-/// among them: the caller decodes it that way, and has its error.
-pub(crate) fn decode(bytes: &[u8], tones: &[Tone]) -> Option<DecodedTexture> {
+/// [`crate::tone::apply`], and whether the picture as the file gives it, before
+/// any tone, is entirely black ([`crate::empty_imagery::is_black_rgba8`]).
+/// `None` is an image this does not take, a damaged one among them: the caller
+/// decodes it that way, and has its error.
+pub(crate) fn decode(bytes: &[u8], tones: &[Tone]) -> Option<(DecodedTexture, bool)> {
     if tones.is_empty() {
         return None;
     }
@@ -42,6 +44,12 @@ pub(crate) fn decode(bytes: &[u8], tones: &[Tone]) -> Option<DecodedTexture> {
     let numbers = unpacked(packed, bits, width as usize);
 
     let counts = count(&numbers);
+    // Judged on the file's own colours: a tone may make a picture that is not
+    // black dark enough to look it.
+    let level = crate::empty_imagery::BLACK_LEVEL;
+    let is_black = !numbers.is_empty()
+        && (table.iter().zip(counts))
+            .all(|(colour, pixels)| pixels == 0 || colour[..3].iter().all(|c| *c <= level));
     let colours = table.iter().zip(counts);
     let colours = colours.map(|([r, g, b, _], pixels)| ([*r, *g, *b], pixels));
     if let Some(chosen) = choose(tones, colours) {
@@ -53,7 +61,7 @@ pub(crate) fn decode(bytes: &[u8], tones: &[Tone]) -> Option<DecodedTexture> {
     for (pixel, number) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&numbers) {
         *pixel = table[usize::from(*number)];
     }
-    Some(DecodedTexture::from_rgba8(width, height, rgba))
+    Some((DecodedTexture::from_rgba8(width, height, rgba), is_black))
 }
 
 /// One number per byte. In a file the first is in the high bits, and each row
@@ -117,11 +125,12 @@ mod tests {
 
     fn tones() -> [Tone; 2] {
         [
-            Tone::through([([9; 3], 1), ([38; 3], 2)], &[(0, 7), (255, 250)]),
+            Tone::through([([9; 3], 1), ([38; 3], 2)], &[(0, 7), (255, 250)]).expect("a tone"),
             Tone::through(
                 [([9; 3], 4), ([14; 3], 5), ([44, 53, 60], 6)],
                 &[(0, 90), (255, 11)],
-            ),
+            )
+            .expect("a tone"),
         ]
     }
 
@@ -194,7 +203,7 @@ mod tests {
                     let numbers = numbers(favoured, table.len(), width * HEIGHT);
                     let png = file(bits, width, HEIGHT, table, |i| numbers[i], None);
                     let what = format!("{bits} bits, {width} wide, favouring {favoured}");
-                    let got = decode(&png, &tones()).expect(&what);
+                    let got = decode(&png, &tones()).expect(&what).0;
                     same(&got, &before(&png), &what);
                     got
                 });
@@ -210,7 +219,7 @@ mod tests {
             // One more of the second's marks than of the first's, at the end.
             let count = 2 * width + 1;
             let png = file(8, count, 1, &TABLE, |i| u8::from(i >= width), None);
-            let got = decode(&png, &tones()).expect("a table");
+            let got = decode(&png, &tones()).expect("a table").0;
             same(&got, &before(&png), &format!("{count} wide"));
             assert_eq!(
                 got.rgba8().expect("RGBA8").last_chunk(),
@@ -223,7 +232,7 @@ mod tests {
     fn without_a_mark_the_table_keeps_its_colours() {
         let table = [[200, 190, 170], [45, 53, 60], [44, 53, 61]];
         let png = file(2, 13, 3, &table, |i| (i % 3) as u8, None);
-        let got = decode(&png, &tones()).expect("a table");
+        let got = decode(&png, &tones()).expect("a table").0;
         same(&got, &decode_image(&png).expect("decodes"), "no mark");
     }
 
@@ -231,7 +240,7 @@ mod tests {
     fn a_number_without_a_colour_is_as_before() {
         for table in [&TABLE[..3], &TABLE[5..8]] {
             let png = file(8, 64, 8, table, |i| (i % 256) as u8, None);
-            let got = decode(&png, &tones()).expect("a table");
+            let got = decode(&png, &tones()).expect("a table").0;
             same(&got, &before(&png), "beyond the table");
         }
     }

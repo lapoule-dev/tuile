@@ -2067,25 +2067,49 @@ pub fn decode_imagery(
     stored: crate::texels::StoredPlan,
     tones: &[crate::tone::Tone],
 ) -> Result<DecodedTexture, RasterError> {
+    decode_imagery_judged(bytes, scheme, coord, stored, tones).map(|(tex, _)| tex)
+}
+
+/// [`decode_imagery`], and whether the tile as its origin sent it is entirely
+/// black ([`crate::empty_imagery::is_black_rgba8`]) — a provider's way of
+/// saying "no data here". Judged before any tone: a tone may make a tile that
+/// is not black (an open sea, toned dark) dark enough to look it. With no
+/// tones, judged on the texture returned, as before tones existed.
+pub fn decode_imagery_judged(
+    bytes: &[u8],
+    scheme: &TilingScheme,
+    coord: ImageryCoord,
+    stored: crate::texels::StoredPlan,
+    tones: &[crate::tone::Tone],
+) -> Result<(DecodedTexture, bool), RasterError> {
+    let is_black = |t: &DecodedTexture| t.rgba8().is_some_and(crate::empty_imagery::is_black_rgba8);
     if !crate::stored::is_ktx2(bytes) {
-        let decoded = match crate::indexed::decode(bytes, tones) {
-            Some(decoded) => decoded,
+        let (decoded, was_black) = match crate::indexed::decode(bytes, tones) {
+            Some((decoded, was_black)) => (decoded, Some(was_black)),
             None => {
                 let mut decoded = decode_image(bytes)?;
+                let mut was_black = None;
                 if let crate::texels::Texels::Rgba8 { pixels, .. } = &mut decoded.texels {
-                    crate::tone::apply(tones, pixels);
+                    if !tones.is_empty() {
+                        was_black = Some(crate::empty_imagery::is_black_rgba8(pixels));
+                        crate::tone::apply(tones, pixels);
+                    }
                 }
-                decoded
+                (decoded, was_black)
             }
         };
-        return Ok(reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded));
+        let tex = reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded);
+        let black = was_black.unwrap_or_else(|| is_black(&tex));
+        return Ok((tex, black));
     }
     let on_grid = scheme.projection == Projection::Geographic;
     let decoded = crate::stored::decode(bytes, on_grid, stored)?;
     if decoded.rgba8().is_none() {
-        return Ok(decoded);
+        return Ok((decoded, false));
     }
-    Ok(reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded))
+    let tex = reproject_tile_to_geographic(&decoded, scheme, coord).unwrap_or(decoded);
+    let black = is_black(&tex);
+    Ok((tex, black))
 }
 
 /// Upsamples one quadrant of a parent imagery texture back to a full tile —
@@ -2547,6 +2571,7 @@ mod tests {
             [([9; 3], 20), ([38; 3], 20)],
             &[(0, 20), (9, 20), (20, 200), (27, 200), (38, 20), (255, 20)],
         )
+        .expect("a tone")
     }
 
     #[test]
