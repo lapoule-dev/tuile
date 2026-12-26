@@ -116,6 +116,13 @@ impl Budget {
             for &(layer, n) in drapes.iter() {
                 self.walk(1);
                 let drape = ResourceId::drape(t, layer, n);
+                // Near the screen's centre, a drape two levels or more under
+                // the need is loaded as the mesh is (Laurent, 2026-11-24):
+                // the centre is never painted much coarser than its need.
+                let worn_far_under = item
+                    .and_then(|i| i.drape(layer))
+                    .is_some_and(|w| w.level.saturating_add(2) <= n);
+                let central = tn.q.centrality >= i32::from(self.spec.params.centre_region_permille);
                 let du = match tn.membership {
                     Membership::Blocker => Some(Urgency::Blocker),
                     _ if !mesh_drawable => Some(urgency),
@@ -125,6 +132,7 @@ impl Budget {
                     Membership::Drawn if item.is_some_and(|i| i.role == Role::Fallback) => {
                         Some(Urgency::Drape)
                     }
+                    Membership::Drawn if worn_far_under && central => Some(urgency),
                     // A pose's candidate, not drawn (a prediction, an exact
                     // path's, the reachable floor's): its drapes are
                     // preloads too, of the tile's own score — never the
@@ -600,7 +608,8 @@ impl Budget {
                 gain
             }
         } else {
-            let mut sc = score(w.q, waited, self.cfg.age_full, cover);
+            let centre = u32::from(self.spec.params.centre_permille);
+            let mut sc = score(w.q, waited, self.cfg.age_full, cover, centre);
             if urgency == Urgency::Hole && coarsening(r.tile()) {
                 // At the ceiling a coarser covering tile frees bytes: first.
                 sc += 1_000_000;

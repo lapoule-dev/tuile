@@ -134,11 +134,20 @@ impl Quantised {
 
 /// The score within an urgency tier: higher is more urgent.
 ///
-/// `sse_excess × (0.5 + 0.5 × centrality) + age_bonus + cover_bonus`, in
-/// integers: the age bonus grows linearly to 1000 over `age_full`, the cover
-/// bonus is 250 per waiting descendant, capped at 4000.
-pub fn score(q: Quantised, waited: Micros, age_full: Micros, waiting_descendants: u32) -> i64 {
-    let sse = i64::from(q.sse_excess) * (500 + i64::from(q.centrality) / 2) / 1000;
+/// `sse_excess × w(centrality) + age_bonus + cover_bonus`, in integers:
+/// `w` the screen weight (`value::centre_weight`, an edge losing
+/// `centre_permille` ‰ of the centre's), the age bonus grows linearly to
+/// 1000 over `age_full`, the cover bonus is 250 per waiting descendant,
+/// capped at 4000.
+pub fn score(
+    q: Quantised,
+    waited: Micros,
+    age_full: Micros,
+    waiting_descendants: u32,
+    centre_permille: u32,
+) -> i64 {
+    let w = super::value::centre_weight(centre_permille, q.centrality);
+    let sse = i64::from(q.sse_excess) * i64::try_from(w).unwrap_or(1_000) / 1000;
     let age = if age_full.0 == 0 {
         1000
     } else {

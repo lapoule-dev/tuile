@@ -265,7 +265,7 @@ pub fn load_gain(
     due: Micros,
 ) -> Flouz {
     let p = &spec.params;
-    let screen = 500 + u64::try_from(centrality.clamp(0, 1_000)).unwrap_or(0) / 2;
+    let screen = screen_weight(spec, centrality);
     let share = u64::from(served(spec, p.restore.of(tier), due));
     Flouz(
         u64::from(probability)
@@ -275,6 +275,21 @@ pub fn load_gain(
             * share
             / u64::from(CERTAIN),
     )
+}
+
+/// The screen weight of a place of screen centrality `centrality`
+/// (thousandths, `Quantised::centrality`), ‰: 1000 at the centre, `1000 −
+/// centre_permille` at the half-diagonal and beyond
+/// ([`super::spec::Params::centre_permille`]).
+pub fn screen_weight(spec: &Specification, centrality: i32) -> u64 {
+    centre_weight(u32::from(spec.params.centre_permille), centrality)
+}
+
+/// [`screen_weight`] for an edge loss of `centre_permille` ‰.
+pub fn centre_weight(centre_permille: u32, centrality: i32) -> u64 {
+    let c = u64::try_from(centrality.clamp(0, 1_000)).unwrap_or(0);
+    let loss = u64::from(centre_permille.min(1_000));
+    1_000 - loss * (1_000 - c) / 1_000
 }
 
 /// What [`deficit_due`] reads of a drawn tile.
@@ -310,9 +325,8 @@ pub struct DeficitInput {
 /// `None` when the specification gives the deficit no weight.
 pub fn deficit_due(spec: &Specification, d: &DeficitInput) -> Option<Micros> {
     let weight = u64::from(spec.weight(Term::Deficit, &d.facts));
-    // The screen weight, ‰: half for a tile at the edge, all at the centre
-    // (the priority's own weighting).
-    let screen = 500 + u64::try_from(d.centrality.clamp(0, 1_000)).unwrap_or(0) / 2;
+    // The screen weight, ‰ (the priority's own weighting).
+    let screen = screen_weight(spec, d.centrality);
     let mut per_us = weight * screen * u64::from(d.gap.max(1)) / 1_000;
     if d.finer {
         per_us = per_us * u64::from(spec.params.finer_gap_permille) / 1_000;
@@ -410,15 +424,16 @@ mod tests {
     }
 
     /// Law 9 made a number: with the interactive defaults (network 150 ms,
-    /// margin 25 %, deficit ×1), an edge tile one level short is wanted
-    /// 375 ms after its need settled, a centre one sooner, two levels short
-    /// sooner still; a specification without the deficit never wants it.
+    /// margin 25 %, deficit ×1, the edge a quarter of the centre), an edge
+    /// tile one level short is wanted 750 ms after its need settled, a
+    /// centre one at 187.5 ms, two levels short sooner still; a
+    /// specification without the deficit never wants it.
     #[test]
     fn the_deficit_falls_due_sooner_for_more_quality() {
         let s = Specification::interactive();
         let at = |gap, c| deficit_due(&s, &input(gap, c)).map(|t| t.since(Micros::from_secs(10)));
         // TileId(0) spreads by nothing.
-        assert_eq!(at(1, 0), Some(Micros::from_millis(375)));
+        assert_eq!(at(1, 0), Some(Micros::from_millis(750)));
         assert_eq!(
             at(1, 1_000),
             Some(Micros::from_millis(187).plus(Micros(500)))
@@ -442,7 +457,7 @@ mod tests {
             };
             deficit_due(&s, &d).map(|t| t.since(Micros::from_secs(10)))
         };
-        assert_eq!(at(1, true), Some(Micros::from_millis(750)));
+        assert_eq!(at(1, true), Some(Micros::from_millis(1_500)));
         assert!(at(1, false) < at(1, true));
         assert!(at(2, false) < at(2, true));
         assert_eq!(at(2, true), at(1, false));

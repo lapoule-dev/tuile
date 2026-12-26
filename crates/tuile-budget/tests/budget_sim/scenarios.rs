@@ -1298,7 +1298,8 @@ fn an_origin_slower_than_the_load_timeout_still_delivers() {
 
 /// What the screen's centre showed over a run (Laurent, 2026-11-24: the
 /// coarse patches that land in the middle of the screen): per step, the
-/// wanted tiles within 10° of the view's axis drawn by a coarser stand-in
+/// wanted tiles within a quarter of the half-diagonal of the screen's
+/// centre drawn by a coarser stand-in
 /// (`fallback`), drawn as themselves in a drape two levels or more under
 /// their need (`coarse`), or kept finer on a zoom-out (`held`); and, over
 /// the whole screen, the parents whose wanted children were drawn part as
@@ -1320,6 +1321,9 @@ pub struct CentreTally {
     pub screen_fallback_tiles: u32,
     /// Steps where any wanted tile anywhere was held finer.
     pub screen_held_steps: u32,
+    /// Wanted tiles at the screen's edge drawn as themselves two levels or
+    /// more under their imagery need, all steps.
+    pub edge_coarse_tiles: u32,
 }
 
 impl CentreTally {
@@ -1327,8 +1331,10 @@ impl CentreTally {
     pub fn count(&mut self, need: &NeedSet, d: &Decisions) {
         use std::collections::BTreeMap;
         use tuile_budget::{LayerId, ResourceId, Role, TileId};
-        // Within 10° of the axis: centrality (1 + cos off) / 2.
-        let centre = (1.0 + detmath::sin_cos(10f64.to_radians()).1) / 2.0;
+        // The centre: within a quarter of the half-diagonal of the
+        // screen's centre (screen centrality ≥ 0.75); the edge: beyond 70 %
+        // of it (< 0.3).
+        let (centre, edge) = (0.75, 0.3);
         let mut by: BTreeMap<TileId, Role> = BTreeMap::new();
         for i in &d.draw.items {
             for s in &i.serves {
@@ -1339,6 +1345,7 @@ impl CentreTally {
         let (mut fb, mut coarse, mut held) = (0u32, 0u32, 0u32);
         let mut kids: BTreeMap<TileId, (u32, u32)> = BTreeMap::new();
         let (mut centre_n, mut screen_fb, mut screen_held) = (0u32, 0u32, 0u32);
+        let mut edge_coarse = 0u32;
         for (t, n) in &need.drawn {
             let role = by.get(t).copied();
             screen_fb += u32::from(role == Some(Role::Fallback));
@@ -1351,7 +1358,17 @@ impl CentreTally {
                     e.1 += 1;
                 }
             }
-            if f64::from(n.centrality) < centre {
+            let c = f64::from(n.centrality);
+            if c < edge && role == Some(Role::Exact) {
+                let worn = d
+                    .draw
+                    .get(ResourceId::Mesh(*t))
+                    .and_then(|i| i.drape(LayerId(0)).copied());
+                if worn.is_some_and(|w| w.level + 2 <= w.need) {
+                    edge_coarse += 1;
+                }
+            }
+            if c < centre {
                 continue;
             }
             centre_n += 1;
@@ -1381,6 +1398,7 @@ impl CentreTally {
         self.mixed_steps += u32::from(mixed > 0);
         self.lost += d.stats.lost;
         self.centre_tiles += centre_n;
+        self.edge_coarse_tiles += edge_coarse;
         self.screen_fallback_tiles += screen_fb;
         self.screen_held_steps += u32::from(screen_held > 0);
     }
@@ -1392,7 +1410,8 @@ impl CentreTally {
         format!(
             "steps {} | fallback {} steps, {} tiles | coarse {} steps, {} tiles | \
              held {} steps | mixed {} steps, {} parents | lost {} | \
-             centre tiles {} | screen: fallback {} tiles, held {} steps",
+             centre tiles {} | screen: fallback {} tiles, held {} steps | \
+             edge coarse {} tiles",
             self.steps,
             self.fallback_steps,
             self.fallback_tiles,
@@ -1404,7 +1423,8 @@ impl CentreTally {
             self.lost,
             self.centre_tiles,
             self.screen_fallback_tiles,
-            self.screen_held_steps
+            self.screen_held_steps,
+            self.edge_coarse_tiles
         )
     }
 }
@@ -1457,7 +1477,8 @@ pub fn nadir_flight(t: f64) -> Camera {
 
 /// The centre of the screen through [`nadir_flight`]: what it shows by
 /// phase (the before/after of the replacement rules), and never a hole.
-/// The tallies are printed (`--nocapture`); the holes are asserted.
+/// The tallies are printed (`--nocapture`); the holes and the centre's
+/// sharpness through the zoom-out are asserted.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -1501,5 +1522,14 @@ fn the_screen_centre_through_a_nadir_flight() {
         }
         let lost: u32 = tallies.iter().map(|x| x.lost).sum();
         assert_eq!(lost, 0, "{RED}: {name}: ground lost");
+        // The centre first (Laurent, 2026-11-24): through the zoom-out and
+        // its hold, the centre never shows a drape more than one level
+        // under its need; the edges may.
+        for (i, p) in [(2, "zoom-out"), (3, "hold-out")] {
+            assert_eq!(
+                tallies[i].coarse_tiles, 0,
+                "{RED}: {name} {p}: the centre drawn two levels or more under its need"
+            );
+        }
     }
 }
