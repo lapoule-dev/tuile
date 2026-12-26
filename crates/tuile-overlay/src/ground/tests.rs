@@ -310,9 +310,11 @@ fn a_budgeted_placement_never_drops_a_mesh() {
         })
         .collect();
     placer.set("posts", meshes).expect("whole");
+    assert!(placer.pending(), "set, not placed");
     while placer.placement().waiting > 0 {
         placer.place(&ground, Some(4));
     }
+    assert!(!placer.pending(), "every mesh placed");
     let placed_once: Vec<OverlayMesh> = placer.meshes().cloned().collect();
     ground.height = Box::new(|lon, lat| Some(slope(lon, lat)? - 40.0));
     ground.tiles[0].1 = 2;
@@ -326,11 +328,23 @@ fn a_budgeted_placement_never_drops_a_mesh() {
         assert_eq!(placement.placed + placement.behind, 8, "call {calls}");
         let now: Vec<&OverlayMesh> = placer.meshes().collect();
         if now.iter().zip(&placed_once).all(|(a, b)| *a != b) {
+            assert!(!placer.pending(), "call {calls}: every mesh placed");
             break;
         }
+        assert!(placer.pending(), "call {calls}: meshes left to place");
         assert!(calls < 8, "never finished");
     }
     assert!(calls > 1, "spread over several calls");
+    // A placed set at a version that stands leaves nothing to do.
+    placer.place(&ground, Some(4));
+    assert!(!placer.pending());
+    // Nor does a set cleared before it was placed.
+    placer
+        .set("posts", vec![on_the_ground(&RIBBON)])
+        .expect("whole");
+    assert!(placer.pending());
+    placer.clear("posts");
+    assert!(!placer.pending(), "nothing left to place");
 }
 
 /// What is wrong with a grounded mesh is named, and a placer refuses the

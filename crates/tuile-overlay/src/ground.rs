@@ -319,6 +319,9 @@ pub struct Placer {
     layers: Vec<(String, Vec<Held>)>,
     /// The ground's version every mesh was last brought up to date against.
     seen: Option<u64>,
+    /// Meshes are left to place on the ground already given: set since the
+    /// last [`Self::place`], or not reached by its share of vertices.
+    pending: bool,
 }
 
 impl Placer {
@@ -344,6 +347,7 @@ impl Placer {
             None => self.layers.push((layer.to_owned(), held)),
         }
         self.seen = None;
+        self.pending = true;
         Ok(())
     }
 
@@ -408,7 +412,19 @@ impl Placer {
         if whole {
             self.seen = Some(version);
         }
+        self.pending = !whole;
         changed
+    }
+
+    /// Whether the next [`Self::place`] has meshes to place on the ground
+    /// already given: meshes set since the last call, or meshes its share of
+    /// vertices did not reach. A renderer that draws only when something
+    /// changes keeps drawing while it is true, so that a change spread over
+    /// several calls is finished without waiting for another reason to draw.
+    /// A mesh waiting for a height no ground gives yet is not pending: it is
+    /// placed when the ground changes.
+    pub fn pending(&self) -> bool {
+        self.pending && !self.is_empty()
     }
 
     /// Every mesh that has a placement, layer by layer in the order the
