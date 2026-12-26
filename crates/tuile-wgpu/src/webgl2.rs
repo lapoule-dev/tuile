@@ -82,7 +82,7 @@ fn every_viewer_shader_runs_on_webgl2() {
     ] {
         webgl2(
             &format!("ground ({slots} slots)"),
-            &crate::renderer::ground_wgsl(slots, true, true),
+            &crate::renderer::ground_wgsl(slots, true),
         );
     }
     webgl2("overlay", include_str!("overlay.wgsl"));
@@ -165,7 +165,7 @@ fn webgl2_slots() -> u32 {
 #[test]
 fn the_ground_fits_webgl2_texture_units() {
     let slots = webgl2_slots();
-    let glsl = webgl2("ground", &crate::renderer::ground_wgsl(slots, true, true));
+    let glsl = webgl2("ground", &crate::renderer::ground_wgsl(slots, true));
     // Of the module's stages, the one that binds the most: the fragment's.
     let samplers = glsl
         .iter()
