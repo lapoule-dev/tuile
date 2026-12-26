@@ -738,20 +738,58 @@ pub fn reproject_to_geographic(
             span(((mx - x0) / sw).clamp(0.0, 1.0), src.width)
         })
         .collect();
-    let mut rgba8 = vec![0u8; (w * h * 4) as usize];
-    for (row, out) in rgba8.chunks_exact_mut((w * 4) as usize).enumerate() {
+    let line = (w * 4) as usize;
+    let mut rgba8 = vec![0u8; line * h as usize];
+    // The two source rows a row is mixed from, their columns mixed already. The
+    // next row mostly needs one of them again, or both.
+    let mut above = Across::none(line);
+    let mut below = Across::none(line);
+    for (row, out) in rgba8.chunks_exact_mut(line).enumerate() {
         let lat = rect.north - (row as f64 / denom_y) * (rect.north - rect.south);
         let (_, my) = projection.to_normalized(Geodetic {
             lon: 0.0,
             lat,
             height: 0.0,
         });
-        let rows = span(((my - y0) / sh).clamp(0.0, 1.0), src.height);
-        for (texel, column) in out.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
-            texel.copy_from_slice(&blend(src.width, pixels, *column, rows));
+        let (first, second, down) = span(((my - y0) / sh).clamp(0.0, 1.0), src.height);
+        if above.row != Some(first) && below.row == Some(first) {
+            std::mem::swap(&mut above, &mut below);
+        }
+        above.mix(first, pixels, &columns);
+        below.mix(second, pixels, &columns);
+        for ((byte, a), b) in out.iter_mut().zip(&above.rgba8).zip(&below.rgba8) {
+            *byte = lerp(*a, *b, down);
         }
     }
     DecodedTexture::from_rgba8(w, h, rgba8)
+}
+
+/// One row of a source texture, sampled at the columns of the one made from it.
+struct Across {
+    /// Which row. None before the first.
+    row: Option<u32>,
+    rgba8: Vec<u8>,
+}
+
+impl Across {
+    fn none(line: usize) -> Self {
+        Self {
+            row: None,
+            rgba8: vec![0; line],
+        }
+    }
+
+    /// `pixels` are as wide as there are `columns`.
+    fn mix(&mut self, row: u32, pixels: &[u8], columns: &[Span]) {
+        if self.row.replace(row) == Some(row) {
+            return;
+        }
+        let line = self.rgba8.len();
+        let texels = pixels[row as usize * line..][..line].as_chunks::<4>().0;
+        for (texel, (a, b, t)) in self.rgba8.as_chunks_mut::<4>().0.iter_mut().zip(columns) {
+            *texel = mix(texels[*a as usize], texels[*b as usize], *t);
+        }
+    }
 }
 
 /// The two texels a coordinate falls between along an axis, and how far
@@ -766,20 +804,24 @@ fn span(u: f64, n: u32) -> Span {
     (a, b, (f - a as f64) as f32)
 }
 
+fn lerp(a: u8, b: u8, f: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * f) as u8
+}
+
+fn mix(a: [u8; 4], b: [u8; 4], f: f32) -> [u8; 4] {
+    [
+        lerp(a[0], b[0], f),
+        lerp(a[1], b[1], f),
+        lerp(a[2], b[2], f),
+        lerp(a[3], b[3], f),
+    ]
+}
+
 /// The four texels of `pixels` (`width` a row) at `column` and `row`, mixed.
 fn blend(width: u32, pixels: &[u8], (x0, x1, tx): Span, (y0, y1, ty): Span) -> [u8; 4] {
     let texel = |x: u32, y: u32| {
         let i = ((y * width + x) * 4) as usize;
         [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
-    };
-    let lerp = |a: u8, b: u8, f: f32| (a as f32 + (b as f32 - a as f32) * f) as u8;
-    let mix = |a: [u8; 4], b: [u8; 4], f: f32| {
-        [
-            lerp(a[0], b[0], f),
-            lerp(a[1], b[1], f),
-            lerp(a[2], b[2], f),
-            lerp(a[3], b[3], f),
-        ]
     };
     let top = mix(texel(x0, y0), texel(x1, y0), tx);
     let bottom = mix(texel(x0, y1), texel(x1, y1), tx);
