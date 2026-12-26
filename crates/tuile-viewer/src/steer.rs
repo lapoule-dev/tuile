@@ -304,7 +304,9 @@ pub(crate) enum Command {
     /// (`crate::lighting`), kept for the next session.
     Lighting(crate::lighting::Lighting),
     /// How finely the ground is chosen, against the profile's own rule: 2 is
-    /// each tile as from half as far.
+    /// each tile as from half as far. Only a page asks it
+    /// (`WebViewer::detail`).
+    #[cfg(target_arch = "wasm32")]
     Detail(f64),
     /// Put a link to the present view on the clipboard.
     CopyLink,
