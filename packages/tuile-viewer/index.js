@@ -102,19 +102,6 @@ export async function createViewer(container, options) {
   if (typeof sources?.terrain?.url === "string") {
     sources = { ...sources, terrain: { ...sources.terrain, url: resolve(sources.terrain.url) } };
   }
-  // Aerial lifts: a document's text, fetched here when the page names its
-  // address — relative to the page — so that the viewer reads one thing.
-  let aerialways;
-  if (typeof o.aerialways?.url === "string") {
-    const response = await fetch(resolve(o.aerialways.url));
-    if (!response.ok) {
-      throw new StartError(`aerialways: ${o.aerialways.url} answered ${response.status}`);
-    }
-    aerialways = await response.text();
-  } else if (o.aerialways?.geojson !== undefined) {
-    const doc = o.aerialways.geojson;
-    aerialways = typeof doc === "string" ? doc : JSON.stringify(doc);
-  }
   const normalized = {
     name: o.name ?? "Globe",
     sources,
@@ -140,7 +127,6 @@ export async function createViewer(container, options) {
     tilesetFilter: o.tilesetFilter,
     // Off unless the host names a collector: nothing is sent by default.
     telemetry: o.telemetry ?? undefined,
-    aerialways,
   };
 
   const listeners = new Map(EVENTS.map((kind) => [kind, new Set()]));

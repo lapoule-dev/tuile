@@ -186,7 +186,6 @@ fn start_viewer_with(
     let clock = options.clock().map_err(|e| JsError::new(&e))?;
     let max_altitude = options.max_altitude().map_err(|e| JsError::new(&e))?;
     let tileset_filter = options.tileset_filter().map_err(|e| JsError::new(&e))?;
-    let aerialways = options.aerialways().map_err(|e| JsError::new(&e))?;
     let config = ViewerConfig {
         controller: CameraController::new(view.camera())
             .with_min_altitude(1.0)
@@ -227,7 +226,6 @@ fn start_viewer_with(
         tilesets_on,
         tileset_detail: Vec::new(),
         tileset_filter,
-        aerialways,
         keeps_choices: true,
     };
     let app = App::new(config, launch);

@@ -297,7 +297,6 @@ fn session(
         tilesets,
         lighting,
         tileset_filter,
-        aerialways,
     ) = match invocation {
         Ok(start::Invocation::Run {
             view,
@@ -311,7 +310,6 @@ fn session(
             tilesets,
             lighting,
             tileset_filter,
-            aerialways,
             ..
         }) => (
             view,
@@ -325,7 +323,6 @@ fn session(
             tilesets,
             lighting,
             tileset_filter,
-            aerialways,
         ),
         Ok(start::Invocation::Help) => {
             println!("{}", start::usage());
@@ -583,14 +580,6 @@ fn session(
         tilesets_on: on.clone(),
         tileset_detail: taken.detail,
         tileset_filter,
-        // Read before the loop, as the catalogue is: from a file, or fetched.
-        aerialways: aerialways.and_then(|at| match catalogued::bytes_at(&at) {
-            Ok(bytes) => crate::aerialways::read(&String::from_utf8_lossy(&bytes), &at),
-            Err(e) => {
-                tracing::warn!("the aerialways at {at} are not drawn: {e}");
-                None
-            }
-        }),
         keeps_choices: true,
     };
 

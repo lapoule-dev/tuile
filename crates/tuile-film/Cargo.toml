@@ -19,9 +19,6 @@ thiserror = { workspace = true }
 tuile-atmosphere = { version = "0.19.0", path = "../tuile-atmosphere" }
 tuile-core = { version = "0.19.0", path = "../tuile-core" }
 tuile-overlay = { version = "0.19.0", path = "../tuile-overlay" }
-# Aerial lifts as a film's overlays, stood on the ground it draws
-# (`aerialways`).
-tuile-aerialways = { version = "0.19.0", path = "../tuile-aerialways" }
 tuile-pack = { version = "0.19.0", path = "../tuile-pack" }
 tuile-sea = { version = "0.19.0", path = "../tuile-sea" }
 tuile-terrain = { version = "0.19.0", path = "../tuile-terrain" }

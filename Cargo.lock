@@ -10111,17 +10111,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
-name = "tuile-aerialways"
-version = "0.19.0"
-dependencies = [
- "glam 0.33.2",
- "serde_json",
- "thiserror 2.0.18",
- "tuile-core",
- "tuile-overlay",
-]
-
-[[package]]
 name = "tuile-air-calibration"
 version = "0.19.0"
 dependencies = [
@@ -10508,7 +10497,6 @@ dependencies = [
  "libm",
  "tempfile",
  "thiserror 2.0.18",
- "tuile-aerialways",
  "tuile-atmosphere",
  "tuile-core",
  "tuile-overlay",
@@ -10528,7 +10516,6 @@ dependencies = [
  "pollster",
  "tempfile",
  "thiserror 2.0.18",
- "tuile-aerialways",
  "tuile-atmosphere",
  "tuile-core",
  "tuile-film",
@@ -10574,7 +10561,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "tuile-aerialways",
  "tuile-atmosphere",
  "tuile-bake",
  "tuile-cesium-ion",
@@ -11156,7 +11142,6 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
- "tuile-aerialways",
  "tuile-atmosphere",
  "tuile-camera",
  "tuile-catalogue",
@@ -11285,7 +11270,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "tuile-aerialways",
  "tuile-atmosphere",
  "tuile-bing",
  "tuile-camera",

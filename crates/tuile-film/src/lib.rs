@@ -3,7 +3,6 @@
 
 #![doc = include_str!("../README.md")]
 
-pub mod aerialways;
 mod camera;
 mod cursor;
 pub mod drape;

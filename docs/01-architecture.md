@@ -24,7 +24,6 @@ tuile/
 │   ├── tuile-sea/             # the procedural sea: its field, waves and shader
 │   ├── tuile-ui/              # on-screen controls (compass, tilt, zoom), no renderer
 │   ├── tuile-overlay/         # geometry a host hands a renderer to draw in the world
-│   ├── tuile-aerialways/      # aerial lifts from a GeoJSON document, stood on a ground, as overlay meshes
 │   │   — scenes
 │   ├── tuile-scene/           # the scene document: model, refusals, canonical form, digest, schema; no I/O
 │   │   ├── web/               # tuile-scene-web: the model for browsers and Node (wasm-bindgen), and the npm package for JS and TS
@@ -102,7 +101,6 @@ tuile-camera, tuile-ui, tuile-atmosphere, tuile-sea → tuile-core (renderer-agn
 tuile-cesium-ion, tuile-bing → tuile-core (+ terrain, planetary); the core does not know they exist
 tuile-scene      → tuile-atmosphere (its defaults, ranges and parameters); serde, schemars, yaml-rust2, sha2; specta behind the `types` feature
 tuile-scene-web, tuile-scene-python → tuile-scene — the package's whole surface, its code and declarations written by the binding macros
-tuile-aerialways → tuile-core, tuile-overlay, serde_json — no GPU, no I/O: the document comes in as text, the ground as a function
 tuile-wgpu       → tuile-core, tuile-atmosphere, tuile-sea, tuile-overlay, wgpu, texcomp ("gpu"), bytemuck
 tuile-viewer     → tuile-wgpu, tuile-planetary, tuile-camera, tuile-ui, winit; native fetchers and
                    foyer on native, tuile-web on wasm

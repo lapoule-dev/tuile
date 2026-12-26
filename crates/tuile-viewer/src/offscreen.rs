@@ -168,8 +168,6 @@ pub struct OffscreenStart {
     /// How finely each is refined, by asset: a scene's `detail`; 1 for
     /// the rest.
     pub tileset_detail: Vec<(i64, f64)>,
-    /// Aerial lifts to draw over the globe (`--aerialways`).
-    pub aerialways: Option<tuile_aerialways::Aerialways>,
 }
 
 impl std::fmt::Debug for OffscreenStart {
@@ -282,19 +280,11 @@ pub fn from_command_line(
         encode_level,
         clock,
         lighting,
-        aerialways,
         ..
     } = invocation
     else {
         return Ok(Asked::Help(crate::start::usage()));
     };
-    let aerialways = aerialways.and_then(|at| match crate::native::catalogued::bytes_at(&at) {
-        Ok(bytes) => crate::aerialways::read(&String::from_utf8_lossy(&bytes), &at),
-        Err(e) => {
-            tracing::warn!("the aerialways at {at} are not drawn: {e}");
-            None
-        }
-    });
     let identity = host.identity();
     let settings = match crate::import::start(
         &identity.config_section,
@@ -351,7 +341,6 @@ pub fn from_command_line(
         tilesets: taken.offered(Vec::new()),
         tilesets_on: taken.on.clone().unwrap_or_default(),
         tileset_detail: taken.detail,
-        aerialways,
     })))
 }
 
@@ -490,7 +479,6 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         tilesets_on: start.tilesets_on,
         tileset_detail: start.tileset_detail,
         tileset_filter: Default::default(),
-        aerialways: start.aerialways,
         keeps_choices: false,
     };
     let mut app = App::new(config, launch);

@@ -273,9 +273,6 @@ pub struct Start {
     /// the eye's readings are those of the latest frame the scan finished.
     /// One eye only.
     pub capture: Option<CaptureSettings>,
-    /// Aerial lifts drawn over the globe, as `--aerialways` draws them:
-    /// none unless a run asks.
-    pub aerialways: Option<tuile_aerialways::Aerialways>,
 }
 
 /// Midsummer noon over Greenwich, 2026: the sun high over Europe.
@@ -304,7 +301,6 @@ impl Start {
             pace: 0.0,
             air: tuile_atmosphere::AirTuning::default(),
             capture: None,
-            aerialways: None,
         }
     }
 
@@ -613,7 +609,6 @@ impl Headless {
                 tilesets: start.tilesets_offered.clone(),
                 tilesets_on: start.tilesets.clone(),
                 tileset_detail: start.tileset_detail.clone(),
-                aerialways: start.aerialways.clone(),
             },
             rig: start.eyes.rig(),
             profile: start.device.profile(),

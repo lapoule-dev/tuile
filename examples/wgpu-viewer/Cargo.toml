@@ -50,8 +50,6 @@ tokio = { workspace = true, features = ["net"] }
 tracing-subscriber = { workspace = true }
 tuile-cesium-ion = { version = "0.19.0", path = "../../crates/tuile-cesium-ion", features = ["proxy"] }
 tuile-viewer = { version = "0.19.0", path = "../../crates/tuile-viewer", features = ["control"] }
-# The lifts `examples/aerialways_shot` draws.
-tuile-aerialways = { version = "0.19.0", path = "../../crates/tuile-aerialways" }
 # The runner's telemetry, as the application's (`OTEL_EXPORTER_OTLP_ENDPOINT`,
 # `TUILE_PROFILING_ENDPOINT`): what measures its own overhead.
 metrics = "0.24"

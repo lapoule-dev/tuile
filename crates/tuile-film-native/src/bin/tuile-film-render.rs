@@ -186,13 +186,6 @@
 //!                         casts shadows and receives them when the look
 //!                         has any (--shadow), as the ribbon does
 //!   --relief-size <m>     its width (default 120)
-//!   --aerialways <file>   aerial lifts — cable cars, gondolas, chairlifts,
-//!                         drag lifts — from a GeoJSON document (the format:
-//!                         the tuile-aerialways crate's README), stood each
-//!                         frame on the ground it draws: pylons and stations
-//!                         lit, ropes in catenaries at least a pixel and a
-//!                         bit wide; with --shadow, all of them project
-//!                         their shadows
 //! ```
 //!
 //! A first argument ending in `.tuilepack` is one pack, opened alone: a
@@ -250,9 +243,8 @@ fn colours(
     Ok(())
 }
 
-/// The same shapes in every frame — `--ribbon`, `--marker` and `--relief` —
-/// and the lifts of `--aerialways`, made for each.
-struct Shapes(Vec<OverlayMesh>, Option<tuile_film::aerialways::Lifts>);
+/// The same shapes in every frame: `--ribbon` and `--marker`.
+struct Shapes(Vec<OverlayMesh>);
 
 /// `longitude,latitude,height`, in degrees and metres over the ellipsoid:
 /// where it is, and up there.
@@ -389,23 +381,8 @@ fn relief(point: &str, size: f64) -> Result<OverlayMesh, Error> {
 }
 
 impl Overlays for Shapes {
-    fn wants_ground(&self, frame: u32) -> bool {
-        self.1
-            .as_ref()
-            .is_some_and(|lifts| lifts.wants_ground(frame))
-    }
-
-    fn ground(&mut self, frame: u32, ground: &tuile_film::ground::Ground) {
-        if let Some(lifts) = self.1.as_mut() {
-            lifts.ground(frame, ground);
-        }
-    }
-
-    fn frame(&mut self, frame: u32, camera: &OverlayCamera, out: &mut Vec<OverlayMesh>) {
+    fn frame(&mut self, _: u32, _: &OverlayCamera, out: &mut Vec<OverlayMesh>) {
         out.extend(self.0.iter().cloned());
-        if let Some(lifts) = self.1.as_mut() {
-            lifts.frame(frame, camera, out);
-        }
     }
 }
 
@@ -732,16 +709,7 @@ async fn main() -> Result<(), Error> {
         None => observer,
     };
 
-    let mut shapes = Shapes(Vec::new(), None);
-    if let Some(path) = value("--aerialways") {
-        let document =
-            tuile_aerialways::Aerialways::from_geojson(&std::fs::read_to_string(&path)?)?;
-        let style = tuile_aerialways::Style {
-            shadows: order.look.shadow > 0.0,
-            ..tuile_aerialways::Style::default()
-        };
-        shapes.1 = Some(tuile_film::aerialways::Lifts::new(document, style));
-    }
+    let mut shapes = Shapes(Vec::new());
     if let Some(points) = value("--ribbon") {
         shapes.0.push(ribbon(
             &points,
