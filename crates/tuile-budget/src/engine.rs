@@ -728,7 +728,7 @@ fn backoff(policy: FailurePolicy, failures: u32, why: Failure) -> Micros {
     match policy {
         FailurePolicy::RetryBackoff { first, max } => match why {
             Failure::Permanent => max,
-            Failure::Transient => {
+            Failure::Transient | Failure::UnderWay => {
                 let shift = failures.saturating_sub(1).min(30);
                 Micros(first.0.saturating_mul(1 << shift).min(max.0))
             }

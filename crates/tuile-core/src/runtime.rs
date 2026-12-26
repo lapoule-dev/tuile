@@ -1598,9 +1598,12 @@ impl State {
                 }
                 crate::det!("load_err", resource = format!("{r:?}"));
                 tracing::warn!(?r, "load failed: {e}");
-                self.budget.on_failed(r, gen, Failure::Transient);
-                self.events
-                    .push(BudgetEvent::Failed(r, gen, Failure::Transient));
+                let why = match e {
+                    LoadError::UnderWay(_) => Failure::UnderWay,
+                    LoadError::Failed(_) | LoadError::BadTag(_) => Failure::Transient,
+                };
+                self.budget.on_failed(r, gen, why);
+                self.events.push(BudgetEvent::Failed(r, gen, why));
                 let _ = tx.unbounded_send(ServerMessage::Error {
                     resource: Some(r),
                     message: e.to_string(),
@@ -4180,6 +4183,38 @@ mod tests {
         }
         fn level(&self, id: TileId) -> u32 {
             self.0.level(id)
+        }
+    }
+
+    /// **A load that is only late is told apart from one that failed.**
+    #[test]
+    fn a_load_under_way_is_told_apart() {
+        let budget = roomy();
+        let meter: SharedMeter = Arc::new(Mutex::new(BudgetMeter::new(&budget)));
+        let mut state = State::new(
+            Config::default(),
+            Budget::new(budget).expect("budget"),
+            meter,
+        );
+        let (tx, _rx) = futures_channel::mpsc::unbounded();
+        for (error, why) in [
+            (LoadError::UnderWay("late".into()), Failure::UnderWay),
+            (LoadError::Failed("broken".into()), Failure::Transient),
+        ] {
+            let (r, gen) = (ResourceId::Mesh(TileId(3)), Generation(1));
+            let (handle, _) = AbortHandle::new_pair();
+            state.in_flight.insert(
+                r,
+                Flight {
+                    gen,
+                    handle,
+                    ground: true,
+                    started: Micros::ZERO,
+                    local: false,
+                },
+            );
+            state.on_load_done((r, gen, Err(error)), &tx);
+            assert_eq!(state.events.pop(), Some(BudgetEvent::Failed(r, gen, why)));
         }
     }
 

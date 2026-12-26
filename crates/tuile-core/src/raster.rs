@@ -43,6 +43,11 @@ pub enum RasterError {
     /// variant and still folds such cases into `Image`.
     #[error("imagery provider: {0}")]
     Provider(String),
+    /// The tile is not here yet and is still being fetched: whoever asks
+    /// again may find it. Not a failure of the tile: nobody said that it
+    /// cannot be had.
+    #[error("still under way: {0}")]
+    UnderWay(String),
 }
 
 /// Address of an imagery tile in its provider's quadtree.

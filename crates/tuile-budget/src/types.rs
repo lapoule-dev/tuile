@@ -430,5 +430,8 @@ crate::labelled::labelled! {
         Transient => "transient",
         /// Not worth retrying soon (404, undecodable payload).
         Permanent => "permanent",
+        /// Nobody said that it failed: it is only not here yet. Retried as a
+        /// transient failure is.
+        UnderWay => "under_way",
     }
 }

@@ -711,9 +711,16 @@ impl BudgetStats {
         for (_, n) in self.starts.iter() {
             n.into_iter().for_each(|x| put(u64::from(x)));
         }
-        for (_, [a, b]) in self.failures.iter() {
+        for (_, [a, b, _]) in self.failures.iter() {
             put(u64::from(a));
             put(u64::from(b));
+        }
+        // Only when a load was late: a digest without one is the one it was
+        // before that kind existed.
+        if self.failures.iter().any(|(_, [_, _, late])| late > 0) {
+            for (_, [_, _, late]) in self.failures.iter() {
+                put(u64::from(late));
+            }
         }
         for (_, n) in self
             .wasted_starts

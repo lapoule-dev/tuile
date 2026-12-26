@@ -931,7 +931,7 @@ impl std::fmt::Debug for SubstituteImagery {
 
 /// What every asker of one imagery tile is answered: the coord served and its
 /// texture, or why there is none.
-type ImageryAnswer = Result<(ImageryCoord, Arc<DecodedTexture>), String>;
+type ImageryAnswer = Result<(ImageryCoord, Arc<DecodedTexture>), LoadError>;
 
 /// The imagery tiles being fetched, by imagery generation and coord, with
 /// whoever else is waiting for each.
@@ -956,7 +956,7 @@ impl<K, A> Default for InFlight<K, A> {
 type ImageryInFlight = InFlight<(u64, ImageryCoord), ImageryAnswer>;
 
 /// What every asker of one terrain tile is answered: its mesh, or why not.
-type TerrainAnswer = Result<Arc<tuile_terrain::QuantizedMesh>, String>;
+type TerrainAnswer = Result<Arc<tuile_terrain::QuantizedMesh>, LoadError>;
 
 /// The terrain tiles being fetched or built, by coord.
 type TerrainInFlight = InFlight<TileCoord, TerrainAnswer>;
@@ -1315,7 +1315,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         loop {
             match fetching.join(key) {
                 Turn::Wait(answer) => match answer.await {
-                    Ok(answer) => return answer.map_err(LoadError::Failed),
+                    Ok(answer) => return answer,
                     Err(futures_channel::oneshot::Canceled) => {
                         orphaned = true;
                         continue;
@@ -1330,12 +1330,9 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                         key,
                         orphans: Some(&m.imagery_shared_aborted),
                     };
-                    let answer = self.fetch_imagery_once(lane, c).await.map_err(|e| match e {
-                        LoadError::Failed(why) => why,
-                        other => other.to_string(),
-                    });
+                    let answer = self.fetch_imagery_once(lane, c).await;
                     lead.finish(&answer);
-                    return answer.map_err(LoadError::Failed);
+                    return answer;
                 }
             }
         }
@@ -1513,7 +1510,13 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
             Err(RasterError::Fetch(FetchError::NotFound(_))) if lane.leaves_out_absent() => {
                 Err(LoadError::Failed(ABSENT_EVERYWHERE.to_owned()))
             }
-            Err(e) => Err(LoadError::Failed(format!("imagery {c:?}: {e}"))),
+            Err(e) => {
+                let why = format!("imagery {c:?}: {e}");
+                Err(match e {
+                    RasterError::UnderWay(_) => LoadError::UnderWay(why),
+                    _ => LoadError::Failed(why),
+                })
+            }
         }
     }
 
@@ -1549,7 +1552,7 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
             loop {
                 match self.building.join(coord) {
                     Turn::Wait(answer) => match answer.await {
-                        Ok(answer) => return answer.map_err(LoadError::Failed),
+                        Ok(answer) => return answer,
                         Err(futures_channel::oneshot::Canceled) => continue,
                     },
                     Turn::Lead => {
@@ -1558,12 +1561,9 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                             key: coord,
                             orphans: None,
                         };
-                        let answer = self.terrain_mesh_once(coord).await.map_err(|e| match e {
-                            LoadError::Failed(why) => why,
-                            other => other.to_string(),
-                        });
+                        let answer = self.terrain_mesh_once(coord).await;
                         lead.finish(&answer);
-                        return answer.map_err(LoadError::Failed);
+                        return answer;
                     }
                 }
             }
@@ -2042,14 +2042,22 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
                 "MOSAIC MISMATCH: zip drops the surplus without a word"
             );
         }
+        // One that failed counts over one that is only late, wherever each is
+        // in the grid.
+        let absent = |why: &str| lane.leaves_out_absent() && why == ABSENT_EVERYWHERE;
+        let failed = fetched.iter().find_map(|got| match got {
+            Err(e @ LoadError::Failed(why)) if !absent(why) => Some(e.clone()),
+            _ => None,
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
         for (got, covers) in fetched.into_iter().zip(coverage) {
             let (served, texture) = match got {
                 // A side lane's tile absent all the way up: left out — the
                 // source floor covers a substitute's ground, a night tile's
                 // has no light. Never the source retried for it.
-                Err(LoadError::Failed(why))
-                    if lane.leaves_out_absent() && why == ABSENT_EVERYWHERE =>
-                {
+                Err(LoadError::Failed(why)) if absent(&why) => {
                     dropped += 1;
                     continue;
                 }
@@ -3196,6 +3204,97 @@ mod tests {
             .collect();
         assert!(textures.iter().all(|t| Arc::ptr_eq(t, &textures[0])));
         assert_eq!(loader.fetching.len(), 0, "nothing left in flight");
+    }
+
+    /// Imagery that is late everywhere, and cannot be had where the column is
+    /// odd. It waits at a gate first, and notes what it is asked.
+    struct LateImagery {
+        gate: Arc<futures_util::lock::Mutex<()>>,
+        any_broken: bool,
+        asked: Mutex<Vec<ImageryCoord>>,
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    impl raster::ImageryProvider for LateImagery {
+        fn tiling_scheme(&self) -> raster::TilingScheme {
+            raster::TilingScheme::geographic()
+        }
+
+        async fn fetch_tile_bytes(
+            &self,
+            coord: ImageryCoord,
+        ) -> Result<tuile_core::fetch::Fetched<bytes::Bytes>, raster::RasterError> {
+            self.asked.lock().expect("asked").push(coord);
+            let _open = self.gate.lock().await;
+            Err(if self.any_broken && coord.x % 2 == 1 {
+                raster::RasterError::Provider("broken".into())
+            } else {
+                raster::RasterError::UnderWay("late".into())
+            })
+        }
+    }
+
+    fn late_loader(any_broken: bool) -> PlanetaryLoader<NoTerrain, LateImagery> {
+        let scheme = GeographicTilingScheme::default();
+        PlanetaryLoader {
+            terrain: NoTerrain,
+            imagery: LateImagery {
+                gate: Arc::default(),
+                any_broken,
+                asked: Mutex::default(),
+            },
+            scheme,
+            opts: GlobeOptions::default(),
+            cache: Mutex::new(ImageryCache::new(64)),
+            meshes: Mutex::new(MeshCache::new(8)),
+            fetching: ImageryInFlight::default(),
+            substitute: None,
+            night: None,
+            building: TerrainInFlight::default(),
+            changes: store_log::StoreLog::default(),
+            availability: Arc::new(tuile_terrain::Availability::default()),
+            provenance: Arc::default(),
+            heights: Arc::new(TerrainHeights::new(scheme)),
+            offload: offload::inline(),
+        }
+    }
+
+    /// **A late tile is under way for everyone who waits for it**: the kind
+    /// is not lost where one fetch answers several askers.
+    #[test]
+    fn a_slow_tile_is_under_way_for_all_who_wait() {
+        let loader = late_loader(false);
+        let gate = Arc::clone(&loader.imagery.gate);
+        let answers = futures_executor::block_on(async {
+            let closed = gate.lock().await;
+            let askers =
+                futures_util::future::join_all((0..3).map(|_| loader.fetch_imagery(SHARED)));
+            futures_util::future::join(askers, async { drop(closed) })
+                .await
+                .0
+        });
+        assert_eq!(loader.imagery.asked.lock().expect("asked").len(), 1);
+        for answer in answers {
+            assert!(matches!(answer, Err(LoadError::UnderWay(_))), "{answer:?}");
+        }
+    }
+
+    /// **A drape with a tile that failed has failed**, although one before it
+    /// is only late: a retry cannot make it whole.
+    #[test]
+    fn a_real_failure_counts_over_a_slow_tile() {
+        for any_broken in [false, true] {
+            let loader = late_loader(any_broken);
+            let drape = futures_executor::block_on(loader.compose(ground_id(), LayerId(0), 9));
+            let asked = loader.imagery.asked.lock().expect("asked").clone();
+            assert_eq!(asked[0].x % 2, 0, "a late one comes first: {asked:?}");
+            assert!(asked.iter().any(|c| c.x % 2 == 1), "{asked:?}");
+            match drape {
+                Err(LoadError::Failed(_)) => assert!(any_broken),
+                Err(LoadError::UnderWay(_)) => assert!(!any_broken),
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     /// **A shared fetch aborted with its leader is counted, and so is its
