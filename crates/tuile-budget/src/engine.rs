@@ -1259,7 +1259,7 @@ impl Budget {
             now, &eff, &jobs, &picked, tiles, coarsening, wants, d, &mut st,
         );
 
-        self.say_awaited(now, wants, tiles, d);
+        self.say_awaited(now, &jobs, wants, tiles, d);
 
         self.pass_done(Pass::Deliver, &mut counted, &mut st);
         // 8. The upload plan (`picked` lent for its order by group).

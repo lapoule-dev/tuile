@@ -35,7 +35,7 @@ use std::time::Duration;
 use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 
 use super::config::OriginBackoff;
-use super::types::{Class, LayerId, Micros, ResourceId};
+use super::types::{Class, Failure, LayerId, Micros, ResourceId};
 
 /// Where a resource comes from, as far as reachability goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,6 +80,8 @@ struct Down {
 struct Health {
     /// Failed network loads in a row.
     failures: u32,
+    /// One of them did fail: they were not all only late.
+    has_failed: bool,
     /// Boxed: an origin that fails once in a while (most) keeps a small
     /// entry; the backoff's state is made only when it goes down.
     down: Option<Box<Down>>,
@@ -129,7 +131,7 @@ impl Origins {
 
     /// A network load of `o` failed at `now`. After `down_after` in a row
     /// `o` is down; its first probe may start at once.
-    pub fn failed(&mut self, o: Origin, now: Micros, p: &OriginBackoff) {
+    pub fn failed(&mut self, o: Origin, why: Failure, now: Micros, p: &OriginBackoff) {
         if self.get(o).is_none() {
             self.by.push((o, Health::default()));
         }
@@ -137,6 +139,7 @@ impl Origins {
             return;
         };
         h.failures = h.failures.saturating_add(1);
+        h.has_failed |= why != Failure::UnderWay;
         if h.failures >= p.down_after && h.down.is_none() {
             let delays = ExponentialBuilder::new()
                 .with_min_delay(duration(p.probe_first))
@@ -163,6 +166,12 @@ impl Origins {
         self.by.swap_remove(i).1.down.is_some()
     }
 
+    /// Whether a load of `o` has failed since `o` last answered, rather than
+    /// having been only late.
+    pub fn has_failed(&self, o: Origin) -> bool {
+        self.get(o).is_some_and(|h| h.has_failed)
+    }
+
     /// How many origins are down.
     pub fn down(&self) -> usize {
         self.by.iter().filter(|(_, h)| h.down.is_some()).count()
@@ -186,17 +195,17 @@ mod tests {
     fn an_origin_is_down_after_failures_in_a_row_and_up_on_its_first_answer() {
         let mut os = Origins::default();
         let t = Micros::from_secs(1);
-        os.failed(O, t, &P);
-        os.failed(O, t, &P);
+        os.failed(O, Failure::Transient, t, &P);
+        os.failed(O, Failure::Transient, t, &P);
         assert!(!os.blocks(O, t), "two failures: still up");
-        os.failed(O, t, &P);
+        os.failed(O, Failure::Transient, t, &P);
         assert!(!os.blocks(O, t), "down, and the first probe is due at once");
         os.started(O, t, &P);
         assert!(os.blocks(O, t), "a probe in its delay");
         assert!(!os.blocks(Origin::Layer(LayerId(0)), t), "another origin");
         assert!(os.answered(O), "the answer of a down origin is its signal");
         assert!(!os.blocks(O, t));
-        os.failed(O, t, &P);
+        os.failed(O, Failure::Transient, t, &P);
         assert!(
             !os.answered(O),
             "an origin that was not down signals nothing"
@@ -208,7 +217,7 @@ mod tests {
         let delays = || {
             let mut os = Origins::default();
             for _ in 0..P.down_after {
-                os.failed(O, Micros::ZERO, &P);
+                os.failed(O, Failure::Transient, Micros::ZERO, &P);
             }
             let mut now = Micros::ZERO;
             let mut out = Vec::new();
