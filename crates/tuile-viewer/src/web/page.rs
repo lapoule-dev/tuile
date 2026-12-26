@@ -217,9 +217,10 @@ fn start_viewer_with(
         // A page has no file to record into from the start: a recording is
         // asked for ([`WebViewer::record`]), made in memory, and handed back
         // as bytes. Its pictures are a page's: few and small.
+        // No tape to fly either: a page replays nothing from the start.
         record: crate::recording::RecordSettings {
-            path: None,
             pictures: crate::recording::PictureSettings::for_a_page(),
+            ..Default::default()
         },
         tilesets: offered,
         tilesets_on,
