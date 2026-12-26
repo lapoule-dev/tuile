@@ -32,7 +32,7 @@ pub use expr::{Degrees, Expr};
 pub use look::Look;
 pub use path::Path;
 pub use sky::{Sky, Switch};
-pub use source::{AssetService, Ground, Layer, LayerKind, Provider, Scheme, Tiles};
+pub use source::{AssetService, Ground, Layer, LayerKind, Provider, Scheme, Tiles, TilesetGround};
 pub use write::Digest;
 
 /// Read a document from its JSON notation.

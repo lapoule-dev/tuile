@@ -395,8 +395,26 @@ pub enum LayerKind {
     /// Pictures by tile, draped on the ground.
     Imagery,
     /// OGC 3D Tiles content, drawn over the globe: where it has content it
-    /// takes the ground's place, elsewhere the globe shows.
+    /// takes the ground's place, unless it says it stands on the ground
+    /// ([`TilesetGround`]); elsewhere the globe shows.
     Tileset,
+}
+
+/// What a tileset does to the ground under it: `ground:` of a `tileset`
+/// layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum TilesetGround {
+    /// Its content is the surface where it has content — a mesh of the
+    /// whole of it, the ground and what stands on it — and the ground under
+    /// it, drawn where its tiles have not arrived, is refined coarser. The
+    /// default.
+    #[default]
+    Replaced,
+    /// Its content stands on the ground — trees, buildings — and the ground
+    /// between them is refined as finely as anywhere else.
+    Kept,
 }
 
 /// A layer kind of the design that this version does not read is refused
@@ -444,6 +462,10 @@ pub struct Layer {
     /// stops at errors twice as large.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<f64>,
+    /// A tileset: whether the ground under it is `replaced` by its content
+    /// (the default) or `kept`, its content standing on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ground: Option<TilesetGround>,
 }
 
 pub(crate) const LAYER_LATER: &[(&str, &str)] = &[
@@ -491,10 +513,26 @@ impl Layer {
                 "a tileset's detail, more than 0",
             )?;
         }
+        if self.ground.is_some() && self.kind != LayerKind::Tileset {
+            return refuse(
+                &path.key("ground"),
+                ErrorKind::NotForThisKind {
+                    field: "ground".to_owned(),
+                    kind: "imagery",
+                },
+            );
+        }
         if let Some(credential) = &self.credential {
             check_credential(credential, &path.key("credential"))?;
         }
         Ok(())
+    }
+
+    /// A tileset: whether its content stands for the ground under it, as
+    /// the document says or by default — the engine's
+    /// `SourceOptions::covers_ground`.
+    pub fn replaces_ground(&self) -> bool {
+        self.ground.unwrap_or_default() == TilesetGround::Replaced
     }
 
     /// `layers`: each layer at its place, each name once.

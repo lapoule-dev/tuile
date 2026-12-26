@@ -75,6 +75,8 @@ layers:                               # the host's own pictures when there is no
     from: { url: "https://tiles.example/city/tileset.json" }   # or catalogue, or asset-service
     detail: 1.5                       # the host's screen-space error over 1.5; 1 by default
     visible: true                     # true by default
+    ground: replaced                  # its content is the surface there, the default;
+                                      # or kept: it stands on the ground (trees, buildings)
 sky:
   sun: real                           # or off, or { azimuth_deg: 250, elevation_deg: 8 }
   moon: real                          # or off

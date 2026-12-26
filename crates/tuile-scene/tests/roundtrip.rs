@@ -12,7 +12,9 @@ use tuile_scene::brought::Colour;
 use tuile_scene::camera::{Camera, Place, Pose};
 use tuile_scene::look::{Auto, Daylight, Exposure, GroundLight, WhiteBalance};
 use tuile_scene::sky::{Body, ConstantBody, Direction, Ephemeris, Sun};
-use tuile_scene::source::{AssetService, Ground, Layer, LayerKind, Provider, Scheme, Tiles};
+use tuile_scene::source::{
+    AssetService, Ground, Layer, LayerKind, Provider, Scheme, Tiles, TilesetGround,
+};
 use tuile_scene::{
     from_json, from_yaml, read, write, Air, At, Atmosphere, Authoring, Degrees, Document, Expr,
     Look, Preset, Sky, Switch, Time,
@@ -276,6 +278,7 @@ fn layers() -> impl Strategy<Value = Vec<Layer>> {
             attribution,
             visible: None,
             detail: None,
+            ground: None,
         });
     let tileset = (
         prop_oneof![
@@ -288,8 +291,12 @@ fn layers() -> impl Strategy<Value = Vec<Layer>> {
         proptest::option::of(any::<bool>()),
         proptest::option::of(0.01f64..16.0),
         proptest::option::of("[ -~]{0,24}"),
+        proptest::option::of(prop_oneof![
+            Just(TilesetGround::Replaced),
+            Just(TilesetGround::Kept)
+        ]),
     )
-        .prop_map(|(from, visible, detail, attribution)| Layer {
+        .prop_map(|(from, visible, detail, attribution, ground)| Layer {
             name: String::new(),
             kind: LayerKind::Tileset,
             from,
@@ -297,6 +304,7 @@ fn layers() -> impl Strategy<Value = Vec<Layer>> {
             attribution,
             visible,
             detail,
+            ground,
         });
     prop::collection::vec(prop_oneof![imagery, tileset], 0..5).prop_map(|items| {
         items

@@ -584,6 +584,36 @@ fn a_tileset_layer_and_what_it_takes() {
     assert_eq!(e.kind.code(), "not-for-this-kind");
     let e = imagery("visible: false");
     assert!(matches!(e.kind, ErrorKind::NotInThisVersion { .. }), "{e}");
+    let e = imagery("ground: kept");
+    assert_eq!(e.path.pointer(), "/layers/0/ground");
+    assert_eq!(e.kind.code(), "not-for-this-kind");
+}
+
+#[test]
+fn a_tilesets_ground_is_replaced_or_kept() {
+    let tileset = |rest: &str| {
+        scene(&format!(
+            "layers:\n  - {{ name: trees, kind: tileset, from: {{ catalogue: trees }}, {rest} }}\n"
+        ))
+    };
+    for word in ["covered", "Kept", "standing"] {
+        let e = tileset(&format!("ground: {word}"));
+        assert_eq!(e.path.pointer(), "/layers/0/ground", "{word}");
+        assert!(
+            matches!(e.kind, ErrorKind::UnknownWord { .. }),
+            "{word}: {e}"
+        );
+    }
+    for form in ["true", "[kept]", "2"] {
+        let e = tileset(&format!("ground: {form}"));
+        assert_eq!(e.path.pointer(), "/layers/0/ground", "{form}: {e}");
+    }
+    let e = scene(
+        "layers:\n  - { name: a, kind: tileset, from: { catalogue: a } }\n  \
+         - { name: b, kind: imagery, from: { catalogue: b }, ground: replaced }\n",
+    );
+    assert_eq!(e.path.pointer(), "/layers/1/ground");
+    assert_eq!(e.kind.code(), "not-for-this-kind");
 }
 
 #[test]

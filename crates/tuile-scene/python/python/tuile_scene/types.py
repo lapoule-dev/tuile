@@ -445,7 +445,18 @@ The kinds of layer this version reads.
 
 - ``Literal['imagery']``: Pictures by tile, draped on the ground.
 
-- ``Literal['tileset']``: OGC 3D Tiles content, drawn over the globe: where it has content it takes the ground's place, elsewhere the globe shows.
+- ``Literal['tileset']``: OGC 3D Tiles content, drawn over the globe: where it has content it takes the ground's place, unless it says it stands on the ground ([`TilesetGround`]); elsewhere the globe shows.
+"""
+
+
+TilesetGround: TypeAlias = Literal['replaced', 'kept']
+"""
+What a tileset does to the ground under it: `ground:` of a `tileset`
+layer.
+
+- ``Literal['replaced']``: Its content is the surface where it has content — a mesh of the whole of it, the ground and what stands on it — and the ground under it, drawn where its tiles have not arrived, is refined coarser. The default.
+
+- ``Literal['kept']``: Its content stands on the ground — trees, buildings — and the ground between them is refined as finely as anywhere else.
 """
 
 
@@ -459,6 +470,7 @@ Layer = TypedDict(
         'attribution': NotRequired[str],
         'visible': NotRequired[bool],
         'detail': NotRequired[float],
+        'ground': NotRequired[TilesetGround],
     },
     closed=True,
 )

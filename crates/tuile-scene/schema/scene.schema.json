@@ -537,6 +537,14 @@
         "from": {
           "$ref": "#/definitions/Provider"
         },
+        "ground": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TilesetGround"
+            }
+          ],
+          "description": "A tileset: whether the ground under it is `replaced` by its content\n(the default) or `kept`, its content standing on it."
+        },
         "kind": {
           "$ref": "#/definitions/LayerKind"
         },
@@ -566,7 +574,7 @@
         },
         {
           "const": "tileset",
-          "description": "OGC 3D Tiles content, drawn over the globe: where it has content it\ntakes the ground's place, elsewhere the globe shows.",
+          "description": "OGC 3D Tiles content, drawn over the globe: where it has content it\ntakes the ground's place, unless it says it stands on the ground\n([`TilesetGround`]); elsewhere the globe shows.",
           "type": "string"
         }
       ]
@@ -917,6 +925,21 @@
         "template"
       ],
       "type": "object"
+    },
+    "TilesetGround": {
+      "description": "What a tileset does to the ground under it: `ground:` of a `tileset`\nlayer.",
+      "oneOf": [
+        {
+          "const": "replaced",
+          "description": "Its content is the surface where it has content — a mesh of the\nwhole of it, the ground and what stands on it — and the ground under\nit, drawn where its tiles have not arrived, is refined coarser. The\ndefault.",
+          "type": "string"
+        },
+        {
+          "const": "kept",
+          "description": "Its content stands on the ground — trees, buildings — and the ground\nbetween them is refined as finely as anywhere else.",
+          "type": "string"
+        }
+      ]
     },
     "Time": {
       "additionalProperties": false,

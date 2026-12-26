@@ -405,3 +405,66 @@ fn tilesets_come_from_three_places_and_keep_their_order() {
     assert_eq!(scene.tilesets[2].visible, Some(false));
     assert_eq!(scene.tilesets[0].visible, None);
 }
+
+/// A tileset says whether the ground under it is replaced or kept; left
+/// out, it is replaced, as before the key existed.
+#[test]
+fn a_tileset_replaces_the_ground_unless_it_keeps_it() {
+    use tuile_scene::TilesetGround;
+    let document = from_yaml(
+        "\
+scene: 0
+layers:
+  - { name: face, kind: tileset, from: { url: \"https://tiles.example/face/tileset.json\" }, ground: replaced }
+  - { name: trees, kind: tileset, from: { url: \"https://tiles.example/trees/tileset.json\" }, ground: kept }
+  - { name: city, kind: tileset, from: { catalogue: example.city } }
+",
+    )
+    .unwrap();
+    let scene = document.compile();
+    let grounds: Vec<_> = scene.tilesets.iter().map(|t| t.ground).collect();
+    assert_eq!(
+        grounds,
+        [
+            Some(TilesetGround::Replaced),
+            Some(TilesetGround::Kept),
+            None
+        ]
+    );
+    let replaces: Vec<bool> = scene.tilesets.iter().map(|t| t.replaces_ground()).collect();
+    assert_eq!(replaces, [true, false, true]);
+    // Both notations carry it.
+    assert_eq!(from_json(&document.to_canonical_json()).unwrap(), document);
+    assert_eq!(from_yaml(&document.to_yaml()).unwrap(), document);
+    assert!(document.to_canonical_json().contains(r#""ground":"kept""#));
+}
+
+/// Every document written before the key existed keeps its meaning: each
+/// of its tilesets replaces the ground under it.
+#[test]
+fn every_existing_tileset_still_replaces_the_ground() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests");
+    let mut tilesets = 0;
+    for sub in ["examples", "shared"] {
+        for entry in std::fs::read_dir(format!("{dir}/{sub}")).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let document = match path.extension().and_then(|e| e.to_str()) {
+                Some("yaml") => from_yaml(&text),
+                Some("json") if !path.ends_with("digests.json") => from_json(&text),
+                _ => continue,
+            };
+            // The design's fragments are read where they are tested.
+            let Ok(document) = document else { continue };
+            for tileset in document.compile().tilesets {
+                assert_eq!(tileset.ground, None, "{}", path.display());
+                assert!(tileset.replaces_ground(), "{}", path.display());
+                tilesets += 1;
+            }
+        }
+    }
+    assert!(
+        tilesets >= 5,
+        "the fixtures' tilesets were read: {tilesets}"
+    );
+}
