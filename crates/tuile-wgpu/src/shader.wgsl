@@ -7,7 +7,8 @@ struct ViewUniform {
     view_proj: mat4x4f,
     // xyz = direction the light travels (normalized), w unused.
     sun_dir: vec4f,
-    // x = ambient amount, yzw unused.
+    // x = ambient amount, y = the diagnostic view, z = the tiles' outlines,
+    // w unused.
     params: vec4f,
     // Aerial perspective. Mirrors tuile_atmosphere::AerialPerspective field for
     // field; that crate owns the physics, this only spends it.
@@ -15,6 +16,14 @@ struct ViewUniform {
     // side has always had: `AerialPerspective` is a struct there too, and the
     // layout is unchanged — five `vec4f` at the same offsets.
     air: Air,
+    // How a steep face's imagery is read (`SteepFaces::uniform`, which says
+    // what each number is for): x and y = the cosines of the slopes the
+    // change starts and is whole at, z = the mip levels it is read coarser
+    // by, w = the grain's share of the brightness.
+    steep: vec4f,
+    // x, y = how many of the grain's coarse and fine cells a
+    // `GROUND_PERIOD_M` holds: whole numbers, so that it has no seam.
+    steep_cells: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: ViewUniform;
 
@@ -222,6 +231,22 @@ struct VsOut {
     @location(3) height: f32,
     // Where it is in the opening a surface leaves in the ground.
     @location(4) opening: vec4f,
+    // Where the fragment is on the ground itself, modulo `GROUND_PERIOD_M`
+    // on each ECEF axis: the same place whatever the render origin, for
+    // what is drawn fixed to the ground (a steep face's grain).
+    @location(5) fixed: vec3f,
+}
+
+// `prepare::GROUND_PERIOD_M`, and the lattice step it is counted in
+// (`tuile_core::stitch::LATTICE`).
+const GROUND_PERIOD_M: f32 = 4096.0;
+const GROUND_LATTICE_M: f32 = 4.0;
+
+/// The lattice point the tile's model is placed against, modulo
+/// `GROUND_PERIOD_M` (`prepare::ground_anchor`, in the fine row's `w`).
+fn ground_anchor() -> vec3f {
+    let a = bitcast<u32>(tile.fine.w);
+    return vec3f(f32(a & 1023u), f32((a >> 10u) & 1023u), f32((a >> 20u) & 1023u)) * GROUND_LATTICE_M;
 }
 
 @vertex
@@ -231,8 +256,10 @@ fn vs_main(in: VsIn) -> VsOut {
     // origin: a point two tiles share is the same bits from both.
     let own = stitched(in.position, in.uv);
     out.opening = opening_at(own);
-    let world = vec4f((tile.model * vec4f(own, 1.0)).xyz + tile.fine.xyz, 1.0);
+    let placed = (tile.model * vec4f(own, 1.0)).xyz;
+    let world = vec4f(placed + tile.fine.xyz, 1.0);
     out.clip = view.view_proj * world;
+    out.fixed = placed + ground_anchor();
     out.normal = (tile.model * vec4f(unfolded_normal(in.normal), 0.0)).xyz;
     out.uv = in.uv;
     out.world = world.xyz;
@@ -253,7 +280,7 @@ fn vs_main(in: VsIn) -> VsOut {
 }
 /// thing left behind.
 fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32) -> vec4f {
-    return blend_layer(
+    return blend_layer_biased(
         dst,
         tex,
         base_samp,
@@ -263,7 +290,48 @@ fn layer(dst: vec4f, tex: texture_2d<f32>, uv: vec2f, slot: u32) -> vec4f {
         // The slot's crossfade weight: 1 but for a drape fading in over
         // the one it replaces (`tuile_core::raster::opacity_table`).
         imagery.fade[slot / 4u][slot % 4u],
+        steep_bias,
     );
+}
+
+// The imagery's mip bias for this fragment (`steepness`), set before the
+// layers are read.
+var<private> steep_bias: f32 = 0.0;
+
+/// How steep a face is, 0 (up to the slope the change starts at) to 1 (the
+/// one it is whole at, and steeper), from its normal and the local vertical.
+fn steepness(n: vec3f, up: vec3f) -> f32 {
+    return 1.0 - smoothstep(view.steep.y, view.steep.x, abs(dot(n, up)));
+}
+
+/// 0..1 for an integer cell, wrapped on `cells` a side.
+fn grain_hash(cell: vec3f, cells: f32) -> f32 {
+    let w = cell - cells * floor(cell / cells);
+    let h = vec3u(w) * vec3u(1597334677u, 3812015801u, 2798796415u);
+    var n = h.x ^ h.y ^ h.z;
+    n = (n ^ (n >> 15u)) * 2246822519u;
+    n = n ^ (n >> 13u);
+    return f32(n) / 4294967295.0;
+}
+
+/// Value noise in -1..1 at a ground place `p` (`VsOut::fixed`), `cells` of
+/// them to a `GROUND_PERIOD_M` and seamless over it.
+fn grain_at(p: vec3f, cells: f32) -> f32 {
+    let c = p * (cells / GROUND_PERIOD_M);
+    let i = floor(c);
+    let f = c - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let x00 = mix(grain_hash(i, cells), grain_hash(i + vec3f(1.0, 0.0, 0.0), cells), u.x);
+    let x10 = mix(grain_hash(i + vec3f(0.0, 1.0, 0.0), cells), grain_hash(i + vec3f(1.0, 1.0, 0.0), cells), u.x);
+    let x01 = mix(grain_hash(i + vec3f(0.0, 0.0, 1.0), cells), grain_hash(i + vec3f(1.0, 0.0, 1.0), cells), u.x);
+    let x11 = mix(grain_hash(i + vec3f(0.0, 1.0, 1.0), cells), grain_hash(i + vec3f(1.0, 1.0, 1.0), cells), u.x);
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 2.0 - 1.0;
+}
+
+/// A steep face's grain at `p`, about -1..1: the fine cells at half the
+/// weight of the coarse.
+fn grain(p: vec3f) -> f32 {
+    return (grain_at(p, view.steep_cells.x) + 0.5 * grain_at(p, view.steep_cells.y)) / 1.5;
 }
 
 /// Diagnostic views, selected by `view.params.y`. Zero is the real picture.
@@ -425,7 +493,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // know which case it is in.
     // `w` carries the covering-layer count, not opacity — see `blend_layer`.
     var ground = vec4f(albedo.rgb * first, 0.0);
+    // A steep face reads the imagery blurred and takes a grain instead
+    // (`view.steep`): the vertical is the Earth's, its centre the air's when
+    // there is one, as for a photograph's light below.
+    // A scene that is no planet has no vertical, and no face is steep.
+    var earth = view.air.earth;
+    if (atmosphere.shape.w != 0.0) {
+        earth = vec4f(atmosphere.centre.xyz + atmosphere.eye.xyz, atmosphere.centre.w);
+    }
+    var steep = 0.0;
+    if (earth.w > 0.0 && (view.steep.z > 0.0 || view.steep.w > 0.0)) {
+        steep = steepness(normalize(in.normal), normalize(in.world - earth.xyz));
+    }
+    steep_bias = view.steep.z * steep;
     //#IMAGERY_SAMPLES
+    // The grain given back where the blur took the photograph's detail:
+    // on the imagery draped over the ground only, never on content that
+    // owns its texturing (a wall, a photogrammetric mesh).
+    if (steep > 0.0 && ground.w > 0.0 && material.flags.y < 0.5) {
+        ground = vec4f(ground.rgb * (1.0 + view.steep.w * steep * grain(in.fixed)), ground.w);
+    }
     let layers = ground.w;
     // On the first pass the surface is opaque, whatever its layers did — the
     // base colour is behind them and there is nothing underneath to reveal. On a

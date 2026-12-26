@@ -480,6 +480,7 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         tilesets_on: start.tilesets_on,
         tileset_detail: start.tileset_detail,
         tileset_filter: Default::default(),
+        steep_faces: Default::default(),
         keeps_choices: false,
     };
     let mut app = App::new(config, launch);

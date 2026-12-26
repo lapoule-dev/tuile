@@ -148,6 +148,9 @@ pub struct ViewerConfig {
     /// each number the law's unless stated — the film's filter, the same
     /// numbers ([`tuile_atmosphere::baked`]).
     pub(crate) tileset_filter: tuile_atmosphere::baked::BakedFilter,
+    /// How the imagery of a steep face is read (`--steep-faces`, a page's
+    /// `steepFaces`): [`tuile_wgpu::SteepFaces`]'s own numbers unless stated.
+    pub(crate) steep_faces: tuile_wgpu::SteepFaces,
     /// Whether a switch — a tileset, the imagery compression — is kept for
     /// the next session; not by a headless run, which must leave the
     /// person's choice alone.
@@ -359,6 +362,8 @@ pub struct App {
     tilesets: tilesets::Tilesets,
     /// See [`ViewerConfig::tileset_filter`].
     tileset_filter: tuile_atmosphere::baked::BakedFilter,
+    /// See [`ViewerConfig::steep_faces`].
+    steep_faces: tuile_wgpu::SteepFaces,
     /// The session on its way up; `None` once it has arrived or failed.
     launch: Option<crate::launch::Launch>,
     /// Why the session could not start, once that is known.
@@ -601,6 +606,7 @@ impl App {
                 config.keeps_choices,
             ),
             tileset_filter: config.tileset_filter,
+            steep_faces: config.steep_faces,
             launch: Some(launch),
             failed: None,
             messages: messages::Messages::default(),

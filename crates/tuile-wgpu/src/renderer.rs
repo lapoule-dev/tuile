@@ -41,6 +41,16 @@ impl Default for ViewUniform {
     }
 }
 
+/// The view as the ground's shader reads it: the host's, then what the
+/// renderer was told once ([`TileRenderer::set_steep_faces`]).
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct GroundUniform {
+    view: ViewUniform,
+    /// [`crate::SteepFaces::uniform`]; zeroes read every photograph as it is.
+    steep: [[f32; 4]; 2],
+}
+
 /// Debug line vertex (bounding volumes).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -570,7 +580,7 @@ impl TileRenderer {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("tuile view uniform"),
-                contents: bytemuck::bytes_of(&ViewUniform::default()),
+                contents: bytemuck::bytes_of(&GroundUniform::default()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let sea_buf = gpu
@@ -729,6 +739,16 @@ impl TileRenderer {
         look: tuile_atmosphere::SkyLook,
     ) {
         self.sky.set_air(params, look);
+    }
+
+    /// How the imagery of a steep face is read, from the next frame on:
+    /// [`crate::SteepFaces::OFF`] until a host says.
+    pub fn set_steep_faces(&self, queue: &wgpu::Queue, steep: crate::SteepFaces) {
+        queue.write_buffer(
+            &self.view_buf,
+            std::mem::offset_of!(GroundUniform, steep) as u64,
+            bytemuck::bytes_of(&steep.uniform()),
+        );
     }
 
     /// What the tilesets drawn state of the filter on a surface whose

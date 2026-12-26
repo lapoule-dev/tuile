@@ -19,6 +19,7 @@ mod renderer;
 mod scene_light;
 mod sea_derive;
 mod sky;
+mod steep;
 mod surface;
 mod targets;
 mod tone;
@@ -55,6 +56,7 @@ pub use scene_light::{
     HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS, VIEW_REAL, VIEW_UNLIT,
 };
 pub use sky::{ecef_of, Atmosphere, AtmosphereConfig, Bodies, Lights, SkyFrame, SkyView};
+pub use steep::SteepFaces;
 pub use surface::{
     draw_to_surface, draw_to_texture, opaque_alpha, preferred_format, surface_format, After,
     FrameOnSurface, FrameOnTexture, FramePass, Over, Presented, SurfaceFormat, NOTHING_AFTER,
