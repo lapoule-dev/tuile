@@ -285,6 +285,12 @@ impl App {
     /// the eye is [`super::OVERLAY_REBASE_METRES`] from that origin, the set
     /// is packed again against the eye, to keep its f32 offsets short.
     ///
+    /// Grounded shapes are placed first, on the ground as last drawn
+    /// (`frame_host::OverlayLayers::set_grounded`): a shape placed again is
+    /// uploaded with the set, the new buffers made before the old are let
+    /// go, so the frame before shows it where it stood and the frame after
+    /// where it stands — never neither.
+    ///
     /// A faulty mesh is reported and the **previous** set stays on screen.
     /// The alternative is a frame with no overlays in it, which for a host
     /// whose HUD is an overlay is a frame with no HUD.
@@ -295,6 +301,16 @@ impl App {
         let Some(active) = self.active.as_mut() else {
             return;
         };
+        // The grounded shapes, placed on the ground as drawn before anything
+        // is uploaded: the surface read again only when the pump's revision
+        // moved, and only the shapes whose ground changed placed again.
+        if self.overlays.has_grounded() {
+            let revision = active.pump.revision();
+            if self.ground.1 != Some(revision) {
+                self.ground = (active.pump.drawn_surface(&self.ground.0), Some(revision));
+            }
+            self.overlays.place_on(&self.ground.0);
+        }
         let world = &mut active.world_overlay;
         if self.overlays.changed() {
             let meshes = self.overlays.taken();

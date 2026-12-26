@@ -400,6 +400,11 @@ pub struct App {
     overlays_made_of: Option<u64>,
     /// Moves each time the host's shapes in the world are set or rebased.
     shapes_revision: u64,
+    /// The ground as drawn, on the CPU, that the host's grounded shapes are
+    /// placed on (`ContentPump::drawn_surface`), and the pump's revision it
+    /// was read at: read again only when what is drawn may have changed,
+    /// and only while a grounded shape is set.
+    ground: (tuile_core::surface::Surface, Option<u64>),
     /// Whether the last frame presented a picture: when it did not, nothing
     /// waited for the display, and the next busy turn waits a refresh.
     presented_last: bool,
@@ -607,6 +612,7 @@ impl App {
             view_sends: demand::ViewSends::default(),
             overlays_made_of: None,
             shapes_revision: 0,
+            ground: (tuile_core::surface::Surface::default(), None),
             presented_last: false,
             touches: touch::Touches::default(),
             script: script::TouchScript::from_environment(),
