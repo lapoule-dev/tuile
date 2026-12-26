@@ -195,6 +195,7 @@ impl App {
                 self.views.detail =
                     (times.is_finite() && times > 0.0).then_some(times.clamp(0.25, 4.0));
             }
+            #[cfg(target_arch = "wasm32")]
             Command::Margin(degrees) => {
                 self.views.margin = if degrees.is_finite() {
                     degrees.clamp(0.0, 45.0).to_radians()
