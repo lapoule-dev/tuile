@@ -80,6 +80,7 @@ is a canvas. It resolves once the viewer draws.
 | `view` | Where the eye opens: `lon`, `lat`, `altitude`, and optionally `heading` and `pitch`. Without it, where the last viewer of this `name` on this site was left. |
 | `maxAltitude` | The highest the eye may go, metres above the ellipsoid (`1` to `1e8`). A zoom out slows into it; a `view`, `setView` or `flyTo` above it is held to it. By default twice the distance at which the whole globe fits the view: 36 043 km. |
 | `ui` | Whether the compass, zoom controls and menu are drawn (`true` by default). |
+| `refiningIndicator` | Whether the small corner indicator is drawn while the view still shows coarser tiles (`true` by default). |
 | `attribution` | The bottom corner of the caption — whose pictures are on screen, and the last thing the viewer said: `bottom-right` (the default) or `bottom-left`. |
 | `showUnsupportedMessage` | Whether a viewer that cannot draw says so in the container (`true` by default). |
 | `rememberView` | Whether a viewer created without `view` opens where the last one was left, kept in the site's local storage (`true` by default). |

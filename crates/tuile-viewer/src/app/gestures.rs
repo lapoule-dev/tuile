@@ -171,6 +171,9 @@ impl App {
         if indicator.opacity <= 0.0 {
             return None;
         }
+        if indicator.style == Style::Refining && !self.refining_indicator {
+            return None;
+        }
         let ui = self.ui_frame();
         let turn = self
             .stats
