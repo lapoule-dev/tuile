@@ -451,6 +451,16 @@ camera: { use: my-rig, with: { stiffness: 0.8 }, subject: { series: flight } }
 - **A host that links Rust** may register a native implementation of the
   same interface under the same digest-named contract, for speed. It is the
   same interface: native code gets no more than a module does.
+- **Beyond these interfaces, a host may register an extension**
+  (`extensions.md`): statically linked code, named in a scene by an
+  identifier and a major version, that contributes geometry the engine
+  places and draws, or a **picture pass** — one WGSL function the engine
+  calls for each pixel, in a slot of the frame it owns, and composes over
+  the picture. That is more than a module gets, and only a host's linked
+  code gets it: a module never contributes a picture pass. The extension
+  records no GPU command, creates no GPU object and chooses no blend,
+  target or order; the engine owns the pass, the bindings, the composition,
+  the budget's bytes and the film's exactness.
 
 ### The extension interfaces
 
@@ -475,7 +485,10 @@ A `layer` module returns **geometry, not drawing**: the engine draws it,
 with its depth, its light, its budget and its precision rules. That is what
 keeps a custom layer correct on every host and inside the memory envelope,
 and it is the line this design holds: an author may replace what is
-computed, never how the engine draws or what it loads.
+computed, never how the engine draws or what it loads. The one widening is
+a host's extension picture pass (above, and `extensions.md`): it composes
+over the picture through a pass the engine owns, and still decides nothing
+of how the engine draws the rest or what it loads.
 
 ### Your own layer
 
@@ -1501,7 +1514,7 @@ else is public to it.
 | call path functions and assemble a camera | a camera expression; a missing operator is added to the algebra |
 | build a view state, a traversal, a selection | nothing: the player's work |
 | read the frame's light or air to restyle its own drawing | `lit` and `air` on a layer |
-| register a drawing callback that reaches the renderer | a `layer` module or traced layer that returns geometry (section 5b) |
+| register a drawing callback that reaches the renderer | a `layer` module or traced layer that returns geometry (section 5b), or a host's extension whose geometry or picture pass the engine draws (`extensions.md`) |
 | hand the film its own order of what enters each frame | a scene, sampled |
 
 An author's own code is not a way around this. It comes by the three
@@ -1510,9 +1523,11 @@ traced function is the algebra, sampled data is data, and a module is
 called with the language's values and returns them. A custom layer returns
 geometry and the engine draws it. What a host may not do is draw by itself
 inside the engine's frame, read the engine's internals, or decide what is
-loaded.
+loaded. A host's extension does none of the three: its geometry is drawn by
+the engine, and its picture pass is a function the engine calls inside a
+pass it owns (the fence below).
 
-### The one exception, and its fence
+### The exceptions, and their fences
 
 `beside` (section 8) lets a browser page's own layer framework draw at a
 place in the order. It exists for interoperation with existing web
@@ -1520,6 +1535,20 @@ visualisations, it is a browser capability a document must declare in
 `needs`, and it gives that framework a view and a depth — not the engine's
 internals. A film, a phone and a headset do not have it, so a scene that
 must play everywhere cannot depend on it.
+
+A host's extension (`extensions.md`) is the second door, fenced
+differently: it runs inside the engine on every host, film included, and
+is declared in the document like everything else (in `define`, used as a
+layer of `kind: extension`), so a host that lacks it refuses the scene and
+names it. What it may contribute is a closed list — geometry the engine
+places and draws, and a picture pass: one WGSL function under a stated
+profile, which the engine checks when the extension is registered, calls
+for each pixel in a slot it owns (after what stands in the air, before what
+is over it, before the local tone), and composes over the picture. It
+records no GPU command, creates no GPU object, binds nothing, writes no
+depth, reads no internals and decides nothing of what is loaded; every byte
+it uses is the engine's to create and to charge, and a film fails a frame
+on which it is not ready.
 
 ### How it is enforced
 
