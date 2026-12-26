@@ -1193,7 +1193,7 @@ impl App {
             crate::desktop::progress(&crate::desktop::Progress {
                 tiles: u32::try_from(rendered).unwrap_or(u32::MAX),
                 bare: u32::try_from(resolution.bare).unwrap_or(u32::MAX),
-                loading: u32::try_from(s.requested).unwrap_or(u32::MAX),
+                loading: s.requested,
                 in_flight: budget
                     .0
                     .as_ref()
