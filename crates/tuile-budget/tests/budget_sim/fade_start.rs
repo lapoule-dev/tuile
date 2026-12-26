@@ -258,16 +258,30 @@ fn hands(start: FadeStart, fade: Option<Micros>) -> [(&'static str, Measure); 4]
     ]
 }
 
-/// The same hand, stopped after each of several times of tilt and turn,
-/// the ten seconds after each stop counted: whether a picture is late at
-/// the instant of one stop is the network's luck, and no law of the fade.
+/// The tilt and turn, carried onward over ground it has not seen: the
+/// point it looks at moves ahead a tenth of its distance a second. Over
+/// the ground it sweeps again and again, the pictures land while the hand
+/// still moves (a tile a level coarse waits from its level's change, not
+/// its place's); at the leading edge some are always on their way.
+fn tilt_and_turn_onward(t: f64) -> Camera {
+    let c = tilt_and_turn(t);
+    Camera {
+        x: c.x + home_dist() / 10.0 * t,
+        ..c
+    }
+}
+
+/// The hand carried onward, stopped after each of several times of tilt
+/// and turn, the ten seconds after each stop counted: whether a picture is
+/// late at the instant of one stop is the network's luck, and no law of
+/// the fade.
 fn stops(start: FadeStart) -> Vec<(f64, Measure)> {
     [5.0, 6.0, 7.0, 8.0, 10.0, 12.0]
         .into_iter()
         .map(|secs| {
             let mut sim = settled(start, None);
-            let _ = measure(&mut sim, secs, &tilt_and_turn);
-            let stop = tilt_and_turn(secs);
+            let _ = measure(&mut sim, secs, &tilt_and_turn_onward);
+            let stop = tilt_and_turn_onward(secs);
             (secs, measure(&mut sim, 10.0, &|_| stop))
         })
         .collect()
@@ -383,8 +397,9 @@ fn fade_start_report() {
 /// the pictures that land once it has stopped, or on ground it jumped to,
 /// still fade in, each mesh in one fade at a time and never from a
 /// picture as sharp or sharper. A stop after which nothing lands late has
-/// nothing to fade: the hand is stopped at several instants, every stop
-/// with a late picture fades it, and most of them have one.
+/// nothing to fade: the hand, carried onward over ground it has not seen,
+/// is stopped at several instants, every stop with a late picture fades
+/// it, and most of them have one.
 /// Red where a fade is asked of every change: the same hands keep most of
 /// the screen inside a fade for as long as they move (lapoule-dev/tuile#449).
 #[test]
