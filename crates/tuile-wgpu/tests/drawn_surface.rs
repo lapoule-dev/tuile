@@ -279,3 +279,83 @@ fn contents_are_kept_only_when_asked() {
         "what is drawn is said either way"
     );
 }
+
+/// A shape stood on the ground is placed on what the pump draws, from the
+/// copy every ground mesh keeps for its stitches — no content kept beside it
+/// — and placed again on the parent when the drawn child is evicted: ten
+/// metres above the drawn triangles at every vertex, before and after.
+#[test]
+fn a_grounded_mesh_stands_on_the_drawn_ground_from_the_kept_copy() {
+    use tuile_overlay::ground::{GroundedMesh, HeightReference, Placer};
+    use tuile_overlay::OverlayMesh;
+    let Some(gpu) = gpu() else { return };
+    let source = HeightfieldSource::new(Relief, 16);
+    let (parent, child) = (coord(13), coord(14));
+    let (parent_content, child_content) = (content(&source, parent), content(&source, child));
+    let (parent_kept, child_kept) = (parent_content.clone(), child_content.clone());
+
+    let mut pump = ContentPump::new(DVec3::ZERO);
+    let mut stream = Scripted::new([
+        mesh(id(parent), 1, parent_content),
+        mesh(id(child), 2, child_content),
+        select(vec![exact(id(child))], 1),
+    ]);
+    pump.pump(&mut stream, &gpu, FrameDeadline::UNBOUNDED);
+    let _ = pump.resolve(&gpu);
+    assert_eq!(pump.resident_contents().count(), 0, "no content kept");
+
+    // A ribbon of twenty vertices across the child, stated 10 m up.
+    let at: Vec<(f64, f64)> = places(child).into_iter().step_by(19).take(20).collect();
+    let ecef =
+        |(lon, lat): (f64, f64), height: f64| geodetic_to_ecef(Geodetic { lon, lat, height });
+    let origin = ecef(at[0], 0.0);
+    let ribbon = GroundedMesh {
+        mesh: OverlayMesh {
+            origin_ecef: origin.to_array(),
+            positions: at
+                .iter()
+                .map(|p| (ecef(*p, 10.0) - origin).as_vec3().to_array())
+                .collect(),
+            colors: vec![[1.0; 4]; at.len()],
+            ..Default::default()
+        },
+        heights: vec![HeightReference::Ground; at.len()],
+        anchors: Vec::new(),
+    };
+    let mut placer = Placer::default();
+    placer.set("ribbon", vec![ribbon]).expect("whole");
+    let check = |placer: &Placer, drawn: &DecodedTileContent| {
+        let placed = placer.meshes().next().expect("placed");
+        let o = DVec3::from_array(placed.origin_ecef);
+        let mut worst = 0.0f64;
+        for p in &placed.positions {
+            let g = ecef_to_geodetic(o + DVec3::from_array(p.map(f64::from)));
+            let under = brute_force(drawn, g.lon, g.lat).expect("covered");
+            worst = worst.max((g.height - under - 10.0).abs());
+        }
+        // The drawn triangles to a millimetre, f32 offsets included.
+        assert!(
+            worst < 2e-3,
+            "{worst} m off ten metres above the drawn ground"
+        );
+    };
+
+    let surface = pump.drawn_surface(&tuile_core::surface::Surface::default());
+    assert_eq!(
+        surface.len(),
+        2,
+        "both ground meshes answer from their copies"
+    );
+    assert!(placer.place(&surface, None));
+    check(&placer, &child_kept);
+
+    let mut stream = Scripted::new([ServerMessage::Evict {
+        resources: vec![ResourceId::Mesh(id(child))],
+    }]);
+    pump.pump(&mut stream, &gpu, FrameDeadline::UNBOUNDED);
+    let _ = pump.resolve(&gpu);
+    let after = pump.drawn_surface(&surface);
+    assert!(after.version() > surface.version());
+    assert!(placer.place(&after, None), "placed again on the parent");
+    check(&placer, &parent_kept);
+}

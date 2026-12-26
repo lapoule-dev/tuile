@@ -455,8 +455,9 @@ pub struct PreparedTile {
     pub(crate) edges: tuile_core::stitch::Edges,
     pub(crate) cell: Option<(u32, u64, u64)>,
     /// The meshes as they came, normals included: what a mesh that gains
-    /// vertices on an edge is made again from.
-    source: Vec<DecodedMesh>,
+    /// vertices on an edge is made again from — and what the drawn surface
+    /// is answered from on the CPU, shared ([`Self::kept_meshes`]).
+    source: Arc<[DecodedMesh]>,
     /// How the tile is stitched: see [`Self::restitch`].
     stitching: Stitching,
     /// Whether what the tile draws is ground no finer tile drawn is on:
@@ -655,8 +656,18 @@ impl PreparedTile {
     /// Tiles tile, which is not ground — has no use for them, and the copy
     /// is not charged for it (`DecodedTileContent::cost_held`).
     pub(crate) fn forget_source(&mut self) {
-        self.source = Vec::new();
+        self.source = Vec::new().into();
         self.cell = None;
+    }
+
+    /// The meshes as they came, kept for the tile's stitches and charged
+    /// with it (`mesh_bytes` in the pump), with the origin and the
+    /// transform their positions are about: `None` for a tile that keeps no
+    /// copy (not ground). Shared, never copied: what the drawn surface is
+    /// answered from on the CPU (`tuile_core::surface::Surface::with_kept`)
+    /// at no memory of its own.
+    pub fn kept_meshes(&self) -> Option<(&Arc<[DecodedMesh]>, DVec3, Mat4)> {
+        (!self.source.is_empty()).then_some((&self.source, self.origin_ecef, self.transform_local))
     }
 
     /// Whether the tile keeps the meshes as they came, for its stitches.
@@ -668,7 +679,7 @@ impl PreparedTile {
     /// pieces it draws beside finer tiles (`tuile_core::stitch::plan_cut`):
     /// `None` for a tile of several meshes, or of none kept, drawn whole.
     pub(crate) fn cut_source(&self) -> Option<&DecodedMesh> {
-        match self.source.as_slice() {
+        match &*self.source {
             [mesh] => Some(mesh),
             _ => None,
         }
@@ -715,7 +726,7 @@ impl PreparedTile {
             let lattice = self.rebased_to.get();
             let fine = fine_row(self.fine_for.get());
             let opened = self.opened.get();
-            for (prepared, mesh) in self.meshes.iter_mut().zip(&self.source) {
+            for (prepared, mesh) in self.meshes.iter_mut().zip(self.source.iter()) {
                 // Cut: each piece placed by its own origin, made before the
                 // pieces or the whole mesh it replaces are let go.
                 let pieces: Vec<PieceDraw> = match &plan.cut {
@@ -1090,7 +1101,7 @@ impl PreparedTile {
             }
         };
         self.gpu_bytes += charged;
-        for (prepared, mesh) in self.meshes.iter_mut().zip(&self.source) {
+        for (prepared, mesh) in self.meshes.iter_mut().zip(self.source.iter()) {
             let (bgs, bufs) = materials(gpu, mesh, &self._textures, &passes, levels, sea, place);
             prepared.material_bgs = bgs;
             prepared._material_bufs = bufs;
@@ -1419,7 +1430,7 @@ pub(crate) fn prepare_in(
         tile_buf,
         edges,
         cell,
-        source,
+        source: source.into(),
         alone: false,
         stitching: Stitching::default(),
         origin_ecef: content.local_origin_ecef,
