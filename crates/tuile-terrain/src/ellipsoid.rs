@@ -59,6 +59,7 @@ impl Ellipsoid {
             extensions: Vec::new(),
             available,
             attribution: None,
+            overlaid: Vec::new(),
         }
     }
 

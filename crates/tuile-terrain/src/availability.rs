@@ -51,6 +51,9 @@ pub struct Availability {
     /// How many levels the layer's own table describes: those are known
     /// from the start, whatever has loaded.
     layer_levels: u32,
+    /// The tiles of terrains laid over the layer ([`LayerJson::overlaid`]):
+    /// known from the start too, at any level.
+    overlaid: Vec<Vec<AvailabilityRange>>,
 }
 
 impl Availability {
@@ -71,12 +74,20 @@ impl Availability {
                 end_y: root_tiles_y.saturating_sub(1),
             }];
         }
+        let layer_levels = u32::try_from(levels.len()).unwrap_or(u32::MAX);
+        // Known from the start as the table's are, without making the table
+        // any deeper: `layer_levels` stays the document's own.
+        if levels.len() < layer.overlaid.len() {
+            levels.resize_with(layer.overlaid.len(), Vec::new);
+        }
+        for (at_level, overlaid) in levels.iter_mut().zip(&layer.overlaid) {
+            at_level.extend_from_slice(overlaid);
+        }
         let seen = levels
             .iter()
             .enumerate()
             .flat_map(|(level, ranges)| ranges.iter().map(move |r| key(level as u32, r)))
             .collect();
-        let layer_levels = u32::try_from(levels.len()).unwrap_or(u32::MAX);
         Self {
             levels: RwLock::new(levels),
             seen: RwLock::new(seen),
@@ -85,6 +96,7 @@ impl Availability {
             added: Mutex::new(Vec::new()),
             metadata_availability: layer.metadata_availability.filter(|m| *m > 0),
             layer_levels,
+            overlaid: layer.overlaid.clone(),
         }
     }
 
@@ -98,7 +110,12 @@ impl Availability {
     /// before, `c` is merely not known yet, which is not the same as absent.
     pub fn revealed_by(&self, c: TileCoord) -> Option<TileCoord> {
         let m = self.metadata_availability?;
-        if c.level == 0 || c.level < self.layer_levels {
+        let laid_over =
+            |ranges: &Vec<AvailabilityRange>| ranges.iter().any(|r| r.contains(c.x, c.y));
+        if c.level == 0
+            || c.level < self.layer_levels
+            || self.overlaid.get(c.level as usize).is_some_and(laid_over)
+        {
             return None;
         }
         let base = ((c.level - 1) / m) * m;

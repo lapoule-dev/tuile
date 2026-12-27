@@ -356,6 +356,7 @@ impl Spec {
             extensions: vec![TERRAIN_EXTENSION.into()],
             available,
             attribution: Some(attribution.join("; ")),
+            overlaid: Vec::new(),
         }
     }
 

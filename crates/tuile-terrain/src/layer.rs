@@ -150,6 +150,18 @@ pub struct LayerJson {
     pub available: Vec<Vec<AvailabilityRange>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribution: Option<String>,
+    /// `overlaid[level]` = the tiles at that level that come from terrains
+    /// laid over this one ([`crate::OverlaidTerrain`]), known to exist
+    /// whatever `available` says.
+    ///
+    /// Apart from `available` because the two mean different things: the
+    /// number of levels `available` lists says how deep this terrain's own
+    /// document goes, and below it `metadata_availability` has its tiles
+    /// tell. A survey's deep levels listed there would say the world has
+    /// nothing else that deep. A member of our own, which other readers of
+    /// the format ignore.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlaid: Vec<Vec<AvailabilityRange>>,
 }
 
 impl LayerJson {
@@ -181,6 +193,7 @@ impl LayerJson {
             extensions: extensions.iter().map(|e| (*e).to_owned()).collect(),
             available,
             attribution: None,
+            overlaid: Vec::new(),
         }
     }
 
@@ -207,12 +220,14 @@ impl LayerJson {
         (!wanted.is_empty()).then(|| wanted.join("-"))
     }
 
-    /// Whether a tile exists, per the availability ranges.
+    /// Whether a tile exists, per the availability ranges: this terrain's
+    /// own or one laid over it.
     pub fn is_available(&self, c: TileCoord) -> bool {
-        match self.available.get(c.level as usize) {
-            Some(ranges) => ranges.iter().any(|r| r.contains(c.x, c.y)),
-            None => false,
-        }
+        [&self.available, &self.overlaid].into_iter().any(|levels| {
+            levels
+                .get(c.level as usize)
+                .is_some_and(|ranges| ranges.iter().any(|r| r.contains(c.x, c.y)))
+        })
     }
 
     /// Expands a tile URL template (`{z}/{x}/{y}`, `{version}`) for a tile.
