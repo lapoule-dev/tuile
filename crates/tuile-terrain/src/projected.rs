@@ -168,22 +168,8 @@ impl ProjectedBox {
     /// to edge over `places` (degrees `west`, `south`, `east`, `north`).
     pub fn around(projection: Projection, places: (f64, f64, f64, f64), size: usize) -> Self {
         let (west, south, east, north) = places;
-        let mut lo = (f64::INFINITY, f64::INFINITY);
-        let mut hi = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let (lo, hi) = extent(projection, places, size);
         let last = (size.max(2) - 1) as f64;
-        for i in 0..size.max(2) {
-            let f = i as f64 / last;
-            for (lon, lat) in [
-                (west + f * (east - west), north),
-                (west + f * (east - west), south),
-                (west, south + f * (north - south)),
-                (east, south + f * (north - south)),
-            ] {
-                let (e, n) = projection.forward(lon, lat);
-                lo = (lo.0.min(e), lo.1.min(n));
-                hi = (hi.0.max(e), hi.1.max(n));
-            }
-        }
         // The places' spacing on the grid, at the middle: the answer is
         // asked as fine as the places are near.
         let (mid_lon, mid_lat) = ((west + east) / 2.0, (south + north) / 2.0);
@@ -307,6 +293,190 @@ impl FileLocator for StacLocator {
         }
         Ok(latest_assets(&items, &self.asset_suffix))
     }
+}
+
+/// Files named by their square of a national grid: a template with the
+/// square's south-west corner in kilometres, `{e}` and `{n}` — the way
+/// most surveys publish their terrain model as files to download, one a
+/// kilometre (or two) square.
+///
+/// A template that also names `{year}` is of a survey whose squares were
+/// flown in different years: the files are those an index document lists
+/// (a directory listing, a metalink), the latest of each square, read once.
+/// A square no file holds — the sea, the next country — is answered as
+/// absent by the server, and read as no heights.
+pub struct TemplateLocator {
+    pub projection: Projection,
+    pub template: String,
+    /// The side of a square, metres.
+    pub square_m: f64,
+    /// The document listing the files, for a template with `{year}`.
+    pub index: Option<(Arc<dyn TileFetcher>, Url)>,
+    listed: Mutex<Option<Arc<HashMap<(i64, i64), String>>>>,
+}
+
+/// The most files a terrain tile is read from: a tile across more squares
+/// than this is the coarser relief's to draw.
+const FILES_A_TILE: usize = 16;
+
+impl TemplateLocator {
+    pub fn new(
+        projection: Projection,
+        template: &str,
+        square_m: f64,
+        index: Option<(Arc<dyn TileFetcher>, Url)>,
+    ) -> Self {
+        Self {
+            projection,
+            template: template.to_owned(),
+            square_m,
+            index,
+            listed: Mutex::new(None),
+        }
+    }
+
+    /// The squares (south-west corners, kilometres) the box's projection
+    /// touches.
+    fn squares(&self, bbox: (f64, f64, f64, f64)) -> Vec<(i64, i64)> {
+        let (lo, hi) = extent(self.projection, bbox, 9);
+        let side = self.square_m;
+        let km = (side / 1000.0).round() as i64;
+        let first = |v: f64| (v / side).floor() as i64;
+        let mut out = Vec::new();
+        for n in first(lo.1)..=first(hi.1) {
+            for e in first(lo.0)..=first(hi.0) {
+                out.push((e * km, n * km));
+            }
+        }
+        out
+    }
+
+    /// The file of each square in the index, the latest year's.
+    async fn listed(&self) -> Result<Arc<HashMap<(i64, i64), String>>, String> {
+        if let Some(listed) = self.listed.lock().expect("listed").as_ref() {
+            return Ok(Arc::clone(listed));
+        }
+        let (fetcher, url) = self
+            .index
+            .as_ref()
+            .ok_or("a template naming {year} is read from an index")?;
+        let bytes = fetcher.fetch(url).await.map_err(|e| e.to_string())?;
+        let listed = Arc::new(names_listed(
+            &self.template,
+            &String::from_utf8_lossy(&bytes),
+        ));
+        *self.listed.lock().expect("listed") = Some(Arc::clone(&listed));
+        Ok(listed)
+    }
+}
+
+/// The file names `text` holds that `template`'s file name (its last path
+/// segment) matches, by square: the latest `{year}` of each.
+fn names_listed(template: &str, text: &str) -> HashMap<(i64, i64), String> {
+    let name = template.rsplit('/').next().unwrap_or(template);
+    let mut latest: HashMap<(i64, i64), (i64, String)> = HashMap::new();
+    // Every run of the file name's characters is a candidate: the template's
+    // literal parts between its numbers must match it exactly.
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    for word in text.split(|c: char| !allowed(c)) {
+        if let Some((e, n, year)) = match_name(name, word) {
+            match latest.get(&(e, n)) {
+                Some((kept, _)) if *kept >= year => {}
+                _ => {
+                    latest.insert((e, n), (year, word.to_owned()));
+                }
+            }
+        }
+    }
+    latest.into_iter().map(|(k, (_, v))| (k, v)).collect()
+}
+
+/// The square and year `word` names if it is `name` with numbers for its
+/// `{e}`, `{n}` and `{year}`.
+fn match_name(name: &str, word: &str) -> Option<(i64, i64, i64)> {
+    let (mut e, mut n, mut year) = (None, None, 0);
+    let mut rest = word;
+    let mut pattern = name;
+    while !pattern.is_empty() {
+        if let Some(after) = pattern.strip_prefix('{') {
+            let (field, after) = after.split_once('}')?;
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            let value: i64 = rest[..digits].parse().ok()?;
+            match field {
+                "e" => e = Some(value),
+                "n" => n = Some(value),
+                "year" => year = value,
+                _ => return None,
+            }
+            rest = &rest[digits..];
+            pattern = after;
+        } else {
+            let literal = pattern.find('{').unwrap_or(pattern.len());
+            rest = rest.strip_prefix(&pattern[..literal])?;
+            pattern = &pattern[literal..];
+        }
+    }
+    rest.is_empty().then_some((e?, n?, year))
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl FileLocator for TemplateLocator {
+    async fn files(&self, bbox: (f64, f64, f64, f64)) -> Result<Vec<Url>, String> {
+        let squares = self.squares(bbox);
+        if squares.len() > FILES_A_TILE {
+            return Err(format!(
+                "{} files for one tile: the coarser relief draws it",
+                squares.len()
+            ));
+        }
+        let fill = |(e, n): (i64, i64)| {
+            self.template
+                .replace("{e}", &e.to_string())
+                .replace("{n}", &n.to_string())
+        };
+        let texts: Vec<String> = if self.template.contains("{year}") {
+            let listed = self.listed().await?;
+            let base = self.template.rsplit_once('/').map_or("", |(b, _)| b);
+            squares
+                .into_iter()
+                .filter_map(|square| listed.get(&square))
+                .map(|name| format!("{base}/{name}"))
+                .collect()
+        } else {
+            squares.into_iter().map(fill).collect()
+        };
+        texts
+            .iter()
+            .map(|t| Url::parse(t).map_err(|e| format!("a file's address {t}: {e}")))
+            .collect()
+    }
+}
+
+/// The lowest and highest east and north the box's projection reaches,
+/// `points` a side along its edges.
+fn extent(
+    projection: Projection,
+    (west, south, east, north): (f64, f64, f64, f64),
+    points: usize,
+) -> ((f64, f64), (f64, f64)) {
+    let mut lo = (f64::INFINITY, f64::INFINITY);
+    let mut hi = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let last = (points.max(2) - 1) as f64;
+    for i in 0..points.max(2) {
+        let f = i as f64 / last;
+        for (lon, lat) in [
+            (west + f * (east - west), north),
+            (west + f * (east - west), south),
+            (west, south + f * (north - south)),
+            (east, south + f * (north - south)),
+        ] {
+            let (e, n) = projection.forward(lon, lat);
+            lo = (lo.0.min(e), lo.1.min(n));
+            hi = (hi.0.max(e), hi.1.max(n));
+        }
+    }
+    (lo, hi)
 }
 
 /// Of `items`, the latest of each square — an item's id is
@@ -473,7 +643,9 @@ impl TiledFiles {
         let urls = self.locator.files((west, south, east, north)).await?;
         let mut files = Vec::with_capacity(urls.len());
         for url in urls {
-            files.push(self.file(fetcher, url).await?);
+            if let Some(file) = self.file(fetcher, url).await? {
+                files.push(file);
+            }
         }
         Ok(sample_at(
             self.projection,
@@ -483,11 +655,22 @@ impl TiledFiles {
         ))
     }
 
-    async fn file(&self, fetcher: &dyn TileFetcher, url: Url) -> Result<Arc<GridFile>, String> {
+    /// The file at `url`, decoded; `None` where the server says there is
+    /// none — a square of sea, of the next country.
+    async fn file(
+        &self,
+        fetcher: &dyn TileFetcher,
+        url: Url,
+    ) -> Result<Option<Arc<GridFile>>, String> {
         if let Some(file) = self.kept.lock().expect("files").0.get(&url) {
-            return Ok(Arc::clone(file));
+            return Ok(Some(Arc::clone(file)));
         }
-        let bytes = fetcher.fetch(&url).await.map_err(|e| e.to_string())?;
+        let bytes = match fetcher.fetch(&url).await {
+            Ok(bytes) => bytes,
+            Err(tuile_core::fetch::FetchError::NotFound(_))
+            | Err(tuile_core::fetch::FetchError::Status { status: 404, .. }) => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
         let file = Arc::new(GridFile::read(&bytes)?);
         let mut kept = self.kept.lock().expect("files");
         let (map, order) = &mut *kept;
@@ -499,7 +682,7 @@ impl TiledFiles {
                 }
             }
         }
-        Ok(file)
+        Ok(Some(file))
     }
 }
 
@@ -619,6 +802,79 @@ mod tests {
                 "https://f.example/alti_2025_2600-1198_2.tif"
             ]
         );
+    }
+
+    /// **A square's file is named by its corner in kilometres**; a tile
+    /// across a few squares asks each, one across too many is the coarser
+    /// relief's.
+    #[test]
+    fn squares_are_named_by_their_corner() {
+        let locator = TemplateLocator::new(
+            Projection::Utm { zone: 32 },
+            "https://f.example/dgm1/{e}_{n}.tif",
+            1000.0,
+            None,
+        );
+        // Around E 607 500, N 5 483 500 (Bavaria), a few hundred metres.
+        let (lon, lat) = (11.95, 49.495);
+        let (e, n) = Projection::Utm { zone: 32 }.forward(lon, lat);
+        let got = futures_executor::block_on(locator.files((lon, lat, lon + 0.001, lat + 0.001)))
+            .unwrap();
+        let want = format!(
+            "https://f.example/dgm1/{}_{}.tif",
+            (e / 1000.0).floor(),
+            (n / 1000.0).floor()
+        );
+        assert!(got.iter().any(|u| u.as_str() == want), "{got:?} vs {want}");
+        assert!(got.len() <= 4, "{got:?}");
+        let wide = futures_executor::block_on(locator.files((11.0, 49.0, 11.5, 49.5)));
+        assert!(wide.is_err());
+    }
+
+    /// **A template naming `{year}` is read from its index**: of each
+    /// square, the latest year's file; names of other shapes are not
+    /// files.
+    #[test]
+    fn the_latest_listed_file_of_each_square_is_read() {
+        let page = r#"<a href="dgm1_32_292_5548_1_rp_2023.tif">x</a>
+            <a href="dgm1_32_292_5548_1_rp_2025.tif">x</a>
+            <a href="dgm1_32_293_5548_1_rp_2024.tif">x</a>
+            <a href="dgm1_32_293_5548_1_rp_2024.tif.md5">x</a>
+            <a href="dom1_32_294_5548_1_rp_2026.tif">x</a>"#;
+        let listed = names_listed(
+            "https://f.example/tif/dgm1_32_{e}_{n}_1_rp_{year}.tif",
+            page,
+        );
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        assert_eq!(listed[&(292, 5548)], "dgm1_32_292_5548_1_rp_2025.tif");
+        assert_eq!(listed[&(293, 5548)], "dgm1_32_293_5548_1_rp_2024.tif");
+    }
+
+    /// A fetcher whose every file is absent: the sea, the next country.
+    struct Absent;
+
+    #[async_trait::async_trait]
+    impl TileFetcher for Absent {
+        async fn fetch(&self, url: &Url) -> Result<Bytes, FetchError> {
+            Err(FetchError::NotFound(url.clone()))
+        }
+    }
+
+    /// **A square the server has no file for holds no heights**: the
+    /// places there are holes, and the tile is not failed.
+    #[test]
+    fn an_absent_file_is_no_heights() {
+        let locator = Arc::new(TemplateLocator::new(
+            Projection::Utm { zone: 32 },
+            "https://f.example/dgm1/{e}_{n}.tif",
+            1000.0,
+            None,
+        ));
+        let files = TiledFiles::new(Projection::Utm { zone: 32 }, locator, -9999.0);
+        let got =
+            futures_executor::block_on(files.sample(&Absent, (11.95, 49.495, 11.951, 49.496), 3))
+                .unwrap();
+        assert!(got.iter().all(|h| h.is_nan()), "{got:?}");
     }
 
     /// One file of a plane over a square of the grid, and a locator that

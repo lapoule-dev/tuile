@@ -73,6 +73,9 @@ pub(crate) struct RawSource {
     // A STAC collection's.
     #[serde(default)]
     pub asset_suffix: Option<String>,
+    // A survey's files named by their square.
+    #[serde(default)]
+    pub square_size: Option<f64>,
     // A footprints source's.
     #[serde(default)]
     pub axis_order: Option<String>,

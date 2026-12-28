@@ -26,6 +26,7 @@
 //! | `connector`, `options` | a connector's name and its options, text |
 //! | `elevation_encoding` | a terrain read from image tiles (`tile-template`, `tilejson`): `terrarium` or `terrain-rgb`, how a pixel's colour is a height; a terrain read from a map service (`wms`): `float32`, its heights drawn as little-endian 32-bit floats (`format = "image/x-bil;bits=32"`, `crs = 4326`), a survey's |
 //! | `url`, `coverage`, `format`, `service_version`, `axis_labels`, `scale_axis_labels`, `crs` | a coverage service's (`wcs`, a terrain's heights): its address, the coverage asked for, the GeoTIFF's name on that server, `1.0.0` or `2.0.1`; for 2.0.1 the labels it cuts the box on and sizes it by, latitude's then longitude's (`["Lat", "Long"]` unless said; sized by the same unless said); `crs`, the projected system a coverage cut only on its own grid is asked on (EPSG:4326 unless said; its axes then labelled northing's then easting's); with `elevation_encoding = "geotiff"` |
+//! | `template`, `crs`, `square_size`, `url` | a survey's files named by their square (`file-grid`, a terrain's heights): the template of a file's address with its square's south-west corner in kilometres, `{e}` and `{n}`, and `{year}` for a survey flown over years; the grid's EPSG code; the side of a square in metres; for `{year}`, the address of the document listing the files (the latest of each square read); with `elevation_encoding = "geotiff"` |
 //! | `url`, `asset_suffix`, `crs` | a STAC collection's (`stac`, a terrain's heights as files on a projected grid): its `items` endpoint, how the key of the GeoTIFF read ends, the grid's EPSG code (2056, 3035 and 25828 to 25838 read); with `elevation_encoding = "geotiff"` |
 //! | `elevation_no_data` | a `float32` terrain's: the value it draws where it has no height, a hole the relief under it fills |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
@@ -141,6 +142,16 @@ pub enum Reader {
         asset_suffix: String,
         crs: u32,
     },
+    /// Files of heights on a projected grid, one a square, named by a
+    /// template of the square's south-west corner in kilometres (`{e}`,
+    /// `{n}`) — and `{year}`, the files then those the index document at
+    /// `index` lists, the latest of each square.
+    FileGrid {
+        template: String,
+        crs: u32,
+        square_m: f64,
+        index: Option<Url>,
+    },
     /// Capture footprints: polygons with a capture date, as GeoJSON.
     Footprints(FootprintsReader),
     /// Quantized-mesh terrain from its `layer.json`.
@@ -165,6 +176,7 @@ impl Reader {
             | Self::Wms(_)
             | Self::Wcs(_)
             | Self::Stac { .. }
+            | Self::FileGrid { .. }
             | Self::Footprints(_)
             | Self::QuantizedMesh { .. }
             | Self::Tiles3d { .. } => Level::Generic,
@@ -641,7 +653,7 @@ impl Source {
             needs.push(Need::ProjectedGrid(code));
         }
         let projected = match &self.reader {
-            Reader::Stac { crs, .. } => Some(*crs),
+            Reader::Stac { crs, .. } | Reader::FileGrid { crs, .. } => Some(*crs),
             Reader::Wcs(get) => get.crs,
             _ => None,
         };
@@ -812,6 +824,7 @@ fn fields_given(raw: &RawSource) -> Vec<&'static str> {
         ("axis_labels", raw.axis_labels.is_some()),
         ("scale_axis_labels", raw.scale_axis_labels.is_some()),
         ("asset_suffix", raw.asset_suffix.is_some()),
+        ("square_size", raw.square_size.is_some()),
         ("styles", raw.styles.is_some()),
         ("format", raw.format.is_some()),
         ("service_version", raw.service_version.is_some()),
@@ -846,7 +859,7 @@ const WMS_FIELDS: [&str; 8] = [
     "crs",
     "tile_size",
 ];
-const GENERIC_FIELDS: [&str; 16] = [
+const GENERIC_FIELDS: [&str; 17] = [
     "template",
     "level_format",
     "subdomains",
@@ -863,6 +876,7 @@ const GENERIC_FIELDS: [&str; 16] = [
     "axis_labels",
     "scale_axis_labels",
     "asset_suffix",
+    "square_size",
 ];
 
 fn read_reader(raw: &RawSource) -> Result<Reader, Fault> {
@@ -937,6 +951,10 @@ fn read_reader(raw: &RawSource) -> Result<Reader, Fault> {
                 crs,
             })
         }
+        "file-grid" => {
+            only(&["template", "crs", "square_size", "url"])?;
+            read_file_grid(raw)
+        }
         "feature-service" => {
             only(&["template", "axis_order", "date_property", "resolution_property"])?;
             read_footprints(raw, true).map(Reader::Footprints)
@@ -974,11 +992,64 @@ fn read_reader(raw: &RawSource) -> Result<Reader, Fault> {
         other => Err(Fault::at(
             "reader",
             format!(
-                "{other:?} is not a reader: tile-template, tilejson, wms, feature-service, geojson, quantized-mesh, 3d-tiles, \
+                "{other:?} is not a reader: tile-template, tilejson, wms, wcs, stac, file-grid, feature-service, geojson, quantized-mesh, 3d-tiles, \
                  asset-service or connector"
             ),
         )),
     }
+}
+
+fn read_file_grid(raw: &RawSource) -> Result<Reader, Fault> {
+    let template = raw.template.clone().ok_or_else(|| {
+        Fault::at(
+            "template",
+            "a survey's files are named by a template of their square: {e}, {n}",
+        )
+    })?;
+    let probe = template
+        .replace("{e}", "1")
+        .replace("{n}", "2")
+        .replace("{year}", "2020");
+    if !template.contains("{e}") || !template.contains("{n}") || probe.contains('{') {
+        return Err(Fault::at(
+            "template",
+            "a file's name holds its square's {e} and {n}, and {year} at most",
+        ));
+    }
+    url_at("template", &probe)?;
+    secret_free("template", query_names(&probe).iter())?;
+    let crs = raw
+        .crs
+        .ok_or_else(|| Fault::at("crs", "the grid the files lie on is stated, never assumed"))?;
+    let square_m = raw
+        .square_size
+        .filter(|s| s.is_finite() && *s >= 1.0)
+        .ok_or_else(|| Fault::at("square_size", "the side of a file's square, metres"))?;
+    let index = match (raw.url.as_deref(), template.contains("{year}")) {
+        (Some(text), true) => {
+            secret_free("url", query_names(text).iter())?;
+            Some(url_at("url", text)?)
+        }
+        (None, true) => {
+            return Err(Fault::at(
+                "url",
+                "a template naming {year} reads the files an index lists: its address",
+            ))
+        }
+        (Some(_), false) => {
+            return Err(Fault::at(
+                "url",
+                "an index is read only for a template naming {year}",
+            ))
+        }
+        (None, false) => None,
+    };
+    Ok(Reader::FileGrid {
+        template,
+        crs,
+        square_m,
+        index,
+    })
 }
 
 fn read_footprints(raw: &RawSource, service: bool) -> Result<FootprintsReader, Fault> {
@@ -1352,7 +1423,7 @@ fn read_encoding(
 ) -> Result<Option<ElevationEncoding>, Fault> {
     let from_images = matches!(reader, Reader::TileTemplate(_) | Reader::TileJson { .. });
     let from_service = matches!(reader, Reader::Wms(_));
-    if let Reader::Wcs(_) | Reader::Stac { .. } = reader {
+    if let Reader::Wcs(_) | Reader::Stac { .. } | Reader::FileGrid { .. } = reader {
         return match text {
             Some("geotiff") if kind == Kind::Terrain => Ok(Some(ElevationEncoding::GeoTiff)),
             _ => Err(Fault::at(
@@ -1404,7 +1475,9 @@ fn check_kind_and_reader(kind: Kind, reader: &Reader, encoded: bool) -> Result<(
             kind.is_raster() || (kind == Kind::Terrain && encoded)
         }
         Reader::Wms(_) => kind.is_raster() || (kind == Kind::Terrain && encoded),
-        Reader::Wcs(_) | Reader::Stac { .. } => kind == Kind::Terrain && encoded,
+        Reader::Wcs(_) | Reader::Stac { .. } | Reader::FileGrid { .. } => {
+            kind == Kind::Terrain && encoded
+        }
         Reader::Footprints(_) => kind == Kind::Footprints,
         Reader::QuantizedMesh { .. } => kind == Kind::Terrain,
         Reader::Tiles3d { .. } => kind == Kind::Tileset,

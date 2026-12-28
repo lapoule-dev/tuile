@@ -886,6 +886,58 @@ mod tests {
         assert_eq!(get.crs, None);
     }
 
+    /// **A survey is read from its files named by their square**, with
+    /// `{year}` from the index it lists them in; a template without its
+    /// square, or naming a year without an index, is refused at its field.
+    #[test]
+    fn a_survey_is_read_from_files_named_by_their_square() {
+        let grid = |template: &str, extra: &str| {
+            format!(
+                "kind = \"terrain\"\nreader = \"file-grid\"\ntemplate = \"{template}\"\ncrs = 25832\n\
+                 square_size = 1000.0\nelevation_encoding = \"geotiff\"\nelevation_no_data = -9999.0\n\
+                 vertical_datum = \"ellipsoid\"\n{extra}"
+            )
+        };
+        let plain = one_source(&grid("https://f.example/dgm1/{e}_{n}.tif", ""));
+        let crate::entry::Reader::FileGrid {
+            crs,
+            square_m,
+            index,
+            ..
+        } = &plain.reader
+        else {
+            panic!("{:?}", plain.reader)
+        };
+        assert_eq!((*crs, *square_m, index.is_none()), (25832, 1000.0, true));
+        assert!(plain.needs().is_empty(), "{:?}", plain.needs());
+        let yearly = one_source(&grid(
+            "https://f.example/tif/dgm1_{e}_{n}_{year}.tif",
+            "url = \"https://f.example/tif/\"\n",
+        ));
+        assert!(matches!(
+            &yearly.reader,
+            crate::entry::Reader::FileGrid { index: Some(_), .. }
+        ));
+        let cases = [
+            (grid("https://f.example/dgm1/{e}.tif", ""), "template"),
+            (grid("https://f.example/{e}_{n}_{year}.tif", ""), "url"),
+            (
+                grid(
+                    "https://f.example/{e}_{n}.tif",
+                    "url = \"https://f.example/\"\n",
+                ),
+                "url",
+            ),
+            (
+                grid("https://f.example/{e}_{n}.tif", "").replace("square_size = 1000.0\n", ""),
+                "square_size",
+            ),
+        ];
+        for (text, field) in cases {
+            assert_eq!(refusal_of(&text).field.as_deref(), Some(field), "{text}");
+        }
+    }
+
     /// **A survey is read from a STAC collection's files** on a projected
     /// grid; one on a grid not read here is listed with what it needs.
     #[test]
