@@ -28,18 +28,36 @@ use tuile_core::fetch::TileFetcher;
 use url::Url;
 
 /// A national projected grid the files lie on.
+///
+/// Places are given on WGS 84; the European grids are defined on ETRS89,
+/// which parts from it by well under a metre in Europe — less than the
+/// finest survey's sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Projection {
     /// The Swiss LV95 grid (EPSG:2056), by swisstopo's approximate formulas
     /// from WGS 84: within about a metre across Switzerland.
     SwissLv95,
+    /// A northern zone of the transverse Mercator projection on GRS80
+    /// (ETRS89 / UTM, EPSG:258zz): the German Länder's grids.
+    Utm { zone: u8 },
+    /// The Lambert azimuthal equal-area grid of Europe (ETRS89-LAEA,
+    /// EPSG:3035).
+    EuropeLaea,
 }
+
+/// GRS80's semi-major axis, metres, and flattening.
+const GRS80_A: f64 = 6_378_137.0;
+const GRS80_F: f64 = 1.0 / 298.257_222_101;
 
 impl Projection {
     /// The grid an EPSG code names, if it is one written here.
     pub fn from_epsg(code: u32) -> Option<Self> {
         match code {
             2056 => Some(Self::SwissLv95),
+            3035 => Some(Self::EuropeLaea),
+            25828..=25838 => Some(Self::Utm {
+                zone: (code - 25800) as u8,
+            }),
             _ => None,
         }
     }
@@ -66,8 +84,177 @@ impl Projection {
                     + 119.79 * phi.powi(3);
                 (east, north)
             }
+            Self::Utm { zone } => utm(zone, lon, lat),
+            Self::EuropeLaea => europe_laea(lon, lat),
         }
     }
+}
+
+/// A place on a northern UTM zone of GRS80, by Krüger's series in the third
+/// flattening to its fourth order (Karney, "Transverse Mercator with an
+/// accuracy of a few nanometers", 2011): far finer than a millimetre within
+/// a zone.
+fn utm(zone: u8, lon: f64, lat: f64) -> (f64, f64) {
+    let n = GRS80_F / (2.0 - GRS80_F);
+    let (n2, n3, n4) = (n * n, n * n * n, n * n * n * n);
+    let a = GRS80_A / (1.0 + n) * (1.0 + n2 / 4.0 + n4 / 64.0);
+    let alpha = [
+        n / 2.0 - 2.0 / 3.0 * n2 + 5.0 / 16.0 * n3 + 41.0 / 180.0 * n4,
+        13.0 / 48.0 * n2 - 3.0 / 5.0 * n3 + 557.0 / 1440.0 * n4,
+        61.0 / 240.0 * n3 - 103.0 / 140.0 * n4,
+        49_561.0 / 161_280.0 * n4,
+    ];
+    let phi = lat.to_radians();
+    let dlambda = (lon - (f64::from(zone) * 6.0 - 183.0)).to_radians();
+    let c = 2.0 * n.sqrt() / (1.0 + n);
+    let t = (phi.sin().atanh() - c * (c * phi.sin()).atanh()).sinh();
+    let xi = t.atan2(dlambda.cos());
+    let eta = (dlambda.sin() / (1.0 + t * t).sqrt()).atanh();
+    let (mut x, mut y) = (eta, xi);
+    for (j, a_j) in alpha.iter().enumerate() {
+        let k = 2.0 * (j + 1) as f64;
+        x += a_j * (k * xi).cos() * (k * eta).sinh();
+        y += a_j * (k * xi).sin() * (k * eta).cosh();
+    }
+    let k0 = 0.9996;
+    (500_000.0 + k0 * a * x, k0 * a * y)
+}
+
+/// A place on ETRS89-LAEA (centre 52° N 10° E, false easting 4 321 000 m,
+/// northing 3 210 000 m), by the ellipsoidal formulas of Snyder, "Map
+/// Projections — A Working Manual" (1987), §24.
+fn europe_laea(lon: f64, lat: f64) -> (f64, f64) {
+    let e2 = GRS80_F * (2.0 - GRS80_F);
+    let e = e2.sqrt();
+    let q = |phi: f64| {
+        let s = phi.sin();
+        (1.0 - e2) * (s / (1.0 - e2 * s * s) - ((1.0 - e * s) / (1.0 + e * s)).ln() / (2.0 * e))
+    };
+    let qp = q(std::f64::consts::FRAC_PI_2);
+    let phi0 = 52f64.to_radians();
+    let beta = (q(lat.to_radians()) / qp).asin();
+    let beta0 = (q(phi0) / qp).asin();
+    let rq = GRS80_A * (qp / 2.0).sqrt();
+    let d = GRS80_A * phi0.cos() / (1.0 - e2 * phi0.sin().powi(2)).sqrt() / (rq * beta0.cos());
+    let dlambda = (lon - 10.0).to_radians();
+    let b = rq
+        * (2.0 / (1.0 + beta0.sin() * beta.sin() + beta0.cos() * beta.cos() * dlambda.cos()))
+            .sqrt();
+    let east = 4_321_000.0 + b * d * beta.cos() * dlambda.sin();
+    let north = 3_210_000.0
+        + (b / d) * (beta0.cos() * beta.sin() - beta0.sin() * beta.cos() * dlambda.cos());
+    (east, north)
+}
+
+/// The box a coverage server is asked for, on its projected grid, so that
+/// `size × size` geographic places can be read from its answer: every
+/// place's projection inside it with a sample to spare, at about the
+/// places' own spacing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProjectedBox {
+    /// `west`, `south`, `east`, `north`, metres: the outer edges of the
+    /// answer's cells.
+    pub bbox: (f64, f64, f64, f64),
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The most cells a side a projected box is asked with: a terrain tile's
+/// places are a few hundred a side at most.
+const MAX_BOX_SIDE: u32 = 2048;
+
+impl ProjectedBox {
+    /// The box holding the projections of `size × size` places spread edge
+    /// to edge over `places` (degrees `west`, `south`, `east`, `north`).
+    pub fn around(projection: Projection, places: (f64, f64, f64, f64), size: usize) -> Self {
+        let (west, south, east, north) = places;
+        let mut lo = (f64::INFINITY, f64::INFINITY);
+        let mut hi = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let last = (size.max(2) - 1) as f64;
+        for i in 0..size.max(2) {
+            let f = i as f64 / last;
+            for (lon, lat) in [
+                (west + f * (east - west), north),
+                (west + f * (east - west), south),
+                (west, south + f * (north - south)),
+                (east, south + f * (north - south)),
+            ] {
+                let (e, n) = projection.forward(lon, lat);
+                lo = (lo.0.min(e), lo.1.min(n));
+                hi = (hi.0.max(e), hi.1.max(n));
+            }
+        }
+        // The places' spacing on the grid, at the middle: the answer is
+        // asked as fine as the places are near.
+        let (mid_lon, mid_lat) = ((west + east) / 2.0, (south + north) / 2.0);
+        let o = projection.forward(mid_lon, mid_lat);
+        let along = projection.forward(mid_lon + (east - west) / last, mid_lat);
+        let up = projection.forward(mid_lon, mid_lat + (north - south) / last);
+        let step = (along.0 - o.0)
+            .hypot(along.1 - o.1)
+            .min((up.0 - o.0).hypot(up.1 - o.1))
+            .max(0.01);
+        let pad = 2.0 * step;
+        let (w, s, e, n) = (lo.0 - pad, lo.1 - pad, hi.0 + pad, hi.1 + pad);
+        let cells = |span: f64| ((span / step).ceil() as u32).clamp(2, MAX_BOX_SIDE);
+        Self {
+            bbox: (w, s, e, n),
+            width: cells(e - w),
+            height: cells(n - s),
+        }
+    }
+
+    /// The heights at the `size × size` places over `places`, read
+    /// bilinearly from `values` — the server's answer for this box, row 0
+    /// north; NaN beside a sample equal to `no_data`.
+    pub fn sample(
+        &self,
+        projection: Projection,
+        values: Vec<f32>,
+        places: (f64, f64, f64, f64),
+        size: usize,
+        no_data: f32,
+    ) -> Result<Vec<f32>, String> {
+        let (w, s, e, n) = self.bbox;
+        let (width, height) = (self.width as usize, self.height as usize);
+        if values.len() != width * height {
+            return Err(format!("{} values, not {width}×{height}", values.len()));
+        }
+        let grid = GridFile {
+            west: w,
+            north: n,
+            step_e: (e - w) / width as f64,
+            step_n: (n - s) / height as f64,
+            width,
+            height,
+            values,
+        };
+        Ok(sample_at(projection, places, size, |e, n| {
+            grid.height(e, n, no_data)
+        }))
+    }
+}
+
+/// `size × size` places spread edge to edge over `places` (degrees), row 0
+/// north, each read by `height` at its projection; NaN where it has none.
+fn sample_at(
+    projection: Projection,
+    (west, south, east, north): (f64, f64, f64, f64),
+    size: usize,
+    height: impl Fn(f64, f64) -> Option<f32>,
+) -> Vec<f32> {
+    let step_lon = (east - west) / (size - 1) as f64;
+    let step_lat = (north - south) / (size - 1) as f64;
+    let mut out = Vec::with_capacity(size * size);
+    for row in 0..size {
+        for col in 0..size {
+            let lon = west + col as f64 * step_lon;
+            let lat = north - row as f64 * step_lat;
+            let (e, n) = projection.forward(lon, lat);
+            out.push(height(e, n).unwrap_or(f32::NAN));
+        }
+    }
+    out
 }
 
 /// Where the files covering a box are: their addresses, the latest of each
@@ -288,22 +475,12 @@ impl TiledFiles {
         for url in urls {
             files.push(self.file(fetcher, url).await?);
         }
-        let step_lon = (east - west) / (size - 1) as f64;
-        let step_lat = (north - south) / (size - 1) as f64;
-        let mut out = Vec::with_capacity(size * size);
-        for row in 0..size {
-            for col in 0..size {
-                let lon = west + col as f64 * step_lon;
-                let lat = north - row as f64 * step_lat;
-                let (e, n) = self.projection.forward(lon, lat);
-                let h = files
-                    .iter()
-                    .find_map(|f| f.height(e, n, self.no_data))
-                    .unwrap_or(f32::NAN);
-                out.push(h);
-            }
-        }
-        Ok(out)
+        Ok(sample_at(
+            self.projection,
+            (west, south, east, north),
+            size,
+            |e, n| files.iter().find_map(|f| f.height(e, n, self.no_data)),
+        ))
     }
 
     async fn file(&self, fetcher: &dyn TileFetcher, url: Url) -> Result<Arc<GridFile>, String> {
@@ -342,6 +519,76 @@ mod tests {
         assert!((n - 1_099_999.97).abs() < 1.0, "{n}");
         assert_eq!(Projection::from_epsg(2056), Some(Projection::SwissLv95));
         assert_eq!(Projection::from_epsg(31287), None);
+    }
+
+    /// **The European grids put places where the EPSG definitions do**:
+    /// reference values from PROJ (ETRS89 to EPSG:25832, 25833 and 3035),
+    /// to a millimetre.
+    #[test]
+    fn the_european_grids_read_the_reference_values() {
+        let cases = [
+            (25832, 9.0, 51.0, 500_000.0, 5_649_824.8881),
+            (25832, 8.68, 50.11, 477_118.9256, 5_550_910.1484),
+            (25832, 6.1, 47.6, 282_014.4585, 5_275_918.8891),
+            (25833, 13.4, 52.5, 391_390.7313, 5_817_855.2407),
+            (3035, 10.0, 52.0, 4_321_000.0, 3_210_000.0),
+            (3035, 16.37, 48.21, 4_793_982.4199, 2_808_914.5137),
+            (3035, 9.5, 47.0, 4_282_939.7195, 2_654_181.7737),
+        ];
+        for (code, lon, lat, east, north) in cases {
+            let (e, n) = Projection::from_epsg(code).unwrap().forward(lon, lat);
+            assert!(
+                (e - east).abs() < 0.001 && (n - north).abs() < 0.001,
+                "EPSG:{code} {lon},{lat}: {e},{n}"
+            );
+        }
+        assert_eq!(
+            Projection::from_epsg(25832),
+            Some(Projection::Utm { zone: 32 })
+        );
+    }
+
+    /// **A box asked on the projected grid holds every place, and the
+    /// places are read from its answer where they fall**: a plane on the
+    /// grid answered for the box is read back at each place.
+    #[test]
+    fn places_are_read_from_a_box_asked_on_the_grid() {
+        let projection = Projection::Utm { zone: 32 };
+        let places = (8.66, 50.10, 8.67, 50.106);
+        let size = 9;
+        let ask = ProjectedBox::around(projection, places, size);
+        let (w, s, e, n) = ask.bbox;
+        let plane = |e: f64, n: f64| 100.0 + 0.003 * (e - 476_000.0) + 0.002 * (n - 5_550_000.0);
+        let (width, height) = (ask.width as usize, ask.height as usize);
+        assert!(width > size && height > size, "{ask:?}");
+        let (step_e, step_n) = ((e - w) / width as f64, (n - s) / height as f64);
+        let mut values = Vec::new();
+        for row in 0..height {
+            for col in 0..width {
+                let ce = w + (col as f64 + 0.5) * step_e;
+                let cn = n - (row as f64 + 0.5) * step_n;
+                values.push(if row == 0 && col == 0 {
+                    -9999.0
+                } else {
+                    plane(ce, cn) as f32
+                });
+            }
+        }
+        let got = ask
+            .sample(projection, values, places, size, -9999.0)
+            .unwrap();
+        for (i, h) in got.iter().enumerate() {
+            let lon = places.0 + (i % size) as f64 * (places.2 - places.0) / 8.0;
+            let lat = places.3 - (i / size) as f64 * (places.3 - places.1) / 8.0;
+            let (pe, pn) = projection.forward(lon, lat);
+            assert!(
+                (f64::from(*h) - plane(pe, pn)).abs() < 0.01,
+                "{h} at {lon},{lat}"
+            );
+        }
+        assert!(ask
+            .sample(projection, vec![0.0; 3], places, size, -9999.0)
+            .is_err());
     }
 
     /// **The latest file of each square**, the asset asked for.

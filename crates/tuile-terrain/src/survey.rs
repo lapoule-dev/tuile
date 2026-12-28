@@ -50,7 +50,7 @@ use url::Url;
 
 use crate::heightfield::{Grid, HeightfieldSource, Outside, DEFAULT_VERTICES_PER_SIDE};
 use crate::layer::LayerJson;
-use crate::projected::TiledFiles;
+use crate::projected::{ProjectedBox, Projection, TiledFiles};
 use crate::source::{TerrainSource, TerrainSourceError};
 use crate::tiling::{GeoRect, GeographicTilingScheme, TileCoord};
 
@@ -61,7 +61,10 @@ pub use tuile_core::wms::FLOAT_GRID_FORMAT;
 pub enum HeightService {
     /// A map service drawing them as floats ([`FLOAT_GRID_FORMAT`]).
     Map(GetMap),
-    /// A coverage service answering them as a GeoTIFF.
+    /// A coverage service answering them as a GeoTIFF: on EPSG:4326, or on
+    /// the projected grid its request names ([`GetCoverage::crs`]), a box
+    /// holding the tile's places asked there and each place read where it
+    /// falls.
     Coverage(GetCoverage),
     /// Files of heights on a national projected grid, sampled where each
     /// place falls ([`crate::projected`]).
@@ -92,6 +95,21 @@ impl HeightService {
             Self::Map(get) => get.box_url(asked, size, size),
             Self::Coverage(get) => Some(get.box_url(asked, size, size)),
             Self::Files(_) => None,
+        }
+    }
+
+    /// The projected grid a coverage is asked on, if not EPSG:4326.
+    fn projected(&self) -> Result<Option<(&GetCoverage, Projection)>, String> {
+        match self {
+            Self::Coverage(
+                get @ GetCoverage {
+                    crs: Some(code), ..
+                },
+            ) => match Projection::from_epsg(*code) {
+                Some(projection) => Ok(Some((get, projection))),
+                None => Err(format!("EPSG:{code} is not a grid read here")),
+            },
+            _ => Ok(None),
         }
     }
 }
@@ -147,6 +165,7 @@ impl SurveyTerrainSource {
                 ));
             }
         }
+        request.projected()?;
         if levels.0 > levels.1 {
             return Err(format!("levels {} to {} are none", levels.0, levels.1));
         }
@@ -233,24 +252,38 @@ impl SurveyTerrainSource {
     /// The grid of heights the service answers for tile `coord`.
     async fn grid(&self, coord: TileCoord) -> Result<Grid, TerrainSourceError> {
         let (places, asked, size) = self.samples_box(coord);
-        let mut heights = match &self.request {
-            HeightService::Files(files) => {
-                let at = (
-                    places.west.to_degrees(),
-                    places.south.to_degrees(),
-                    places.east.to_degrees(),
-                    places.north.to_degrees(),
-                );
-                files
-                    .sample(self.fetcher.as_ref(), at, size as usize)
-                    .await
-                    .map_err(|why| {
-                        TerrainSourceError::failed(format!(
-                            "survey heights for {}/{}/{}: {why}",
-                            coord.level, coord.x, coord.y
-                        ))
-                    })?
+        let at = (
+            places.west.to_degrees(),
+            places.south.to_degrees(),
+            places.east.to_degrees(),
+            places.north.to_degrees(),
+        );
+        let failed = |why: String| {
+            TerrainSourceError::failed(format!(
+                "survey heights for {}/{}/{}: {why}",
+                coord.level, coord.x, coord.y
+            ))
+        };
+        let projected = self.request.projected().map_err(failed)?;
+        let mut heights = match (&self.request, projected) {
+            (_, Some((get, projection))) => {
+                let ask = ProjectedBox::around(projection, at, size as usize);
+                let url = get.box_url(ask.bbox, ask.width, ask.height);
+                let bytes = self.fetched(coord, &url).await?;
+                let values =
+                    heights_of(&bytes, ask.width as usize, ask.height as usize).map_err(failed)?;
+                ask.sample(projection, values, at, size as usize, self.no_data)
+                    .map_err(failed)?
             }
+            (HeightService::Files(files), None) => files
+                .sample(self.fetcher.as_ref(), at, size as usize)
+                .await
+                .map_err(|why| {
+                    TerrainSourceError::failed(format!(
+                        "survey heights for {}/{}/{}: {why}",
+                        coord.level, coord.x, coord.y
+                    ))
+                })?,
             _ => self.asked(coord, asked, size).await?,
         };
         self.place(&mut heights, size as usize, places);
@@ -269,9 +302,21 @@ impl SurveyTerrainSource {
             .request
             .box_url(asked, size)
             .ok_or_else(|| TerrainSourceError::failed("a survey on the web-mercator grid"))?;
-        let url = Url::parse(&text)
+        let bytes = self.fetched(coord, &text).await?;
+        heights_of(&bytes, size as usize, size as usize).map_err(|why| {
+            TerrainSourceError::failed(format!(
+                "survey heights for {}/{}/{}: {why}",
+                coord.level, coord.x, coord.y
+            ))
+        })
+    }
+
+    /// The answer to the request `text` for tile `coord`: a box refused as
+    /// wholly outside the coverage is no such tile.
+    async fn fetched(&self, coord: TileCoord, text: &str) -> Result<Bytes, TerrainSourceError> {
+        let url = Url::parse(text)
             .map_err(|e| TerrainSourceError::failed(format!("a survey's request: {e}")))?;
-        let bytes = self.fetcher.fetch(&url).await.map_err(|e| {
+        self.fetcher.fetch(&url).await.map_err(|e| {
             let what = format!(
                 "survey heights for {}/{}/{}: {e}",
                 coord.level, coord.x, coord.y
@@ -285,12 +330,6 @@ impl SurveyTerrainSource {
                 } => TerrainSourceError::no_such_tile(what),
                 _ => TerrainSourceError::failed(what),
             }
-        })?;
-        heights_of(&bytes, size as usize).map_err(|why| {
-            TerrainSourceError::failed(format!(
-                "survey heights for {}/{}/{}: {why}",
-                coord.level, coord.x, coord.y
-            ))
         })
     }
 
@@ -344,31 +383,38 @@ impl SurveyTerrainSource {
     }
 }
 
-/// The `size × size` heights an answer holds, row 0 north: a GeoTIFF's
+/// The `width × height` heights an answer holds, row 0 north: a GeoTIFF's
 /// one band, whatever its sample type, or raw floats ([`floats`]). Anything
 /// else — an error page, another size — is said, never read as heights.
-fn heights_of(bytes: &Bytes, size: usize) -> Result<Vec<f32>, String> {
-    if matches!(
-        bytes.get(..4),
-        Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+")
-    ) {
-        return geotiff(bytes, size);
+fn heights_of(bytes: &Bytes, width: usize, height: usize) -> Result<Vec<f32>, String> {
+    if is_tiff(bytes) {
+        return geotiff(bytes, width, height);
     }
-    floats(bytes, size * size).ok_or_else(|| {
+    floats(bytes, width * height).ok_or_else(|| {
         let head = String::from_utf8_lossy(&bytes[..bytes.len().min(120)]);
-        format!("{} bytes, not {size}×{size} floats: {head}", bytes.len())
+        format!("{} bytes, not {width}×{height} floats: {head}", bytes.len())
     })
 }
 
-/// A GeoTIFF's `size × size` values as floats. Its georeferencing is not
+/// Whether the bytes begin as a TIFF (classic or big).
+fn is_tiff(bytes: &[u8]) -> bool {
+    matches!(
+        bytes.get(..4),
+        Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+")
+    )
+}
+
+/// A GeoTIFF's `width × height` values as floats. Its georeferencing is not
 /// read: the box asked for is where they are.
-fn geotiff(bytes: &Bytes, size: usize) -> Result<Vec<f32>, String> {
+fn geotiff(bytes: &Bytes, size_w: usize, size_h: usize) -> Result<Vec<f32>, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     let fault = |e: tiff::TiffError| format!("its GeoTIFF: {e}");
     let mut decoder = Decoder::new(std::io::Cursor::new(&bytes[..])).map_err(fault)?;
     let (width, height) = decoder.dimensions().map_err(fault)?;
-    if (width as usize, height as usize) != (size, size) {
-        return Err(format!("a GeoTIFF of {width}×{height}, not {size}×{size}"));
+    if (width as usize, height as usize) != (size_w, size_h) {
+        return Err(format!(
+            "a GeoTIFF of {width}×{height}, not {size_w}×{size_h}"
+        ));
     }
     let values: Vec<f32> = match decoder.read_image().map_err(fault)? {
         DecodingResult::F32(v) => v,
@@ -379,9 +425,9 @@ fn geotiff(bytes: &Bytes, size: usize) -> Result<Vec<f32>, String> {
         DecodingResult::U8(v) => v.into_iter().map(f32::from).collect(),
         _ => return Err("a GeoTIFF of a sample type heights are not given in".into()),
     };
-    if values.len() != size * size {
+    if values.len() != size_w * size_h {
         return Err(format!(
-            "a GeoTIFF of {} values, not one band of {size}×{size}",
+            "a GeoTIFF of {} values, not one band of {size_w}×{size_h}",
             values.len()
         ));
     }
@@ -629,6 +675,99 @@ mod tests {
         }
     }
 
+    /// A plane on the UTM zone 32 grid, metres east and north.
+    fn grid_plane(e: f64, n: f64) -> f64 {
+        100.0 + 0.003 * (e - 476_000.0) + 0.002 * (n - 5_550_000.0)
+    }
+
+    /// A coverage service that cuts only on EPSG:25832, answering
+    /// [`grid_plane`] as 32-bit floats, asked in 1.0.0.
+    struct GridCoverage;
+
+    #[async_trait::async_trait]
+    impl TileFetcher for GridCoverage {
+        async fn fetch(&self, url: &Url) -> Result<Bytes, FetchError> {
+            let q = |key: &str| {
+                url.query_pairs()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap()
+            };
+            assert_eq!(q("CRS"), "EPSG:25832");
+            let b: Vec<f64> = q("BBOX").split(',').map(|v| v.parse().unwrap()).collect();
+            let (west, south, east, north) = (b[0], b[1], b[2], b[3]);
+            let w: u32 = q("WIDTH").parse().unwrap();
+            let h: u32 = q("HEIGHT").parse().unwrap();
+            let mut values = Vec::new();
+            for row in 0..h {
+                let n = north - (f64::from(row) + 0.5) * (north - south) / f64::from(h);
+                for col in 0..w {
+                    let e = west + (f64::from(col) + 0.5) * (east - west) / f64::from(w);
+                    values.push(grid_plane(e, n) as f32);
+                }
+            }
+            let mut out = std::io::Cursor::new(Vec::new());
+            tiff::encoder::TiffEncoder::new(&mut out)
+                .unwrap()
+                .write_image::<tiff::encoder::colortype::Gray32Float>(w, h, &values)
+                .unwrap();
+            Ok(Bytes::from(out.into_inner()))
+        }
+    }
+
+    /// **A coverage cut only on its projected grid is asked there**, and
+    /// each vertex is read where it falls on that grid; a grid not read
+    /// here is refused in words when the source is made.
+    #[test]
+    fn a_coverage_on_a_projected_grid_is_read_where_each_vertex_falls() {
+        let request = |crs| tuile_core::wcs::GetCoverage {
+            service: Url::parse("https://survey.example.org/wcs").unwrap(),
+            version: tuile_core::wcs::WcsVersion::V1_0_0,
+            coverage: "dgm1".into(),
+            format: "image/tiff".into(),
+            axes: Default::default(),
+            scale_axes: Default::default(),
+            crs: Some(crs),
+        };
+        let footprint = degrees(8.5, 50.0, 9.0, 50.3);
+        let mut source = SurveyTerrainSource::new(
+            Arc::new(GridCoverage),
+            request(25832),
+            -9999.0,
+            footprint,
+            (12, 18),
+        )
+        .unwrap();
+        source.vertices_per_side = 9;
+        let coord = tile_at(15, 8.68, 50.11);
+        let mesh = crate::decode(&block(source.fetch_tile(coord)).expect("a tile").value).unwrap();
+        let rect = GeographicTilingScheme::default().tile_rect(coord);
+        let (lo, hi) = (
+            f64::from(mesh.header.min_height),
+            f64::from(mesh.header.max_height),
+        );
+        let utm = crate::projected::Projection::Utm { zone: 32 };
+        for i in 0..mesh.u.len() {
+            let lon = rect.west.to_degrees() + mesh.u[i] * rect.width().to_degrees();
+            let lat = rect.south.to_degrees() + mesh.v[i] * rect.height().to_degrees();
+            let (e, n) = utm.forward(lon, lat);
+            let h = lo + mesh.height[i] * (hi - lo);
+            assert!(
+                (h - grid_plane(e, n)).abs() < (hi - lo) / 32_767.0 + 0.01,
+                "{h} vs {}",
+                grid_plane(e, n)
+            );
+        }
+        let refused = SurveyTerrainSource::new(
+            Arc::new(GridCoverage),
+            request(31287),
+            -9999.0,
+            footprint,
+            (12, 18),
+        );
+        assert!(refused.is_err_and(|e| e.contains("EPSG:31287")));
+    }
+
     /// **A coverage service's GeoTIFF is read as a map service's floats
     /// are**, whatever its sample type: the tile's vertices are its values.
     #[test]
@@ -640,6 +779,7 @@ mod tests {
             format: "GeoTIFF".into(),
             axes: Default::default(),
             scale_axes: Default::default(),
+            crs: None,
         };
         let mut source = SurveyTerrainSource::new(
             Arc::new(Coverage),
@@ -667,7 +807,7 @@ mod tests {
                 relief(lon, lat)
             );
         }
-        assert!(heights_of(&Bytes::from_static(b"<ows:ExceptionReport/>"), 2).is_err());
+        assert!(heights_of(&Bytes::from_static(b"<ows:ExceptionReport/>"), 2, 2).is_err());
         // A service's extreme float is a hole, whatever no-data value is
         // stated.
         let mut extreme = vec![1.0f32, f32::MIN, f32::MAX, 2.0];

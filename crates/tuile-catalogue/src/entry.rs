@@ -25,8 +25,8 @@
 //! | `asset` | the asset service's number for the asset |
 //! | `connector`, `options` | a connector's name and its options, text |
 //! | `elevation_encoding` | a terrain read from image tiles (`tile-template`, `tilejson`): `terrarium` or `terrain-rgb`, how a pixel's colour is a height; a terrain read from a map service (`wms`): `float32`, its heights drawn as little-endian 32-bit floats (`format = "image/x-bil;bits=32"`, `crs = 4326`), a survey's |
-//! | `url`, `coverage`, `format`, `service_version`, `axis_labels`, `scale_axis_labels` | a coverage service's (`wcs`, a terrain's heights): its address, the coverage asked for, the GeoTIFF's name on that server, `1.0.0` or `2.0.1`; for 2.0.1 the labels it cuts the box on and sizes it by, latitude's then longitude's (`["Lat", "Long"]` unless said; sized by the same unless said); with `elevation_encoding = "geotiff"` |
-//! | `url`, `asset_suffix`, `crs` | a STAC collection's (`stac`, a terrain's heights as files on a projected grid): its `items` endpoint, how the key of the GeoTIFF read ends, the grid's EPSG code (2056 read); with `elevation_encoding = "geotiff"` |
+//! | `url`, `coverage`, `format`, `service_version`, `axis_labels`, `scale_axis_labels`, `crs` | a coverage service's (`wcs`, a terrain's heights): its address, the coverage asked for, the GeoTIFF's name on that server, `1.0.0` or `2.0.1`; for 2.0.1 the labels it cuts the box on and sizes it by, latitude's then longitude's (`["Lat", "Long"]` unless said; sized by the same unless said); `crs`, the projected system a coverage cut only on its own grid is asked on (EPSG:4326 unless said; its axes then labelled northing's then easting's); with `elevation_encoding = "geotiff"` |
+//! | `url`, `asset_suffix`, `crs` | a STAC collection's (`stac`, a terrain's heights as files on a projected grid): its `items` endpoint, how the key of the GeoTIFF read ends, the grid's EPSG code (2056, 3035 and 25828 to 25838 read); with `elevation_encoding = "geotiff"` |
 //! | `elevation_no_data` | a `float32` terrain's: the value it draws where it has no height, a hole the relief under it fills |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
 //! | `vertical_grid` | a terrain above `EPSG:<code>` other than EGM96's 5773: where its datum's grid of offsets is and how it is laid out — `url`, `columns`, `rows`, `bbox` (the first and last samples' edges, degrees), `no_data`; little-endian `f32`, row 0 to the north ([`tuile_geoid::OffsetGridSource`]); fetched by the host at run time ([`Source::vertical_model`]) |
@@ -640,7 +640,12 @@ impl Source {
         {
             needs.push(Need::ProjectedGrid(code));
         }
-        if let Reader::Stac { crs, .. } = self.reader {
+        let projected = match &self.reader {
+            Reader::Stac { crs, .. } => Some(*crs),
+            Reader::Wcs(get) => get.crs,
+            _ => None,
+        };
+        if let Some(crs) = projected {
             if !PROJECTED_GRIDS_READ.contains(&crs) {
                 needs.push(Need::ProjectedGrid(crs));
             }
@@ -1031,15 +1036,20 @@ fn read_footprints(raw: &RawSource, service: bool) -> Result<FootprintsReader, F
 
 /// The projected grids a STAC collection's files are read on: those the
 /// terrain crate projects onto (`tuile_terrain::projected::Projection`).
-pub const PROJECTED_GRIDS_READ: [u32; 1] = [2056];
+pub const PROJECTED_GRIDS_READ: [u32; 14] = [
+    2056, 3035, 25828, 25829, 25830, 25831, 25832, 25833, 25834, 25835, 25836, 25837, 25838,
+    // Not a projection: a coverage asked on the geographic grid.
+    4326,
+];
 
-const WCS_FIELDS: [&str; 6] = [
+const WCS_FIELDS: [&str; 7] = [
     "url",
     "coverage",
     "format",
     "service_version",
     "axis_labels",
     "scale_axis_labels",
+    "crs",
 ];
 
 fn read_wcs(raw: &RawSource) -> Result<GetCoverage, Fault> {
@@ -1103,6 +1113,9 @@ fn read_wcs(raw: &RawSource) -> Result<GetCoverage, Fault> {
         format,
         axes,
         scale_axes,
+        // A projected system the coverage is cut on; EPSG:4326 unless
+        // said.
+        crs: raw.crs.filter(|&code| code != 4326),
     })
 }
 

@@ -849,6 +849,43 @@ mod tests {
         }
     }
 
+    /// **A coverage cut only on its projected grid is read there**, its
+    /// axes by the labels given; one on a grid not read here is listed with
+    /// what it needs.
+    #[test]
+    fn a_survey_is_read_from_a_coverage_on_a_projected_grid() {
+        let projected = |crs: u32| {
+            format!(
+                "{COVERAGE}service_version = \"2.0.1\"\naxis_labels = [\"N\", \"E\"]\ncrs = {crs}\n\
+                 elevation_encoding = \"geotiff\"\n"
+            )
+        };
+        let grid = |source: &crate::entry::Source| -> Vec<crate::entry::Need> {
+            source
+                .needs()
+                .into_iter()
+                .filter(|n| matches!(n, crate::entry::Need::ProjectedGrid(_)))
+                .collect()
+        };
+        let hessian = one_source(&projected(25832));
+        let crate::entry::Reader::Wcs(get) = &hessian.reader else {
+            panic!("{:?}", hessian.reader)
+        };
+        assert_eq!(get.crs, Some(25832));
+        assert_eq!(
+            (get.axes.latitude.as_str(), get.axes.longitude.as_str()),
+            ("N", "E")
+        );
+        assert!(grid(&hessian).is_empty());
+        let austrian = one_source(&projected(31287));
+        assert_eq!(grid(&austrian), [crate::entry::Need::ProjectedGrid(31287)]);
+        let geographic = one_source(&projected(4326));
+        let crate::entry::Reader::Wcs(get) = &geographic.reader else {
+            panic!("{:?}", geographic.reader)
+        };
+        assert_eq!(get.crs, None);
+    }
+
     /// **A survey is read from a STAC collection's files** on a projected
     /// grid; one on a grid not read here is listed with what it needs.
     #[test]

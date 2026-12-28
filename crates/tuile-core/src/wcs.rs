@@ -9,10 +9,13 @@
 //! service hands the data itself: it is how most national surveys publish
 //! their terrain models.
 //!
-//! Every request here is on EPSG:4326, the box given and answered in
-//! degrees, its pixels spread over it edge to edge as a map service's are:
-//! the box `[west − step/2, east + step/2]` drawn `n` pixels wide puts the
-//! pixel centres `step` apart from `west` to `east`.
+//! A request is on EPSG:4326 unless the entry names a projected system
+//! ([`GetCoverage::crs`]): the box given and answered in that system's
+//! units (degrees, or metres east and north), its pixels spread over it
+//! edge to edge as a map service's are: the box `[west − step/2, east +
+//! step/2]` drawn `n` pixels wide puts the pixel centres `step` apart from
+//! `west` to `east`. Some servers cut only on their coverage's own
+//! projected grid; they are asked there.
 //!
 //! The two versions in use differ in every word:
 //!
@@ -33,6 +36,11 @@ use url::Url;
 
 /// The URI of EPSG:4326, as a 2.0.1 request names a system.
 const WGS84_URI: &str = "http://www.opengis.net/def/crs/EPSG/0/4326";
+
+/// The URI a 2.0.1 request names EPSG system `code` by.
+fn epsg_uri(code: u32) -> String {
+    format!("http://www.opengis.net/def/crs/EPSG/0/{code}")
+}
 
 /// The version of the service a server speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +67,9 @@ impl WcsVersion {
     }
 }
 
-/// The labels a 2.0.1 server gives the latitude and the longitude axes.
+/// The labels a 2.0.1 server gives the latitude and the longitude axes; on
+/// a projected system, the northing and the easting axes (`N`, `E`; `y`,
+/// `x`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AxisLabels {
     pub latitude: String,
@@ -91,11 +101,15 @@ pub struct GetCoverage {
     pub axes: AxisLabels,
     /// The labels the answer is sized by (2.0.1).
     pub scale_axes: AxisLabels,
+    /// The projected system the box is cut and answered on, by EPSG code;
+    /// `None` for EPSG:4326.
+    pub crs: Option<u32>,
 }
 
 impl GetCoverage {
-    /// The request for the box (`west`, `south`, `east`, `north`, degrees)
-    /// answered `width × height` values.
+    /// The request for the box (`west`, `south`, `east`, `north`: degrees,
+    /// or metres on the projected system [`Self::crs`] names) answered
+    /// `width × height` values.
     pub fn box_url(
         &self,
         (west, south, east, north): (f64, f64, f64, f64),
@@ -103,6 +117,10 @@ impl GetCoverage {
         height: u32,
     ) -> String {
         let mut url = self.service.clone();
+        let (crs, crs_uri) = match self.crs {
+            Some(code) => (format!("EPSG:{code}"), epsg_uri(code)),
+            None => ("EPSG:4326".to_owned(), WGS84_URI.to_owned()),
+        };
         {
             let mut q = url.query_pairs_mut();
             q.append_pair("SERVICE", "WCS")
@@ -112,8 +130,8 @@ impl GetCoverage {
             match self.version {
                 WcsVersion::V1_0_0 => {
                     q.append_pair("COVERAGE", &self.coverage)
-                        .append_pair("CRS", "EPSG:4326")
-                        .append_pair("RESPONSE_CRS", "EPSG:4326")
+                        .append_pair("CRS", &crs)
+                        .append_pair("RESPONSE_CRS", &crs)
                         .append_pair("BBOX", &format!("{west},{south},{east},{north}"))
                         .append_pair("WIDTH", &width.to_string())
                         .append_pair("HEIGHT", &height.to_string());
@@ -121,8 +139,8 @@ impl GetCoverage {
                 WcsVersion::V2_0_1 => {
                     let (a, s) = (&self.axes, &self.scale_axes);
                     q.append_pair("COVERAGEID", &self.coverage)
-                        .append_pair("SUBSETTINGCRS", WGS84_URI)
-                        .append_pair("OUTPUTCRS", WGS84_URI)
+                        .append_pair("SUBSETTINGCRS", &crs_uri)
+                        .append_pair("OUTPUTCRS", &crs_uri)
                         .append_pair("SUBSET", &format!("{}({south},{north})", a.latitude))
                         .append_pair("SUBSET", &format!("{}({west},{east})", a.longitude))
                         .append_pair(
@@ -151,6 +169,7 @@ mod tests {
                 latitude: "j".into(),
                 longitude: "i".into(),
             },
+            crs: None,
         }
     }
 
@@ -194,5 +213,34 @@ mod tests {
         assert_eq!(all(&p, "SCALESIZE"), ["j(81),i(79)"]);
         assert_eq!(all(&p, "OUTPUTCRS"), [WGS84_URI]);
         assert_eq!(all(&p, "SUBSETTINGCRS"), [WGS84_URI]);
+    }
+
+    /// **A coverage cut on its own projected grid is asked there**: the box
+    /// in metres east and north, the system named, the axes by the labels
+    /// the entry gives.
+    #[test]
+    fn a_projected_box_is_asked_on_its_system() {
+        let mut get = request(WcsVersion::V2_0_1);
+        get.crs = Some(25832);
+        get.axes = AxisLabels {
+            latitude: "y".into(),
+            longitude: "x".into(),
+        };
+        get.scale_axes = get.axes.clone();
+        let p = pairs(&get.box_url((477_000.0, 5_550_000.0, 478_000.0, 5_551_000.0), 80, 81));
+        assert_eq!(
+            all(&p, "SUBSET"),
+            ["y(5550000,5551000)", "x(477000,478000)"]
+        );
+        assert_eq!(all(&p, "SCALESIZE"), ["y(81),x(80)"]);
+        let uri = "http://www.opengis.net/def/crs/EPSG/0/25832";
+        assert_eq!(all(&p, "SUBSETTINGCRS"), [uri]);
+        assert_eq!(all(&p, "OUTPUTCRS"), [uri]);
+
+        get.version = WcsVersion::V1_0_0;
+        let p = pairs(&get.box_url((477_000.0, 5_550_000.0, 478_000.0, 5_551_000.0), 80, 81));
+        assert_eq!(all(&p, "CRS"), ["EPSG:25832"]);
+        assert_eq!(all(&p, "RESPONSE_CRS"), ["EPSG:25832"]);
+        assert_eq!(all(&p, "BBOX"), ["477000,5550000,478000,5551000"]);
     }
 }

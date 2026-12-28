@@ -15,7 +15,7 @@
 # An id once shipped is never renamed: a scene may name it.
 
 schema_version = 1
-version = "built-in-6"
+version = "built-in-7"
 
 # ---------------------------------------------------------------- open ---
 
@@ -417,6 +417,53 @@ licence = "CC-BY-4.0"
 attribution = "© LGLN"
 permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
 docs = "https://www.lgln.niedersachsen.de"
+
+[[source]]
+id = "de.he.dgm1"
+name = "HVBG terrain"
+description = "Hesse's terrain model from its LiDAR surveys, a metre between samples. Its coverage service cuts only on the Land's own grid (ETRS89 / UTM zone 32N): a box around each tile is asked there and each vertex read where it falls."
+kind = "terrain"
+reader = "wcs"
+url = "https://inspire-hessen.de/raster/dgm1/ows"
+coverage = "he_dgm1"
+service_version = "2.0.1"
+format = "image/tiff"
+crs = 25832
+axis_labels = ["N", "E"]
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [7.7, 49.35, 10.3, 51.7]
+licence = "LicenseRef-dl-de-zero-2.0"
+attribution = "© HVBG"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://hvbg.hessen.de"
+
+[[source]]
+id = "de.bw.dgm1"
+name = "LGL terrain"
+description = "Baden-Württemberg's terrain model from its LiDAR surveys, a metre between samples, answered in whole metres on the Land's own grid (ETRS89 / UTM zone 32N); zero is no height. Finer than the world's relief, though its slopes step by the metre."
+kind = "terrain"
+reader = "wcs"
+url = "https://owsproxy.lgl-bw.de/owsproxy/wcs/WCS_INSP_BW_Hoehe_Coverage_DGM1"
+coverage = "EL.ElevationGridCoverage"
+service_version = "2.0.1"
+format = "image/tiff"
+crs = 25832
+axis_labels = ["N", "E"]
+scale_axis_labels = ["Y", "X"]
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [7.5, 47.5, 10.5, 49.8]
+licence = "LicenseRef-dl-de-by-2.0"
+attribution = "© LGL, www.lgl-bw.de"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.lgl-bw.de"
 
 # ------------------------------------------------------- open, shared ---
 
