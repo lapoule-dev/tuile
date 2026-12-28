@@ -83,7 +83,7 @@ pub enum Sampling {
 /// - **the grid** it is asked on — the geographic one, or a projected one
 ///   ([`Projection`]: UTM zones, the European LAEA grid, the Swiss grid),
 ///   each place then read where it falls;
-/// - **the decoding** of what comes back ([`heights_of`]: a GeoTIFF of any
+/// - **the decoding** of what comes back (`heights_of`: a GeoTIFF of any
 ///   sample type, its part in a multipart answer, floats with or without a
 ///   validity mask; files zipped or not, GeoTIFF or XYZ text);
 /// - and, around every sampler alike ([`SurveyTerrainSource`]), its no-data

@@ -482,9 +482,12 @@ impl FileLocator for TemplateLocator {
             squares
                 .into_iter()
                 .filter_map(|square| listed.get(&square))
-                .map(|name| match name.contains("://") {
-                    true => name.clone(),
-                    false => format!("{base}/{name}"),
+                .map(|name| {
+                    if name.contains("://") {
+                        name.clone()
+                    } else {
+                        format!("{base}/{name}")
+                    }
                 })
                 .collect()
         } else {
