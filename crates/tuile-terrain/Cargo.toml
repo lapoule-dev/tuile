@@ -33,6 +33,9 @@ thiserror = { workspace = true }
 # A coverage service answers a survey's heights as a GeoTIFF (`survey`):
 # the deflate and LZW decoders only. MIT, image-rs; pure Rust, wasm32.
 tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"] }
+# A survey's files may come zipped (`archive`): deflate, its pure-Rust
+# backend, wasm32 alike. MIT OR Apache-2.0.
+flate2 = { workspace = true }
 tuile-core = { version = "0.21.0", path = "../tuile-core" }
 
 [dev-dependencies]

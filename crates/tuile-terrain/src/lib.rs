@@ -3,6 +3,7 @@
 
 #![doc = include_str!("../README.md")]
 
+pub mod archive;
 pub mod availability;
 pub mod decode;
 pub mod ellipsoid;

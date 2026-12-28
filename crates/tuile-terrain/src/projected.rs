@@ -398,20 +398,31 @@ impl TemplateLocator {
     }
 }
 
-/// The file names `text` holds that `template`'s file name (its last path
-/// segment) matches, by square: the latest `{year}` of each.
+/// The files `text` lists that `template`'s file name (after its last `/`
+/// or `=`) matches, by square: the latest `{year}` of each. A file listed
+/// within a whole address (an index of links) is that address; one listed
+/// by its name alone is found beside the template.
 fn names_listed(template: &str, text: &str) -> HashMap<(i64, i64), String> {
-    let name = template.rsplit('/').next().unwrap_or(template);
+    let name = template.rsplit(['/', '=']).next().unwrap_or(template);
     let mut latest: HashMap<(i64, i64), (i64, String)> = HashMap::new();
     // Every run of the file name's characters is a candidate: the template's
     // literal parts between its numbers must match it exactly.
     let allowed = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
-    for word in text.split(|c: char| !allowed(c)) {
-        if let Some((e, n, year)) = match_name(name, word) {
+    let quoted = |c: char| c.is_whitespace() || "\"'<>,[]{}()".contains(c);
+    for token in text.split(quoted) {
+        for word in token.split(|c: char| !allowed(c)) {
+            let Some((e, n, year)) = match_name(name, word) else {
+                continue;
+            };
+            let listed = if token.starts_with("https://") || token.starts_with("http://") {
+                token.to_owned()
+            } else {
+                word.to_owned()
+            };
             match latest.get(&(e, n)) {
                 Some((kept, _)) if *kept >= year => {}
                 _ => {
-                    latest.insert((e, n), (year, word.to_owned()));
+                    latest.insert((e, n), (year, listed));
                 }
             }
         }
@@ -471,7 +482,10 @@ impl FileLocator for TemplateLocator {
             squares
                 .into_iter()
                 .filter_map(|square| listed.get(&square))
-                .map(|name| format!("{base}/{name}"))
+                .map(|name| match name.contains("://") {
+                    true => name.clone(),
+                    false => format!("{base}/{name}"),
+                })
                 .collect()
         } else {
             squares.into_iter().map(fill).collect()
@@ -557,9 +571,86 @@ struct GridFile {
 }
 
 impl GridFile {
+    /// A survey file, told apart by its bytes: a GeoTIFF, a zip holding
+    /// one ([`crate::archive`]), or the text of its samples' places and
+    /// heights (XYZ).
+    fn read(bytes: &Bytes) -> Result<Self, String> {
+        if crate::archive::is_zip(bytes) {
+            return Self::read(&crate::archive::unzipped(
+                bytes,
+                &[".tif", ".tiff", ".xyz"],
+            )?);
+        }
+        match bytes.get(..4) {
+            Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+") => Self::geotiff(bytes),
+            _ => Self::xyz(bytes),
+        }
+    }
+
+    /// The samples' places and heights, a line each (`east north height`,
+    /// the places the cells' centres): their lattice is found from the
+    /// places, a place no line gives a hole.
+    fn xyz(bytes: &Bytes) -> Result<Self, String> {
+        let text =
+            std::str::from_utf8(bytes).map_err(|_| "a survey file neither GeoTIFF nor text")?;
+        let mut points = Vec::new();
+        for line in text.lines() {
+            let mut fields = line
+                .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+                .filter(|f| !f.is_empty());
+            let (Some(e), Some(n), Some(h)) = (fields.next(), fields.next(), fields.next()) else {
+                continue;
+            };
+            let (Ok(e), Ok(n), Ok(h)) = (e.parse::<f64>(), n.parse::<f64>(), h.parse::<f32>())
+            else {
+                continue;
+            };
+            points.push((e, n, h));
+        }
+        let step = |pick: fn(&(f64, f64, f32)) -> f64| {
+            let mut values: Vec<f64> = points.iter().map(pick).collect();
+            values.sort_by(f64::total_cmp);
+            values.dedup();
+            let step = values
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .fold(f64::INFINITY, f64::min);
+            (values.first().copied(), values.last().copied(), step)
+        };
+        let (Some(e0), Some(e1), step_e) = step(|p| p.0) else {
+            return Err("a survey file of no samples".into());
+        };
+        let (Some(n0), Some(n1), step_n) = step(|p| p.1) else {
+            return Err("a survey file of no samples".into());
+        };
+        if !(step_e.is_finite() && step_n.is_finite()) {
+            return Err("a survey file of one row or column".into());
+        }
+        let width = ((e1 - e0) / step_e).round() as usize + 1;
+        let height = ((n1 - n0) / step_n).round() as usize + 1;
+        if width.saturating_mul(height) > 64 << 20 {
+            return Err(format!("a survey file of {width} × {height} samples"));
+        }
+        let mut values = vec![f32::NAN; width * height];
+        for (e, n, h) in points {
+            let col = ((e - e0) / step_e).round() as usize;
+            let row = ((n1 - n) / step_n).round() as usize;
+            values[row * width + col] = h;
+        }
+        Ok(Self {
+            west: e0 - step_e / 2.0,
+            north: n1 + step_n / 2.0,
+            step_e,
+            step_n,
+            width,
+            height,
+            values,
+        })
+    }
+
     /// A GeoTIFF's one band and its georeferencing (a tiepoint and a pixel
     /// scale, the samples' cells edge to edge).
-    fn read(bytes: &Bytes) -> Result<Self, String> {
+    fn geotiff(bytes: &Bytes) -> Result<Self, String> {
         use tiff::decoder::{Decoder, DecodingResult};
         use tiff::tags::Tag;
         let fault = |e: tiff::TiffError| format!("a survey file: {e}");
@@ -977,6 +1068,36 @@ mod tests {
         assert_eq!(listed.len(), 2, "{listed:?}");
         assert_eq!(listed[&(292, 5548)], "dgm1_32_292_5548_1_rp_2025.tif");
         assert_eq!(listed[&(293, 5548)], "dgm1_32_293_5548_1_rp_2024.tif");
+        // An index of whole links: the link is the file's address.
+        let links = r#"{"features": [
+            {"properties": {"link_data": "https://d.example/m.php?file=dgm1_32_424_6002_1_sh_2005.xyz&id=2&km=32420_6000"}},
+            {"properties": {"link_data": "https://d.example/m.php?file=dgm1_32_424_6002_1_sh_2019.xyz&id=2&km=32420_6000"}}
+        ]}"#;
+        let template = "https://d.example/m.php?file=dgm1_32_{e}_{n}_1_sh_{year}.xyz";
+        let listed = names_listed(template, links);
+        assert_eq!(
+            listed[&(424, 6002)],
+            "https://d.example/m.php?file=dgm1_32_424_6002_1_sh_2019.xyz&id=2&km=32420_6000"
+        );
+    }
+
+    /// **A file of places and heights is read as its lattice**, a place no
+    /// line gives a hole; the lines may come in any order.
+    #[test]
+    fn a_text_file_of_places_and_heights_is_read() {
+        let text = "500001.5 5600000.5 12.25\n500000.5 5600000.5 11.0\n\
+                    500000.5 5600001.5 10.5\n";
+        let file = GridFile::read(&Bytes::from(text)).unwrap();
+        assert_eq!((file.width, file.height), (2, 2));
+        assert_eq!((file.west, file.north), (500_000.0, 5_600_002.0));
+        assert_eq!(file.values[0], 10.5);
+        assert!(file.values[1].is_nan(), "{:?}", file.values);
+        assert_eq!(&file.values[2..], [11.0, 12.25]);
+        assert_eq!(
+            file.height(500_000.6, 5_600_000.6, -9999.0),
+            None,
+            "beside a hole"
+        );
     }
 
     /// A fetcher whose every file is absent: the sea, the next country.

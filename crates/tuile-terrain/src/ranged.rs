@@ -136,7 +136,8 @@ impl RangedTiff {
             b"MM\0*" => (false, false),
             b"II+\0" => (true, true),
             b"MM\0+" => (false, true),
-            _ => return Err("not a TIFF".into()),
+            // Another format (a zipped file, text): read whole.
+            _ => return Ok(None),
         };
         let mut file = Self {
             url: url.clone(),
