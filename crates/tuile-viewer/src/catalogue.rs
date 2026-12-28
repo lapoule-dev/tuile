@@ -235,6 +235,24 @@ fn survey_of(
             )
             .into()
         }
+        Reader::FileGrid {
+            template,
+            crs,
+            square_m,
+            index,
+        } => {
+            use tuile_terrain::projected::{Projection, TemplateLocator, TiledFiles};
+            let projection = Projection::from_epsg(*crs)
+                .ok_or_else(|| format!("{}: EPSG:{crs} is not a grid read here", source.id))?;
+            let index = index.clone().map(|url| (Arc::clone(&fetcher), url));
+            let locator = TemplateLocator::new(projection, template, *square_m, index);
+            TiledFiles::new(
+                projection,
+                Arc::new(locator),
+                source.elevation_no_data.unwrap_or(f32::NAN),
+            )
+            .into()
+        }
         _ => {
             return Err(format!(
                 "{}: a survey is read from a map or a coverage service",
