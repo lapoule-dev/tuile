@@ -11,11 +11,13 @@ on:
     paths: [.github/workflows/duroxide-wasm-spike.yml]
 jobs:
   spike:
-    runs-on: ubuntu-latest
+    runs-on: tuile-linux
     steps:
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown, aarch64-apple-ios
+      - name: the two targets
+        run: |
+          [ -f /usr/local/share/tuile/ci-image.env ] && . /usr/local/share/tuile/ci-image.env && export RUSTUP_TOOLCHAIN="$rust"
+          rustup target add wasm32-unknown-unknown aarch64-apple-ios
+          rustc --version
       - name: as published (0.2.1, no feature)
         continue-on-error: true
         run: |
