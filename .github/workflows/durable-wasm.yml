@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 env:
   DUROXIDE_REPO: lapoule-dev/duroxide
-  DUROXIDE_REV: f8d681a459ab0666c64e7a42cd19d09fc77ca39f
+  DUROXIDE_REV: a0e1689d2b1a302e2178e3434c7bf0883be81178
 jobs:
   native:
     runs-on: tuile-linux
