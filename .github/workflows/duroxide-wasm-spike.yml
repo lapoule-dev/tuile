@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: the two targets
         run: |
-          [ -f /usr/local/share/tuile/ci-image.env ] && . /usr/local/share/tuile/ci-image.env && export RUSTUP_TOOLCHAIN="$rust"
+          [ -f /usr/local/share/tuile/ci-image.env ] && . /usr/local/share/tuile/ci-image.env && export RUSTUP_TOOLCHAIN="$rust" && echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
           rustup target add wasm32-unknown-unknown aarch64-apple-ios
           rustc --version
       - name: as published (0.2.1, no feature)
