@@ -86,6 +86,13 @@ type Blocks = Arc<(Vec<u64>, Vec<u64>)>;
 /// worth.
 const BLOCKS_KEPT: usize = 192;
 
+/// A block by its image and its index within it.
+type BlockKey = (usize, u64);
+
+/// The blocks kept decoded, and the order they came in: the first goes
+/// first.
+type Decoded = (HashMap<BlockKey, Arc<Vec<f32>>>, VecDeque<BlockKey>);
+
 /// A tiled GeoTIFF read by parts: see the module.
 pub struct RangedTiff {
     url: Url,
@@ -94,7 +101,7 @@ pub struct RangedTiff {
     images: Vec<Image>,
     no_data: Option<f32>,
     blocks: Mutex<HashMap<usize, Blocks>>,
-    decoded: Mutex<(HashMap<(usize, u64), Arc<Vec<f32>>>, VecDeque<(usize, u64)>)>,
+    decoded: Mutex<Decoded>,
 }
 
 impl std::fmt::Debug for RangedTiff {

@@ -104,9 +104,21 @@ async fn get(
     credential: Option<&Credential>,
     asker: patience::Asker,
 ) -> Result<Answer, String> {
+    get_part(url, credential, asker, None).await
+}
+
+/// [`get`], of the bytes `range` only when one is given: a server that
+/// answers the whole file instead (200) is answered with no bytes, its body
+/// never read.
+async fn get_part(
+    url: &Url,
+    credential: Option<&Credential>,
+    asker: patience::Asker,
+    range: Option<&std::ops::Range<u64>>,
+) -> Result<Answer, String> {
     let mut attempt = 1;
     loop {
-        let (ended, outcome) = match get_once(url, credential, asker).await {
+        let (ended, outcome) = match get_once(url, credential, asker, range).await {
             Ok(answer) => (patience::Ended::Answered(answer.0), Ok(answer)),
             Err((ended, why)) => (ended, Err(why)),
         };
@@ -126,6 +138,7 @@ async fn get_once(
     url: &Url,
     credential: Option<&Credential>,
     asker: patience::Asker,
+    range: Option<&std::ops::Range<u64>>,
 ) -> Result<Answer, (patience::Ended, String)> {
     let failed = |e: String| (patience::Ended::Failed, e);
     let timeout = patience::attempt_timeout(asker);
@@ -144,6 +157,13 @@ async fn get_once(
         request
             .headers()
             .set(credential.header(), credential.expose())
+            .map_err(|e| failed(js_message(&e)))?;
+    }
+    if let Some(range) = range {
+        // A single range is a header CORS lets a page send unasked.
+        request
+            .headers()
+            .set("range", &tuile_core::fetch::range_header(range))
             .map_err(|e| failed(js_message(&e)))?;
     }
     // A rejection is a network failure, or the timer's abort.
@@ -167,6 +187,10 @@ async fn get_once(
         .map_err(|e| failed(js_message(&e)))?;
 
     let status = response.status();
+    if range.is_some() && status == 200 {
+        // The whole file, maybe gigabytes: not read.
+        return Ok((status, Bytes::new(), None));
+    }
     let max_age = response
         .headers()
         .get("cache-control")
@@ -218,6 +242,14 @@ impl TileFetcher for WebFetcher {
     async fn fetch_cacheable(&self, url: &Url) -> Result<Fetched<Bytes>, FetchError> {
         fetch_tile(url, None).await
     }
+
+    async fn fetch_range(
+        &self,
+        url: &Url,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        fetch_part(url, None, range).await
+    }
 }
 
 /// A [`WebFetcher`] that sends a [`Credential`] with every tile it asks
@@ -242,6 +274,38 @@ impl TileFetcher for CredentialedWebFetcher {
 
     async fn fetch_cacheable(&self, url: &Url) -> Result<Fetched<Bytes>, FetchError> {
         fetch_tile(url, Some(&self.credential)).await
+    }
+
+    async fn fetch_range(
+        &self,
+        url: &Url,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        fetch_part(url, Some(&self.credential), range).await
+    }
+}
+
+/// The bytes `range` of the file at `url`: a server that answers the whole
+/// file (200) reads no parts, said as such.
+async fn fetch_part(
+    url: &Url,
+    credential: Option<&Credential>,
+    range: std::ops::Range<u64>,
+) -> Result<Bytes, FetchError> {
+    let (status, bytes, _) = get_part(url, credential, patience::Asker::Load, Some(&range))
+        .await
+        .map_err(|message| FetchError::Io {
+            url: url.clone(),
+            message,
+        })?;
+    match status {
+        206 => Ok(bytes),
+        404 => Err(FetchError::NotFound(url.clone())),
+        200 => Err(tuile_core::fetch::no_ranges(url)),
+        status => Err(FetchError::Status {
+            status,
+            url: url.clone(),
+        }),
     }
 }
 
