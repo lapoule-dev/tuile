@@ -18,10 +18,10 @@ const puppeteer = require("puppeteer-core");
   page.on("pageerror", (error) => console.log(`page error: ${error}`));
   await page.goto(process.argv[2]);
   console.log(`user agent: ${await browser.userAgent()}`);
-  await page.waitForFunction(() => /test result: (ok|FAILED)/.test(document.body.innerText), {
-    timeout: 120000,
-  });
-  const text = await page.evaluate(() => document.body.innerText);
+  // The runner's output element may be hidden: read its text, not what shows.
+  const verdict = () => /test result: (ok|FAILED)/.test(document.body.textContent);
+  await page.waitForFunction(verdict, { timeout: 120000 }).catch(() => {});
+  const text = await page.evaluate(() => document.body.textContent);
   console.log(text);
   await browser.close();
   process.exit(/test result: ok/.test(text) ? 0 : 1);
