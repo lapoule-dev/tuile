@@ -15,7 +15,7 @@
 # An id once shipped is never renamed: a scene may name it.
 
 schema_version = 1
-version = "built-in-3"
+version = "built-in-4"
 
 # ---------------------------------------------------------------- open ---
 
@@ -207,6 +207,133 @@ licence = "LicenseRef-us-public-domain"
 attribution = "USGS 3D Elevation Program"
 permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
 docs = "https://www.usgs.gov/3d-elevation-program"
+
+[[source]]
+id = "nl.ahn.terrain"
+name = "AHN terrain"
+description = "The bare-ground model of the Netherlands' national LiDAR survey (AHN), half a metre between samples."
+kind = "terrain"
+reader = "wcs"
+url = "https://service.pdok.nl/rws/ahn/wcs/v1_0"
+coverage = "dtm_05m"
+service_version = "2.0.1"
+format = "image/tiff"
+elevation_encoding = "geotiff"
+elevation_no_data = 3.4028234663852886e38
+vertical_datum = "EPSG:5709"
+vertical_grid = { url = "https://cdn.proj.org/nl_nsgi_nlgeo2018.tif", columns = 301, rows = 481, bbox = [2.0, 50.0, 8.0, 56.0] }
+zoom = [12, 18]
+bbox = [3.3, 50.7, 7.3, 53.6]
+licence = "CC0-1.0"
+attribution = "AHN"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.ahn.nl"
+
+[[source]]
+id = "gb.ea.lidar-terrain"
+name = "Environment Agency LiDAR terrain"
+description = "The bare-ground composite of England's LiDAR surveys, a metre between samples. The service answers zero outside England and over the sea: a zero is read as no height there, and the relief under it is drawn."
+kind = "terrain"
+reader = "wcs"
+url = "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs"
+coverage = "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m"
+service_version = "2.0.1"
+format = "image/tiff"
+scale_axis_labels = ["j", "i"]
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:5701"
+vertical_grid = { url = "https://cdn.proj.org/uk_os_OSGM15_GB.tif", columns = 818, rows = 1266, bbox = [-9.392255, 49.767649, 3.548765, 61.131388], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [-5.8, 49.9, 1.8, 55.9]
+licence = "OGL-UK-3.0"
+attribution = "© Environment Agency"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://environment.data.gov.uk/survey"
+
+[[source]]
+id = "es.ign.mdt05"
+name = "IGN MDT05 terrain"
+description = "Spain's national terrain model from the PNOA LiDAR flights, five metres between samples, answered in whole metres. The service answers zero outside Spain and over the sea: a zero is read as no height there."
+kind = "terrain"
+reader = "wcs"
+url = "https://servicios.idee.es/wcs-inspire/mdt"
+coverage = "Elevacion4258_5"
+service_version = "2.0.1"
+format = "image/tiff"
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:5782"
+vertical_grid = { url = "https://cdn.proj.org/es_ign_egm08-rednap.tif", columns = 841, rows = 541, bbox = [-9.5, 35.0, 4.499994, 43.999996] }
+zoom = [12, 16]
+bbox = [-9.4, 35.9, 4.4, 43.8]
+licence = "CC-BY-4.0"
+attribution = "© Instituto Geográfico Nacional"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.idee.es"
+
+[[source]]
+id = "no.kartverket.dtm"
+name = "Kartverket terrain"
+description = "Norway's national terrain model from its LiDAR surveys. The service answers zero outside Norway and over the sea: a zero is read as no height there."
+kind = "terrain"
+reader = "wcs"
+url = "https://wcs.geonorge.no/skwms1/wcs.hoyde-dtm-nhm-25833"
+coverage = "nhm_dtm_topo_25833"
+service_version = "1.0.0"
+format = "GeoTIFF"
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:5941"
+vertical_grid = { url = "https://cdn.proj.org/no_kv_HREF2018B_NN2000_EUREF89.tif", columns = 701, rows = 711, bbox = [4.0, 57.8, 32.0, 72.0] }
+zoom = [12, 17]
+bbox = [4.5, 57.9, 31.2, 71.2]
+licence = "CC-BY-4.0"
+attribution = "© Kartverket"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://hoydedata.no"
+
+[[source]]
+id = "de.nrw.dgm1"
+name = "Geobasis NRW terrain"
+description = "North Rhine-Westphalia's terrain model from its LiDAR surveys, a metre between samples."
+kind = "terrain"
+reader = "wcs"
+url = "https://www.wcs.nrw.de/geobasis/wcs_nw_dgm"
+coverage = "nw_dgm"
+service_version = "2.0.1"
+format = "image/tiff"
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [5.85, 50.3, 9.47, 52.54]
+licence = "DL-DE-ZERO-2.0"
+attribution = "© Geobasis NRW"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.bezreg-koeln.nrw.de/geobasis-nrw"
+
+[[source]]
+id = "pl.gugik.nmt"
+name = "GUGiK terrain"
+description = "Poland's national terrain model from its LiDAR surveys, a metre between samples. The service answers zero outside Poland: a zero is read as no height there."
+kind = "terrain"
+reader = "wcs"
+url = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF"
+coverage = "DTM_PL-KRON86-NH_TIFF"
+service_version = "2.0.1"
+format = "image/tiff"
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:9650"
+vertical_grid = { url = "https://cdn.proj.org/pl_gugik_geoid2011-PL-KRON86-NH.tif", columns = 1016, rows = 589, bbox = [14.05, 49.0, 24.2, 54.88], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [14.1, 49.0, 24.2, 54.9]
+licence = "LicenseRef-pl-gugik-open"
+attribution = "© GUGiK"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.geoportal.gov.pl"
 
 # ------------------------------------------------------- open, shared ---
 
