@@ -46,7 +46,9 @@ jobs:
           open(p,'w').write(s)
           PY
           grep -A2 "dependencies.tokio\]\|dependencies.uuid\]" Cargo.toml
-          cargo check --target wasm32-unknown-unknown --lib --message-format short 2>&1 | grep -E "error" | sed -E 's/^src/  src/' | sort | uniq -c | sort -rn | head -60
+          cargo check --target wasm32-unknown-unknown --lib --message-format short > /tmp/patched.log 2>&1; echo "exit $?"
+          grep -E "error|warning: unused" /tmp/patched.log | sort | uniq -c | sort -rn | head -60
+          tail -4 /tmp/patched.log
       - name: the same, errors by kind
         continue-on-error: true
         run: |
@@ -62,5 +64,12 @@ jobs:
         run: |
           cargo new --lib --quiet /tmp/ios-sqlite && cd /tmp/ios-sqlite
           cargo add --quiet duroxide@=0.2.1 --features sqlite
-          cargo check --target aarch64-apple-ios --message-format short 2>&1 | grep -E "error|Finished|warning: libsqlite3" | sort -u | head -30
+          cargo check --target aarch64-apple-ios --message-format short > /tmp/ios.log 2>&1; echo "exit $?"
+          grep -E "error|Finished|warning: libsqlite3|Could not find|openssl" /tmp/ios.log | sort -u | head -30
+          echo "--- the same, the SQLite provider without TLS (what a fork would change)"
+          cd /tmp && rm -rf dx && mkdir dx && cd dx && curl -sL -A generic-client -o d.crate https://crates.io/api/v1/crates/duroxide/0.2.1/download && tar xzf d.crate
+          sed -i 's/"runtime-tokio-native-tls",/"runtime-tokio",/' duroxide-0.2.1/Cargo.toml
+          grep -A3 "dependencies.sqlx" duroxide-0.2.1/Cargo.toml
+          cd duroxide-0.2.1 && cargo check --lib --features sqlite --target aarch64-apple-ios --message-format short > /tmp/ios2.log 2>&1; echo "exit $?"
+          grep -E "error|Finished" /tmp/ios2.log | sort -u | head -20
           cargo tree --target aarch64-apple-ios -e normal -i native-tls 2>/dev/null | head -4 || true
