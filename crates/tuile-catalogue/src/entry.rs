@@ -29,6 +29,7 @@
 //! | `template`, `crs`, `square_size`, `url` | a survey's files named by their square (`file-grid`, a terrain's heights): the template of a file's address with its square's south-west corner in kilometres, `{e}` and `{n}` (or metres, `{e_m}` and `{n_m}`), and `{year}` for a survey flown over years; the grid's EPSG code; the side of a square in metres; for `{year}`, the address of the document listing the files (the latest of each square read); with `elevation_encoding = "geotiff"` |
 //! | `url`, `asset_suffix`, `crs` | a STAC collection's (`stac`, a terrain's heights as files on a projected grid): its `items` endpoint, how the key of the GeoTIFF read ends, the grid's EPSG code (2056, 3035 and 25828 to 25838 read); with `elevation_encoding = "geotiff"` |
 //! | `elevation_no_data` | a `float32` terrain's: the value it draws where it has no height, a hole the relief under it fills |
+//! | `elevation_scale` | a survey's (`float32`, `geotiff`): the metres one unit of its samples is, `0.01` for a survey answering centimetres (1 unless said); its no-data value is the sample's own |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
 //! | `vertical_grid` | a terrain above `EPSG:<code>` other than EGM96's 5773: where its datum's grid of offsets is and how it is laid out — `url`, `columns`, `rows`, `bbox` (the first and last samples' edges, degrees), `no_data`; little-endian `f32`, row 0 to the north ([`tuile_geoid::OffsetGridSource`]); fetched by the host at run time ([`Source::vertical_model`]) |
 //! | `zoom`, `bbox` | the levels served, `[min, max]`; the area covered, `[west, south, east, north]` in degrees (west past east crosses the antimeridian) |
@@ -454,6 +455,8 @@ pub struct Source {
     pub elevation_encoding: Option<ElevationEncoding>,
     /// What a `float32` terrain draws where it has no height.
     pub elevation_no_data: Option<f32>,
+    /// The metres one unit of a survey's samples is (1 unless said).
+    pub elevation_scale: Option<f32>,
     pub coverage: Coverage,
     pub licence: String,
     pub attribution: String,
@@ -560,6 +563,21 @@ impl Source {
                 "only a survey's terrain (float32, geotiff) has a no-data value",
             ));
         }
+        match raw.elevation_scale {
+            Some(_) if !surveyed => {
+                return Err(Fault::at(
+                    "elevation_scale",
+                    "only a survey's terrain (float32, geotiff) has a scale",
+                ))
+            }
+            Some(s) if !(s.is_finite() && s > 0.0) => {
+                return Err(Fault::at(
+                    "elevation_scale",
+                    "a scale is a positive number of metres",
+                ))
+            }
+            _ => {}
+        }
         let vertical_datum = read_datum(kind, raw.vertical_datum.as_deref())?;
         let vertical_grid = raw
             .vertical_grid
@@ -587,6 +605,7 @@ impl Source {
             vertical_grid,
             elevation_encoding,
             elevation_no_data: raw.elevation_no_data,
+            elevation_scale: raw.elevation_scale,
             coverage: read_coverage(raw.zoom, raw.bbox)?,
             licence: raw.licence,
             attribution: raw.attribution,

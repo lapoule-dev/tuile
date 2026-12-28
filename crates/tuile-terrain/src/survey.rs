@@ -56,70 +56,230 @@ use crate::tiling::{GeoRect, GeographicTilingScheme, TileCoord};
 
 pub use tuile_core::wms::FLOAT_GRID_FORMAT;
 
-/// The service a survey's heights are asked of, for any box.
+/// Why a sampler has no heights for a box.
 #[derive(Debug, Clone, PartialEq)]
-pub enum HeightService {
-    /// A map service drawing them as floats ([`FLOAT_GRID_FORMAT`]).
-    Map(GetMap),
-    /// A coverage service answering them as a GeoTIFF: on EPSG:4326, or on
-    /// the projected grid its request names ([`GetCoverage::crs`]), a box
-    /// holding the tile's places asked there and each place read where it
-    /// falls.
-    Coverage(GetCoverage),
-    /// Files of heights on a national projected grid, sampled where each
-    /// place falls ([`crate::projected`]).
-    Files(Arc<TiledFiles>),
+pub enum Sampling {
+    /// The source says it holds nothing there (a box refused as outside its
+    /// coverage, a file it does not have): the relief under it answers.
+    Absent(String),
+    /// It could not be asked or read: the tile fails, the coarser ground
+    /// stays drawn, and it is asked again.
+    Failed(String),
 }
 
-impl From<TiledFiles> for HeightService {
-    fn from(files: TiledFiles) -> Self {
-        Self::Files(Arc::new(files))
+/// **One survey's heights, at any grid of places**: the abstraction every
+/// survey is read through, whatever publishes it.
+///
+/// A sampler is asked for `size × size` places spread edge to edge over a
+/// box (degrees `west`, `south`, `east`, `north`, row 0 north) and answers
+/// a sample at each — NaN where it has none, or the source's `no_data`
+/// value, never mixed into a neighbour's height. What makes one survey differ
+/// from another is composed, never written again:
+///
+/// - **the protocol** a box or a file is asked by — a map service
+///   ([`GetMap`]), a coverage service ([`GetCoverage`]), files located on a
+///   grid ([`crate::projected::FileLocator`]: a STAC collection, a template
+///   of their squares) read whole or by parts ([`crate::ranged`]);
+/// - **the grid** it is asked on — the geographic one, or a projected one
+///   ([`Projection`]: UTM zones, the European LAEA grid, the Swiss grid),
+///   each place then read where it falls;
+/// - **the decoding** of what comes back ([`heights_of`]: a GeoTIFF of any
+///   sample type, its part in a multipart answer, floats with or without a
+///   validity mask; files zipped or not, GeoTIFF or XYZ text);
+/// - and, around every sampler alike ([`SurveyTerrainSource`]), its no-data
+///   value, the scale its heights are given at, the datum they are above,
+///   its levels and the vertices of a tile.
+///
+/// A new survey is a catalogue entry, not a reader.
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait HeightSampler: Send + Sync {
+    async fn sample(
+        &self,
+        fetcher: &dyn TileFetcher,
+        places: (f64, f64, f64, f64),
+        size: usize,
+        no_data: f32,
+    ) -> Result<Vec<f32>, Sampling>;
+}
+
+/// A protocol that asks a service for a box of values at a size.
+pub trait BoxProtocol: Send + Sync {
+    /// The request for the box (`west`, `south`, `east`, `north`, in the
+    /// units of the grid it is asked on) answered `width × height` values.
+    fn box_url(&self, bbox: (f64, f64, f64, f64), width: u32, height: u32) -> Option<String>;
+}
+
+impl BoxProtocol for GetMap {
+    fn box_url(&self, bbox: (f64, f64, f64, f64), width: u32, height: u32) -> Option<String> {
+        GetMap::box_url(self, bbox, width, height)
     }
 }
 
-impl From<GetMap> for HeightService {
-    fn from(request: GetMap) -> Self {
-        Self::Map(request)
+impl BoxProtocol for GetCoverage {
+    fn box_url(&self, bbox: (f64, f64, f64, f64), width: u32, height: u32) -> Option<String> {
+        Some(GetCoverage::box_url(self, bbox, width, height))
     }
 }
 
-impl From<GetCoverage> for HeightService {
-    fn from(request: GetCoverage) -> Self {
-        Self::Coverage(request)
+/// A service asked for a box holding a tile's places: on the geographic
+/// grid, the box whose pixel centres are the places themselves; on a
+/// projected grid, the box holding their projections, each place then read
+/// bilinearly where it falls ([`ProjectedBox`]).
+pub struct BoxRequest {
+    protocol: Arc<dyn BoxProtocol>,
+    grid: Option<Projection>,
+}
+
+impl BoxRequest {
+    /// A map service drawing heights as floats on the geographic grid; one
+    /// on the web-mercator grid or in another format is refused in words.
+    pub fn map(get: GetMap) -> Result<Self, String> {
+        if !get.geographic {
+            return Err("a survey's heights are asked on the geographic grid".into());
+        }
+        if get.format != FLOAT_GRID_FORMAT {
+            return Err(format!(
+                "a survey's heights are asked as {FLOAT_GRID_FORMAT}, not {}",
+                get.format
+            ));
+        }
+        Ok(Self {
+            protocol: Arc::new(get),
+            grid: None,
+        })
+    }
+
+    /// A coverage service, on EPSG:4326 or on the projected grid its
+    /// request names; a grid not read here is refused in words.
+    pub fn coverage(get: GetCoverage) -> Result<Self, String> {
+        let grid = match get.crs {
+            Some(code) => Some(
+                Projection::from_epsg(code)
+                    .ok_or_else(|| format!("EPSG:{code} is not a grid read here"))?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            protocol: Arc::new(get),
+            grid,
+        })
+    }
+
+    /// The answer to `text`: a box refused as wholly outside the coverage
+    /// (400, 404) is absent.
+    async fn fetched(fetcher: &dyn TileFetcher, text: &str) -> Result<Bytes, Sampling> {
+        let url = Url::parse(text).map_err(|e| Sampling::Failed(format!("its request: {e}")))?;
+        fetcher.fetch(&url).await.map_err(|e| match e {
+            FetchError::NotFound(_)
+            | FetchError::Status {
+                status: 400 | 404, ..
+            } => Sampling::Absent(e.to_string()),
+            _ => Sampling::Failed(e.to_string()),
+        })
     }
 }
 
-impl HeightService {
-    fn box_url(&self, asked: (f64, f64, f64, f64), size: u32) -> Option<String> {
-        match self {
-            Self::Map(get) => get.box_url(asked, size, size),
-            Self::Coverage(get) => Some(get.box_url(asked, size, size)),
-            Self::Files(_) => None,
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl HeightSampler for BoxRequest {
+    async fn sample(
+        &self,
+        fetcher: &dyn TileFetcher,
+        places: (f64, f64, f64, f64),
+        size: usize,
+        no_data: f32,
+    ) -> Result<Vec<f32>, Sampling> {
+        let failed = Sampling::Failed;
+        match self.grid {
+            None => {
+                let (west, south, east, north) = places;
+                let half_lon = (east - west) / (size - 1) as f64 / 2.0;
+                let half_lat = (north - south) / (size - 1) as f64 / 2.0;
+                let asked = (
+                    west - half_lon,
+                    south - half_lat,
+                    east + half_lon,
+                    north + half_lat,
+                );
+                let text = self
+                    .protocol
+                    .box_url(asked, size as u32, size as u32)
+                    .ok_or_else(|| failed("a survey on the web-mercator grid".into()))?;
+                let bytes = Self::fetched(fetcher, &text).await?;
+                heights_of(&bytes, size, size).map_err(failed)
+            }
+            Some(projection) => {
+                let ask = ProjectedBox::around(projection, places, size);
+                let text = self
+                    .protocol
+                    .box_url(ask.bbox, ask.width, ask.height)
+                    .ok_or_else(|| failed("a box this service cannot ask".into()))?;
+                let bytes = Self::fetched(fetcher, &text).await?;
+                let values =
+                    heights_of(&bytes, ask.width as usize, ask.height as usize).map_err(failed)?;
+                ask.sample(projection, values, places, size, no_data)
+                    .map_err(failed)
+            }
         }
     }
+}
 
-    /// The projected grid a coverage is asked on, if not EPSG:4326.
-    fn projected(&self) -> Result<Option<(&GetCoverage, Projection)>, String> {
-        match self {
-            Self::Coverage(
-                get @ GetCoverage {
-                    crs: Some(code), ..
-                },
-            ) => match Projection::from_epsg(*code) {
-                Some(projection) => Ok(Some((get, projection))),
-                None => Err(format!("EPSG:{code} is not a grid read here")),
-            },
-            _ => Ok(None),
-        }
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl HeightSampler for TiledFiles {
+    async fn sample(
+        &self,
+        fetcher: &dyn TileFetcher,
+        places: (f64, f64, f64, f64),
+        size: usize,
+        no_data: f32,
+    ) -> Result<Vec<f32>, Sampling> {
+        let _ = no_data;
+        TiledFiles::sample(self, fetcher, places, size)
+            .await
+            .map_err(Sampling::Failed)
     }
 }
 
-/// A survey's relief, asked of a map or coverage service tile by tile: see
+/// What a survey is read through: a sampler, or what one is made of.
+pub trait IntoSampler {
+    fn into_sampler(self) -> Result<Arc<dyn HeightSampler>, String>;
+}
+
+impl IntoSampler for Arc<dyn HeightSampler> {
+    fn into_sampler(self) -> Result<Arc<dyn HeightSampler>, String> {
+        Ok(self)
+    }
+}
+
+impl IntoSampler for GetMap {
+    fn into_sampler(self) -> Result<Arc<dyn HeightSampler>, String> {
+        Ok(Arc::new(BoxRequest::map(self)?))
+    }
+}
+
+impl IntoSampler for GetCoverage {
+    fn into_sampler(self) -> Result<Arc<dyn HeightSampler>, String> {
+        Ok(Arc::new(BoxRequest::coverage(self)?))
+    }
+}
+
+impl IntoSampler for TiledFiles {
+    fn into_sampler(self) -> Result<Arc<dyn HeightSampler>, String> {
+        Ok(Arc::new(self))
+    }
+}
+
+/// A survey's relief, its heights asked of its sampler tile by tile: see
 /// the module.
 pub struct SurveyTerrainSource {
     fetcher: Arc<dyn TileFetcher>,
-    request: HeightService,
+    sampler: Arc<dyn HeightSampler>,
     no_data: f32,
+    /// What a sample is multiplied by to be metres: 0.01 for a survey
+    /// answering centimetres.
+    scale: f32,
     footprint: GeoRect,
     levels: (u32, u32),
     /// Vertices along a terrain tile's side.
@@ -138,41 +298,27 @@ pub const GROUND_REACH_M: f32 = 12_000.0;
 pub type Offset = Arc<dyn Fn(f64, f64) -> f64 + Send + Sync>;
 
 impl SurveyTerrainSource {
-    /// The survey `request` answers — a map service's floats (on the
-    /// geographic grid, in [`FLOAT_GRID_FORMAT`]) or a coverage service's
-    /// GeoTIFF — where it may hold heights (`footprint`, radians), from the
-    /// first to the last of `levels`, a sample equal to `no_data` a hole.
-    ///
-    /// A map service is refused, in words, on the web-mercator grid or in
-    /// another format: the boxes asked for are the geographic tiles' own,
-    /// and the heights are read as floats.
+    /// The survey `sampler` reads ([`HeightSampler`], or what one is made
+    /// of: a map service drawing floats on the geographic grid, a coverage
+    /// service, files on a grid) where it may hold heights (`footprint`,
+    /// radians), from the first to the last of `levels`, a sample equal to
+    /// `no_data` a hole.
     pub fn new(
         fetcher: Arc<dyn TileFetcher>,
-        request: impl Into<HeightService>,
+        sampler: impl IntoSampler,
         no_data: f32,
         footprint: GeoRect,
         levels: (u32, u32),
     ) -> Result<Self, String> {
-        let request = request.into();
-        if let HeightService::Map(get) = &request {
-            if !get.geographic {
-                return Err("a survey's heights are asked on the geographic grid".into());
-            }
-            if get.format != FLOAT_GRID_FORMAT {
-                return Err(format!(
-                    "a survey's heights are asked as {FLOAT_GRID_FORMAT}, not {}",
-                    get.format
-                ));
-            }
-        }
-        request.projected()?;
+        let sampler = sampler.into_sampler()?;
         if levels.0 > levels.1 {
             return Err(format!("levels {} to {} are none", levels.0, levels.1));
         }
         Ok(Self {
             fetcher,
-            request,
+            sampler,
             no_data,
+            scale: 1.0,
             footprint,
             levels,
             vertices_per_side: DEFAULT_VERTICES_PER_SIDE,
@@ -184,6 +330,14 @@ impl SurveyTerrainSource {
     /// its datum's height above the ellipsoid. A hole stays a hole.
     pub fn above(mut self, offset: Offset) -> Self {
         self.offset = Some(offset);
+        self
+    }
+
+    /// The same survey, its samples `scale` metres each: 0.01 for one
+    /// answering centimetres. The no-data value is the sample's own.
+    #[must_use]
+    pub fn scaled(mut self, scale: f32) -> Self {
+        self.scale = scale;
         self
     }
 
@@ -249,88 +403,38 @@ impl SurveyTerrainSource {
         )
     }
 
-    /// The grid of heights the service answers for tile `coord`.
+    /// The grid of heights the sampler answers for tile `coord`.
     async fn grid(&self, coord: TileCoord) -> Result<Grid, TerrainSourceError> {
-        let (places, asked, size) = self.samples_box(coord);
+        let (places, _, size) = self.samples_box(coord);
         let at = (
             places.west.to_degrees(),
             places.south.to_degrees(),
             places.east.to_degrees(),
             places.north.to_degrees(),
         );
-        let failed = |why: String| {
-            TerrainSourceError::failed(format!(
+        let what = |why: String| {
+            format!(
                 "survey heights for {}/{}/{}: {why}",
                 coord.level, coord.x, coord.y
-            ))
+            )
         };
-        let projected = self.request.projected().map_err(failed)?;
-        let mut heights = match (&self.request, projected) {
-            (_, Some((get, projection))) => {
-                let ask = ProjectedBox::around(projection, at, size as usize);
-                let url = get.box_url(ask.bbox, ask.width, ask.height);
-                let bytes = self.fetched(coord, &url).await?;
-                let values =
-                    heights_of(&bytes, ask.width as usize, ask.height as usize).map_err(failed)?;
-                ask.sample(projection, values, at, size as usize, self.no_data)
-                    .map_err(failed)?
-            }
-            (HeightService::Files(files), None) => files
-                .sample(self.fetcher.as_ref(), at, size as usize)
-                .await
-                .map_err(|why| {
-                    TerrainSourceError::failed(format!(
-                        "survey heights for {}/{}/{}: {why}",
-                        coord.level, coord.x, coord.y
-                    ))
-                })?,
-            _ => self.asked(coord, asked, size).await?,
-        };
+        let mut heights = self
+            .sampler
+            .sample(self.fetcher.as_ref(), at, size as usize, self.no_data)
+            .await
+            .map_err(|e| match e {
+                Sampling::Absent(why) => TerrainSourceError::no_such_tile(what(why)),
+                Sampling::Failed(why) => TerrainSourceError::failed(what(why)),
+            })?;
+        if heights.len() != (size * size) as usize {
+            return Err(TerrainSourceError::failed(what(format!(
+                "{} heights, not {size}×{size}",
+                heights.len()
+            ))));
+        }
         self.place(&mut heights, size as usize, places);
         Grid::new(size as usize, size as usize, heights, places)
             .map_err(|e| TerrainSourceError::failed(e.to_string()))
-    }
-
-    /// The heights a service answers for the box `asked`, `size` a side.
-    async fn asked(
-        &self,
-        coord: TileCoord,
-        asked: (f64, f64, f64, f64),
-        size: u32,
-    ) -> Result<Vec<f32>, TerrainSourceError> {
-        let text = self
-            .request
-            .box_url(asked, size)
-            .ok_or_else(|| TerrainSourceError::failed("a survey on the web-mercator grid"))?;
-        let bytes = self.fetched(coord, &text).await?;
-        heights_of(&bytes, size as usize, size as usize).map_err(|why| {
-            TerrainSourceError::failed(format!(
-                "survey heights for {}/{}/{}: {why}",
-                coord.level, coord.x, coord.y
-            ))
-        })
-    }
-
-    /// The answer to the request `text` for tile `coord`: a box refused as
-    /// wholly outside the coverage is no such tile.
-    async fn fetched(&self, coord: TileCoord, text: &str) -> Result<Bytes, TerrainSourceError> {
-        let url = Url::parse(text)
-            .map_err(|e| TerrainSourceError::failed(format!("a survey's request: {e}")))?;
-        self.fetcher.fetch(&url).await.map_err(|e| {
-            let what = format!(
-                "survey heights for {}/{}/{}: {e}",
-                coord.level, coord.x, coord.y
-            );
-            // A coverage server answers a box wholly outside its coverage
-            // with 400 or 404: no heights there, the relief under it answers.
-            match e {
-                FetchError::NotFound(_)
-                | FetchError::Status {
-                    status: 400 | 404, ..
-                } => TerrainSourceError::no_such_tile(what),
-                _ => TerrainSourceError::failed(what),
-            }
-        })
     }
 
     /// `heights` as drawn over `places` (`size` a side, row 0 north) made
@@ -341,7 +445,12 @@ impl SurveyTerrainSource {
         let step_lat = places.height().to_degrees() / (size - 1) as f64;
         let (west, north) = (places.west.to_degrees(), places.north.to_degrees());
         for (i, h) in heights.iter_mut().enumerate() {
-            if *h == self.no_data || h.is_nan() || h.abs() > GROUND_REACH_M {
+            if *h == self.no_data || h.is_nan() {
+                *h = f32::NAN;
+                continue;
+            }
+            *h *= self.scale;
+            if h.abs() > GROUND_REACH_M {
                 *h = f32::NAN;
                 continue;
             }
@@ -544,6 +653,8 @@ mod tests {
     use std::sync::Mutex;
     use tuile_core::fetch::FetchError;
     use tuile_core::wms::WmsVersion;
+
+    use crate::heightfield::Heights;
 
     /// A relief as a function of the place, degrees → metres.
     fn relief(lon: f64, lat: f64) -> f64 {
@@ -815,6 +926,61 @@ mod tests {
             (12, 18),
         );
         assert!(refused.is_err_and(|e| e.contains("EPSG:31287")));
+    }
+
+    /// Centimetres at every place, none in the tile's west half.
+    struct Centimetres;
+
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+    impl HeightSampler for Centimetres {
+        async fn sample(
+            &self,
+            _: &dyn TileFetcher,
+            _: (f64, f64, f64, f64),
+            size: usize,
+            no_data: f32,
+        ) -> Result<Vec<f32>, Sampling> {
+            Ok((0..size * size)
+                .map(|i| {
+                    if i % size < size / 2 {
+                        no_data
+                    } else {
+                        29_515.0
+                    }
+                })
+                .collect())
+        }
+    }
+
+    /// **Any sampler is a survey, its samples scaled to metres**: a survey
+    /// answering centimetres is drawn in metres, and its no-data value,
+    /// the sample's own, stays a hole whatever the scale.
+    #[test]
+    fn any_sampler_is_a_survey_its_samples_scaled_to_metres() {
+        let sampler: Arc<dyn HeightSampler> = Arc::new(Centimetres);
+        let mut source = SurveyTerrainSource::new(
+            Arc::new(GridCoverage),
+            sampler,
+            0.0,
+            degrees(6.3, 49.1, 7.4, 49.7),
+            (12, 18),
+        )
+        .unwrap()
+        .scaled(0.01);
+        source.vertices_per_side = 9;
+        let coord = tile_at(15, 7.0, 49.23);
+        let grid = block(source.grid(coord)).expect("a grid");
+        let rect = GeographicTilingScheme::default().tile_rect(coord);
+        let at = |u: f64| {
+            let lon = rect.west.to_degrees() + u * rect.width().to_degrees();
+            grid.height(
+                lon,
+                rect.south.to_degrees() + rect.height().to_degrees() / 2.0,
+            )
+        };
+        assert!(at(0.1).is_nan(), "a hole stays a hole: {}", at(0.1));
+        assert!((at(0.9) - 295.15).abs() < 1e-3, "{} m", at(0.9));
     }
 
     /// **A multipart answer's GeoTIFF part is read**, after the coverage's

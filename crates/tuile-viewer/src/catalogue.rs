@@ -216,28 +216,44 @@ fn survey_of(
     fetcher: Arc<dyn TileFetcher>,
 ) -> Result<SurveyTerrainSource, String> {
     use std::f64::consts::{FRAC_PI_2, PI};
-    let request: tuile_terrain::survey::HeightService = match &source.reader {
-        Reader::Wms(get) => get.clone().into(),
-        Reader::Wcs(get) => get.clone().into(),
+    use tuile_terrain::projected::{
+        FileLocator, Projection, StacLocator, TemplateLocator, TiledFiles,
+    };
+    use tuile_terrain::survey::IntoSampler;
+    let failed = |e: String| format!("{}: {e}", source.id);
+    let grid = |crs: u32| {
+        Projection::from_epsg(crs)
+            .ok_or_else(|| failed(format!("EPSG:{crs} is not a grid read here")))
+    };
+    // Files on a projected grid: where they are is all a survey declares.
+    let files = |projection: Projection, locator: Arc<dyn FileLocator>, square_m: f64| {
+        let files = TiledFiles::new(
+            projection,
+            locator,
+            source.elevation_no_data.unwrap_or(f32::NAN),
+        );
+        // A square of ten kilometres or more at a metre is gigabytes: read
+        // by parts, never whole.
+        if square_m >= HUGE_SQUARE_M {
+            files.parts_only()
+        } else {
+            files
+        }
+    };
+    let sampler = match &source.reader {
+        Reader::Wms(get) => get.clone().into_sampler(),
+        Reader::Wcs(get) => get.clone().into_sampler(),
         Reader::Stac {
             items,
             asset_suffix,
             crs,
         } => {
-            use tuile_terrain::projected::{Projection, StacLocator, TiledFiles};
-            let projection = Projection::from_epsg(*crs)
-                .ok_or_else(|| format!("{}: EPSG:{crs} is not a grid read here", source.id))?;
             let locator = StacLocator {
                 fetcher: Arc::clone(&fetcher),
                 items: items.clone(),
                 asset_suffix: asset_suffix.clone(),
             };
-            TiledFiles::new(
-                projection,
-                Arc::new(locator),
-                source.elevation_no_data.unwrap_or(f32::NAN),
-            )
-            .into()
+            files(grid(*crs)?, Arc::new(locator), 0.0).into_sampler()
         }
         Reader::FileGrid {
             template,
@@ -245,31 +261,18 @@ fn survey_of(
             square_m,
             index,
         } => {
-            use tuile_terrain::projected::{Projection, TemplateLocator, TiledFiles};
-            let projection = Projection::from_epsg(*crs)
-                .ok_or_else(|| format!("{}: EPSG:{crs} is not a grid read here", source.id))?;
+            let projection = grid(*crs)?;
             let index = index.clone().map(|url| (Arc::clone(&fetcher), url));
             let locator = TemplateLocator::new(projection, template, *square_m, index);
-            let files = TiledFiles::new(
-                projection,
-                Arc::new(locator),
-                source.elevation_no_data.unwrap_or(f32::NAN),
-            );
-            // A square of ten kilometres or more at a metre is gigabytes:
-            // read by parts, never whole.
-            if *square_m >= HUGE_SQUARE_M {
-                files.parts_only().into()
-            } else {
-                files.into()
-            }
+            files(projection, Arc::new(locator), *square_m).into_sampler()
         }
         _ => {
-            return Err(format!(
-                "{}: a survey is read from a map or a coverage service",
-                source.id
+            return Err(failed(
+                "a survey is read from a map or a coverage service, or files".into(),
             ))
         }
-    };
+    }
+    .map_err(failed)?;
     let footprint = match source.coverage.bbox {
         Some(b) if b.west < b.east => tuile_terrain::GeoRect {
             west: b.west.to_radians(),
@@ -292,11 +295,12 @@ fn survey_of(
     };
     SurveyTerrainSource::new(
         fetcher,
-        request,
+        sampler,
         source.elevation_no_data.unwrap_or(f32::NAN),
         footprint,
         source.coverage.zoom.unwrap_or(SURVEY_LEVELS),
     )
+    .map(|survey| survey.scaled(source.elevation_scale.unwrap_or(1.0)))
     .map_err(|e| format!("{}: {e}", source.id))
 }
 

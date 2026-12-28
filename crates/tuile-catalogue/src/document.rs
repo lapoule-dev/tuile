@@ -879,6 +879,20 @@ mod tests {
         assert!(grid(&hessian).is_empty());
         let austrian = one_source(&projected(31287));
         assert_eq!(grid(&austrian), [crate::entry::Need::ProjectedGrid(31287)]);
+        let centimetres = one_source(&format!("{}elevation_scale = 0.01\n", projected(25832)));
+        assert_eq!(centimetres.elevation_scale, Some(0.01));
+        for scale in ["0.0", "-1.0"] {
+            let loaded = read(&format!(
+                "schema_version = 1\n[[source]]\nid = \"example.one\"\nname = \"One\"\n\
+                 licence = \"CC0-1.0\"\nattribution = \"x\"\n{}elevation_scale = {scale}\n",
+                projected(25832)
+            ));
+            assert!(
+                format!("{:?}", loaded.refusals).contains("elevation_scale"),
+                "{:?}",
+                loaded.refusals
+            );
+        }
         let geographic = one_source(&projected(4326));
         let crate::entry::Reader::Wcs(get) = &geographic.reader else {
             panic!("{:?}", geographic.reader)
