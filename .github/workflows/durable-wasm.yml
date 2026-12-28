@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The durable workflow engine our film runs on, in a browser. The engine is our
+# fork (lapoule-dev/duroxide, branch `tuile`); this checks the commit below:
+#
+# - native: the engine's own test suite, with its SQLite provider, stays green;
+# - wasm: the engine type-checks for wasm32-unknown-unknown, without SQLite.
+name: durable-wasm
+on:
+  pull_request:
+    paths:
+      - .github/workflows/durable-wasm.yml
+  workflow_dispatch:
+env:
+  DUROXIDE_REPO: lapoule-dev/duroxide
+  DUROXIDE_REV: f8d681a459ab0666c64e7a42cd19d09fc77ca39f
+jobs:
+  native:
+    runs-on: tuile-linux
+    env:
+      LANG: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DUROXIDE_REPO }}
+          ref: ${{ env.DUROXIDE_REV }}
+      - name: the engine's test suite, with SQLite
+        run: |
+          set -o pipefail
+          cargo test --features sqlite > "$RUNNER_TEMP/tests.log" 2>&1 && status=0 || status=$?
+          grep -E "^(test result|failures:|    [a-z_:]+$)|panicked|FAILED|^error" "$RUNNER_TEMP/tests.log" || true
+          exit $status
+      - if: failure()
+        name: the end of the log
+        run: tail -n 200 "$RUNNER_TEMP/tests.log"
+
+  wasm:
+    runs-on: tuile-linux
+    env:
+      LANG: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DUROXIDE_REPO }}
+          ref: ${{ env.DUROXIDE_REV }}
+      # The image's toolchain cannot add a target: one of the job's own.
+      - name: a toolchain with the wasm32 target
+        run: |
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup" CARGO_HOME="$RUNNER_TEMP/cargo"
+          curl -sSf https://sh.rustup.rs | RUSTUP_INIT_SKIP_PATH_CHECK=yes sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable --target wasm32-unknown-unknown
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+      - name: the engine, for wasm32, without SQLite
+        run: cargo check --target wasm32-unknown-unknown --lib
+      - name: what the runner offers to run wasm
+        run: |
+          for tool in node google-chrome google-chrome-stable chromium chromium-browser chromedriver firefox geckodriver; do
+            printf '%s: ' "$tool"; command -v "$tool" || echo none
+          done
