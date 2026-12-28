@@ -206,6 +206,10 @@ pub(crate) fn surveys(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<Ter
 /// metre between vertices.
 const SURVEY_LEVELS: (u32, u32) = (12, 18);
 
+/// The side of a survey's file square from which its files are read by
+/// parts only, metres.
+const HUGE_SQUARE_M: f64 = 10_000.0;
+
 /// A survey entry's relief, its heights as the service draws them.
 fn survey_of(
     source: &Source,
@@ -246,12 +250,18 @@ fn survey_of(
                 .ok_or_else(|| format!("{}: EPSG:{crs} is not a grid read here", source.id))?;
             let index = index.clone().map(|url| (Arc::clone(&fetcher), url));
             let locator = TemplateLocator::new(projection, template, *square_m, index);
-            TiledFiles::new(
+            let files = TiledFiles::new(
                 projection,
                 Arc::new(locator),
                 source.elevation_no_data.unwrap_or(f32::NAN),
-            )
-            .into()
+            );
+            // A square of ten kilometres or more at a metre is gigabytes:
+            // read by parts, never whole.
+            if *square_m >= HUGE_SQUARE_M {
+                files.parts_only().into()
+            } else {
+                files.into()
+            }
         }
         _ => {
             return Err(format!(

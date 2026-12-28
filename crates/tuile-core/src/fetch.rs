@@ -245,6 +245,35 @@ pub trait TileFetcher: Send + Sync {
     async fn fetch_cacheable(&self, url: &Url) -> Result<Fetched<Bytes>, FetchError> {
         Ok(Fetched::undated(self.fetch(url).await?))
     }
+
+    /// The bytes `range` of the resource at `url` (start included, end
+    /// excluded): how a file too big to fetch whole — a survey's terrain
+    /// model of ten gigabytes — is read a part at a time.
+    ///
+    /// Provided as a refusal, [`no_ranges`]: a fetcher that cannot ask for
+    /// a part never fetches the whole in its place.
+    async fn fetch_range(
+        &self,
+        url: &Url,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        let _ = range;
+        Err(no_ranges(url))
+    }
+}
+
+/// What a fetcher that reads no byte ranges answers to
+/// [`TileFetcher::fetch_range`].
+pub fn no_ranges(url: &Url) -> FetchError {
+    FetchError::Io {
+        url: url.clone(),
+        message: "this transport reads no byte ranges".into(),
+    }
+}
+
+/// The value of an HTTP `Range` header asking for `range` (end excluded).
+pub fn range_header(range: &std::ops::Range<u64>) -> String {
+    format!("bytes={}-{}", range.start, range.end.saturating_sub(1))
 }
 
 /// A fetcher that carries a credential as one query parameter of every URL
@@ -302,6 +331,14 @@ impl<F: TileFetcher + ?Sized> TileFetcher for QueryCredential<F> {
     async fn fetch_cacheable(&self, url: &Url) -> Result<Fetched<Bytes>, FetchError> {
         self.inner.fetch_cacheable(&self.carried(url)).await
     }
+
+    async fn fetch_range(
+        &self,
+        url: &Url,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        self.inner.fetch_range(&self.carried(url), range).await
+    }
 }
 
 /// Reads `file://` URLs from the local filesystem. Meant for tests and the
@@ -335,6 +372,40 @@ impl TileFetcher for FsFetcher {
                 message: e.to_string(),
             }),
         }
+    }
+
+    async fn fetch_range(
+        &self,
+        url: &Url,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        use std::io::{Read, Seek, SeekFrom};
+        if url.scheme() != "file" {
+            return Err(FetchError::UnsupportedScheme {
+                scheme: url.scheme().to_owned(),
+                url: url.clone(),
+            });
+        }
+        let path = url
+            .to_file_path()
+            .map_err(|()| FetchError::NotFound(url.clone()))?;
+        let io = |e: std::io::Error| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                FetchError::NotFound(url.clone())
+            } else {
+                FetchError::Io {
+                    url: url.clone(),
+                    message: e.to_string(),
+                }
+            }
+        };
+        let mut file = std::fs::File::open(&path).map_err(io)?;
+        file.seek(SeekFrom::Start(range.start)).map_err(io)?;
+        let mut out = Vec::new();
+        file.take(range.end.saturating_sub(range.start))
+            .read_to_end(&mut out)
+            .map_err(io)?;
+        Ok(Bytes::from(out))
     }
 }
 

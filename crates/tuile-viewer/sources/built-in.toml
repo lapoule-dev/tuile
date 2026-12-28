@@ -15,7 +15,7 @@
 # An id once shipped is never renamed: a scene may name it.
 
 schema_version = 1
-version = "built-in-9"
+version = "built-in-10"
 
 # ---------------------------------------------------------------- open ---
 
@@ -548,6 +548,46 @@ licence = "LicenseRef-dl-de-by-2.0"
 attribution = "© GeoBasis-DE / LVermGeoRP"
 permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
 docs = "https://lvermgeo.rlp.de"
+
+[[source]]
+id = "at.bev.dtm-2022"
+name = "BEV terrain 2022"
+description = "Austria's terrain model from its LiDAR surveys (2022 release), a metre between samples, published as files of a 50 km square of the European LAEA grid, some ten gigabytes each: read by parts, the blocks a tile needs from the overview as fine as the tile, never a file whole. A square this release has no file for is the next release's to draw."
+kind = "terrain"
+reader = "file-grid"
+template = "https://data.bev.gv.at/download/ALS/DTM/20220915/ALS_DTM_CRS3035RES50000mN{n_m}E{e_m}.tif"
+crs = 3035
+square_size = 50000.0
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:9274"
+vertical_grid = { url = "https://cdn.proj.org/at_bev_GEOID_GRS80_Oesterreich.tif", columns = 187, rows = 111, bbox = [9.5, 46.325, 17.25, 49.075], no_data = -32768.0 }
+zoom = [12, 18]
+bbox = [9.5, 46.37, 17.17, 49.03]
+licence = "CC-BY-4.0"
+attribution = "© BEV"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://data.bev.gv.at"
+
+[[source]]
+id = "at.bev.dtm-2019"
+name = "BEV terrain 2019"
+description = "Austria's terrain model from its LiDAR surveys (2019 release), a metre between samples, published as files of a 50 km square of the European LAEA grid, some ten gigabytes each: read by parts, the blocks a tile needs from the overview as fine as the tile, never a file whole. A square this release has no file for is the next release's to draw."
+kind = "terrain"
+reader = "file-grid"
+template = "https://data.bev.gv.at/download/ALS/DTM/20190915/CRS3035RES50000mN{n_m}E{e_m}.tif"
+crs = 3035
+square_size = 50000.0
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:9274"
+vertical_grid = { url = "https://cdn.proj.org/at_bev_GEOID_GRS80_Oesterreich.tif", columns = 187, rows = 111, bbox = [9.5, 46.325, 17.25, 49.075], no_data = -32768.0 }
+zoom = [12, 18]
+bbox = [9.5, 46.37, 17.17, 49.03]
+licence = "CC-BY-4.0"
+attribution = "© BEV"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://data.bev.gv.at"
 
 # ------------------------------------------------------- open, shared ---
 

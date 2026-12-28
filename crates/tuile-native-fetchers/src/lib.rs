@@ -606,6 +606,14 @@ impl TileFetcher for NativeHttp {
     async fn fetch_cacheable(&self, url: &Url) -> Result<Fetched<Bytes>, FetchError> {
         self.fetch_tile(url, None).await
     }
+
+    async fn fetch_range(
+        &self,
+        url: &Url,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        self.fetch_part(url, None, range).await
+    }
 }
 
 /// A [`NativeHttp`] that sends a [`Credential`] with every tile it asks
@@ -643,6 +651,71 @@ impl TileFetcher for CredentialedHttp {
 
     async fn fetch_cacheable(&self, url: &Url) -> Result<Fetched<Bytes>, FetchError> {
         self.http.fetch_tile(url, Some(&self.credential)).await
+    }
+
+    async fn fetch_range(
+        &self,
+        url: &Url,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        self.http
+            .fetch_part(url, Some(&self.credential), range)
+            .await
+    }
+}
+
+impl NativeHttp {
+    /// The bytes `range` of the file at `url`, asked with a `Range`
+    /// header, past the HTTP cache (a part is not the file the cache would
+    /// hold), retried as a tile is. A server that answers the whole file
+    /// instead of the part is refused before its body is read: a file read
+    /// by parts may be gigabytes.
+    async fn fetch_part(
+        &self,
+        url: &Url,
+        credential: Option<&Credential>,
+        range: std::ops::Range<u64>,
+    ) -> Result<Bytes, FetchError> {
+        let io = |message: String| FetchError::Io {
+            url: url.clone(),
+            message,
+        };
+        let mut attempt = 1;
+        let response = loop {
+            let mut req = self
+                .client
+                .get(url.clone())
+                .header(
+                    reqwest::header::RANGE,
+                    tuile_core::fetch::range_header(&range),
+                )
+                .with_extension(CacheMode::NoStore);
+            if let Some(credential) = credential {
+                req = req.header(credential.header(), credential.expose());
+            }
+            let outcome = req.send().await;
+            let retry = match &outcome {
+                Ok(r) => is_retryable_status(r.status().as_u16()),
+                Err(e) => is_retryable_transport(e),
+            };
+            let last = self.retry.attempts.is_some_and(|max| attempt >= max);
+            if !retry || last {
+                break outcome.map_err(|e| io(e.to_string()))?;
+            }
+            tokio::time::sleep(self.retry.backoff(attempt, spread_of(url))).await;
+            attempt += 1;
+        };
+        match response.status().as_u16() {
+            206 => response.bytes().await.map_err(|e| io(e.to_string())),
+            404 => Err(FetchError::NotFound(url.clone())),
+            200 => Err(io(
+                "the server answered the whole file, not the part asked".into()
+            )),
+            status => Err(FetchError::Status {
+                status,
+                url: url.clone(),
+            }),
+        }
     }
 }
 

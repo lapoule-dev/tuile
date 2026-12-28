@@ -157,6 +157,8 @@ pub struct ProjectedBox {
     pub bbox: (f64, f64, f64, f64),
     pub width: u32,
     pub height: u32,
+    /// The places' spacing on the grid, metres.
+    pub step: f64,
 }
 
 /// The most cells a side a projected box is asked with: a terrain tile's
@@ -187,6 +189,7 @@ impl ProjectedBox {
             bbox: (w, s, e, n),
             width: cells(e - w),
             height: cells(n - s),
+            step,
         }
     }
 
@@ -219,6 +222,26 @@ impl ProjectedBox {
             grid.height(e, n, no_data)
         }))
     }
+}
+
+/// The projections of `size × size` places spread edge to edge over
+/// `places` (degrees), row 0 north.
+fn sample_points(
+    projection: Projection,
+    (west, south, east, north): (f64, f64, f64, f64),
+    size: usize,
+) -> Vec<(f64, f64)> {
+    let step_lon = (east - west) / (size - 1) as f64;
+    let step_lat = (north - south) / (size - 1) as f64;
+    let mut out = Vec::with_capacity(size * size);
+    for row in 0..size {
+        for col in 0..size {
+            let lon = west + col as f64 * step_lon;
+            let lat = north - row as f64 * step_lat;
+            out.push(projection.forward(lon, lat));
+        }
+    }
+    out
 }
 
 /// `size × size` places spread edge to edge over `places` (degrees), row 0
@@ -296,7 +319,8 @@ impl FileLocator for StacLocator {
 }
 
 /// Files named by their square of a national grid: a template with the
-/// square's south-west corner in kilometres, `{e}` and `{n}` — the way
+/// square's south-west corner in kilometres, `{e}` and `{n}` (or in
+/// metres, `{e_m}` and `{n_m}`) — the way
 /// most surveys publish their terrain model as files to download, one a
 /// kilometre (or two) square.
 ///
@@ -438,6 +462,8 @@ impl FileLocator for TemplateLocator {
             self.template
                 .replace("{e}", &e.to_string())
                 .replace("{n}", &n.to_string())
+                .replace("{e_m}", &(e * 1000).to_string())
+                .replace("{n_m}", &(n * 1000).to_string())
         };
         let texts: Vec<String> = if self.template.contains("{year}") {
             let listed = self.listed().await?;
@@ -608,7 +634,28 @@ pub struct TiledFiles {
     pub locator: Arc<dyn FileLocator>,
     pub no_data: f32,
     kept: Mutex<Kept>,
+    /// Of each file asked, whether it is read by parts: its header once
+    /// read, or `None` for a file read whole (not tiled, or a transport
+    /// that reads no parts) or absent.
+    parts: Mutex<(HashMap<Url, Reading>, VecDeque<Url>)>,
+    /// Files too big to fetch whole: read by parts or not at all.
+    parts_only: bool,
 }
+
+/// How a file is read.
+#[derive(Clone)]
+enum Reading {
+    /// By the blocks a tile needs ([`crate::ranged`]).
+    Parts(Arc<crate::ranged::RangedTiff>),
+    /// Whole, decoded and kept.
+    Whole,
+    /// Not at all: the server has no such file.
+    Absent,
+}
+
+/// Files read by parts whose headers are kept: each keeps its blocks'
+/// offsets and a few decoded blocks.
+const PARTS_KEPT: usize = 8;
 
 impl std::fmt::Debug for TiledFiles {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -632,7 +679,53 @@ impl TiledFiles {
             locator,
             no_data,
             kept: Mutex::new((HashMap::new(), VecDeque::new())),
+            parts: Mutex::new((HashMap::new(), VecDeque::new())),
+            parts_only: false,
         }
+    }
+
+    /// The same survey, its files too big to fetch whole: a transport that
+    /// reads no parts, or a file that is not tiled, fails the tile — the
+    /// coarser relief draws it — and never fetches gigabytes.
+    #[must_use]
+    pub fn parts_only(mut self) -> Self {
+        self.parts_only = true;
+        self
+    }
+
+    /// How the file at `url` is read: by parts where it is tiled and the
+    /// transport reads parts — a file of gigabytes is never fetched whole —
+    /// whole otherwise.
+    async fn reading(&self, fetcher: &dyn TileFetcher, url: &Url) -> Result<Reading, String> {
+        if let Some(reading) = self.parts.lock().expect("parts").0.get(url) {
+            return Ok(reading.clone());
+        }
+        use tuile_core::fetch::FetchError;
+        let reading = match fetcher.fetch_range(url, 0..16).await {
+            Err(FetchError::NotFound(_) | FetchError::Status { status: 404, .. }) => {
+                Reading::Absent
+            }
+            Err(e) if self.parts_only => return Err(format!("read by parts only: {e}")),
+            Err(_) => Reading::Whole,
+            Ok(_) => match crate::ranged::RangedTiff::open(fetcher, url).await? {
+                Some(file) => Reading::Parts(Arc::new(file)),
+                None if self.parts_only => {
+                    return Err("a file too big to read whole is not tiled".into())
+                }
+                None => Reading::Whole,
+            },
+        };
+        let mut parts = self.parts.lock().expect("parts");
+        let (map, order) = &mut *parts;
+        if map.insert(url.clone(), reading.clone()).is_none() {
+            order.push_back(url.clone());
+            while order.len() > PARTS_KEPT * 4 {
+                if let Some(old) = order.pop_front() {
+                    map.remove(&old);
+                }
+            }
+        }
+        Ok(reading)
     }
 
     /// The heights at `size × size` places spread edge to edge over
@@ -646,17 +739,49 @@ impl TiledFiles {
     ) -> Result<Vec<f32>, String> {
         let urls = self.locator.files((west, south, east, north)).await?;
         let mut files = Vec::with_capacity(urls.len());
+        let mut by_parts = Vec::new();
         for url in urls {
-            if let Some(file) = self.file(fetcher, url).await? {
-                files.push(file);
+            match self.reading(fetcher, &url).await? {
+                Reading::Absent => {}
+                Reading::Parts(file) => by_parts.push(file),
+                Reading::Whole => {
+                    if let Some(file) = self.file(fetcher, url).await? {
+                        files.push(file);
+                    }
+                }
             }
         }
-        Ok(sample_at(
-            self.projection,
-            (west, south, east, north),
-            size,
-            |e, n| files.iter().find_map(|f| f.height(e, n, self.no_data)),
-        ))
+        let mut out = sample_at(self.projection, (west, south, east, north), size, |e, n| {
+            files.iter().find_map(|f| f.height(e, n, self.no_data))
+        });
+        if by_parts.is_empty() {
+            return Ok(out);
+        }
+        // The places' spacing on the grid: the image read is as fine as
+        // that, and no finer.
+        let step = ProjectedBox::around(self.projection, (west, south, east, north), size).step;
+        let points = sample_points(self.projection, (west, south, east, north), size);
+        for file in by_parts {
+            let (w, s, e, n) = file.extent();
+            let open: Vec<usize> = (0..points.len())
+                .filter(|&i| out[i].is_nan())
+                .filter(|&i| {
+                    let (pe, pn) = points[i];
+                    (w..=e).contains(&pe) && (s..=n).contains(&pn)
+                })
+                .collect();
+            if open.is_empty() {
+                continue;
+            }
+            let asked: Vec<(f64, f64)> = open.iter().map(|&i| points[i]).collect();
+            let heights = file.heights(fetcher, &asked, step, self.no_data).await?;
+            for (i, h) in open.into_iter().zip(heights) {
+                if let Some(h) = h {
+                    out[i] = h;
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// The file at `url`, decoded; `None` where the server says there is
