@@ -768,6 +768,36 @@ mod tests {
         assert!(refused.is_err_and(|e| e.contains("EPSG:31287")));
     }
 
+    /// **A multipart answer's GeoTIFF part is read**, after the coverage's
+    /// description, whether its lines end with LF or CRLF; a multipart
+    /// answer without one is said, never read as heights.
+    #[test]
+    fn a_multipart_answers_geotiff_is_read() {
+        let values = [53.5f32, 53.75, 54.0, 54.25];
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        tiff::encoder::TiffEncoder::new(&mut tiff)
+            .unwrap()
+            .write_image::<tiff::encoder::colortype::Gray32Float>(2, 2, &values)
+            .unwrap();
+        let tiff = tiff.into_inner();
+        for eol in ["\n", "\r\n"] {
+            let mut body = format!(
+                "--wcs{eol}Content-Type: text/xml{eol}Content-ID: GML-Part{eol}{eol}<gml/>{eol}\
+                 --wcs{eol}Content-Type: image/tiff{eol}Content-Transfer-Encoding: binary{eol}{eol}"
+            )
+            .into_bytes();
+            body.extend_from_slice(&tiff);
+            body.extend_from_slice(format!("{eol}--wcs--{eol}").as_bytes());
+            assert_eq!(
+                heights_of(&Bytes::from(body), 2, 2).unwrap(),
+                values,
+                "{eol:?}"
+            );
+        }
+        let without = Bytes::from_static(b"--wcs\nContent-Type: text/xml\n\n<gml/>\n--wcs--\n");
+        assert!(heights_of(&without, 2, 2).is_err());
+    }
+
     /// **A coverage service's GeoTIFF is read as a map service's floats
     /// are**, whatever its sample type: the tile's vertices are its values.
     #[test]

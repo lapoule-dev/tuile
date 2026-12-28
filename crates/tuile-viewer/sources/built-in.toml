@@ -15,7 +15,7 @@
 # An id once shipped is never renamed: a scene may name it.
 
 schema_version = 1
-version = "built-in-7"
+version = "built-in-8"
 
 # ---------------------------------------------------------------- open ---
 
@@ -464,6 +464,29 @@ licence = "LicenseRef-dl-de-by-2.0"
 attribution = "© LGL, www.lgl-bw.de"
 permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
 docs = "https://www.lgl-bw.de"
+
+[[source]]
+id = "de.st.dgm1"
+name = "LVermGeo terrain"
+description = "Saxony-Anhalt's terrain model from its LiDAR surveys, a metre between samples, cut on the Land's own grid (ETRS89 / UTM zone 32N) and answered as a multipart body whose GeoTIFF part is read. Zero is no height; a box reaching past the coverage's extent is refused, and the relief under it answers there."
+kind = "terrain"
+reader = "wcs"
+url = "https://geodatenportal.sachsen-anhalt.de/ows_INSPIRE_LVermGeo_ATKIS_EL_DGM_WCS"
+coverage = "INSPIRE_LVermGeo_EL_DGM1"
+service_version = "2.0.1"
+format = "image/tiff"
+crs = 25832
+axis_labels = ["y", "x"]
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [10.55, 50.93, 13.2, 53.05]
+licence = "LicenseRef-dl-de-by-2.0"
+attribution = "© GeoBasis-DE / LVermGeo ST"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.lvermgeo.sachsen-anhalt.de"
 
 # ------------------------------------------------------- open, shared ---
 
