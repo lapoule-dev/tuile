@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# A spike, not a check: does duroxide compile for the browser
+# (wasm32-unknown-unknown), and what stops it. Each step says its first
+# errors and goes on. Removed once read.
+name: duroxide-wasm-spike
+on:
+  pull_request:
+    paths: [.github/workflows/duroxide-wasm-spike.yml]
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: as published (0.2.1, no feature)
+        continue-on-error: true
+        run: |
+          cargo new --lib --quiet /tmp/as-is && cd /tmp/as-is
+          cargo add --quiet duroxide@=0.2.1
+          cargo check --target wasm32-unknown-unknown --message-format short 2>&1 | grep -E "^(error|warning: unused)|error\[" | sort -u | head -40
+          cargo tree --target wasm32-unknown-unknown -e normal -i tokio | head -5 || true
+      - name: native, as published, for reference
+        continue-on-error: true
+        run: cd /tmp/as-is && cargo check --message-format short 2>&1 | tail -3
+      - name: tokio cut to what the browser has (sync, macros, rt, time), uuid on the browser's random
+        continue-on-error: true
+        run: |
+          cd /tmp && cargo download --help >/dev/null 2>&1 || true
+          curl -sL -A generic-client -o d.crate https://crates.io/api/v1/crates/duroxide/0.2.1/download
+          tar xzf d.crate && cd duroxide-0.2.1
+          python3 - <<'PY'
+          import re
+          p='Cargo.toml'; s=open(p).read()
+          s=s.replace('[dependencies.tokio]\nversion = "1"\nfeatures = ["full"]','[dependencies.tokio]\nversion = "1"\nfeatures = ["sync", "macros", "rt", "time"]')
+          s=s.replace('[dependencies.uuid]\nversion = "1"\nfeatures = ["v4"]','[dependencies.uuid]\nversion = "1"\nfeatures = ["v4", "js"]')
+          open(p,'w').write(s)
+          PY
+          grep -A2 "dependencies.tokio\]\|dependencies.uuid\]" Cargo.toml
+          cargo check --target wasm32-unknown-unknown --lib --message-format short 2>&1 | grep -E "error" | sed -E 's/^src/  src/' | sort | uniq -c | sort -rn | head -60
+      - name: the same, errors by kind
+        continue-on-error: true
+        run: |
+          cd /tmp/duroxide-0.2.1
+          cargo check --target wasm32-unknown-unknown --lib 2>&1 | grep -E "^error(\[E[0-9]+\])?:" | sort | uniq -c | sort -rn | head -40
