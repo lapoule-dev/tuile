@@ -101,6 +101,8 @@ pub(crate) struct RawSource {
     pub vertical_grid: Option<RawVerticalGrid>,
     #[serde(default)]
     pub elevation_encoding: Option<String>,
+    #[serde(default)]
+    pub elevation_no_data: Option<f32>,
 
     // Coverage.
     #[serde(default)]

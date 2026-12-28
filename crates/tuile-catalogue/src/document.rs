@@ -753,6 +753,52 @@ mod tests {
         }
     }
 
+    const SURVEY: &str = "kind = \"terrain\"\nreader = \"wms\"\nurl = \"https://m.example.org/wms\"\n\
+         service_version = \"1.3.0\"\nlayers = \"dtm\"\nformat = \"image/x-bil;bits=32\"\ncrs = 4326\n\
+         vertical_datum = \"EPSG:5773\"\n";
+
+    /// **A survey is read from a map service as floats**: its heights
+    /// drawn as 32-bit floats on the geographic grid, a no-data value its
+    /// holes. Anything else said of it is refused at its field.
+    #[test]
+    fn a_survey_is_read_from_a_map_service_as_floats() {
+        let survey = one_source(&format!(
+            "{SURVEY}elevation_encoding = \"float32\"\nelevation_no_data = -9999.0\n"
+        ));
+        assert_eq!(
+            survey.elevation_encoding,
+            Some(crate::entry::ElevationEncoding::Float32)
+        );
+        assert_eq!(survey.elevation_no_data, Some(-9999.0));
+        let cases: [(String, &str); 6] = [
+            (SURVEY.to_owned(), "elevation_encoding"),
+            (format!("{SURVEY}elevation_encoding = \"terrarium\"\n"), "elevation_encoding"),
+            (
+                format!("{}elevation_encoding = \"float32\"\n", SURVEY.replace("crs = 4326", "crs = 3857")),
+                "elevation_encoding",
+            ),
+            (
+                format!("{}elevation_encoding = \"float32\"\n", SURVEY.replace("x-bil;bits=32", "png")),
+                "elevation_encoding",
+            ),
+            (
+                "kind = \"terrain\"\nreader = \"tile-template\"\ntemplate = \"https://t.example.org/{z}/{x}/{y}\"\n\
+                 crs = 3857\nvertical_datum = \"ellipsoid\"\nelevation_encoding = \"float32\"\n"
+                    .to_owned(),
+                "elevation_encoding",
+            ),
+            (
+                "kind = \"terrain\"\nreader = \"tile-template\"\ntemplate = \"https://t.example.org/{z}/{x}/{y}\"\n\
+                 crs = 3857\nvertical_datum = \"ellipsoid\"\nelevation_encoding = \"terrarium\"\nelevation_no_data = 0.0\n"
+                    .to_owned(),
+                "elevation_no_data",
+            ),
+        ];
+        for (extra, field) in cases {
+            assert_eq!(refusal_of(&extra).field.as_deref(), Some(field), "{extra}");
+        }
+    }
+
     /// A document of another schema version is refused whole; a second
     /// entry under an id keeps the first.
     #[test]

@@ -357,6 +357,13 @@ pub trait ViewerHost: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// The surveys laid over [`Self::terrain`] where they reach: a region's
+    /// finer relief, a national LiDAR survey's, each served in the tiles it
+    /// holds and the terrain everywhere else. None by default.
+    fn surveys(&self) -> Vec<TerrainChoice> {
+        Vec::new()
+    }
+
     /// Finds the host's credentials and answers with its sources.
     ///
     /// Called once, on the session's async runtime, before the window exists.

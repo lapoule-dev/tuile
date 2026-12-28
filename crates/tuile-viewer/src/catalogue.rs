@@ -53,9 +53,11 @@ use tuile_core::raster::{GeoRect, ImageryProvider, TemplateProvider};
 use tuile_core::stack::{Layer, StackedImagery};
 use tuile_core::tilejson::TileJson;
 use tuile_planetary::{Credit, Sources, TilesetSource};
-use tuile_terrain::{HttpTerrainSource, LayerJson, RgbEncoding, RgbTerrainSource, TerrainSource};
+use tuile_terrain::{
+    HttpTerrainSource, LayerJson, RgbEncoding, RgbTerrainSource, SurveyTerrainSource, TerrainSource,
+};
 
-use crate::embed::{ImageryChoice, TilesetChoice};
+use crate::embed::{ImageryChoice, TerrainChoice, TilesetChoice};
 
 /// The connectors this application has: an entry naming one of them is
 /// read by it.
@@ -124,7 +126,12 @@ pub(crate) enum HostToken {
 
 /// How `source` is listed, given what is `provided`.
 pub(crate) fn listing(source: &Source, provided: &Provided<'_>) -> Listing {
-    let needs = source.needs();
+    let mut needs = source.needs();
+    // A survey's heights are placed by its datum's model when it has one
+    // (`CatalogueSources::survey`): its datum is no need then.
+    if is_survey(source) && source.vertical_reference().is_ok() {
+        needs.retain(|need| !matches!(need, tuile_catalogue::entry::Need::VerticalDatum(_)));
+    }
     if !needs.is_empty() {
         let why: Vec<String> = needs.iter().map(ToString::to_string).collect();
         return Listing::NotYetDrawable(why.join(", "));
@@ -167,6 +174,113 @@ pub(crate) fn tilesets(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<Ti
         .filter(|s| s.kind == Kind::Tileset && listing(s, provided) == Listing::Drawable)
         .map(|s| TilesetChoice::new(&listed_name(s), asset_of(&s.id)))
         .collect()
+}
+
+/// Whether an entry is a survey: a region's relief drawn by a map service
+/// as a grid of heights, laid over the globe's terrain where it reaches.
+fn is_survey(source: &Source) -> bool {
+    source.kind == Kind::Terrain && source.elevation_encoding == Some(ElevationEncoding::Float32)
+}
+
+/// The catalogue's surveys that can be drawn with what is provided, in its
+/// order: each laid over the globe's terrain where it reaches, its tiles
+/// stored under a namespace of its own.
+pub(crate) fn surveys(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<TerrainChoice> {
+    catalogue
+        .sources()
+        .iter()
+        .filter(|s| is_survey(s) && listing(s, provided) == Listing::Drawable)
+        .map(|s| TerrainChoice {
+            asset: asset_of(&s.id),
+            cache: format!("survey-{}", s.id),
+        })
+        .collect()
+}
+
+/// The levels a survey whose entry gives none serves: from where its tiles
+/// are a few hundred metres across, finer than the world's relief, to a
+/// metre between vertices.
+const SURVEY_LEVELS: (u32, u32) = (12, 18);
+
+/// A survey entry's relief, its heights as the service draws them.
+fn survey_of(
+    source: &Source,
+    fetcher: Arc<dyn TileFetcher>,
+) -> Result<SurveyTerrainSource, String> {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let Reader::Wms(request) = &source.reader else {
+        return Err(format!(
+            "{}: a survey is read from a map service",
+            source.id
+        ));
+    };
+    let footprint = match source.coverage.bbox {
+        Some(b) if b.west < b.east => tuile_terrain::GeoRect {
+            west: b.west.to_radians(),
+            south: b.south.to_radians(),
+            east: b.east.to_radians(),
+            north: b.north.to_radians(),
+        },
+        Some(_) => {
+            return Err(format!(
+                "{}: a survey across the antimeridian is not read",
+                source.id
+            ))
+        }
+        None => tuile_terrain::GeoRect {
+            west: -PI,
+            south: -FRAC_PI_2,
+            east: PI,
+            north: FRAC_PI_2,
+        },
+    };
+    SurveyTerrainSource::new(
+        fetcher,
+        request.clone(),
+        source.elevation_no_data.unwrap_or(f32::NAN),
+        footprint,
+        source.coverage.zoom.unwrap_or(SURVEY_LEVELS),
+    )
+    .map_err(|e| format!("{}: {e}", source.id))
+}
+
+/// A survey whose heights are placed above the ellipsoid by its datum's
+/// model, the model made on the first tile asked: the grid it may fetch
+/// is not waited for when the session opens. While the model cannot be
+/// made — its grid unreachable — each tile fails, so the coarser ground
+/// stays drawn and the tile is asked again; nothing is stored as absent.
+struct Datumed {
+    entry: Source,
+    fetcher: Arc<dyn TileFetcher>,
+    grids: Arc<dyn TileFetcher>,
+    raised: tokio::sync::OnceCell<SurveyTerrainSource>,
+}
+
+impl Datumed {
+    async fn raised(&self) -> Result<&SurveyTerrainSource, String> {
+        self.raised
+            .get_or_try_init(|| async {
+                let model = self.entry.vertical_model(Arc::clone(&self.grids)).await?;
+                let survey = survey_of(&self.entry, Arc::clone(&self.fetcher))?;
+                Ok(survey.above(Arc::new(move |lon: f64, lat: f64| model.offset(lon, lat))))
+            })
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl TerrainSource for Datumed {
+    async fn fetch_tile(
+        &self,
+        coord: tuile_terrain::TileCoord,
+    ) -> Result<tuile_core::fetch::Fetched<Vec<u8>>, tuile_terrain::TerrainSourceError> {
+        match self.raised().await {
+            Ok(survey) => survey.fetch_tile(coord).await,
+            Err(why) => Err(tuile_terrain::TerrainSourceError::failed(format!(
+                "its heights cannot be placed yet: {why}"
+            ))),
+        }
+    }
 }
 
 /// The catalogue's raster entries as imagery layers, in its order: see the
@@ -349,6 +463,9 @@ impl CatalogueSources {
         if let Listing::NotYetDrawable(why) = listing(source, &Provided::everything()) {
             return Err(format!("{}: not yet drawable: {why}", source.id));
         }
+        if is_survey(source) {
+            return self.survey(source).await;
+        }
         source.ellipsoidal_heights()?;
         if let Reader::Connector { .. } = &source.reader {
             let (connector, asset) = self.connected(source)?;
@@ -363,11 +480,29 @@ impl CatalogueSources {
         let encoding = match source.elevation_encoding {
             Some(ElevationEncoding::Terrarium) => RgbEncoding::Terrarium,
             Some(ElevationEncoding::TerrainRgb) => RgbEncoding::TerrainRgb,
-            None => return Err(format!("{}: no terrain reader", source.id)),
+            Some(ElevationEncoding::Float32) | None => {
+                return Err(format!("{}: no terrain reader", source.id))
+            }
         };
         let images = self.pictures(source, source.reader.clone()).await?;
         let terrain = RgbTerrainSource::new(images, encoding);
         Ok((terrain.layer(), Arc::new(terrain)))
+    }
+
+    /// A survey's relief, asked of its map service tile by tile, its heights
+    /// placed above the ellipsoid by its datum's model — fetched on its
+    /// first tile ([`Datumed`]), so a session opens without waiting on a
+    /// datum's grid.
+    async fn survey(&self, source: &Source) -> Result<(LayerJson, Arc<dyn TerrainSource>), String> {
+        let fetcher = self.fetcher_for(source)?;
+        let layer = survey_of(source, Arc::clone(&fetcher))?.layer();
+        let datumed = Datumed {
+            entry: source.clone(),
+            fetcher,
+            grids: self.fetchers.plain(),
+            raised: tokio::sync::OnceCell::new(),
+        };
+        Ok((layer, Arc::new(datumed)))
     }
 
     /// What a layer that does not cover the world is drawn over.
@@ -603,6 +738,39 @@ attribution = "(c) Relief"
 
     /// Every entry has a number of its own, the same in every revision,
     /// below every number a command line or a page gives.
+    /// **Every survey the catalogue names is laid over the terrain**: one
+    /// whose datum has a model (the world geoid here) is drawable, one whose
+    /// datum has no grid is not, nor is a terrain that is no survey.
+    #[test]
+    fn every_drawable_survey_is_laid_over_the_terrain() {
+        let survey = |id: &str, datum: &str| {
+            format!(
+                "[[source]]\nid = \"{id}\"\nname = \"{id}\"\nkind = \"terrain\"\nreader = \"wms\"\n\
+                 url = \"https://m.example.org/wms\"\nservice_version = \"1.3.0\"\nlayers = \"dtm\"\n\
+                 format = \"image/x-bil;bits=32\"\ncrs = 4326\nvertical_datum = \"{datum}\"\n\
+                 elevation_encoding = \"float32\"\nelevation_no_data = -9999.0\n\
+                 bbox = [1.0, 43.0, 2.0, 44.0]\nzoom = [12, 19]\nlicence = \"CC0-1.0\"\nattribution = \"x\"\n"
+            )
+        };
+        let text = format!(
+            "schema_version = 1\n{}{}[[source]]\nid = \"example.world\"\nname = \"World\"\n\
+             kind = \"terrain\"\nreader = \"quantized-mesh\"\nurl = \"https://t.example.org/layer.json\"\n\
+             vertical_datum = \"ellipsoid\"\nlicence = \"CC0-1.0\"\nattribution = \"x\"\n",
+            survey("example.geoid", "EPSG:5773"),
+            survey("example.gridless", "EPSG:5720"),
+        );
+        let loaded = Catalogue::read(text.as_bytes()).expect("a document");
+        assert!(loaded.refusals.is_empty(), "{:?}", loaded.refusals);
+        let laid = surveys(&loaded.catalogue, &Provided::everything());
+        assert_eq!(
+            laid,
+            [TerrainChoice {
+                asset: asset_of("example.geoid"),
+                cache: "survey-example.geoid".into(),
+            }]
+        );
+    }
+
     #[test]
     fn an_entry_is_asked_for_by_a_number_of_its_own() {
         let a = asset_of("example.open");

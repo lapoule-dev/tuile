@@ -24,7 +24,8 @@
 //! | `url` | the document a `tilejson`, `quantized-mesh` (`layer.json`) or `3d-tiles` (`tileset.json`) reader starts from; a `tilejson` entry may give `tile_size` for a document that does not |
 //! | `asset` | the asset service's number for the asset |
 //! | `connector`, `options` | a connector's name and its options, text |
-//! | `elevation_encoding` | a terrain read from image tiles (`tile-template`, `tilejson`): `terrarium` or `terrain-rgb`, how a pixel's colour is a height |
+//! | `elevation_encoding` | a terrain read from image tiles (`tile-template`, `tilejson`): `terrarium` or `terrain-rgb`, how a pixel's colour is a height; a terrain read from a map service (`wms`): `float32`, its heights drawn as little-endian 32-bit floats (`format = "image/x-bil;bits=32"`, `crs = 4326`), a survey's |
+//! | `elevation_no_data` | a `float32` terrain's: the value it draws where it has no height, a hole the relief under it fills |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
 //! | `vertical_grid` | a terrain above `EPSG:<code>` other than EGM96's 5773: where its datum's grid of offsets is and how it is laid out — `url`, `columns`, `rows`, `bbox` (the first and last samples' edges, degrees), `no_data`; little-endian `f32`, row 0 to the north ([`tuile_geoid::OffsetGridSource`]); fetched by the host at run time ([`Source::vertical_model`]) |
 //! | `zoom`, `bbox` | the levels served, `[min, max]`; the area covered, `[west, south, east, north]` in degrees (west past east crosses the antimeridian) |
@@ -48,7 +49,7 @@ use crate::date::{read_date, Asked, DateDimension};
 use tuile_core::fetch::TileFetcher;
 use tuile_core::raster::{template_tiling, LevelFormat, TileTemplate, TilingScheme};
 use tuile_core::template::AxisOrder;
-use tuile_core::wms::{GetMap, WmsVersion};
+use tuile_core::wms::{GetMap, WmsVersion, FLOAT_GRID_FORMAT};
 use url::Url;
 
 use crate::raw::{RawAccuracy, RawCapture, RawMeasure, RawPermissions, RawSource, RawVerticalGrid};
@@ -254,6 +255,9 @@ pub enum ElevationEncoding {
     Terrarium,
     /// `−10000 + (R·65536 + G·256 + B) · 0.1` metres.
     TerrainRgb,
+    /// Metres as little-endian 32-bit floats, drawn by a map service for
+    /// any box asked: a survey's grid of heights.
+    Float32,
 }
 
 /// What a terrain's heights are measured from.
@@ -417,6 +421,8 @@ pub struct Source {
     pub vertical_grid: Option<OffsetGridSource>,
     /// A terrain read from image tiles: how their colours are heights.
     pub elevation_encoding: Option<ElevationEncoding>,
+    /// What a `float32` terrain draws where it has no height.
+    pub elevation_no_data: Option<f32>,
     pub coverage: Coverage,
     pub licence: String,
     pub attribution: String,
@@ -513,6 +519,13 @@ impl Source {
         }
         let elevation_encoding = read_encoding(kind, &reader, raw.elevation_encoding.as_deref())?;
         check_kind_and_reader(kind, &reader, elevation_encoding.is_some())?;
+        if raw.elevation_no_data.is_some() && elevation_encoding != Some(ElevationEncoding::Float32)
+        {
+            return Err(Fault::at(
+                "elevation_no_data",
+                "only a float32 terrain has a no-data value",
+            ));
+        }
         let vertical_datum = read_datum(kind, raw.vertical_datum.as_deref())?;
         let vertical_grid = raw
             .vertical_grid
@@ -539,6 +552,7 @@ impl Source {
             vertical_datum,
             vertical_grid,
             elevation_encoding,
+            elevation_no_data: raw.elevation_no_data,
             coverage: read_coverage(raw.zoom, raw.bbox)?,
             licence: raw.licence,
             attribution: raw.attribution,
@@ -1184,15 +1198,37 @@ fn read_encoding(
     text: Option<&str>,
 ) -> Result<Option<ElevationEncoding>, Fault> {
     let from_images = matches!(reader, Reader::TileTemplate(_) | Reader::TileJson { .. });
+    let from_service = matches!(reader, Reader::Wms(_));
     match text {
         None if kind == Kind::Terrain && from_images => Err(Fault::at(
             "elevation_encoding",
             "a terrain read from image tiles says how a colour is a height: terrarium or terrain-rgb",
         )),
-        None => Ok(None),
-        Some(_) if !(kind == Kind::Terrain && from_images) => Err(Fault::at(
+        None if kind == Kind::Terrain && from_service => Err(Fault::at(
             "elevation_encoding",
-            "only a terrain read from image tiles has an elevation encoding",
+            "a terrain read from a map service says how it draws its heights: float32",
+        )),
+        None => Ok(None),
+        Some(_) if !(kind == Kind::Terrain && (from_images || from_service)) => Err(Fault::at(
+            "elevation_encoding",
+            "only a terrain read from image tiles or a map service has an elevation encoding",
+        )),
+        Some("float32") => match reader {
+            Reader::Wms(get) if get.geographic && get.format == FLOAT_GRID_FORMAT => {
+                Ok(Some(ElevationEncoding::Float32))
+            }
+            Reader::Wms(_) => Err(Fault::at(
+                "elevation_encoding",
+                format!("a float32 terrain is asked as {FLOAT_GRID_FORMAT} on crs 4326"),
+            )),
+            _ => Err(Fault::at(
+                "elevation_encoding",
+                "float32 heights are read from a map service (wms)",
+            )),
+        },
+        Some(_) if from_service => Err(Fault::at(
+            "elevation_encoding",
+            "a map service's heights are float32",
         )),
         Some("terrarium") => Ok(Some(ElevationEncoding::Terrarium)),
         Some("terrain-rgb") => Ok(Some(ElevationEncoding::TerrainRgb)),
@@ -1205,7 +1241,7 @@ fn check_kind_and_reader(kind: Kind, reader: &Reader, encoded: bool) -> Result<(
         Reader::TileTemplate(_) | Reader::TileJson { .. } => {
             kind.is_raster() || (kind == Kind::Terrain && encoded)
         }
-        Reader::Wms(_) => kind.is_raster(),
+        Reader::Wms(_) => kind.is_raster() || (kind == Kind::Terrain && encoded),
         Reader::Footprints(_) => kind == Kind::Footprints,
         Reader::QuantizedMesh { .. } => kind == Kind::Terrain,
         Reader::Tiles3d { .. } => kind == Kind::Tileset,

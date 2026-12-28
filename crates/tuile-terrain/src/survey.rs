@@ -22,7 +22,7 @@
 //!   answered the same heights. No crack opens between two tiles of the
 //!   survey.
 //! - **A hole is never guessed.** A sample the service answers with its
-//!   no-data value is a hole ([`Grid::with_no_data`]); a tile with a hole at
+//!   no-data value is a hole; a tile with a hole at
 //!   one of its vertices is not served by the survey (`no such tile`). The
 //!   relief under it — the world's, a coarser survey's — answers there, and
 //!   the ground is never black.
@@ -30,9 +30,11 @@
 //!   it may cover, shallower than its first level or deeper than its last,
 //!   are not its.
 //!
-//! Heights are read as the service draws them. Their vertical reference is
-//! the catalogue entry's to state and its host's to apply before they are
-//! placed: this module never moves them.
+//! Heights are placed above the ellipsoid by the offset the host gives
+//! ([`SurveyTerrainSource::above`]): a survey's heights are above its
+//! country's levelling datum, whose surface the host knows (its catalogue
+//! entry's vertical model). None given, they are read as the service draws
+//! them.
 //!
 //! The terrain tiles made here go through the session's terrain pipeline like
 //! any quantized-mesh tile, and the graphics budget counts their GPU memory
@@ -50,9 +52,7 @@ use crate::layer::LayerJson;
 use crate::source::{TerrainSource, TerrainSourceError};
 use crate::tiling::{GeoRect, GeographicTilingScheme, TileCoord};
 
-/// The format a survey's heights are asked in: 32-bit floats,
-/// little-endian, row 0 the northernmost.
-pub const FLOAT_GRID_FORMAT: &str = "image/x-bil;bits=32";
+pub use tuile_core::wms::FLOAT_GRID_FORMAT;
 
 /// A survey's relief, asked of a map service tile by tile: see the module.
 pub struct SurveyTerrainSource {
@@ -63,7 +63,12 @@ pub struct SurveyTerrainSource {
     levels: (u32, u32),
     /// Vertices along a terrain tile's side.
     pub vertices_per_side: usize,
+    offset: Option<Offset>,
 }
+
+/// The height of a survey's datum above the ellipsoid at a place (degrees),
+/// metres.
+pub type Offset = Arc<dyn Fn(f64, f64) -> f64 + Send + Sync>;
 
 impl SurveyTerrainSource {
     /// The survey `request` draws (on the geographic grid, in
@@ -100,7 +105,15 @@ impl SurveyTerrainSource {
             footprint,
             levels,
             vertices_per_side: DEFAULT_VERTICES_PER_SIDE,
+            offset: None,
         })
+    }
+
+    /// The same survey with every height raised by `offset` at its place:
+    /// its datum's height above the ellipsoid. A hole stays a hole.
+    pub fn above(mut self, offset: Offset) -> Self {
+        self.offset = Some(offset);
+        self
     }
 
     /// The first and the last level it serves.
@@ -180,7 +193,7 @@ impl SurveyTerrainSource {
                 coord.level, coord.x, coord.y
             ))
         })?;
-        let heights = floats(&bytes, size as usize * size as usize).ok_or_else(|| {
+        let mut heights = floats(&bytes, size as usize * size as usize).ok_or_else(|| {
             TerrainSourceError::failed(format!(
                 "survey heights for {}/{}/{}: {} bytes, not {size}×{size} floats",
                 coord.level,
@@ -189,9 +202,30 @@ impl SurveyTerrainSource {
                 bytes.len()
             ))
         })?;
-        let grid = Grid::new(size as usize, size as usize, heights, places)
-            .map_err(|e| TerrainSourceError::failed(e.to_string()))?;
-        Ok(grid.with_no_data(self.no_data))
+        self.place(&mut heights, size as usize, places);
+        Grid::new(size as usize, size as usize, heights, places)
+            .map_err(|e| TerrainSourceError::failed(e.to_string()))
+    }
+
+    /// `heights` as drawn over `places` (`size` a side, row 0 north) made
+    /// holes where the service has none, and raised by the datum's offset
+    /// everywhere else.
+    fn place(&self, heights: &mut [f32], size: usize, places: GeoRect) {
+        let step_lon = places.width().to_degrees() / (size - 1) as f64;
+        let step_lat = places.height().to_degrees() / (size - 1) as f64;
+        let (west, north) = (places.west.to_degrees(), places.north.to_degrees());
+        for (i, h) in heights.iter_mut().enumerate() {
+            if *h == self.no_data || !h.is_finite() {
+                *h = f32::NAN;
+                continue;
+            }
+            if let Some(offset) = &self.offset {
+                let (row, col) = (i / size, i % size);
+                let lon = west + col as f64 * step_lon;
+                let lat = north - row as f64 * step_lat;
+                *h = (f64::from(*h) + offset(lon, lat)) as f32;
+            }
+        }
     }
 
     /// A grid of no heights over the footprint: what the `layer.json` is
@@ -393,6 +427,20 @@ mod tests {
                 "{h} vs {want}"
             );
         }
+    }
+
+    /// **Heights are placed above the ellipsoid** by the datum's offset at
+    /// each vertex.
+    #[test]
+    fn heights_are_raised_by_the_datums_offset() {
+        let (plain, _) = source(-180.0);
+        let (raised, _) = source(-180.0);
+        let raised = raised.above(Arc::new(|lon: f64, _lat: f64| 50.0 + lon));
+        let coord = tile_at(14, 1.44, 43.6);
+        let low = crate::decode(&block(plain.fetch_tile(coord)).unwrap().value).unwrap();
+        let high = crate::decode(&block(raised.fetch_tile(coord)).unwrap().value).unwrap();
+        let lift = high.header.max_height - low.header.max_height;
+        assert!((f64::from(lift) - 51.44).abs() < 0.05, "{lift}");
     }
 
     /// **Neighbours agree.** Two tiles side by side ask for the same places

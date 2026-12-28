@@ -141,6 +141,7 @@ async fn start(
         Arc::clone(&sources) as Arc<dyn tuile_planetary::Sources>,
         None,
         &terrain,
+        &[],
         &layers,
         opening,
         Arc::new(tuile_web::decode::WebDecode),
