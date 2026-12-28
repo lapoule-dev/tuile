@@ -98,6 +98,12 @@ pub struct SurveyTerrainSource {
     offset: Option<Offset>,
 }
 
+/// The farthest from its datum a height of the ground lies, metres: the
+/// deepest trench and the highest summit are within eleven kilometres. A
+/// sample past it — a service's extreme float standing for no value, beside
+/// the no-data value its entry states — is a hole.
+pub const GROUND_REACH_M: f32 = 12_000.0;
+
 /// The height of a survey's datum above the ellipsoid at a place (degrees),
 /// metres.
 pub type Offset = Arc<dyn Fn(f64, f64) -> f64 + Send + Sync>;
@@ -256,7 +262,7 @@ impl SurveyTerrainSource {
         let step_lat = places.height().to_degrees() / (size - 1) as f64;
         let (west, north) = (places.west.to_degrees(), places.north.to_degrees());
         for (i, h) in heights.iter_mut().enumerate() {
-            if *h == self.no_data || !h.is_finite() {
+            if *h == self.no_data || h.is_nan() || h.abs() > GROUND_REACH_M {
                 *h = f32::NAN;
                 continue;
             }
@@ -622,6 +628,12 @@ mod tests {
             );
         }
         assert!(heights_of(&Bytes::from_static(b"<ows:ExceptionReport/>"), 2).is_err());
+        // A service's extreme float is a hole, whatever no-data value is
+        // stated.
+        let mut extreme = vec![1.0f32, f32::MIN, f32::MAX, 2.0];
+        source.place(&mut extreme, 2, degrees(1.0, 43.0, 1.1, 43.1));
+        assert_eq!(extreme[0], 1.0);
+        assert!(extreme[1].is_nan() && extreme[2].is_nan());
     }
 
     /// A server that refuses a box outside its coverage (400).
