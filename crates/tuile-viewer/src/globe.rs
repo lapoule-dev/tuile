@@ -263,6 +263,8 @@ const DEPTH_FOR_ANY_LAYER: u32 = 21;
 /// `store` keeps tiles between runs where the shell has one; `decode` is where
 /// decoding and resampling run — a pool of threads on a desktop, inline in a
 /// browser's worker, which has one thread.
+// What the globe is crossed from, each said by its own name at the call.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn assemble(
     sources: Arc<dyn Sources>,
     store: Option<Arc<dyn ContentStore>>,
