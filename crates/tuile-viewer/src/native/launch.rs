@@ -306,6 +306,7 @@ async fn bring_up_now(
         Arc::clone(&sources),
         store.clone().map(|s| s as Arc<dyn ContentStore>),
         &plan.terrain,
+        &plan.host.surveys(),
         plan.layers,
         plan.opening,
         decode,

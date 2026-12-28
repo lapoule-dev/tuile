@@ -184,6 +184,18 @@ impl ViewerHost for Catalogued {
         self.inner.terrain()
     }
 
+    fn surveys(&self) -> Vec<TerrainChoice> {
+        let mut surveys = self.inner.surveys();
+        surveys.extend(crate::catalogue::surveys(
+            &self.catalogue,
+            &Provided {
+                named: &|name| provided(name, &self.inner.identity()).is_some(),
+                host: host_token(&self.inner.identity()),
+            },
+        ));
+        surveys
+    }
+
     fn imagery(&self) -> Vec<ImageryChoice> {
         let mut layers = self.inner.imagery();
         layers.extend(crate::catalogue::layers(

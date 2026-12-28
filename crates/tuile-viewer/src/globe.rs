@@ -21,7 +21,7 @@ use tuile_planetary::{
     globe_on, DeferredImagery, DeferredTerrain, GlobeOptions, Held, ImageryPlanHandle, LayerBudget,
     Memory, Sources, SwitchableImagery,
 };
-use tuile_terrain::{CachedTerrain, LayerJson, TerrainSource};
+use tuile_terrain::{CachedTerrain, LayerJson, Survey, Surveyed, TerrainSource};
 
 use crate::embed::{ImageryChoice, TerrainChoice};
 
@@ -210,6 +210,44 @@ async fn terrain_of(
     })
 }
 
+/// `ground` with every survey of `surveys` that resolves laid over it: each
+/// served in the tiles it holds, `ground` everywhere else ([`Surveyed`]), its
+/// tiles stored under its own namespace. A survey that does not resolve is
+/// said and left out — the terrain under it is drawn there, and the session
+/// opens as it would have without it.
+async fn surveyed(
+    sources: &Arc<dyn Sources>,
+    (layer, ground): (LayerJson, Arc<dyn TerrainSource>),
+    surveys: &[TerrainChoice],
+    store: Option<&Arc<dyn ContentStore>>,
+) -> (LayerJson, Arc<dyn TerrainSource>) {
+    let mut laid = Vec::new();
+    for survey in surveys {
+        match sources.terrain(survey.asset).await {
+            Ok((layer, source)) => {
+                let source: Arc<dyn TerrainSource> = match store {
+                    Some(store) => Arc::new(CachedTerrain::new(
+                        Held(source),
+                        Arc::clone(store),
+                        survey.cache.clone(),
+                    )),
+                    None => source,
+                };
+                tracing::info!(survey = %survey.cache, deepest = layer.maxzoom, "survey laid over the terrain");
+                laid.push(Survey { source, layer });
+            }
+            Err(why) => {
+                tracing::warn!(survey = %survey.cache, %why, "survey left out: the terrain under it is drawn");
+            }
+        }
+    }
+    if laid.is_empty() {
+        return (layer, ground);
+    }
+    let stacked = Surveyed::new(ground, layer, laid);
+    (stacked.layer().clone(), Arc::new(stacked))
+}
+
 /// How deep the quadtree divides when the host offers several layers.
 ///
 /// With one layer the tree goes as deep as that imagery does. With several it
@@ -229,6 +267,7 @@ pub(crate) async fn assemble(
     sources: Arc<dyn Sources>,
     store: Option<Arc<dyn ContentStore>>,
     terrain: &TerrainChoice,
+    surveys: &[TerrainChoice],
     layers: &[ImageryChoice],
     opening: usize,
     decode: Arc<dyn Offload>,
@@ -237,7 +276,8 @@ pub(crate) async fn assemble(
     let opening_layer = layers
         .get(opening)
         .ok_or_else(|| anyhow::anyhow!("the host offers no imagery layer"))?;
-    let (layer, ground) = terrain_of(&sources, terrain, store.as_ref()).await?;
+    let world = terrain_of(&sources, terrain, store.as_ref()).await?;
+    let (layer, ground) = surveyed(&sources, world, surveys, store.as_ref()).await;
     let picture = imagery(&sources, opening_layer, store.as_ref()).await?;
     tracing::info!(layer = %opening_layer.name, "imagery");
     let deepest = picture.tiling_scheme().maximum_level;
@@ -343,6 +383,59 @@ mod tests {
         }
     }
 
+    /// Sources whose terrain 7 is a survey of a degree around (1°, 43°) to
+    /// level 18; every other terrain is refused.
+    struct Surveying;
+
+    #[async_trait::async_trait]
+    impl Sources for Surveying {
+        async fn terrain(
+            &self,
+            asset: i64,
+        ) -> Result<(tuile_terrain::LayerJson, Arc<dyn TerrainSource>), String> {
+            if asset != 7 {
+                return Err("no survey here".to_owned());
+            }
+            let rect = tuile_terrain::GeoRect::from_degrees(1.0, 43.0, 2.0, 44.0);
+            let grid = tuile_terrain::Grid::new(2, 2, vec![140.0; 4], rect).expect("a grid");
+            let survey = tuile_terrain::HeightfieldSource::new(grid, 18);
+            Ok((survey.layer(), Arc::new(survey)))
+        }
+
+        async fn imagery(&self, _: i64) -> Result<Arc<dyn ImageryProvider>, String> {
+            Err("no imagery here".to_owned())
+        }
+    }
+
+    /// **A survey is laid over the terrain** — the quadtree deeper where it
+    /// reaches — and one that does not resolve is left out, the terrain
+    /// drawn as it was.
+    #[test]
+    fn surveys_are_laid_over_the_terrain_and_a_refused_one_left_out() {
+        let sources = Arc::new(Surveying) as Arc<dyn Sources>;
+        let world_layer = tuile_terrain::Ellipsoid::layer();
+        let ground = || {
+            (
+                world_layer.clone(),
+                Arc::new(tuile_terrain::Ellipsoid) as Arc<dyn TerrainSource>,
+            )
+        };
+        let choice = |asset| TerrainChoice {
+            asset,
+            cache: format!("survey-{asset}"),
+        };
+        let (alone, _) =
+            futures_executor::block_on(surveyed(&sources, ground(), &[choice(8)], None));
+        assert_eq!(
+            alone, world_layer,
+            "a refused survey leaves the terrain alone"
+        );
+        let (laid, _) =
+            futures_executor::block_on(surveyed(&sources, ground(), &[choice(8), choice(7)], None));
+        assert_eq!(laid.maxzoom, 18);
+        assert!(laid.available.len() > world_layer.available.len());
+    }
+
     /// The host's numbers are the numbers its sources are asked for, and a
     /// refusal reaches the person in the host's own words, with what it was
     /// about.
@@ -359,6 +452,7 @@ mod tests {
             Arc::clone(&asked) as Arc<dyn Sources>,
             None,
             &terrain,
+            &[],
             &layers,
             0,
             Arc::new(tuile_core::offload::Inline),
@@ -547,6 +641,7 @@ mod tests {
                 s,
                 Some(k),
                 &t,
+                &[],
                 &l,
                 0,
                 Arc::new(tuile_core::offload::Inline),

@@ -53,6 +53,11 @@ impl WmsVersion {
     }
 }
 
+/// The format a map service draws a grid of heights in: metres as
+/// little-endian 32-bit floats, row 0 the northernmost, one value a pixel
+/// centre.
+pub const FLOAT_GRID_FORMAT: &str = "image/x-bil;bits=32";
+
 /// A `GetMap` request, every part but the box: see the module.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetMap {
