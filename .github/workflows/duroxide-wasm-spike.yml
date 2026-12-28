@@ -13,11 +13,15 @@ jobs:
   spike:
     runs-on: tuile-linux
     steps:
-      - name: the two targets
+      - name: a toolchain of its own, with the two targets
         run: |
-          [ -f /usr/local/share/tuile/ci-image.env ] && . /usr/local/share/tuile/ci-image.env && export RUSTUP_TOOLCHAIN="$rust" && echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
-          rustup target add wasm32-unknown-unknown aarch64-apple-ios
-          rustc --version
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup" CARGO_HOME="$RUNNER_TEMP/cargo"
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable --target wasm32-unknown-unknown,aarch64-apple-ios
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          "$CARGO_HOME/bin/rustc" --version
       - name: as published (0.2.1, no feature)
         continue-on-error: true
         run: |
