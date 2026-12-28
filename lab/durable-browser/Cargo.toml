@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright lapoule.dev
+#
+# Lab: the durable workflow engine run in a browser, against a history held in
+# memory. Not a workspace member: it pins the engine's fork by its own rev and
+# builds for wasm32 in the durable-wasm workflow.
+[package]
+name = "tuile-durable-browser-lab"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+duroxide = { git = "https://github.com/lapoule-dev/duroxide", rev = "a0e1689d2b1a302e2178e3434c7bf0883be81178" }
+async-trait = "0.1"
+web-time = "1"
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"

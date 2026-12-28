@@ -5,12 +5,16 @@
 # fork (lapoule-dev/duroxide, branch `tuile`); this checks the commit below:
 #
 # - native: the engine's own test suite, with its SQLite provider, stays green;
-# - wasm: the engine type-checks for wasm32-unknown-unknown, without SQLite.
+# - wasm: the engine type-checks for wasm32-unknown-unknown, without SQLite;
+# - browser: one orchestration (a durable timer, then an activity) runs to its
+#   end in headless Chrome and in Node.js, against the in-memory history of
+#   lab/durable-browser, and natively under Tokio.
 name: durable-wasm
 on:
   pull_request:
     paths:
       - .github/workflows/durable-wasm.yml
+      - lab/durable-browser/**
   workflow_dispatch:
 env:
   DUROXIDE_REPO: lapoule-dev/duroxide
@@ -55,8 +59,65 @@ jobs:
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
       - name: the engine, for wasm32, without SQLite
         run: cargo check --target wasm32-unknown-unknown --lib
-      - name: what the runner offers to run wasm
+
+  browser:
+    runs-on: tuile-linux
+    env:
+      LANG: C.UTF-8
+    defaults:
+      run:
+        working-directory: lab/durable-browser
+    steps:
+      - uses: actions/checkout@v4
+      - name: the lab pins the engine's commit checked above
+        run: grep -q "rev = \"$DUROXIDE_REV\"" Cargo.toml
+      - name: natively, under Tokio
+        run: cargo test --test browser
+      # The image's toolchain cannot add a target: one of the job's own.
+      - name: a toolchain with the wasm32 target
         run: |
-          for tool in node google-chrome google-chrome-stable chromium chromium-browser chromedriver firefox geckodriver; do
-            printf '%s: ' "$tool"; command -v "$tool" || echo none
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup" CARGO_HOME="$RUNNER_TEMP/cargo"
+          curl -sSf https://sh.rustup.rs | RUSTUP_INIT_SKIP_PATH_CHECK=yes sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable --target wasm32-unknown-unknown
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+      - name: the test runner of the locked wasm-bindgen
+        run: |
+          uname -m
+          cargo generate-lockfile
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          echo "wasm-bindgen $version"
+          bin="$RUNNER_TEMP/wasm-bindgen"
+          mkdir -p "$bin"
+          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-$(uname -m)-unknown-linux-musl.tar.gz" \
+            | tar -xz -C "$bin" --strip-components=1
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner" >> "$GITHUB_ENV"
+      - name: headless Chrome and its driver, in the job
+        run: |
+          version=$(curl -sSf https://googlechromelabs.github.io/chrome-for-testing/LATEST_RELEASE_STABLE)
+          echo "Chrome $version"
+          dir="$RUNNER_TEMP/chrome"
+          mkdir -p "$dir"
+          for part in chrome-headless-shell chromedriver; do
+            curl -sSfL -o "$dir/$part.zip" "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/$part-linux64.zip"
+            if command -v unzip > /dev/null; then unzip -q -o "$dir/$part.zip" -d "$dir"; else python3 -m zipfile -e "$dir/$part.zip" "$dir"; fi
           done
+          chmod +x "$dir/chrome-headless-shell-linux64/chrome-headless-shell" "$dir/chromedriver-linux64/chromedriver"
+          echo "CHROMEDRIVER=$dir/chromedriver-linux64/chromedriver" >> "$GITHUB_ENV"
+          printf '{"goog:chromeOptions":{"binary":"%s","args":["--no-sandbox","--disable-dev-shm-usage"]}}\n' \
+            "$dir/chrome-headless-shell-linux64/chrome-headless-shell" > webdriver.json
+          ldd "$dir/chrome-headless-shell-linux64/chrome-headless-shell" | grep "not found" || echo "every library found"
+      - name: in headless Chrome
+        run: cargo test --target wasm32-unknown-unknown --test browser
+      - name: Node.js, in the job
+        if: success() || failure()
+        run: |
+          dir="$RUNNER_TEMP/node"
+          mkdir -p "$dir"
+          curl -sSfL https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.gz | tar -xz -C "$dir" --strip-components=1
+          echo "$dir/bin" >> "$GITHUB_PATH"
+      - name: in Node.js
+        if: success() || failure()
+        run: cargo test --target wasm32-unknown-unknown --test node
