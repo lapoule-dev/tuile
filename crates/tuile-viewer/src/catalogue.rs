@@ -202,6 +202,87 @@ pub(crate) fn surveys(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<Ter
 /// metre between vertices.
 const SURVEY_LEVELS: (u32, u32) = (12, 18);
 
+/// A survey entry's relief, its heights as the service draws them.
+fn survey_of(
+    source: &Source,
+    fetcher: Arc<dyn TileFetcher>,
+) -> Result<SurveyTerrainSource, String> {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let Reader::Wms(request) = &source.reader else {
+        return Err(format!(
+            "{}: a survey is read from a map service",
+            source.id
+        ));
+    };
+    let footprint = match source.coverage.bbox {
+        Some(b) if b.west < b.east => tuile_terrain::GeoRect {
+            west: b.west.to_radians(),
+            south: b.south.to_radians(),
+            east: b.east.to_radians(),
+            north: b.north.to_radians(),
+        },
+        Some(_) => {
+            return Err(format!(
+                "{}: a survey across the antimeridian is not read",
+                source.id
+            ))
+        }
+        None => tuile_terrain::GeoRect {
+            west: -PI,
+            south: -FRAC_PI_2,
+            east: PI,
+            north: FRAC_PI_2,
+        },
+    };
+    SurveyTerrainSource::new(
+        fetcher,
+        request.clone(),
+        source.elevation_no_data.unwrap_or(f32::NAN),
+        footprint,
+        source.coverage.zoom.unwrap_or(SURVEY_LEVELS),
+    )
+    .map_err(|e| format!("{}: {e}", source.id))
+}
+
+/// A survey whose heights are placed above the ellipsoid by its datum's
+/// model, the model made on the first tile asked: the grid it may fetch
+/// is not waited for when the session opens. While the model cannot be
+/// made — its grid unreachable — each tile fails, so the coarser ground
+/// stays drawn and the tile is asked again; nothing is stored as absent.
+struct Datumed {
+    entry: Source,
+    fetcher: Arc<dyn TileFetcher>,
+    grids: Arc<dyn TileFetcher>,
+    raised: tokio::sync::OnceCell<SurveyTerrainSource>,
+}
+
+impl Datumed {
+    async fn raised(&self) -> Result<&SurveyTerrainSource, String> {
+        self.raised
+            .get_or_try_init(|| async {
+                let model = self.entry.vertical_model(Arc::clone(&self.grids)).await?;
+                let survey = survey_of(&self.entry, Arc::clone(&self.fetcher))?;
+                Ok(survey.above(Arc::new(move |lon: f64, lat: f64| model.offset(lon, lat))))
+            })
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl TerrainSource for Datumed {
+    async fn fetch_tile(
+        &self,
+        coord: tuile_terrain::TileCoord,
+    ) -> Result<tuile_core::fetch::Fetched<Vec<u8>>, tuile_terrain::TerrainSourceError> {
+        match self.raised().await {
+            Ok(survey) => survey.fetch_tile(coord).await,
+            Err(why) => Err(tuile_terrain::TerrainSourceError::failed(format!(
+                "its heights cannot be placed yet: {why}"
+            ))),
+        }
+    }
+}
+
 /// The catalogue's raster entries as imagery layers, in its order: see the
 /// module.
 pub(crate) fn layers(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<ImageryChoice> {
@@ -409,48 +490,19 @@ impl CatalogueSources {
     }
 
     /// A survey's relief, asked of its map service tile by tile, its heights
-    /// placed above the ellipsoid by its datum's model (the grid its entry
-    /// names, fetched now, or the world geoid).
+    /// placed above the ellipsoid by its datum's model — fetched on its
+    /// first tile ([`Datumed`]), so a session opens without waiting on a
+    /// datum's grid.
     async fn survey(&self, source: &Source) -> Result<(LayerJson, Arc<dyn TerrainSource>), String> {
-        let Reader::Wms(request) = &source.reader else {
-            return Err(format!(
-                "{}: a survey is read from a map service",
-                source.id
-            ));
-        };
-        use std::f64::consts::{FRAC_PI_2, PI};
-        let footprint = match source.coverage.bbox {
-            Some(b) if b.west < b.east => tuile_terrain::GeoRect {
-                west: b.west.to_radians(),
-                south: b.south.to_radians(),
-                east: b.east.to_radians(),
-                north: b.north.to_radians(),
-            },
-            Some(_) => {
-                return Err(format!(
-                    "{}: a survey across the antimeridian is not read",
-                    source.id
-                ))
-            }
-            None => tuile_terrain::GeoRect {
-                west: -PI,
-                south: -FRAC_PI_2,
-                east: PI,
-                north: FRAC_PI_2,
-            },
-        };
         let fetcher = self.fetcher_for(source)?;
-        let model = source.vertical_model(self.fetchers.plain()).await?;
-        let survey = SurveyTerrainSource::new(
+        let layer = survey_of(source, Arc::clone(&fetcher))?.layer();
+        let datumed = Datumed {
+            entry: source.clone(),
             fetcher,
-            request.clone(),
-            source.elevation_no_data.unwrap_or(f32::NAN),
-            footprint,
-            source.coverage.zoom.unwrap_or(SURVEY_LEVELS),
-        )
-        .map_err(|e| format!("{}: {e}", source.id))?
-        .above(Arc::new(move |lon: f64, lat: f64| model.offset(lon, lat)));
-        Ok((survey.layer(), Arc::new(survey)))
+            grids: self.fetchers.plain(),
+            raised: tokio::sync::OnceCell::new(),
+        };
+        Ok((layer, Arc::new(datumed)))
     }
 
     /// What a layer that does not cover the world is drawn over.
