@@ -258,16 +258,37 @@ impl SurveyTerrainSource {
 }
 
 /// `count` little-endian 32-bit floats, or `None` if the bytes are not
-/// exactly that many: an error page is never read as heights.
+/// that many: an error page is never read as heights.
+///
+/// Some services follow the floats with a mask of which samples hold a
+/// value, one bit a sample, the first in the most significant bit, rounded
+/// up to whole bytes; a sample whose bit is clear is a hole (NaN).
 fn floats(bytes: &Bytes, count: usize) -> Option<Vec<f32>> {
-    (bytes.len() == count * 4).then(|| {
-        bytes
+    let mask_len = count.div_ceil(8);
+    let (values, mask) = match bytes.len() {
+        len if len == count * 4 => (&bytes[..], None),
+        len if len == count * 4 + mask_len => {
+            let (values, mask) = bytes.split_at(count * 4);
+            (values, Some(mask))
+        }
+        _ => return None,
+    };
+    let held = |i: usize| mask.is_none_or(|m| m[i / 8] & (0x80 >> (i % 8)) != 0);
+    Some(
+        values
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect()
-    })
+            .enumerate()
+            .map(|(i, b)| {
+                if held(i) {
+                    f32::from_le_bytes(*b)
+                } else {
+                    f32::NAN
+                }
+            })
+            .collect(),
+    )
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
@@ -486,6 +507,16 @@ mod tests {
     #[test]
     fn what_is_not_a_grid_of_floats_is_refused() {
         assert_eq!(floats(&Bytes::from_static(b"<ServiceException/>"), 4), None);
+        // Three floats and their mask: the second has no value.
+        let mut masked = [1.0f32, 2.0, 3.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>();
+        masked.push(0b1010_0000);
+        let read = floats(&Bytes::from(masked), 3).expect("floats and a mask");
+        assert_eq!(read[0], 1.0);
+        assert!(read[1].is_nan());
+        assert_eq!(read[2], 3.0);
         let mut mercator = request();
         mercator.geographic = false;
         let footprint = degrees(1.0, 43.0, 2.0, 44.0);
