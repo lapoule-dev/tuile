@@ -30,6 +30,9 @@ serde_json = { workspace = true }
 # Tile addresses resolved against their layer.json (`LayerJson::tile_request_url`).
 url = { workspace = true }
 thiserror = { workspace = true }
+# A coverage service answers a survey's heights as a GeoTIFF (`survey`):
+# the deflate and LZW decoders only. MIT, image-rs; pure Rust, wasm32.
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"] }
 tuile-core = { version = "0.21.0", path = "../tuile-core" }
 
 [dev-dependencies]

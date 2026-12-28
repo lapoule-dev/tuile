@@ -63,6 +63,13 @@ pub(crate) struct RawSource {
     // A map service's.
     #[serde(default)]
     pub layers: Option<String>,
+    // A coverage service's.
+    #[serde(default)]
+    pub coverage: Option<String>,
+    #[serde(default)]
+    pub axis_labels: Option<[String; 2]>,
+    #[serde(default)]
+    pub scale_axis_labels: Option<[String; 2]>,
     // A footprints source's.
     #[serde(default)]
     pub axis_order: Option<String>,
