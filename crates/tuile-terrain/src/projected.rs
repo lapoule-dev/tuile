@@ -232,6 +232,10 @@ impl GridFile {
     }
 }
 
+/// The decoded files kept, and the order they came in: the first goes
+/// first.
+type Kept = (HashMap<Url, Arc<GridFile>>, VecDeque<Url>);
+
 /// Decoded files kept between tiles: a terrain tile holds a part of one
 /// file, its neighbours the rest.
 const FILES_KEPT: usize = 32;
@@ -242,7 +246,7 @@ pub struct TiledFiles {
     pub projection: Projection,
     pub locator: Arc<dyn FileLocator>,
     pub no_data: f32,
-    kept: Mutex<(HashMap<Url, Arc<GridFile>>, VecDeque<Url>)>,
+    kept: Mutex<Kept>,
 }
 
 impl std::fmt::Debug for TiledFiles {
