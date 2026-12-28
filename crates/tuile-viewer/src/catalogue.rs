@@ -179,7 +179,11 @@ pub(crate) fn tilesets(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<Ti
 /// Whether an entry is a survey: a region's relief drawn by a map service
 /// as a grid of heights, laid over the globe's terrain where it reaches.
 fn is_survey(source: &Source) -> bool {
-    source.kind == Kind::Terrain && source.elevation_encoding == Some(ElevationEncoding::Float32)
+    source.kind == Kind::Terrain
+        && matches!(
+            source.elevation_encoding,
+            Some(ElevationEncoding::Float32 | ElevationEncoding::GeoTiff)
+        )
 }
 
 /// The catalogue's surveys that can be drawn with what is provided, in its
@@ -208,11 +212,15 @@ fn survey_of(
     fetcher: Arc<dyn TileFetcher>,
 ) -> Result<SurveyTerrainSource, String> {
     use std::f64::consts::{FRAC_PI_2, PI};
-    let Reader::Wms(request) = &source.reader else {
-        return Err(format!(
-            "{}: a survey is read from a map service",
-            source.id
-        ));
+    let request: tuile_terrain::survey::HeightService = match &source.reader {
+        Reader::Wms(get) => get.clone().into(),
+        Reader::Wcs(get) => get.clone().into(),
+        _ => {
+            return Err(format!(
+                "{}: a survey is read from a map or a coverage service",
+                source.id
+            ))
+        }
     };
     let footprint = match source.coverage.bbox {
         Some(b) if b.west < b.east => tuile_terrain::GeoRect {
@@ -236,7 +244,7 @@ fn survey_of(
     };
     SurveyTerrainSource::new(
         fetcher,
-        request.clone(),
+        request,
         source.elevation_no_data.unwrap_or(f32::NAN),
         footprint,
         source.coverage.zoom.unwrap_or(SURVEY_LEVELS),
@@ -480,7 +488,7 @@ impl CatalogueSources {
         let encoding = match source.elevation_encoding {
             Some(ElevationEncoding::Terrarium) => RgbEncoding::Terrarium,
             Some(ElevationEncoding::TerrainRgb) => RgbEncoding::TerrainRgb,
-            Some(ElevationEncoding::Float32) | None => {
+            Some(ElevationEncoding::Float32 | ElevationEncoding::GeoTiff) | None => {
                 return Err(format!("{}: no terrain reader", source.id))
             }
         };

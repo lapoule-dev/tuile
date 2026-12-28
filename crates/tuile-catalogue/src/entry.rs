@@ -25,6 +25,7 @@
 //! | `asset` | the asset service's number for the asset |
 //! | `connector`, `options` | a connector's name and its options, text |
 //! | `elevation_encoding` | a terrain read from image tiles (`tile-template`, `tilejson`): `terrarium` or `terrain-rgb`, how a pixel's colour is a height; a terrain read from a map service (`wms`): `float32`, its heights drawn as little-endian 32-bit floats (`format = "image/x-bil;bits=32"`, `crs = 4326`), a survey's |
+//! | `url`, `coverage`, `format`, `service_version`, `axis_labels`, `scale_axis_labels` | a coverage service's (`wcs`, a terrain's heights): its address, the coverage asked for, the GeoTIFF's name on that server, `1.0.0` or `2.0.1`; for 2.0.1 the labels it cuts the box on and sizes it by, latitude's then longitude's (`["Lat", "Long"]` unless said; sized by the same unless said); with `elevation_encoding = "geotiff"` |
 //! | `elevation_no_data` | a `float32` terrain's: the value it draws where it has no height, a hole the relief under it fills |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
 //! | `vertical_grid` | a terrain above `EPSG:<code>` other than EGM96's 5773: where its datum's grid of offsets is and how it is laid out — `url`, `columns`, `rows`, `bbox` (the first and last samples' edges, degrees), `no_data`; little-endian `f32`, row 0 to the north ([`tuile_geoid::OffsetGridSource`]); fetched by the host at run time ([`Source::vertical_model`]) |
@@ -49,6 +50,7 @@ use crate::date::{read_date, Asked, DateDimension};
 use tuile_core::fetch::TileFetcher;
 use tuile_core::raster::{template_tiling, LevelFormat, TileTemplate, TilingScheme};
 use tuile_core::template::AxisOrder;
+use tuile_core::wcs::{AxisLabels, GetCoverage, WcsVersion};
 use tuile_core::wms::{GetMap, WmsVersion, FLOAT_GRID_FORMAT};
 use url::Url;
 
@@ -127,6 +129,9 @@ pub enum Reader {
     TileJson { url: Url, tile_size: u32 },
     /// A map service's `GetMap`, asked tile by tile ([`tuile_core::wms`]).
     Wms(GetMap),
+    /// A coverage service's `GetCoverage`, asked box by box for a survey's
+    /// heights ([`tuile_core::wcs`]).
+    Wcs(GetCoverage),
     /// Capture footprints: polygons with a capture date, as GeoJSON.
     Footprints(FootprintsReader),
     /// Quantized-mesh terrain from its `layer.json`.
@@ -149,6 +154,7 @@ impl Reader {
             Self::TileTemplate(_)
             | Self::TileJson { .. }
             | Self::Wms(_)
+            | Self::Wcs(_)
             | Self::Footprints(_)
             | Self::QuantizedMesh { .. }
             | Self::Tiles3d { .. } => Level::Generic,
@@ -258,6 +264,9 @@ pub enum ElevationEncoding {
     /// Metres as little-endian 32-bit floats, drawn by a map service for
     /// any box asked: a survey's grid of heights.
     Float32,
+    /// Metres as a GeoTIFF's samples, answered by a coverage service for
+    /// any box asked: a survey's grid of heights.
+    GeoTiff,
 }
 
 /// What a terrain's heights are measured from.
@@ -519,11 +528,14 @@ impl Source {
         }
         let elevation_encoding = read_encoding(kind, &reader, raw.elevation_encoding.as_deref())?;
         check_kind_and_reader(kind, &reader, elevation_encoding.is_some())?;
-        if raw.elevation_no_data.is_some() && elevation_encoding != Some(ElevationEncoding::Float32)
-        {
+        let surveyed = matches!(
+            elevation_encoding,
+            Some(ElevationEncoding::Float32 | ElevationEncoding::GeoTiff)
+        );
+        if raw.elevation_no_data.is_some() && !surveyed {
             return Err(Fault::at(
                 "elevation_no_data",
-                "only a float32 terrain has a no-data value",
+                "only a survey's terrain (float32, geotiff) has a no-data value",
             ));
         }
         let vertical_datum = read_datum(kind, raw.vertical_datum.as_deref())?;
@@ -776,6 +788,9 @@ fn fields_given(raw: &RawSource) -> Vec<&'static str> {
         ("tile_size", raw.tile_size.is_some()),
         ("url", raw.url.is_some()),
         ("layers", raw.layers.is_some()),
+        ("coverage", raw.coverage.is_some()),
+        ("axis_labels", raw.axis_labels.is_some()),
+        ("scale_axis_labels", raw.scale_axis_labels.is_some()),
         ("styles", raw.styles.is_some()),
         ("format", raw.format.is_some()),
         ("service_version", raw.service_version.is_some()),
@@ -810,7 +825,7 @@ const WMS_FIELDS: [&str; 8] = [
     "crs",
     "tile_size",
 ];
-const GENERIC_FIELDS: [&str; 12] = [
+const GENERIC_FIELDS: [&str; 15] = [
     "template",
     "level_format",
     "subdomains",
@@ -823,6 +838,9 @@ const GENERIC_FIELDS: [&str; 12] = [
     "format",
     "service_version",
     "transparent",
+    "coverage",
+    "axis_labels",
+    "scale_axis_labels",
 ];
 
 fn read_reader(raw: &RawSource) -> Result<Reader, Fault> {
@@ -868,6 +886,10 @@ fn read_reader(raw: &RawSource) -> Result<Reader, Fault> {
         "wms" => {
             only(&WMS_FIELDS)?;
             read_wms(raw).map(Reader::Wms)
+        }
+        "wcs" => {
+            only(&WCS_FIELDS)?;
+            read_wcs(raw).map(Reader::Wcs)
         }
         "feature-service" => {
             only(&["template", "axis_order", "date_property", "resolution_property"])?;
@@ -963,6 +985,79 @@ fn read_footprints(raw: &RawSource, service: bool) -> Result<FootprintsReader, F
         at,
         date_property,
         resolution_property: raw.resolution_property.clone(),
+    })
+}
+
+const WCS_FIELDS: [&str; 6] = [
+    "url",
+    "coverage",
+    "format",
+    "service_version",
+    "axis_labels",
+    "scale_axis_labels",
+];
+
+fn read_wcs(raw: &RawSource) -> Result<GetCoverage, Fault> {
+    let text = raw
+        .url
+        .as_deref()
+        .ok_or_else(|| Fault::at("url", "a coverage service is asked at its address"))?;
+    let service = url_at("url", text)?;
+    secret_free("url", query_names(text).iter())?;
+    let version = raw.service_version.as_deref().unwrap_or_default();
+    let version = WcsVersion::parse(version).ok_or_else(|| {
+        Fault::at(
+            "service_version",
+            format!("{version:?} is not 1.0.0 or 2.0.1"),
+        )
+    })?;
+    let coverage = raw
+        .coverage
+        .clone()
+        .filter(|c| !c.trim().is_empty())
+        .ok_or_else(|| {
+            Fault::at(
+                "coverage",
+                "a coverage service is asked for a coverage by name",
+            )
+        })?;
+    let format = raw
+        .format
+        .clone()
+        .filter(|f| !f.trim().is_empty())
+        .ok_or_else(|| {
+            Fault::at(
+                "format",
+                "the GeoTIFF's name on that server: image/tiff, GeoTIFF",
+            )
+        })?;
+    let labels = |field: &str, given: &Option<[String; 2]>| -> Result<Option<AxisLabels>, Fault> {
+        match given {
+            None => Ok(None),
+            Some(_) if version == WcsVersion::V1_0_0 => Err(Fault::at(
+                field,
+                "a 1.0.0 request names no axis: it asks a box and a size",
+            )),
+            Some([lat, long]) if lat.trim().is_empty() || long.trim().is_empty() => Err(Fault::at(
+                field,
+                "the latitude's and the longitude's labels, in that order",
+            )),
+            Some([lat, long]) => Ok(Some(AxisLabels {
+                latitude: lat.clone(),
+                longitude: long.clone(),
+            })),
+        }
+    };
+    let axes = labels("axis_labels", &raw.axis_labels)?.unwrap_or_default();
+    let scale_axes =
+        labels("scale_axis_labels", &raw.scale_axis_labels)?.unwrap_or_else(|| axes.clone());
+    Ok(GetCoverage {
+        service,
+        version,
+        coverage,
+        format,
+        axes,
+        scale_axes,
     })
 }
 
@@ -1199,6 +1294,15 @@ fn read_encoding(
 ) -> Result<Option<ElevationEncoding>, Fault> {
     let from_images = matches!(reader, Reader::TileTemplate(_) | Reader::TileJson { .. });
     let from_service = matches!(reader, Reader::Wms(_));
+    if let Reader::Wcs(_) = reader {
+        return match text {
+            Some("geotiff") if kind == Kind::Terrain => Ok(Some(ElevationEncoding::GeoTiff)),
+            _ => Err(Fault::at(
+                "elevation_encoding",
+                "a coverage service is read for a terrain's heights: geotiff",
+            )),
+        };
+    }
     match text {
         None if kind == Kind::Terrain && from_images => Err(Fault::at(
             "elevation_encoding",
@@ -1242,6 +1346,7 @@ fn check_kind_and_reader(kind: Kind, reader: &Reader, encoded: bool) -> Result<(
             kind.is_raster() || (kind == Kind::Terrain && encoded)
         }
         Reader::Wms(_) => kind.is_raster() || (kind == Kind::Terrain && encoded),
+        Reader::Wcs(_) => kind == Kind::Terrain && encoded,
         Reader::Footprints(_) => kind == Kind::Footprints,
         Reader::QuantizedMesh { .. } => kind == Kind::Terrain,
         Reader::Tiles3d { .. } => kind == Kind::Tileset,

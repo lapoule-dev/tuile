@@ -44,6 +44,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use tuile_core::fetch::{Fetched, TileFetcher};
+use tuile_core::wcs::GetCoverage;
 use tuile_core::wms::GetMap;
 use url::Url;
 
@@ -54,10 +55,41 @@ use crate::tiling::{GeoRect, GeographicTilingScheme, TileCoord};
 
 pub use tuile_core::wms::FLOAT_GRID_FORMAT;
 
-/// A survey's relief, asked of a map service tile by tile: see the module.
+/// The service a survey's heights are asked of, for any box.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeightService {
+    /// A map service drawing them as floats ([`FLOAT_GRID_FORMAT`]).
+    Map(GetMap),
+    /// A coverage service answering them as a GeoTIFF.
+    Coverage(GetCoverage),
+}
+
+impl From<GetMap> for HeightService {
+    fn from(request: GetMap) -> Self {
+        Self::Map(request)
+    }
+}
+
+impl From<GetCoverage> for HeightService {
+    fn from(request: GetCoverage) -> Self {
+        Self::Coverage(request)
+    }
+}
+
+impl HeightService {
+    fn box_url(&self, asked: (f64, f64, f64, f64), size: u32) -> Option<String> {
+        match self {
+            Self::Map(get) => get.box_url(asked, size, size),
+            Self::Coverage(get) => Some(get.box_url(asked, size, size)),
+        }
+    }
+}
+
+/// A survey's relief, asked of a map or coverage service tile by tile: see
+/// the module.
 pub struct SurveyTerrainSource {
     fetcher: Arc<dyn TileFetcher>,
-    request: GetMap,
+    request: HeightService,
     no_data: f32,
     footprint: GeoRect,
     levels: (u32, u32),
@@ -71,29 +103,32 @@ pub struct SurveyTerrainSource {
 pub type Offset = Arc<dyn Fn(f64, f64) -> f64 + Send + Sync>;
 
 impl SurveyTerrainSource {
-    /// The survey `request` draws (on the geographic grid, in
-    /// [`FLOAT_GRID_FORMAT`]), where it may hold heights (`footprint`,
-    /// radians), from the first to the last of `levels`, a sample equal to
-    /// `no_data` a hole.
+    /// The survey `request` answers — a map service's floats (on the
+    /// geographic grid, in [`FLOAT_GRID_FORMAT`]) or a coverage service's
+    /// GeoTIFF — where it may hold heights (`footprint`, radians), from the
+    /// first to the last of `levels`, a sample equal to `no_data` a hole.
     ///
-    /// Refused, in words, on the web-mercator grid or in another format: the
-    /// boxes asked for are the geographic tiles' own, and the heights are
-    /// read as floats.
+    /// A map service is refused, in words, on the web-mercator grid or in
+    /// another format: the boxes asked for are the geographic tiles' own,
+    /// and the heights are read as floats.
     pub fn new(
         fetcher: Arc<dyn TileFetcher>,
-        request: GetMap,
+        request: impl Into<HeightService>,
         no_data: f32,
         footprint: GeoRect,
         levels: (u32, u32),
     ) -> Result<Self, String> {
-        if !request.geographic {
-            return Err("a survey's heights are asked on the geographic grid".into());
-        }
-        if request.format != FLOAT_GRID_FORMAT {
-            return Err(format!(
-                "a survey's heights are asked as {FLOAT_GRID_FORMAT}, not {}",
-                request.format
-            ));
+        let request = request.into();
+        if let HeightService::Map(get) = &request {
+            if !get.geographic {
+                return Err("a survey's heights are asked on the geographic grid".into());
+            }
+            if get.format != FLOAT_GRID_FORMAT {
+                return Err(format!(
+                    "a survey's heights are asked as {FLOAT_GRID_FORMAT}, not {}",
+                    get.format
+                ));
+            }
         }
         if levels.0 > levels.1 {
             return Err(format!("levels {} to {} are none", levels.0, levels.1));
@@ -183,7 +218,7 @@ impl SurveyTerrainSource {
         let (places, asked, size) = self.samples_box(coord);
         let text = self
             .request
-            .box_url(asked, size, size)
+            .box_url(asked, size)
             .ok_or_else(|| TerrainSourceError::failed("a survey on the web-mercator grid"))?;
         let url = Url::parse(&text)
             .map_err(|e| TerrainSourceError::failed(format!("a survey's request: {e}")))?;
@@ -193,13 +228,10 @@ impl SurveyTerrainSource {
                 coord.level, coord.x, coord.y
             ))
         })?;
-        let mut heights = floats(&bytes, size as usize * size as usize).ok_or_else(|| {
+        let mut heights = heights_of(&bytes, size as usize).map_err(|why| {
             TerrainSourceError::failed(format!(
-                "survey heights for {}/{}/{}: {} bytes, not {size}×{size} floats",
-                coord.level,
-                coord.x,
-                coord.y,
-                bytes.len()
+                "survey heights for {}/{}/{}: {why}",
+                coord.level, coord.x, coord.y
             ))
         })?;
         self.place(&mut heights, size as usize, places);
@@ -255,6 +287,50 @@ impl SurveyTerrainSource {
             normal_reach_m: 0.0,
         }
     }
+}
+
+/// The `size × size` heights an answer holds, row 0 north: a GeoTIFF's
+/// one band, whatever its sample type, or raw floats ([`floats`]). Anything
+/// else — an error page, another size — is said, never read as heights.
+fn heights_of(bytes: &Bytes, size: usize) -> Result<Vec<f32>, String> {
+    if matches!(
+        bytes.get(..4),
+        Some(b"II*\0" | b"MM\0*" | b"II+\0" | b"MM\0+")
+    ) {
+        return geotiff(bytes, size);
+    }
+    floats(bytes, size * size).ok_or_else(|| {
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(120)]);
+        format!("{} bytes, not {size}×{size} floats: {head}", bytes.len())
+    })
+}
+
+/// A GeoTIFF's `size × size` values as floats. Its georeferencing is not
+/// read: the box asked for is where they are.
+fn geotiff(bytes: &Bytes, size: usize) -> Result<Vec<f32>, String> {
+    use tiff::decoder::{Decoder, DecodingResult};
+    let fault = |e: tiff::TiffError| format!("its GeoTIFF: {e}");
+    let mut decoder = Decoder::new(std::io::Cursor::new(&bytes[..])).map_err(fault)?;
+    let (width, height) = decoder.dimensions().map_err(fault)?;
+    if (width as usize, height as usize) != (size, size) {
+        return Err(format!("a GeoTIFF of {width}×{height}, not {size}×{size}"));
+    }
+    let values: Vec<f32> = match decoder.read_image().map_err(fault)? {
+        DecodingResult::F32(v) => v,
+        DecodingResult::F64(v) => v.into_iter().map(|x| x as f32).collect(),
+        DecodingResult::I16(v) => v.into_iter().map(f32::from).collect(),
+        DecodingResult::U16(v) => v.into_iter().map(f32::from).collect(),
+        DecodingResult::I32(v) => v.into_iter().map(|x| x as f32).collect(),
+        DecodingResult::U8(v) => v.into_iter().map(f32::from).collect(),
+        _ => return Err("a GeoTIFF of a sample type heights are not given in".into()),
+    };
+    if values.len() != size * size {
+        return Err(format!(
+            "a GeoTIFF of {} values, not one band of {size}×{size}",
+            values.len()
+        ));
+    }
+    Ok(values)
 }
 
 /// `count` little-endian 32-bit floats, or `None` if the bytes are not
@@ -462,6 +538,81 @@ mod tests {
         let high = crate::decode(&block(raised.fetch_tile(coord)).unwrap().value).unwrap();
         let lift = high.header.max_height - low.header.max_height;
         assert!((f64::from(lift) - 51.44).abs() < 0.05, "{lift}");
+    }
+
+    /// A coverage service answering [`relief`], rounded to the metre, as
+    /// a GeoTIFF of 16-bit integers, asked in 1.0.0.
+    struct Coverage;
+
+    #[async_trait::async_trait]
+    impl TileFetcher for Coverage {
+        async fn fetch(&self, url: &Url) -> Result<Bytes, FetchError> {
+            let q = |key: &str| {
+                url.query_pairs()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap()
+            };
+            let b: Vec<f64> = q("BBOX").split(',').map(|v| v.parse().unwrap()).collect();
+            let (west, south, east, north) = (b[0], b[1], b[2], b[3]);
+            let w: u32 = q("WIDTH").parse().unwrap();
+            let h: u32 = q("HEIGHT").parse().unwrap();
+            let mut values = Vec::new();
+            for row in 0..h {
+                let lat = north - (f64::from(row) + 0.5) * (north - south) / f64::from(h);
+                for col in 0..w {
+                    let lon = west + (f64::from(col) + 0.5) * (east - west) / f64::from(w);
+                    values.push(relief(lon, lat).round() as i16);
+                }
+            }
+            let mut out = std::io::Cursor::new(Vec::new());
+            tiff::encoder::TiffEncoder::new(&mut out)
+                .unwrap()
+                .write_image::<tiff::encoder::colortype::GrayI16>(w, h, &values)
+                .unwrap();
+            Ok(Bytes::from(out.into_inner()))
+        }
+    }
+
+    /// **A coverage service's GeoTIFF is read as a map service's floats
+    /// are**, whatever its sample type: the tile's vertices are its values.
+    #[test]
+    fn a_coverage_services_geotiff_is_read() {
+        let request = tuile_core::wcs::GetCoverage {
+            service: Url::parse("https://survey.example.org/wcs").unwrap(),
+            version: tuile_core::wcs::WcsVersion::V1_0_0,
+            coverage: "dtm".into(),
+            format: "GeoTIFF".into(),
+            axes: Default::default(),
+            scale_axes: Default::default(),
+        };
+        let mut source = SurveyTerrainSource::new(
+            Arc::new(Coverage),
+            request,
+            -9999.0,
+            degrees(1.0, 43.0, 2.0, 44.0),
+            (10, 18),
+        )
+        .unwrap();
+        source.vertices_per_side = 9;
+        let coord = tile_at(14, 1.44, 43.6);
+        let mesh = crate::decode(&block(source.fetch_tile(coord)).expect("a tile").value).unwrap();
+        let rect = GeographicTilingScheme::default().tile_rect(coord);
+        let (lo, hi) = (
+            f64::from(mesh.header.min_height),
+            f64::from(mesh.header.max_height),
+        );
+        for i in 0..mesh.u.len() {
+            let lon = rect.west.to_degrees() + mesh.u[i] * rect.width().to_degrees();
+            let lat = rect.south.to_degrees() + mesh.v[i] * rect.height().to_degrees();
+            let h = lo + mesh.height[i] * (hi - lo);
+            assert!(
+                (h - relief(lon, lat)).abs() <= 0.51,
+                "{h} vs {}",
+                relief(lon, lat)
+            );
+        }
+        assert!(heights_of(&Bytes::from_static(b"<ows:ExceptionReport/>"), 2).is_err());
     }
 
     /// **Neighbours agree.** Two tiles side by side ask for the same places

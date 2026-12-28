@@ -799,6 +799,56 @@ mod tests {
         }
     }
 
+    const COVERAGE: &str =
+        "kind = \"terrain\"\nreader = \"wcs\"\nurl = \"https://c.example.org/wcs\"\n\
+         coverage = \"dtm\"\nformat = \"image/tiff\"\nvertical_datum = \"EPSG:5773\"\n";
+
+    /// **A survey is read from a coverage service**, in either version,
+    /// 2.0.1's axis labels its own or EPSG:4326's; anything else said of
+    /// it is refused at its field.
+    #[test]
+    fn a_survey_is_read_from_a_coverage_service() {
+        let survey = one_source(&format!(
+            "{COVERAGE}service_version = \"2.0.1\"\nscale_axis_labels = [\"j\", \"i\"]\n\
+             elevation_encoding = \"geotiff\"\nelevation_no_data = -9999.0\n"
+        ));
+        let crate::entry::Reader::Wcs(get) = &survey.reader else {
+            panic!("{:?}", survey.reader)
+        };
+        assert_eq!(get.coverage, "dtm");
+        assert_eq!(get.axes.latitude, "Lat");
+        assert_eq!(get.scale_axes.longitude, "i");
+        assert_eq!(
+            survey.elevation_encoding,
+            Some(crate::entry::ElevationEncoding::GeoTiff)
+        );
+        let cases: [(String, &str); 5] = [
+            (format!("{COVERAGE}service_version = \"2.0.1\"\n"), "elevation_encoding"),
+            (
+                format!("{COVERAGE}service_version = \"1.1.1\"\nelevation_encoding = \"geotiff\"\n"),
+                "service_version",
+            ),
+            (
+                format!(
+                    "{COVERAGE}service_version = \"1.0.0\"\naxis_labels = [\"y\", \"x\"]\n\
+                     elevation_encoding = \"geotiff\"\n"
+                ),
+                "axis_labels",
+            ),
+            (
+                format!("{}service_version = \"2.0.1\"\nelevation_encoding = \"geotiff\"\n", COVERAGE.replace("coverage = \"dtm\"\n", "")),
+                "coverage",
+            ),
+            (
+                format!("{COVERAGE}service_version = \"2.0.1\"\nelevation_encoding = \"geotiff\"\nlayers = \"a\"\n"),
+                "layers",
+            ),
+        ];
+        for (extra, field) in cases {
+            assert_eq!(refusal_of(&extra).field.as_deref(), Some(field), "{extra}");
+        }
+    }
+
     /// A document of another schema version is refused whole; a second
     /// entry under an id keeps the first.
     #[test]
