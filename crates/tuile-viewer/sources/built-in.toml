@@ -15,7 +15,7 @@
 # An id once shipped is never renamed: a scene may name it.
 
 schema_version = 1
-version = "built-in-7"
+version = "built-in-9"
 
 # ---------------------------------------------------------------- open ---
 
@@ -356,6 +356,26 @@ permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others =
 docs = "https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
 
 [[source]]
+id = "ch.swisstopo.swissalti3d-0.5"
+name = "swissALTI3D terrain, half-metre"
+description = "Switzerland's terrain model from its LiDAR surveys at half a metre between samples, read as its files of a square kilometre of the LV95 grid (some 18 MB each), the latest of each: drawn where tiles are finer than the two-metre files."
+kind = "terrain"
+reader = "stac"
+url = "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d/items"
+asset_suffix = "_0.5_2056_5728.tif"
+crs = 2056
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:5728"
+vertical_grid = { url = "https://cdn.proj.org/ch_swisstopo_chgeo2004_ETRS89_LN02.tif", columns = 559, rows = 253, bbox = [5.85, 45.75, 10.5, 47.85] }
+zoom = [17, 18]
+bbox = [5.95, 45.8, 10.5, 47.8]
+licence = "LicenseRef-swisstopo-ogd"
+attribution = "© swisstopo"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
+
+[[source]]
 id = "de.bb.dgm1"
 name = "GeoBasis Brandenburg terrain"
 description = "Brandenburg's and Berlin's terrain model from their LiDAR surveys."
@@ -464,6 +484,70 @@ licence = "LicenseRef-dl-de-by-2.0"
 attribution = "© LGL, www.lgl-bw.de"
 permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
 docs = "https://www.lgl-bw.de"
+
+[[source]]
+id = "de.st.dgm1"
+name = "LVermGeo terrain"
+description = "Saxony-Anhalt's terrain model from its LiDAR surveys, a metre between samples, cut on the Land's own grid (ETRS89 / UTM zone 32N) and answered as a multipart body whose GeoTIFF part is read. Zero is no height; a box reaching past the coverage's extent is refused, and the relief under it answers there."
+kind = "terrain"
+reader = "wcs"
+url = "https://geodatenportal.sachsen-anhalt.de/ows_INSPIRE_LVermGeo_ATKIS_EL_DGM_WCS"
+coverage = "INSPIRE_LVermGeo_EL_DGM1"
+service_version = "2.0.1"
+format = "image/tiff"
+crs = 25832
+axis_labels = ["y", "x"]
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [10.55, 50.93, 13.2, 53.05]
+licence = "LicenseRef-dl-de-by-2.0"
+attribution = "© GeoBasis-DE / LVermGeo ST"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.lvermgeo.sachsen-anhalt.de"
+
+[[source]]
+id = "de.by.dgm1"
+name = "LDBV terrain"
+description = "Bavaria's terrain model from its LiDAR surveys, a metre between samples, read as its open files of a square kilometre of the Land's grid (ETRS89 / UTM zone 32N), each named by its corner. A square without a file is no height there."
+kind = "terrain"
+reader = "file-grid"
+template = "https://download1.bayernwolke.de/a/dgm/dgm1/{e}_{n}.tif"
+crs = 25832
+square_size = 1000.0
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [14, 18]
+bbox = [8.95, 47.25, 13.85, 50.6]
+licence = "CC-BY-4.0"
+attribution = "© Bayerische Vermessungsverwaltung"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://geodaten.bayern.de/opengeodata/OpenDataDetail.html?pn=dgm1"
+
+[[source]]
+id = "de.rp.dgm1"
+name = "LVermGeo RLP terrain"
+description = "Rhineland-Palatinate's terrain model from its LiDAR surveys, a metre between samples, read as its open files of a square kilometre of the Land's grid (ETRS89 / UTM zone 32N): flown over several years, the latest file of each square, as the directory lists them."
+kind = "terrain"
+reader = "file-grid"
+template = "https://geobasis-rlp.de/data/dgm1/current/tif/dgm1_32_{e}_{n}_1_rp_{year}.tif"
+url = "https://geobasis-rlp.de/data/dgm1/current/tif/"
+crs = 25832
+square_size = 1000.0
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [14, 18]
+bbox = [6.1, 48.95, 8.55, 50.95]
+licence = "LicenseRef-dl-de-by-2.0"
+attribution = "© GeoBasis-DE / LVermGeoRP"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://lvermgeo.rlp.de"
 
 # ------------------------------------------------------- open, shared ---
 

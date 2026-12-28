@@ -390,10 +390,59 @@ fn heights_of(bytes: &Bytes, width: usize, height: usize) -> Result<Vec<f32>, St
     if is_tiff(bytes) {
         return geotiff(bytes, width, height);
     }
+    if let Some(part) = tiff_part(bytes) {
+        return geotiff(&part, width, height);
+    }
     floats(bytes, width * height).ok_or_else(|| {
         let head = String::from_utf8_lossy(&bytes[..bytes.len().min(120)]);
         format!("{} bytes, not {width}×{height} floats: {head}", bytes.len())
     })
+}
+
+/// The GeoTIFF part of a multipart answer — a 2.0.1 server may answer a
+/// coverage as its description (GML) and its data, each a part after a
+/// `--boundary` line and its headers — or `None` when the bytes are not
+/// that. Lines may end with CRLF or LF alone.
+fn tiff_part(bytes: &Bytes) -> Option<Bytes> {
+    let first = bytes.iter().position(|&b| b == b'\n')?;
+    let boundary = bytes[..first]
+        .strip_suffix(b"\r")
+        .unwrap_or(&bytes[..first]);
+    if boundary.len() < 3 || !boundary.starts_with(b"--") {
+        return None;
+    }
+    let at = |from: usize, what: &[u8]| {
+        bytes[from..]
+            .windows(what.len())
+            .position(|w| w == what)
+            .map(|i| from + i)
+    };
+    let mut part = first + 1;
+    loop {
+        // The part's headers end at its first empty line.
+        let (lf, crlf) = (at(part, b"\n\n"), at(part, b"\r\n\r\n"));
+        let body = match (lf, crlf) {
+            (Some(a), Some(b)) if b < a => b + 4,
+            (Some(a), _) => a + 2,
+            (None, Some(b)) => b + 4,
+            (None, None) => return None,
+        };
+        let next = at(body, boundary)?;
+        if is_tiff(&bytes[body..]) {
+            let mut end = next;
+            for ending in [&b"\r\n"[..], b"\n"] {
+                if bytes[body..end].ends_with(ending) {
+                    end -= ending.len();
+                    break;
+                }
+            }
+            return Some(bytes.slice(body..end));
+        }
+        part = next + boundary.len();
+        if bytes[part..].starts_with(b"--") {
+            return None;
+        }
+    }
 }
 
 /// Whether the bytes begin as a TIFF (classic or big).
@@ -766,6 +815,36 @@ mod tests {
             (12, 18),
         );
         assert!(refused.is_err_and(|e| e.contains("EPSG:31287")));
+    }
+
+    /// **A multipart answer's GeoTIFF part is read**, after the coverage's
+    /// description, whether its lines end with LF or CRLF; a multipart
+    /// answer without one is said, never read as heights.
+    #[test]
+    fn a_multipart_answers_geotiff_is_read() {
+        let values = [53.5f32, 53.75, 54.0, 54.25];
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        tiff::encoder::TiffEncoder::new(&mut tiff)
+            .unwrap()
+            .write_image::<tiff::encoder::colortype::Gray32Float>(2, 2, &values)
+            .unwrap();
+        let tiff = tiff.into_inner();
+        for eol in ["\n", "\r\n"] {
+            let mut body = format!(
+                "--wcs{eol}Content-Type: text/xml{eol}Content-ID: GML-Part{eol}{eol}<gml/>{eol}\
+                 --wcs{eol}Content-Type: image/tiff{eol}Content-Transfer-Encoding: binary{eol}{eol}"
+            )
+            .into_bytes();
+            body.extend_from_slice(&tiff);
+            body.extend_from_slice(format!("{eol}--wcs--{eol}").as_bytes());
+            assert_eq!(
+                heights_of(&Bytes::from(body), 2, 2).unwrap(),
+                values,
+                "{eol:?}"
+            );
+        }
+        let without = Bytes::from_static(b"--wcs\nContent-Type: text/xml\n\n<gml/>\n--wcs--\n");
+        assert!(heights_of(&without, 2, 2).is_err());
     }
 
     /// **A coverage service's GeoTIFF is read as a map service's floats
