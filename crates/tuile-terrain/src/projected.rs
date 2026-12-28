@@ -312,8 +312,12 @@ pub struct TemplateLocator {
     pub square_m: f64,
     /// The document listing the files, for a template with `{year}`.
     pub index: Option<(Arc<dyn TileFetcher>, Url)>,
-    listed: Mutex<Option<Arc<HashMap<(i64, i64), String>>>>,
+    listed: Mutex<Option<Arc<Listed>>>,
 }
+
+/// The file of each square an index lists, by its south-west corner
+/// (kilometres).
+type Listed = HashMap<(i64, i64), String>;
 
 /// The most files a terrain tile is read from: a tile across more squares
 /// than this is the coarser relief's to draw.
@@ -352,7 +356,7 @@ impl TemplateLocator {
     }
 
     /// The file of each square in the index, the latest year's.
-    async fn listed(&self) -> Result<Arc<HashMap<(i64, i64), String>>, String> {
+    async fn listed(&self) -> Result<Arc<Listed>, String> {
         if let Some(listed) = self.listed.lock().expect("listed").as_ref() {
             return Ok(Arc::clone(listed));
         }
