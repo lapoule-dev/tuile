@@ -15,7 +15,7 @@
 # An id once shipped is never renamed: a scene may name it.
 
 schema_version = 1
-version = "built-in-4"
+version = "built-in-5"
 
 # ---------------------------------------------------------------- open ---
 
@@ -334,6 +334,26 @@ licence = "LicenseRef-pl-gugik-open"
 attribution = "© GUGiK"
 permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
 docs = "https://www.geoportal.gov.pl"
+
+[[source]]
+id = "ch.swisstopo.swissalti3d"
+name = "swissALTI3D terrain"
+description = "Switzerland's terrain model from its LiDAR surveys, read as its two-metre files, one a square kilometre of the LV95 grid, the latest of each."
+kind = "terrain"
+reader = "stac"
+url = "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d/items"
+asset_suffix = "_2_2056_5728.tif"
+crs = 2056
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:5728"
+vertical_grid = { url = "https://cdn.proj.org/ch_swisstopo_chgeo2004_ETRS89_LN02.tif", columns = 559, rows = 253, bbox = [5.85, 45.75, 10.5, 47.85] }
+zoom = [14, 16]
+bbox = [5.95, 45.8, 10.5, 47.8]
+licence = "LicenseRef-swisstopo-ogd"
+attribution = "© swisstopo"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
 
 # ------------------------------------------------------- open, shared ---
 

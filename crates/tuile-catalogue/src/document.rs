@@ -849,6 +849,32 @@ mod tests {
         }
     }
 
+    /// **A survey is read from a STAC collection's files** on a projected
+    /// grid; one on a grid not read here is listed with what it needs.
+    #[test]
+    fn a_survey_is_read_from_a_stac_collections_files() {
+        let stac = |crs: u32| {
+            format!(
+                "kind = \"terrain\"\nreader = \"stac\"\nurl = \"https://s.example.org/collections/dtm/items\"\n\
+                 asset_suffix = \"_2_2056_5728.tif\"\ncrs = {crs}\nelevation_encoding = \"geotiff\"\n\
+                 elevation_no_data = -9999.0\nvertical_datum = \"ellipsoid\"\n"
+            )
+        };
+        let swiss = one_source(&stac(2056));
+        let crate::entry::Reader::Stac {
+            asset_suffix, crs, ..
+        } = &swiss.reader
+        else {
+            panic!("{:?}", swiss.reader)
+        };
+        assert_eq!((asset_suffix.as_str(), *crs), ("_2_2056_5728.tif", 2056));
+        assert!(swiss.needs().is_empty(), "{:?}", swiss.needs());
+        let austrian = one_source(&stac(31287));
+        assert_eq!(austrian.needs(), [crate::entry::Need::ProjectedGrid(31287)]);
+        let bare = stac(2056).replace("asset_suffix = \"_2_2056_5728.tif\"\n", "");
+        assert_eq!(refusal_of(&bare).field.as_deref(), Some("asset_suffix"));
+    }
+
     /// A document of another schema version is refused whole; a second
     /// entry under an id keeps the first.
     #[test]
