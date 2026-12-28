@@ -43,7 +43,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use tuile_core::fetch::{Fetched, TileFetcher};
+use tuile_core::fetch::{FetchError, Fetched, TileFetcher};
 use tuile_core::wcs::GetCoverage;
 use tuile_core::wms::GetMap;
 use url::Url;
@@ -223,10 +223,19 @@ impl SurveyTerrainSource {
         let url = Url::parse(&text)
             .map_err(|e| TerrainSourceError::failed(format!("a survey's request: {e}")))?;
         let bytes = self.fetcher.fetch(&url).await.map_err(|e| {
-            TerrainSourceError::failed(format!(
+            let what = format!(
                 "survey heights for {}/{}/{}: {e}",
                 coord.level, coord.x, coord.y
-            ))
+            );
+            // A coverage server answers a box wholly outside its coverage
+            // with 400 or 404: no heights there, the relief under it answers.
+            match e {
+                FetchError::NotFound(_)
+                | FetchError::Status {
+                    status: 400 | 404, ..
+                } => TerrainSourceError::no_such_tile(what),
+                _ => TerrainSourceError::failed(what),
+            }
         })?;
         let mut heights = heights_of(&bytes, size as usize).map_err(|why| {
             TerrainSourceError::failed(format!(
@@ -613,6 +622,31 @@ mod tests {
             );
         }
         assert!(heights_of(&Bytes::from_static(b"<ows:ExceptionReport/>"), 2).is_err());
+    }
+
+    /// A server that refuses a box outside its coverage (400).
+    struct Outside;
+
+    #[async_trait::async_trait]
+    impl TileFetcher for Outside {
+        async fn fetch(&self, url: &Url) -> Result<Bytes, FetchError> {
+            Err(FetchError::Status {
+                status: 400,
+                url: url.clone(),
+            })
+        }
+    }
+
+    /// **A box refused as outside the coverage is no such tile**, for the
+    /// relief under it to answer; any other failure stays a failure.
+    #[test]
+    fn a_box_refused_outside_the_coverage_is_no_such_tile() {
+        let footprint = degrees(1.0, 43.0, 2.0, 44.0);
+        let refused =
+            SurveyTerrainSource::new(Arc::new(Outside), request(), -9999.0, footprint, (10, 18))
+                .unwrap();
+        let answer = block(refused.fetch_tile(tile_at(14, 1.44, 43.6))).expect_err("refused");
+        assert!(answer.is_absence(), "{answer}");
     }
 
     /// **Neighbours agree.** Two tiles side by side ask for the same places
