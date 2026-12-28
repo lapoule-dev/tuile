@@ -15,7 +15,7 @@
 # An id once shipped is never renamed: a scene may name it.
 
 schema_version = 1
-version = "built-in-5"
+version = "built-in-6"
 
 # ---------------------------------------------------------------- open ---
 
@@ -354,6 +354,69 @@ licence = "LicenseRef-swisstopo-ogd"
 attribution = "© swisstopo"
 permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
 docs = "https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
+
+[[source]]
+id = "de.bb.dgm1"
+name = "GeoBasis Brandenburg terrain"
+description = "Brandenburg's and Berlin's terrain model from their LiDAR surveys."
+kind = "terrain"
+reader = "wcs"
+url = "https://isk.geobasis-bb.de/ows/dgm_wcs"
+coverage = "bb_dgm"
+service_version = "2.0.1"
+format = "image/tiff"
+elevation_encoding = "geotiff"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [11.2, 51.3, 14.8, 53.6]
+licence = "DL-DE-BY-2.0"
+attribution = "© GeoBasis-DE/LGB"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://geobasis-bb.de"
+
+[[source]]
+id = "de.mv.dgm1"
+name = "GeoBasis M-V terrain"
+description = "Mecklenburg-Vorpommern's terrain model from its LiDAR surveys. The service answers zero outside the Land and over the sea: a zero is read as no height there."
+kind = "terrain"
+reader = "wcs"
+url = "https://www.geodaten-mv.de/dienste/dgm_wcs"
+coverage = "mv_dgm"
+service_version = "2.0.1"
+format = "image/tiff"
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [10.5, 53.1, 14.5, 54.7]
+licence = "CC-BY-4.0"
+attribution = "© GeoBasis-DE/M-V"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.geoportal-mv.de"
+
+[[source]]
+id = "de.ni.dgm1"
+name = "LGLN terrain"
+description = "Lower Saxony's terrain model from its LiDAR surveys, a metre between samples. The service answers zero outside the Land and over the sea: a zero is read as no height there."
+kind = "terrain"
+reader = "wcs"
+url = "https://opendata.geoservices.lgln.niedersachsen.de/dgm_wcs"
+coverage = "ni_dgm1"
+service_version = "2.0.1"
+format = "image/tiff"
+elevation_encoding = "geotiff"
+elevation_no_data = 0.0
+vertical_datum = "EPSG:7837"
+vertical_grid = { url = "https://cdn.proj.org/de_bkg_gcg2016.tif", columns = 950, rows = 1052, bbox = [3.25625, 47.220833, 15.11875, 55.979167], no_data = -32768.0 }
+zoom = [12, 17]
+bbox = [6.6, 51.3, 11.6, 53.9]
+licence = "CC-BY-4.0"
+attribution = "© LGLN"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://www.lgln.niedersachsen.de"
 
 # ------------------------------------------------------- open, shared ---
 
