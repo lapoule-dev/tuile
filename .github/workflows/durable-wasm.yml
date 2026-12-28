@@ -6,10 +6,9 @@
 #
 # - native: the engine's own test suite, with its SQLite provider, stays green;
 # - wasm: the engine type-checks for wasm32-unknown-unknown, without SQLite;
-# - node, chrome: one orchestration (a durable timer, then an activity) runs to
+# - browser: one orchestration (a durable timer, then an activity) runs to
 #   its end against the in-memory history of lab/durable-browser: natively
-#   under Tokio and in Node.js on tuile-linux, in headless Chrome on a hosted
-#   runner.
+#   under Tokio, in Node.js and in headless Chromium.
 name: durable-wasm
 on:
   pull_request:
@@ -61,7 +60,7 @@ jobs:
       - name: the engine, for wasm32, without SQLite
         run: cargo check --target wasm32-unknown-unknown --lib
 
-  node:
+  browser:
     runs-on: tuile-linux
     env:
       LANG: C.UTF-8
@@ -103,31 +102,23 @@ jobs:
           echo "$dir/bin" >> "$GITHUB_PATH"
       - name: in Node.js
         run: cargo test --target wasm32-unknown-unknown --test node
-
-  # A headless browser cannot run on tuile-linux: its image has neither GTK nor
-  # GBM, and the runner reaches no host that serves a browser build. The hosted
-  # image ships Chrome with its matching driver.
-  chrome:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: lab/durable-browser
-    steps:
-      - uses: actions/checkout@v4
-      - name: the wasm32 target
-        run: rustup target add wasm32-unknown-unknown
-      - name: the test runner of the locked wasm-bindgen
+      # The image has no browser, nor GTK or GBM for one, and the runner reaches
+      # the npm registry but no browser download site: a self-contained headless
+      # Chromium from npm, driven by puppeteer, opens the test runner's page.
+      - name: headless Chromium, in the job
         run: |
-          cargo generate-lockfile
-          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
-          echo "wasm-bindgen $version"
-          bin="$RUNNER_TEMP/wasm-bindgen"
-          mkdir -p "$bin"
-          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" \
-            | tar -xz -C "$bin" --strip-components=1
-          echo "$bin" >> "$GITHUB_PATH"
-          echo "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner" >> "$GITHUB_ENV"
-          echo "CHROMEDRIVER=$CHROMEWEBDRIVER/chromedriver" >> "$GITHUB_ENV"
-          google-chrome --version
-      - name: in headless Chrome
-        run: cargo test --target wasm32-unknown-unknown --test browser
+          dir="$RUNNER_TEMP/headless"
+          mkdir -p "$dir"
+          cp tests/drive-browser.cjs "$dir/"
+          cd "$dir"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund @sparticuz/chromium@131 puppeteer-core@23
+      - name: in headless Chromium
+        run: |
+          cargo test --target wasm32-unknown-unknown --test browser --no-run
+          NO_HEADLESS=1 WASM_BINDGEN_TEST_ADDRESS=127.0.0.1:8123 \
+            cargo test --target wasm32-unknown-unknown --test browser > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8123 && break; sleep 1; done
+          (cd "$RUNNER_TEMP/headless" && node drive-browser.cjs http://127.0.0.1:8123) && status=0 || status=$?
+          cat "$RUNNER_TEMP/serve.log"
+          exit $status
