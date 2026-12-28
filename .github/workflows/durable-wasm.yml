@@ -7,7 +7,7 @@
 # - native: the engine's own test suite, with its SQLite provider, stays green;
 # - wasm: the engine type-checks for wasm32-unknown-unknown, without SQLite;
 # - browser: one orchestration (a durable timer, then an activity) runs to its
-#   end in headless Chrome and in Node.js, against the in-memory history of
+#   end in a headless browser and in Node.js, against the in-memory history of
 #   lab/durable-browser, and natively under Tokio.
 name: durable-wasm
 on:
@@ -94,22 +94,25 @@ jobs:
             | tar -xz -C "$bin" --strip-components=1
           echo "$bin" >> "$GITHUB_PATH"
           echo "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner" >> "$GITHUB_ENV"
-      - name: headless Chrome and its driver, in the job
+      # The runner reaches few hosts: the browser comes from where it can.
+      - name: a headless browser and its driver, in the job
+        id: browser
         run: |
-          # Pinned: the runner does not reach the channel's version page.
-          version=159.0.8154.112
-          dir="$RUNNER_TEMP/chrome"
-          mkdir -p "$dir"
-          for part in chrome-headless-shell chromedriver; do
-            curl -sSfL --max-time 300 -o "$dir/$part.zip" "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/$part-linux64.zip"
-            if command -v unzip > /dev/null; then unzip -q -o "$dir/$part.zip" -d "$dir"; else python3 -m zipfile -e "$dir/$part.zip" "$dir"; fi
+          for url in https://archive.mozilla.org/ https://cdn.playwright.dev/ https://playwright.download.prss.microsoft.com/ https://registry.npmjs.org/ https://storage.googleapis.com/; do
+            printf '%s ' "$url"; curl -s -o /dev/null --connect-timeout 10 --max-time 20 -w '%{http_code}\n' "$url" || echo unreachable
           done
-          chmod +x "$dir/chrome-headless-shell-linux64/chrome-headless-shell" "$dir/chromedriver-linux64/chromedriver"
-          echo "CHROMEDRIVER=$dir/chromedriver-linux64/chromedriver" >> "$GITHUB_ENV"
-          printf '{"goog:chromeOptions":{"binary":"%s","args":["--no-sandbox","--disable-dev-shm-usage"]}}\n' \
-            "$dir/chrome-headless-shell-linux64/chrome-headless-shell" > webdriver.json
-          ldd "$dir/chrome-headless-shell-linux64/chrome-headless-shell" | grep "not found" || echo "every library found"
-      - name: in headless Chrome
+          for lib in libnss3 libgtk-3 libasound libdbus-glib-1 libgbm libX11-xcb libxkbcommon; do
+            printf '%s: ' "$lib"; ldconfig -p | grep -q "$lib" && echo present || echo missing
+          done
+          command -v xz unzip bzip2 || true
+          dir="$RUNNER_TEMP/firefox"
+          mkdir -p "$dir"
+          curl -sSfL --connect-timeout 10 --max-time 300 "https://archive.mozilla.org/pub/firefox/releases/134.0/linux-x86_64/en-US/firefox-134.0.tar.bz2" | tar -xj -C "$dir"
+          curl -sSfL --max-time 300 "https://github.com/mozilla/geckodriver/releases/download/v0.36.0/geckodriver-v0.36.0-linux64.tar.gz" | tar -xz -C "$dir"
+          ldd "$dir/firefox/libxul.so" | grep "not found" || echo "every library found"
+          echo "GECKODRIVER=$dir/geckodriver" >> "$GITHUB_ENV"
+          printf '{"moz:firefoxOptions":{"binary":"%s"}}\n' "$dir/firefox/firefox" > webdriver.json
+      - name: in headless Firefox
         run: cargo test --target wasm32-unknown-unknown --test browser
       - name: Node.js, in the job
         if: success() || failure()
