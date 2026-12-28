@@ -96,12 +96,12 @@ jobs:
           echo "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner" >> "$GITHUB_ENV"
       - name: headless Chrome and its driver, in the job
         run: |
-          version=$(curl -sSf https://googlechromelabs.github.io/chrome-for-testing/LATEST_RELEASE_STABLE)
-          echo "Chrome $version"
+          # Pinned: the runner does not reach the channel's version page.
+          version=159.0.8154.112
           dir="$RUNNER_TEMP/chrome"
           mkdir -p "$dir"
           for part in chrome-headless-shell chromedriver; do
-            curl -sSfL -o "$dir/$part.zip" "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/$part-linux64.zip"
+            curl -sSfL --max-time 300 -o "$dir/$part.zip" "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/$part-linux64.zip"
             if command -v unzip > /dev/null; then unzip -q -o "$dir/$part.zip" -d "$dir"; else python3 -m zipfile -e "$dir/$part.zip" "$dir"; fi
           done
           chmod +x "$dir/chrome-headless-shell-linux64/chrome-headless-shell" "$dir/chromedriver-linux64/chromedriver"
