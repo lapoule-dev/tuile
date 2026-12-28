@@ -390,10 +390,59 @@ fn heights_of(bytes: &Bytes, width: usize, height: usize) -> Result<Vec<f32>, St
     if is_tiff(bytes) {
         return geotiff(bytes, width, height);
     }
+    if let Some(part) = tiff_part(bytes) {
+        return geotiff(&part, width, height);
+    }
     floats(bytes, width * height).ok_or_else(|| {
         let head = String::from_utf8_lossy(&bytes[..bytes.len().min(120)]);
         format!("{} bytes, not {width}×{height} floats: {head}", bytes.len())
     })
+}
+
+/// The GeoTIFF part of a multipart answer — a 2.0.1 server may answer a
+/// coverage as its description (GML) and its data, each a part after a
+/// `--boundary` line and its headers — or `None` when the bytes are not
+/// that. Lines may end with CRLF or LF alone.
+fn tiff_part(bytes: &Bytes) -> Option<Bytes> {
+    let first = bytes.iter().position(|&b| b == b'\n')?;
+    let boundary = bytes[..first]
+        .strip_suffix(b"\r")
+        .unwrap_or(&bytes[..first]);
+    if boundary.len() < 3 || !boundary.starts_with(b"--") {
+        return None;
+    }
+    let at = |from: usize, what: &[u8]| {
+        bytes[from..]
+            .windows(what.len())
+            .position(|w| w == what)
+            .map(|i| from + i)
+    };
+    let mut part = first + 1;
+    loop {
+        // The part's headers end at its first empty line.
+        let (lf, crlf) = (at(part, b"\n\n"), at(part, b"\r\n\r\n"));
+        let body = match (lf, crlf) {
+            (Some(a), Some(b)) if b < a => b + 4,
+            (Some(a), _) => a + 2,
+            (None, Some(b)) => b + 4,
+            (None, None) => return None,
+        };
+        let next = at(body, boundary)?;
+        if is_tiff(&bytes[body..]) {
+            let mut end = next;
+            for ending in [&b"\r\n"[..], b"\n"] {
+                if bytes[body..end].ends_with(ending) {
+                    end -= ending.len();
+                    break;
+                }
+            }
+            return Some(bytes.slice(body..end));
+        }
+        part = next + boundary.len();
+        if bytes[part..].starts_with(b"--") {
+            return None;
+        }
+    }
 }
 
 /// Whether the bytes begin as a TIFF (classic or big).
