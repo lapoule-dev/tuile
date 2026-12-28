@@ -215,6 +215,26 @@ fn survey_of(
     let request: tuile_terrain::survey::HeightService = match &source.reader {
         Reader::Wms(get) => get.clone().into(),
         Reader::Wcs(get) => get.clone().into(),
+        Reader::Stac {
+            items,
+            asset_suffix,
+            crs,
+        } => {
+            use tuile_terrain::projected::{Projection, StacLocator, TiledFiles};
+            let projection = Projection::from_epsg(*crs)
+                .ok_or_else(|| format!("{}: EPSG:{crs} is not a grid read here", source.id))?;
+            let locator = StacLocator {
+                fetcher: Arc::clone(&fetcher),
+                items: items.clone(),
+                asset_suffix: asset_suffix.clone(),
+            };
+            TiledFiles::new(
+                projection,
+                Arc::new(locator),
+                source.elevation_no_data.unwrap_or(f32::NAN),
+            )
+            .into()
+        }
         _ => {
             return Err(format!(
                 "{}: a survey is read from a map or a coverage service",

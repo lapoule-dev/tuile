@@ -12,6 +12,7 @@ pub mod http;
 pub mod inset;
 pub mod layer;
 pub mod mesh;
+pub mod projected;
 pub mod relief;
 pub mod rgb;
 pub mod source;

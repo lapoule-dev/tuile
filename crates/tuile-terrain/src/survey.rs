@@ -50,6 +50,7 @@ use url::Url;
 
 use crate::heightfield::{Grid, HeightfieldSource, Outside, DEFAULT_VERTICES_PER_SIDE};
 use crate::layer::LayerJson;
+use crate::projected::TiledFiles;
 use crate::source::{TerrainSource, TerrainSourceError};
 use crate::tiling::{GeoRect, GeographicTilingScheme, TileCoord};
 
@@ -62,6 +63,15 @@ pub enum HeightService {
     Map(GetMap),
     /// A coverage service answering them as a GeoTIFF.
     Coverage(GetCoverage),
+    /// Files of heights on a national projected grid, sampled where each
+    /// place falls ([`crate::projected`]).
+    Files(Arc<TiledFiles>),
+}
+
+impl From<TiledFiles> for HeightService {
+    fn from(files: TiledFiles) -> Self {
+        Self::Files(Arc::new(files))
+    }
 }
 
 impl From<GetMap> for HeightService {
@@ -81,6 +91,7 @@ impl HeightService {
         match self {
             Self::Map(get) => get.box_url(asked, size, size),
             Self::Coverage(get) => Some(get.box_url(asked, size, size)),
+            Self::Files(_) => None,
         }
     }
 }
@@ -222,6 +233,38 @@ impl SurveyTerrainSource {
     /// The grid of heights the service answers for tile `coord`.
     async fn grid(&self, coord: TileCoord) -> Result<Grid, TerrainSourceError> {
         let (places, asked, size) = self.samples_box(coord);
+        let mut heights = match &self.request {
+            HeightService::Files(files) => {
+                let at = (
+                    places.west.to_degrees(),
+                    places.south.to_degrees(),
+                    places.east.to_degrees(),
+                    places.north.to_degrees(),
+                );
+                files
+                    .sample(self.fetcher.as_ref(), at, size as usize)
+                    .await
+                    .map_err(|why| {
+                        TerrainSourceError::failed(format!(
+                            "survey heights for {}/{}/{}: {why}",
+                            coord.level, coord.x, coord.y
+                        ))
+                    })?
+            }
+            _ => self.asked(coord, asked, size).await?,
+        };
+        self.place(&mut heights, size as usize, places);
+        Grid::new(size as usize, size as usize, heights, places)
+            .map_err(|e| TerrainSourceError::failed(e.to_string()))
+    }
+
+    /// The heights a service answers for the box `asked`, `size` a side.
+    async fn asked(
+        &self,
+        coord: TileCoord,
+        asked: (f64, f64, f64, f64),
+        size: u32,
+    ) -> Result<Vec<f32>, TerrainSourceError> {
         let text = self
             .request
             .box_url(asked, size)
@@ -243,15 +286,12 @@ impl SurveyTerrainSource {
                 _ => TerrainSourceError::failed(what),
             }
         })?;
-        let mut heights = heights_of(&bytes, size as usize).map_err(|why| {
+        heights_of(&bytes, size as usize).map_err(|why| {
             TerrainSourceError::failed(format!(
                 "survey heights for {}/{}/{}: {why}",
                 coord.level, coord.x, coord.y
             ))
-        })?;
-        self.place(&mut heights, size as usize, places);
-        Grid::new(size as usize, size as usize, heights, places)
-            .map_err(|e| TerrainSourceError::failed(e.to_string()))
+        })
     }
 
     /// `heights` as drawn over `places` (`size` a side, row 0 north) made

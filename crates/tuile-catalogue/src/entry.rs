@@ -26,6 +26,7 @@
 //! | `connector`, `options` | a connector's name and its options, text |
 //! | `elevation_encoding` | a terrain read from image tiles (`tile-template`, `tilejson`): `terrarium` or `terrain-rgb`, how a pixel's colour is a height; a terrain read from a map service (`wms`): `float32`, its heights drawn as little-endian 32-bit floats (`format = "image/x-bil;bits=32"`, `crs = 4326`), a survey's |
 //! | `url`, `coverage`, `format`, `service_version`, `axis_labels`, `scale_axis_labels` | a coverage service's (`wcs`, a terrain's heights): its address, the coverage asked for, the GeoTIFF's name on that server, `1.0.0` or `2.0.1`; for 2.0.1 the labels it cuts the box on and sizes it by, latitude's then longitude's (`["Lat", "Long"]` unless said; sized by the same unless said); with `elevation_encoding = "geotiff"` |
+//! | `url`, `asset_suffix`, `crs` | a STAC collection's (`stac`, a terrain's heights as files on a projected grid): its `items` endpoint, how the key of the GeoTIFF read ends, the grid's EPSG code (2056 read); with `elevation_encoding = "geotiff"` |
 //! | `elevation_no_data` | a `float32` terrain's: the value it draws where it has no height, a hole the relief under it fills |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
 //! | `vertical_grid` | a terrain above `EPSG:<code>` other than EGM96's 5773: where its datum's grid of offsets is and how it is laid out — `url`, `columns`, `rows`, `bbox` (the first and last samples' edges, degrees), `no_data`; little-endian `f32`, row 0 to the north ([`tuile_geoid::OffsetGridSource`]); fetched by the host at run time ([`Source::vertical_model`]) |
@@ -132,6 +133,14 @@ pub enum Reader {
     /// A coverage service's `GetCoverage`, asked box by box for a survey's
     /// heights ([`tuile_core::wcs`]).
     Wcs(GetCoverage),
+    /// Files of heights on a projected grid, one a square, listed by a STAC
+    /// collection: its `items` endpoint, how the key of the asset read ends
+    /// (one resolution's GeoTIFF), the grid's EPSG code.
+    Stac {
+        items: Url,
+        asset_suffix: String,
+        crs: u32,
+    },
     /// Capture footprints: polygons with a capture date, as GeoJSON.
     Footprints(FootprintsReader),
     /// Quantized-mesh terrain from its `layer.json`.
@@ -155,6 +164,7 @@ impl Reader {
             | Self::TileJson { .. }
             | Self::Wms(_)
             | Self::Wcs(_)
+            | Self::Stac { .. }
             | Self::Footprints(_)
             | Self::QuantizedMesh { .. }
             | Self::Tiles3d { .. } => Level::Generic,
@@ -630,6 +640,11 @@ impl Source {
         {
             needs.push(Need::ProjectedGrid(code));
         }
+        if let Reader::Stac { crs, .. } = self.reader {
+            if !PROJECTED_GRIDS_READ.contains(&crs) {
+                needs.push(Need::ProjectedGrid(crs));
+            }
+        }
         if self.body != Body::Earth {
             needs.push(Need::Body(self.body));
         }
@@ -791,6 +806,7 @@ fn fields_given(raw: &RawSource) -> Vec<&'static str> {
         ("coverage", raw.coverage.is_some()),
         ("axis_labels", raw.axis_labels.is_some()),
         ("scale_axis_labels", raw.scale_axis_labels.is_some()),
+        ("asset_suffix", raw.asset_suffix.is_some()),
         ("styles", raw.styles.is_some()),
         ("format", raw.format.is_some()),
         ("service_version", raw.service_version.is_some()),
@@ -825,7 +841,7 @@ const WMS_FIELDS: [&str; 8] = [
     "crs",
     "tile_size",
 ];
-const GENERIC_FIELDS: [&str; 15] = [
+const GENERIC_FIELDS: [&str; 16] = [
     "template",
     "level_format",
     "subdomains",
@@ -841,6 +857,7 @@ const GENERIC_FIELDS: [&str; 15] = [
     "coverage",
     "axis_labels",
     "scale_axis_labels",
+    "asset_suffix",
 ];
 
 fn read_reader(raw: &RawSource) -> Result<Reader, Fault> {
@@ -890,6 +907,30 @@ fn read_reader(raw: &RawSource) -> Result<Reader, Fault> {
         "wcs" => {
             only(&WCS_FIELDS)?;
             read_wcs(raw).map(Reader::Wcs)
+        }
+        "stac" => {
+            only(&["url", "asset_suffix", "crs"])?;
+            let text = raw
+                .url
+                .as_deref()
+                .ok_or_else(|| Fault::at("url", "a STAC collection is read from its items"))?;
+            let items = url_at("url", text)?;
+            secret_free("url", query_names(text).iter())?;
+            let asset_suffix = raw
+                .asset_suffix
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    Fault::at("asset_suffix", "how the key of the file read ends: _2_2056_5728.tif")
+                })?;
+            let crs = raw
+                .crs
+                .ok_or_else(|| Fault::at("crs", "the grid the files lie on is stated, never assumed"))?;
+            Ok(Reader::Stac {
+                items,
+                asset_suffix,
+                crs,
+            })
         }
         "feature-service" => {
             only(&["template", "axis_order", "date_property", "resolution_property"])?;
@@ -987,6 +1028,10 @@ fn read_footprints(raw: &RawSource, service: bool) -> Result<FootprintsReader, F
         resolution_property: raw.resolution_property.clone(),
     })
 }
+
+/// The projected grids a STAC collection's files are read on: those the
+/// terrain crate projects onto (`tuile_terrain::projected::Projection`).
+pub const PROJECTED_GRIDS_READ: [u32; 1] = [2056];
 
 const WCS_FIELDS: [&str; 6] = [
     "url",
@@ -1294,12 +1339,12 @@ fn read_encoding(
 ) -> Result<Option<ElevationEncoding>, Fault> {
     let from_images = matches!(reader, Reader::TileTemplate(_) | Reader::TileJson { .. });
     let from_service = matches!(reader, Reader::Wms(_));
-    if let Reader::Wcs(_) = reader {
+    if let Reader::Wcs(_) | Reader::Stac { .. } = reader {
         return match text {
             Some("geotiff") if kind == Kind::Terrain => Ok(Some(ElevationEncoding::GeoTiff)),
             _ => Err(Fault::at(
                 "elevation_encoding",
-                "a coverage service is read for a terrain's heights: geotiff",
+                "a coverage service or a STAC collection is read for a terrain's heights: geotiff",
             )),
         };
     }
@@ -1346,7 +1391,7 @@ fn check_kind_and_reader(kind: Kind, reader: &Reader, encoded: bool) -> Result<(
             kind.is_raster() || (kind == Kind::Terrain && encoded)
         }
         Reader::Wms(_) => kind.is_raster() || (kind == Kind::Terrain && encoded),
-        Reader::Wcs(_) => kind == Kind::Terrain && encoded,
+        Reader::Wcs(_) | Reader::Stac { .. } => kind == Kind::Terrain && encoded,
         Reader::Footprints(_) => kind == Kind::Footprints,
         Reader::QuantizedMesh { .. } => kind == Kind::Terrain,
         Reader::Tiles3d { .. } => kind == Kind::Tileset,

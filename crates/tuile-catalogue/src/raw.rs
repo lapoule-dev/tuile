@@ -70,6 +70,9 @@ pub(crate) struct RawSource {
     pub axis_labels: Option<[String; 2]>,
     #[serde(default)]
     pub scale_axis_labels: Option<[String; 2]>,
+    // A STAC collection's.
+    #[serde(default)]
+    pub asset_suffix: Option<String>,
     // A footprints source's.
     #[serde(default)]
     pub axis_order: Option<String>,
