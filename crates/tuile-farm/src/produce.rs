@@ -144,6 +144,9 @@ pub enum ProduceError {
     },
     #[error("the film: {0}")]
     Film(String),
+    /// A unit run on its own did not end well.
+    #[error("{}", .0.why)]
+    Unit(Failed),
     /// This task's packs are done and others' are not yet: the last of the
     /// tasks to finish joins the film.
     #[error("this task's share is done; {done} of {of} parts are, and the last task to finish joins the film")]
@@ -267,10 +270,12 @@ struct Keys {
 
 impl Keys {
     fn of(host: &dyn Host) -> Self {
-        let trimmed = |prefix: String| prefix.trim_matches('/').to_string();
+        Self::new(&host.packs(), &host.film())
+    }
+    fn new(packs: &str, film: &str) -> Self {
         Self {
-            packs: trimmed(host.packs()),
-            film: trimmed(host.film()),
+            packs: packs.trim_matches('/').to_string(),
+            film: film.trim_matches('/').to_string(),
         }
     }
     fn pack(&self, frames: Stretch) -> String {
@@ -301,6 +306,14 @@ impl Keys {
     }
     fn film(&self) -> String {
         format!("{}/film.mp4", self.film)
+    }
+    /// The film's receipt: what was joined, put once the film is.
+    fn film_receipt(&self) -> String {
+        format!("{}/film.json", self.film)
+    }
+    /// What a unit that failed said of it, for whoever dispatched it.
+    fn failure(&self, unit: Unit) -> String {
+        format!("{}/units/{}.json", self.film, unit.slug())
     }
 }
 
@@ -639,7 +652,7 @@ async fn put_bytes(
 }
 
 /// The film an order made.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Film {
     /// Its key in the store.
     pub key: String,
@@ -759,7 +772,19 @@ async fn lanes_then_film(
         }
     }
 
-    // Every part is in the store: brought here, joined, and the film put.
+    joined(order, store, journal, keys, scratch, &parts).await
+}
+
+/// Every part is in the store: brought here, joined, and the film put, its
+/// receipt beside it.
+async fn joined(
+    order: &Order,
+    store: &dyn RunStore,
+    journal: &Journal,
+    keys: &Keys,
+    scratch: &Path,
+    parts: &[Stretch],
+) -> Result<Film, ProduceError> {
     let fetched: Vec<PathBuf> = futures_util::stream::iter(parts.iter().copied())
         .map(|part| async move {
             let local = scratch.join(format!("join-{part}.mp4"));
@@ -800,15 +825,448 @@ async fn lanes_then_film(
         parts.len(),
         bytes as f64 / 1e6
     ));
-    Ok(Film {
+    let film = Film {
         key,
         frames: probe.frames,
         bytes,
         parts: parts.len(),
         seconds: probe.seconds,
-    })
+    };
+    let receipt =
+        serde_json::to_vec_pretty(&film).map_err(|e| ProduceError::Film(e.to_string()))?;
+    put_bytes(store, scratch, "film.json", &receipt, &keys.film_receipt()).await?;
+    Ok(film)
 }
 
+/// One step of a production, run on its own: by another process on this
+/// machine, by a remote job, by a workflow's activity. Its output is in the
+/// run store when it ends well, and it makes nothing already made.
+///
+/// Written as a command line takes it (its `FromStr`): `shared`,
+/// `bake:1-450`, `bake-again:1-450`, `render:1-450/1-450`, `join`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// What every chunk needs ([`Host::shared`]).
+    Shared,
+    /// A chunk's pack; `again` bakes it whatever is already kept.
+    Bake { pack: Stretch, again: bool },
+    /// A part, from its chunk's pack.
+    Render { pack: Stretch, part: Stretch },
+    /// The parts joined into the film, once every one is there.
+    Join,
+}
+
+impl Unit {
+    /// A name a key can carry.
+    fn slug(self) -> String {
+        self.to_string().replace([':', '/'], "-")
+    }
+}
+
+impl std::fmt::Display for Unit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unit::Shared => write!(f, "shared"),
+            Unit::Bake { pack, again: false } => write!(f, "bake:{pack}"),
+            Unit::Bake { pack, again: true } => write!(f, "bake-again:{pack}"),
+            Unit::Render { pack, part } => write!(f, "render:{pack}/{part}"),
+            Unit::Join => write!(f, "join"),
+        }
+    }
+}
+
+impl std::str::FromStr for Unit {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let stretch = |text: &str| -> Result<Stretch, String> {
+            let (first, last) = text
+                .split_once('-')
+                .ok_or_else(|| format!("{text}: expected <first>-<last>"))?;
+            let number = |n: &str| n.parse::<u32>().map_err(|e| format!("{n}: {e}"));
+            let frames = Stretch {
+                first: number(first)?,
+                last: number(last)?,
+            };
+            match frames.first <= frames.last {
+                true => Ok(frames),
+                false => Err(format!("{text} is not a range of frames")),
+            }
+        };
+        let (verb, what) = text.split_once(':').unwrap_or((text, ""));
+        match (verb, what) {
+            ("shared", "") => Ok(Unit::Shared),
+            ("join", "") => Ok(Unit::Join),
+            ("bake", pack) => Ok(Unit::Bake {
+                pack: stretch(pack)?,
+                again: false,
+            }),
+            ("bake-again", pack) => Ok(Unit::Bake {
+                pack: stretch(pack)?,
+                again: true,
+            }),
+            ("render", frames) => {
+                let (pack, part) = frames
+                    .split_once('/')
+                    .ok_or_else(|| format!("{frames}: expected <pack>/<part>"))?;
+                let (pack, part) = (stretch(pack)?, stretch(part)?);
+                match pack.first <= part.first && part.last <= pack.last {
+                    true => Ok(Unit::Render { pack, part }),
+                    false => Err(format!("part {part} is not in pack {pack}")),
+                }
+            }
+            _ => Err(format!(
+                "{text}: a unit is shared, bake:<pack>, bake-again:<pack>, render:<pack>/<part> or join"
+            )),
+        }
+    }
+}
+
+/// The environment variable a dispatched unit finds its attempt's name in:
+/// what it writes of its failure carries it, so that a failure left by an
+/// earlier attempt is never taken for this one's.
+pub const ATTEMPT: &str = "TUILE_UNIT_ATTEMPT";
+
+/// What a unit that failed writes of it ([`Keys::failure`]).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Failure {
+    unit: String,
+    attempt: String,
+    why: String,
+    retry: String,
+}
+
+/// Runs `unit` of `order` here, once: its output put in `store`, nothing
+/// made that is already there unless the order says so. A failure is
+/// written beside the film under `attempt`'s name, for whoever dispatched
+/// the unit to read ([`dispatch`]), and returned.
+pub async fn run_unit(
+    order: &Order,
+    store: &dyn RunStore,
+    host: Arc<dyn Host>,
+    journal: &Journal,
+    unit: Unit,
+    attempt: Option<&str>,
+) -> Result<(), ProduceError> {
+    let keys = Keys::of(host.as_ref());
+    let scratch = tempfile::tempdir().map_err(|source| ProduceError::Io {
+        path: std::env::temp_dir(),
+        source,
+    })?;
+    let run = Run {
+        order,
+        store,
+        host: &host,
+        journal,
+        keys: &keys,
+        scratch: scratch.path(),
+    };
+    let first = |frames: Stretch, renewing: bool| Try {
+        frames,
+        number: 1,
+        renewing,
+    };
+    let ended = match unit {
+        Unit::Shared => run.shared(first(order.frames, false)).await,
+        Unit::Bake { pack, again } => run.bake(first(pack, again)).await.map(|_| ()),
+        Unit::Render { pack, part } => {
+            let kept = done(store, &keys, &[part]).await?;
+            match !order.render_again && kept.contains(&part) {
+                true => Ok(()),
+                false => run.render(first(part, false), &keys.pack(pack)).await,
+            }
+        }
+        Unit::Join => {
+            let lanes = plan(order)?;
+            let parts: Vec<Stretch> = lanes.iter().flat_map(|l| l.parts.clone()).collect();
+            let now = done(store, &keys, &parts).await?;
+            let missing: Vec<Stretch> =
+                parts.iter().filter(|p| !now.contains(p)).copied().collect();
+            if !missing.is_empty() {
+                return Err(ProduceError::Missing {
+                    missing,
+                    parts: parts.len(),
+                });
+            }
+            let joined_already = !order.render_again
+                && store.exists(&keys.film_receipt()).await?
+                && store.exists(&keys.film()).await?;
+            match joined_already {
+                true => Ok(()),
+                false => joined(order, store, journal, &keys, scratch.path(), &parts)
+                    .await
+                    .map(|_| ())
+                    .map_err(Ended::Stopped),
+            }
+        }
+    };
+    match ended {
+        Ok(()) => Ok(()),
+        Err(Ended::Stopped(e)) => Err(e),
+        Err(Ended::Failed(failed)) => {
+            if let Some(attempt) = attempt {
+                let note = Failure {
+                    unit: unit.to_string(),
+                    attempt: attempt.to_string(),
+                    why: failed.why.clone(),
+                    retry: failed.retry.name().to_string(),
+                };
+                let json =
+                    serde_json::to_vec(&note).map_err(|e| ProduceError::Film(e.to_string()))?;
+                put_bytes(
+                    store,
+                    scratch.path(),
+                    "failure.json",
+                    &json,
+                    &keys.failure(unit),
+                )
+                .await?;
+            }
+            Err(ProduceError::Unit(failed))
+        }
+    }
+}
+
+/// Where a unit runs: another process here, a remote job. Implemented in
+/// [`crate::executor`].
+#[async_trait]
+pub trait Executor: Send + Sync {
+    /// Runs `unit` to its end, its attempt named `attempt` (handed to it in
+    /// [`ATTEMPT`]), and ends it once `within` has passed. Its output is in
+    /// the store when it ends well; how it failed is what the executor saw
+    /// of it — the unit's own word, if it left one, is read by [`dispatch`].
+    async fn run(&self, unit: Unit, attempt: &str, within: Option<Duration>) -> Result<(), Failed>;
+}
+
+/// The steps of a production dispatched one unit at a time to an
+/// [`Executor`], each one's output then looked for in the store.
+struct Dispatched<'a> {
+    order: &'a Order,
+    store: &'a dyn RunStore,
+    keys: &'a Keys,
+    executor: &'a dyn Executor,
+    journal: &'a Journal,
+}
+
+impl Dispatched<'_> {
+    /// Nothing is begun once the store holds an object named `STOP`.
+    async fn going_on(&self) -> Result<(), Ended<ProduceError>> {
+        match self.store.exists(&self.keys.stop()).await.map_err(stop)? {
+            true => Err(stop(ProduceError::Stopped(self.keys.stop()))),
+            false => Ok(()),
+        }
+    }
+
+    /// Runs `unit`, then asks `there` whether its output is in the store.
+    async fn unit(
+        &self,
+        unit: Unit,
+        asked: Try,
+        there: impl std::future::Future<Output = Result<bool, StoreError>>,
+    ) -> Result<(), Ended<ProduceError>> {
+        let attempt = format!(
+            "{}-{}-{}",
+            unit.slug(),
+            asked.number,
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        );
+        let began = Instant::now();
+        let ran = self
+            .executor
+            .run(unit, &attempt, self.order.step_timeout)
+            .await;
+        let seconds = began.elapsed().as_secs_f64();
+        let ended = match ran {
+            Ok(()) => match there.await.map_err(stop)? {
+                true => Ok(()),
+                false => Err(Failed::once(
+                    "it ended well, and its output is not in the store",
+                )),
+            },
+            Err(seen) => Err(self.said(unit, &attempt).await.unwrap_or(seen)),
+        };
+        let said = format!("{unit} try {}", asked.number);
+        match ended {
+            Ok(()) => {
+                self.journal.say(&format!("{said}: done in {seconds:.0} s"));
+                Ok(())
+            }
+            Err(failed) => {
+                self.journal.say(&format!(
+                    "{said}: failed after {seconds:.0} s — {}{}",
+                    failed.why,
+                    said_of(failed.retry)
+                ));
+                Err(failed.into())
+            }
+        }
+    }
+
+    /// What the unit wrote of its failure in this attempt, if it did.
+    async fn said(&self, unit: Unit, attempt: &str) -> Option<Failed> {
+        let bytes = small(self.store, &self.keys.failure(unit)).await.ok()??;
+        let note: Failure = serde_json::from_slice(&bytes).ok()?;
+        (note.attempt == attempt).then(|| Failed {
+            why: note.why,
+            retry: tuile_film::make::Retry::named(&note.retry).unwrap_or(Retry::Same),
+        })
+    }
+}
+
+#[async_trait]
+impl Steps for Dispatched<'_> {
+    /// Its frames: its key is the production's.
+    type Pack = Stretch;
+    /// In the store, its receipt beside it.
+    type Part = ();
+    type Stop = ProduceError;
+
+    async fn shared(&self, asked: Try) -> Result<(), Ended<ProduceError>> {
+        let made = self.keys.shared();
+        if asked.number == 1 {
+            self.going_on().await?;
+            if !self.order.bake_again && self.store.exists(&made).await.map_err(stop)? {
+                return Ok(());
+            }
+        }
+        self.unit(Unit::Shared, asked, self.store.exists(&made))
+            .await
+    }
+
+    async fn bake(&self, asked: Try) -> Result<Stretch, Ended<ProduceError>> {
+        let pack = self.keys.pack(asked.frames);
+        if asked.number == 1 && !asked.renewing {
+            self.going_on().await?;
+            if !self.order.bake_again && self.store.exists(&pack).await.map_err(stop)? {
+                return Ok(asked.frames);
+            }
+        }
+        let unit = Unit::Bake {
+            pack: asked.frames,
+            again: asked.renewing || self.order.bake_again,
+        };
+        self.unit(unit, asked, self.store.exists(&pack)).await?;
+        Ok(asked.frames)
+    }
+
+    async fn render(&self, asked: Try, pack: &Stretch) -> Result<(), Ended<ProduceError>> {
+        if asked.number == 1 && !asked.renewing {
+            self.going_on().await?;
+        }
+        let part = asked.frames;
+        let unit = Unit::Render { pack: *pack, part };
+        let receipt = async {
+            done(self.store, self.keys, &[part])
+                .await
+                .map(|done| done.contains(&part))
+        };
+        self.unit(unit, asked, receipt).await
+    }
+}
+
+/// Produces the film of `order` in `store` one unit at a time, each run by
+/// `executor`: what every chunk needs, each chunk's pack, each part, then
+/// the join — the same steps, bounds, tries and recoveries as [`produce`],
+/// and what is done not done again. `packs` and `film` are the prefixes the
+/// production's [`Host`] names ([`Host::packs`], [`Host::film`]).
+pub async fn dispatch(
+    order: &Order,
+    store: &dyn RunStore,
+    packs: &str,
+    film: &str,
+    executor: &dyn Executor,
+    journal: &Journal,
+) -> Result<Film, ProduceError> {
+    if order.task.is_some() {
+        return Err(ProduceError::Order(
+            "a production dispatched unit by unit is not shared among tasks".into(),
+        ));
+    }
+    let lanes = plan(order)?;
+    let keys = Keys::new(packs, film);
+    let parts: Vec<Stretch> = lanes.iter().flat_map(|l| l.parts.iter().copied()).collect();
+    let done = done(store, &keys, &parts).await?;
+    journal.say(&format!(
+        "frames {}: {} packs under {}, {} parts under {} ({} already done), dispatched: {} bakes and {} renders at once",
+        order.frames,
+        lanes.len(),
+        keys.packs,
+        parts.len(),
+        keys.film,
+        done.len(),
+        order.bakes.max(1),
+        order.renders.max(1),
+    ));
+    let steps = Dispatched {
+        order,
+        store,
+        keys: &keys,
+        executor,
+        journal,
+    };
+    let many = Many {
+        bakes: order.bakes,
+        renders: order.renders,
+        tries: order.tries,
+        recoveries: order.recoveries,
+    };
+    let mut made = std::pin::pin!(make(left(order, &lanes, &done), many, &steps));
+    let (mut missing, mut stopped) = (Vec::new(), None);
+    while let Some(part) = made.next().await {
+        match part {
+            Ok(Made { part: Ok(()), .. }) => {}
+            Ok(Made { frames, .. }) => missing.push(frames),
+            Err(ProduceError::Stopped(by)) => stopped = Some(by),
+            Err(e) => return Err(e),
+        }
+    }
+    if let Some(by) = stopped {
+        journal.say(&format!("stopped: {by} is there"));
+        return Err(ProduceError::Stopped(by));
+    }
+    if !missing.is_empty() {
+        let e = ProduceError::Missing {
+            missing,
+            parts: parts.len(),
+        };
+        journal.say(&e.to_string());
+        return Err(e);
+    }
+    // The join, tried as any unit is; then the film its receipt names.
+    let receipt = keys.film_receipt();
+    let mut number = 1;
+    loop {
+        let asked = Try {
+            frames: order.frames,
+            number,
+            renewing: false,
+        };
+        match steps.unit(Unit::Join, asked, store.exists(&receipt)).await {
+            Ok(()) => break,
+            Err(Ended::Stopped(e)) => return Err(e),
+            Err(Ended::Failed(failed))
+                if failed.retry != Retry::Same || number >= order.tries.max(1) =>
+            {
+                return Err(ProduceError::Film(failed.why));
+            }
+            Err(Ended::Failed(_)) => number += 1,
+        }
+    }
+    let bytes = small(store, &receipt)
+        .await?
+        .ok_or_else(|| ProduceError::Film(format!("{receipt} is not there")))?;
+    serde_json::from_slice(&bytes).map_err(|e| ProduceError::Film(format!("{receipt}: {e}")))
+}
+
+/// A small object's bytes, or `None` when it is not there: found in its
+/// directory's listing, read whole.
+async fn small(store: &dyn RunStore, key: &str) -> Result<Option<bytes::Bytes>, StoreError> {
+    let parent = key.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let Some(entry) = store.list(parent).await?.into_iter().find(|e| e.key == key) else {
+        return Ok(None);
+    };
+    Ok(Some(store.get_range(key, 0..entry.size).await?))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1074,7 +1532,7 @@ mod tests {
             ]
         );
         // Two packs and the mark of what every chunk needs; six segments
-        // and their receipts, the film, the journal.
+        // and their receipts, the film and its receipt, the journal.
         let keys = world.keys().await;
         assert_eq!(
             keys.iter()
@@ -1088,7 +1546,7 @@ mod tests {
                 .count(),
             12
         );
-        assert_eq!(keys.len(), 3 + 12 + 2, "{keys:?}");
+        assert_eq!(keys.len(), 3 + 12 + 3, "{keys:?}");
         let said =
             std::fs::read_to_string(world.at("films/scene-a/look-1/journal.log")).expect("journal");
         assert!(
@@ -1586,5 +2044,374 @@ mod tests {
                 .frames,
             30
         );
+    }
+
+    #[test]
+    fn a_unit_reads_back_from_what_it_is_written_as_and_nothing_else_is_one() {
+        let s = |first, last| Stretch { first, last };
+        for unit in [
+            Unit::Shared,
+            Unit::Join,
+            Unit::Bake {
+                pack: s(1, 450),
+                again: false,
+            },
+            Unit::Bake {
+                pack: s(451, 900),
+                again: true,
+            },
+            Unit::Render {
+                pack: s(1, 450),
+                part: s(151, 300),
+            },
+        ] {
+            assert_eq!(unit.to_string().parse::<Unit>(), Ok(unit), "{unit}");
+        }
+        assert_eq!(
+            "render:1-30/11-20".parse::<Unit>(),
+            Ok(Unit::Render {
+                pack: s(1, 30),
+                part: s(11, 20)
+            })
+        );
+        for wrong in [
+            "",
+            "bake",
+            "bake:9-3",
+            "render:1-30",
+            "render:1-30/25-40",
+            "shared:1-2",
+            "paint:1-2",
+        ] {
+            assert!(wrong.parse::<Unit>().is_err(), "{wrong}");
+        }
+    }
+
+    /// An executor that runs each unit here, as a process would: the unit's
+    /// own entry point, a host of its own, the store shared — and that can
+    /// be told to fail a unit as a process that crashed would.
+    struct HereExecutor {
+        order: Order,
+        root: PathBuf,
+        host: fn() -> Told,
+        crash: fn(Unit, u32) -> bool,
+        ran: Mutex<Vec<String>>,
+    }
+
+    impl HereExecutor {
+        fn new(order: &Order, world: &World) -> Self {
+            Self {
+                order: order.clone(),
+                root: world.root.path().to_path_buf(),
+                host: Told::new,
+                crash: |_, _| false,
+                ran: Mutex::new(Vec::new()),
+            }
+        }
+        fn ran(&self) -> Vec<String> {
+            self.ran.lock().expect("lock").clone()
+        }
+    }
+
+    #[async_trait]
+    impl Executor for HereExecutor {
+        async fn run(
+            &self,
+            unit: Unit,
+            attempt: &str,
+            _within: Option<Duration>,
+        ) -> Result<(), Failed> {
+            let times = {
+                let mut ran = self.ran.lock().expect("lock");
+                ran.push(unit.to_string());
+                ran.iter().filter(|u| **u == unit.to_string()).count() as u32
+            };
+            if (self.crash)(unit, times) {
+                return Err(Failed::once("the process was killed"));
+            }
+            let store = ObjectRunStore::local(&self.root, Tuning::default()).expect("store");
+            let host: Arc<dyn Host> = Arc::new((self.host)());
+            run_unit(
+                &self.order,
+                &store,
+                host,
+                &Journal::default(),
+                unit,
+                Some(attempt),
+            )
+            .await
+            .map_err(|e| Failed::once(e.to_string()))
+        }
+    }
+
+    async fn dispatched(
+        order: &Order,
+        world: &World,
+        executor: &HereExecutor,
+    ) -> Result<Film, ProduceError> {
+        dispatch(
+            order,
+            &world.store,
+            "packs/scene-a",
+            "films/scene-a/look-1",
+            executor,
+            &world.journal,
+        )
+        .await
+    }
+
+    /// The film dispatched unit by unit is the one made in one process, to
+    /// the byte: the same parts, joined at the same seams.
+    #[tokio::test]
+    async fn a_film_dispatched_unit_by_unit_is_the_film_made_in_one_process() {
+        let together = Order {
+            bakes: 2,
+            renders: 3,
+            ..order((101, 155))
+        };
+        let world = World::new();
+        let executor = HereExecutor::new(&together, &world);
+        let film = dispatched(&together, &world, &executor)
+            .await
+            .expect("film");
+        assert_eq!((film.frames, film.parts), (55, 6));
+        let mut ran = executor.ran();
+        ran.sort();
+        assert_eq!(
+            ran,
+            [
+                "bake:101-130",
+                "bake:131-155",
+                "join",
+                "render:101-130/101-110",
+                "render:101-130/111-120",
+                "render:101-130/121-130",
+                "render:131-155/131-140",
+                "render:131-155/141-150",
+                "render:131-155/151-155",
+                "shared",
+            ]
+        );
+        assert_eq!(executor.ran().last().map(String::as_str), Some("join"));
+
+        let alone = World::new();
+        let one = alone
+            .made(&order((101, 155)), &Arc::new(Told::new()))
+            .await
+            .expect("film");
+        assert_eq!(
+            std::fs::read(world.at(&film.key)).expect("film"),
+            std::fs::read(alone.at(&one.key)).expect("film")
+        );
+        assert_eq!(film.frames, one.frames);
+
+        // Asked again: nothing is dispatched but the join, which finds the
+        // film there and makes nothing.
+        let again = HereExecutor::new(&together, &world);
+        assert_eq!(
+            dispatched(&together, &world, &again).await.expect("film"),
+            film
+        );
+        assert_eq!(again.ran(), ["join"]);
+    }
+
+    /// A unit that crashes is dispatched again; one that fails for good is
+    /// tried once and named — by what the unit itself wrote, under its
+    /// attempt.
+    #[tokio::test]
+    async fn a_unit_s_own_word_on_its_failure_says_what_is_dispatched_next() {
+        let world = World::new();
+        let order = order((1, 30));
+        let mut executor = HereExecutor::new(&order, &world);
+        // The first render of 11-20 dies with its process.
+        executor.crash = |unit, times| unit.to_string() == "render:1-30/11-20" && times == 1;
+        let film = dispatched(&order, &world, &executor).await.expect("film");
+        assert_eq!(film.frames, 30);
+        let ran = executor.ran();
+        let count = |unit: &str| ran.iter().filter(|u| *u == unit).count();
+        assert_eq!(count("render:1-30/11-20"), 2, "{ran:?}");
+        assert_eq!(count("render:1-30/21-30"), 1, "{ran:?}");
+        let said = world.journal.text();
+        assert!(said.contains("the process was killed"), "{said}");
+
+        // A render that fails for good: tried once, named, no film.
+        let world = World::new();
+        let mut executor = HereExecutor::new(&order, &world);
+        executor.host = || Told {
+            render: Box::new(|frames, out| match frames.first {
+                11 => Err(Failed::for_good("tiles the store lacks")),
+                _ => segment(frames.frames(), out),
+            }),
+            ..Told::new()
+        };
+        let failed = dispatched(&order, &world, &executor).await;
+        assert_eq!(missing(&failed.expect_err("a hole")), [(11, 20)]);
+        assert_eq!(
+            executor
+                .ran()
+                .iter()
+                .filter(|u| *u == "render:1-30/11-20")
+                .count(),
+            1
+        );
+        assert!(world.journal.text().contains("tiles the store lacks"));
+    }
+
+    /// Going back: a part whose render finds its pack out of date has the
+    /// pack baked anew — dispatched as `bake-again` — then is rendered again.
+    #[tokio::test]
+    async fn a_render_refused_for_its_pack_has_it_baked_again_then_renders() {
+        let world = World::new();
+        let order = order((1, 10));
+        // The first render refuses its pack; every one after takes it.
+        let refusing = HereExecutor {
+            host: || Told {
+                render: Box::new(|frames, out| {
+                    let marker =
+                        std::env::temp_dir().join(format!("tuile-renewed-{}", std::process::id()));
+                    match std::fs::metadata(&marker) {
+                        Ok(_) => segment(frames.frames(), out),
+                        Err(_) => {
+                            let _ = std::fs::write(&marker, b"");
+                            Err(Failed::until_baked("tile 3/4/5 was renewed"))
+                        }
+                    }
+                }),
+                ..Told::new()
+            },
+            ..HereExecutor::new(&order, &world)
+        };
+        let marker = std::env::temp_dir().join(format!("tuile-renewed-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let film = dispatched(&order, &world, &refusing).await.expect("film");
+        let _ = std::fs::remove_file(&marker);
+        assert_eq!(film.frames, 10);
+        let ran = refusing.ran();
+        let at = |unit: &str| ran.iter().position(|u| u == unit);
+        let renders: Vec<usize> = (0..ran.len())
+            .filter(|i| ran[*i] == "render:1-10/1-10")
+            .collect();
+        assert_eq!(renders.len(), 2, "{ran:?}");
+        assert!(at("bake:1-10") < Some(renders[0]), "{ran:?}");
+        let again = at("bake-again:1-10").expect("baked again");
+        assert!(renders[0] < again && again < renders[1], "{ran:?}");
+        assert_eq!(ran.last().map(String::as_str), Some("join"));
+        assert_eq!(ran.iter().filter(|u| u.starts_with("bake")).count(), 2);
+    }
+
+    /// The child side of the test below: this test binary run again as the
+    /// unit process, by [`crate::executor::LocalProcess`]. Run on its own it
+    /// does nothing.
+    #[tokio::test]
+    async fn unit_process() {
+        let (Ok(unit), Ok(root)) = (
+            std::env::var("TUILE_TEST_UNIT"),
+            std::env::var("TUILE_TEST_STORE"),
+        ) else {
+            return;
+        };
+        let unit: Unit = unit.parse().expect("unit");
+        let store = ObjectRunStore::local(Path::new(&root), Tuning::default()).expect("store");
+        let attempt = std::env::var(ATTEMPT).ok();
+        let order = Order {
+            bakes: 2,
+            renders: 2,
+            ..order((1, 60))
+        };
+        let ended = run_unit(
+            &order,
+            &store,
+            Arc::new(Told::new()),
+            &Journal::default(),
+            unit,
+            attempt.as_deref(),
+        )
+        .await;
+        if let Err(e) = ended {
+            eprintln!("{unit}: {e}");
+            std::process::exit(1);
+        }
+    }
+
+    /// End to end on this machine: each unit a process of its own (this
+    /// test binary, run as [`unit_process`]), the store a directory both
+    /// sides share, the film joined by a unit too.
+    #[tokio::test]
+    async fn a_film_made_by_local_processes_one_a_unit() {
+        let world = World::new();
+        let together = Order {
+            bakes: 2,
+            renders: 2,
+            step_timeout: Some(Duration::from_secs(120)),
+            ..order((1, 60))
+        };
+        let this = std::env::current_exe().expect("this test binary");
+        // `sh -c <script> <this> --unit <unit>`: the unit reaches the child
+        // in its environment, the test harness taking no flag of ours.
+        let executor = crate::executor::LocalProcess {
+            program: "sh".into(),
+            args: vec![
+                "-c".into(),
+                "TUILE_TEST_UNIT=\"$2\" exec \"$0\" produce::tests::unit_process --exact --test-threads 1 >/dev/null".into(),
+                this.to_string_lossy().into_owned(),
+            ],
+            env: vec![(
+                "TUILE_TEST_STORE".into(),
+                world.root.path().to_string_lossy().into_owned(),
+            )],
+        };
+        let film = dispatch(
+            &together,
+            &world.store,
+            "packs/scene-a",
+            "films/scene-a/look-1",
+            &executor,
+            &world.journal,
+        )
+        .await
+        .expect("film");
+        assert_eq!((film.frames, film.parts), (60, 6));
+        assert_eq!(
+            concat::count_frames(&world.at(&film.key)).expect("film"),
+            60
+        );
+        let alone = World::new();
+        let one = alone
+            .made(&order((1, 60)), &Arc::new(Told::new()))
+            .await
+            .expect("film");
+        assert_eq!(
+            std::fs::read(world.at(&film.key)).expect("film"),
+            std::fs::read(alone.at(&one.key)).expect("film")
+        );
+    }
+
+    /// A process that does not end in the time it is given is killed, and
+    /// fails; one that exits badly fails, after being given its unit and its
+    /// attempt.
+    #[tokio::test]
+    async fn a_local_unit_that_outlives_its_time_is_killed() {
+        let unit = Unit::Shared;
+        let sleeper = crate::executor::LocalProcess {
+            program: "sh".into(),
+            args: vec!["-c".into(), "exec sleep 30".into()],
+            env: Vec::new(),
+        };
+        let began = std::time::Instant::now();
+        let failed = sleeper
+            .run(unit, "a-1", Some(Duration::from_millis(300)))
+            .await
+            .expect_err("killed");
+        assert!(began.elapsed() < Duration::from_secs(10));
+        assert!(failed.why.contains("killed"), "{}", failed.why);
+
+        let bad = crate::executor::LocalProcess {
+            program: "sh".into(),
+            args: vec!["-c".into(), "[ \"$1\" = --unit ] && [ \"$2\" = shared ] && [ \"$TUILE_UNIT_ATTEMPT\" = a-2 ] && exit 7".into(), "sh".into()],
+            env: Vec::new(),
+        };
+        let failed = bad.run(unit, "a-2", None).await.expect_err("exit 7");
+        assert!(failed.why.contains('7'), "{}", failed.why);
+        assert_eq!(failed.retry, Retry::Same);
     }
 }

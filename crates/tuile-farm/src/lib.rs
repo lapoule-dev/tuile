@@ -21,6 +21,7 @@ pub mod assemble;
 pub mod composite;
 pub mod compress;
 pub mod concat;
+pub mod executor;
 pub mod job;
 pub mod jobs;
 pub mod launch;

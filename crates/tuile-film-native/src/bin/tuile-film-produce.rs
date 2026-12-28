@@ -61,7 +61,10 @@ use std::time::Duration;
 
 use clap::Parser;
 use tuile_bake::tape::TapeBake;
-use tuile_farm::produce::{produce, Host, Journal, Order, ProduceError, Stretch};
+use tuile_farm::executor::{CloudRun, LocalProcess};
+use tuile_farm::produce::{
+    dispatch, produce, run_unit, Executor, Host, Journal, Order, ProduceError, Stretch, Unit,
+};
 use tuile_farm::{ObjectRunStore, RunStore};
 use tuile_film_native::engine::{Engine, RenderSpec, StereoPacking, StereoSpec};
 use tuile_film_native::setup::tile_store;
@@ -335,6 +338,24 @@ struct Args {
     /// Also bring the film here once it is in the store.
     #[arg(long)]
     download: Option<PathBuf>,
+    /// Runs this one unit of the production here, and ends: `shared`,
+    /// `bake:<pack>`, `bake-again:<pack>`, `render:<pack>/<part>` or `join`
+    /// (frames `<first>-<last>`). What a dispatched production runs, a
+    /// process or a job each; its output goes to the run store.
+    #[arg(long)]
+    unit: Option<Unit>,
+    /// Dispatches the production unit by unit instead of running its steps
+    /// on threads here: `process`, each unit this command run again as a
+    /// process of this machine; `cloud-run:<job>`, each unit an execution of
+    /// that Cloud Run job, whose image runs this command
+    /// (`TUILE_GCP_PROJECT`, `TUILE_GCP_REGION`; the tape and the substitute
+    /// given as `store:<key>`). The same steps, bounds, tries and
+    /// recoveries; `--step-minutes` ends a unit that outlives them.
+    #[arg(long, value_parser = dispatch_to)]
+    dispatch: Option<Dispatch>,
+    /// Seconds between two looks at a dispatched Cloud Run execution.
+    #[arg(long, default_value_t = 20)]
+    poll_seconds: u64,
     /// Once the film is in the store, write at this key of the run store a
     /// receipt — `{"film": <key>, "frames": <n>}` — for whoever launched the
     /// production elsewhere to find it by (`tuile-launch-job film`).
@@ -356,6 +377,76 @@ fn stretch(text: &str) -> Result<Stretch, String> {
         ));
     }
     Ok(frames)
+}
+
+/// Where a dispatched production's units run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Dispatch {
+    Process,
+    CloudRun(String),
+}
+
+fn dispatch_to(text: &str) -> Result<Dispatch, String> {
+    match text {
+        "process" => Ok(Dispatch::Process),
+        _ => text
+            .strip_prefix("cloud-run:")
+            .filter(|job| !job.is_empty())
+            .map(|job| Dispatch::CloudRun(job.to_string()))
+            .ok_or_else(|| format!("{text}: process or cloud-run:<job>")),
+    }
+}
+
+/// This command line as a unit elsewhere takes it: without what only this
+/// machine reads or what only the dispatcher does.
+fn portable(argv: &[String]) -> Vec<String> {
+    const HERE: [&str; 4] = ["--dispatch", "--cache", "--download", "--poll-seconds"];
+    let mut kept = Vec::new();
+    let mut skip = false;
+    for arg in argv {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if HERE.contains(&arg.as_str()) {
+            skip = true;
+        } else if !HERE.iter().any(|flag| arg.starts_with(&format!("{flag}="))) {
+            kept.push(arg.clone());
+        }
+    }
+    kept
+}
+
+/// What runs the units of a production dispatched so.
+fn executor_for(args: &Args, dispatch: &Dispatch) -> Result<Box<dyn Executor>, Error> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match dispatch {
+        Dispatch::Process => Ok(Box::new(LocalProcess {
+            program: std::env::current_exe()?,
+            args: portable(&argv),
+            env: Vec::new(),
+        })),
+        Dispatch::CloudRun(job) => {
+            let elsewhere = |what: &str, arg: &str| {
+                format!("{what} {arg} is a file of this machine: put it in the run store and name it store:<key>")
+            };
+            if !args.tape.starts_with("store:") {
+                return Err(elsewhere("the tape", &args.tape).into());
+            }
+            if let Some(file) = args
+                .substitute
+                .as_ref()
+                .filter(|f| !f.starts_with("store:"))
+            {
+                return Err(elsewhere("the substitute", file).into());
+            }
+            Ok(Box::new(CloudRun::from_env(
+                job,
+                portable(&argv),
+                Vec::new(),
+                Duration::from_secs(args.poll_seconds.max(1)),
+            )?))
+        }
+    }
 }
 
 fn share(text: &str) -> Result<(u32, u32), String> {
@@ -655,7 +746,50 @@ async fn run(args: Args) -> Result<Ended, Error> {
         ..Order::of(frames)
     };
     let journal = Journal::default();
-    let made = produce(&order, store.as_ref(), host, &journal).await;
+    if let Some(unit) = args.unit {
+        let attempt = std::env::var(tuile_farm::produce::ATTEMPT).ok();
+        let ran = run_unit(
+            &order,
+            store.as_ref(),
+            host,
+            &journal,
+            unit,
+            attempt.as_deref(),
+        )
+        .await;
+        if let Some(blocks) = &tiles.block_store {
+            let _ = blocks.close().await;
+        }
+        return Ok(match ran {
+            Ok(()) => {
+                println!("UNIT-DONE {unit}");
+                Ended::Film
+            }
+            Err(ProduceError::Order(why)) => {
+                eprintln!("tuile-film-produce: {why}");
+                Ended::Usage
+            }
+            Err(e) => {
+                println!("UNIT-FAILED {unit}: {e}");
+                Ended::NoFilm
+            }
+        });
+    }
+    let made = match &args.dispatch {
+        None => produce(&order, store.as_ref(), host, &journal).await,
+        Some(how) => {
+            let executor = executor_for(&args, how)?;
+            dispatch(
+                &order,
+                store.as_ref(),
+                &host.packs(),
+                &host.film(),
+                executor.as_ref(),
+                &journal,
+            )
+            .await
+        }
+    };
     if let Some(blocks) = &tiles.block_store {
         // What it has not written by now is downloaded again next time.
         let _ = blocks.close().await;
@@ -778,6 +912,32 @@ mod tests {
                 .expect("a path");
             assert_eq!(as_is, file);
         });
+    }
+
+    #[test]
+    fn a_dispatched_production_names_where_its_units_run_and_takes_its_own_flags_along() {
+        let args = parsed("tuile-film-produce t.mcap --dispatch process").expect("parse");
+        assert_eq!(args.dispatch, Some(Dispatch::Process));
+        let args = parsed("tuile-film-produce store:t.mcap --dispatch cloud-run:film-units")
+            .expect("parse");
+        assert_eq!(args.dispatch, Some(Dispatch::CloudRun("film-units".into())));
+        assert!(parsed("tuile-film-produce t.mcap --dispatch cloud-run:").is_err());
+        assert!(parsed("tuile-film-produce t.mcap --dispatch farm").is_err());
+        let args = parsed("tuile-film-produce t.mcap --unit render:1-450/1-150").expect("parse");
+        assert_eq!(
+            args.unit.map(|u| u.to_string()).as_deref(),
+            Some("render:1-450/1-150")
+        );
+        assert!(parsed("tuile-film-produce t.mcap --unit render:1-450").is_err());
+        // What only this machine reads, or only the dispatcher, stays here.
+        let argv: Vec<String> = "store:t.mcap --dispatch cloud-run:j --cache /c --fps 25 --download=/d.mp4 --poll-seconds 5 --renders 3"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            portable(&argv),
+            ["store:t.mcap", "--fps", "25", "--renders", "3"]
+        );
     }
 
     #[test]
