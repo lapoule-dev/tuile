@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+//! Surveys laid over the world's relief, served as one terrain.
+//!
+//! The world's relief covers the planet at tens of metres; a survey covers a
+//! country, or part of it, at a metre or less. [`Surveyed`] serves each tile
+//! from the first survey that holds it, and from the world's relief
+//! everywhere else:
+//!
+//! - **The finest that holds the tile.** A survey is asked for a tile its
+//!   `layer.json` says it has; one that answers it has none there — a hole
+//!   in its samples, ground outside its coverage ([`crate::survey`]) — hands
+//!   the tile to the next survey, then to the world's relief.
+//! - **Never a hole, never black.** A survey that *fails* (its service down)
+//!   fails the tile rather than handing it to the world: the client keeps
+//!   drawing the coarser tile it already has and asks again, and a coarse
+//!   tile is never stored in the finer one's place. Deeper than both the
+//!   survey and the world hold, the client cuts the deepest tile it has, as
+//!   it does for any terrain.
+//! - **Deeper where a survey reaches.** The `layer.json` is the world's with
+//!   every survey's tiles added, level by level: the quadtree refines inside
+//!   a survey's footprint down to its last level, and only there.
+//!
+//! What is drawn from high and far is the coarse levels; the survey's tiles
+//! are asked for only where the screen-space error selects them, near the
+//! eye. A survey tile beside a world tile meets it along an edge their two
+//! reliefs agree on to within the survey's departure from the world's
+//! model; the skirts every tile hangs cover that seam.
+
+use std::sync::Arc;
+
+use tuile_core::fetch::Fetched;
+
+use crate::layer::LayerJson;
+use crate::source::{TerrainSource, TerrainSourceError};
+use crate::tiling::TileCoord;
+
+/// One survey: its tiles and the `layer.json` that says where they are.
+pub struct Survey {
+    pub source: Arc<dyn TerrainSource>,
+    pub layer: LayerJson,
+}
+
+impl Survey {
+    /// Whether its `layer.json` says it has tile `coord`.
+    fn has(&self, coord: TileCoord) -> bool {
+        self.layer
+            .available
+            .get(coord.level as usize)
+            .is_some_and(|ranges| ranges.iter().any(|r| r.contains(coord.x, coord.y)))
+    }
+}
+
+/// Surveys over the world's relief: see the module.
+pub struct Surveyed {
+    world: Arc<dyn TerrainSource>,
+    surveys: Vec<Survey>,
+    layer: LayerJson,
+}
+
+impl Surveyed {
+    /// `surveys`, the first that holds a tile serving it, over `world`
+    /// whose `layer.json` is `world_layer`.
+    pub fn new(
+        world: Arc<dyn TerrainSource>,
+        world_layer: LayerJson,
+        surveys: Vec<Survey>,
+    ) -> Self {
+        let mut layer = world_layer;
+        for survey in &surveys {
+            let levels = survey.layer.available.len();
+            if layer.available.len() < levels {
+                layer.available.resize(levels, Vec::new());
+            }
+            for (level, ranges) in survey.layer.available.iter().enumerate() {
+                layer.available[level].extend(ranges.iter().cloned());
+            }
+            layer.maxzoom = layer.maxzoom.max(survey.layer.maxzoom);
+        }
+        Self {
+            world,
+            surveys,
+            layer,
+        }
+    }
+
+    /// The `layer.json` the tiles are served under: the world's, deeper
+    /// where a survey reaches.
+    pub fn layer(&self) -> &LayerJson {
+        &self.layer
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl TerrainSource for Surveyed {
+    async fn fetch_tile(&self, coord: TileCoord) -> Result<Fetched<Vec<u8>>, TerrainSourceError> {
+        for survey in self.surveys.iter().filter(|s| s.has(coord)) {
+            match survey.source.fetch_tile(coord).await {
+                Ok(tile) => return Ok(tile),
+                Err(none) if none.is_absence() => continue,
+                Err(failed) => return Err(failed),
+            }
+        }
+        self.world.fetch_tile(coord).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::heightfield::{HeightfieldSource, Heights, Outside};
+    use crate::tiling::{GeoRect, GeographicTilingScheme};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A flat relief at `height` over `footprint` (degrees), holed west of
+    /// `hole_west_of`.
+    struct Flat {
+        height: f64,
+        footprint: (f64, f64, f64, f64),
+        hole_west_of: f64,
+    }
+
+    impl Heights for Flat {
+        fn height(&self, lon: f64, _lat: f64) -> f64 {
+            if lon < self.hole_west_of {
+                f64::NAN
+            } else {
+                self.height
+            }
+        }
+
+        fn footprint(&self) -> GeoRect {
+            let (w, s, e, n) = self.footprint;
+            GeoRect {
+                west: w.to_radians(),
+                south: s.to_radians(),
+                east: e.to_radians(),
+                north: n.to_radians(),
+            }
+        }
+    }
+
+    /// A relief that answers every tile it is asked for with a failure
+    /// once `down` is set.
+    struct MaybeDown {
+        inner: HeightfieldSource<Flat>,
+        down: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl TerrainSource for MaybeDown {
+        async fn fetch_tile(
+            &self,
+            coord: TileCoord,
+        ) -> Result<Fetched<Vec<u8>>, TerrainSourceError> {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(TerrainSourceError::failed("the survey's service is down"));
+            }
+            match self.inner.relief(coord, None) {
+                Some(tile) if self.inner.tile(coord).is_ok() => Ok(Fetched::undated(tile.bytes)),
+                _ => Err(TerrainSourceError::no_such_tile("a hole")),
+            }
+        }
+    }
+
+    fn relief(
+        height: f64,
+        footprint: (f64, f64, f64, f64),
+        max: u32,
+        hole_west_of: f64,
+    ) -> HeightfieldSource<Flat> {
+        HeightfieldSource {
+            heights: Flat {
+                height,
+                footprint,
+                hole_west_of,
+            },
+            max_level: max,
+            vertices_per_side: 5,
+            outside: Outside::NoSuchTile,
+            normal_reach_m: 0.0,
+        }
+    }
+
+    fn world() -> HeightfieldSource<Flat> {
+        relief(100.0, (-180.0, -90.0, 180.0, 90.0), 12, -999.0)
+    }
+
+    fn surveyed(hole_west_of: f64) -> (Surveyed, Arc<MaybeDown>) {
+        let world = world();
+        let world_layer = world.layer();
+        let survey = Arc::new(MaybeDown {
+            inner: relief(140.0, (1.0, 43.0, 2.0, 44.0), 18, hole_west_of),
+            down: AtomicBool::new(false),
+        });
+        let layer = survey.inner.layer();
+        let stacked = Surveyed::new(
+            Arc::new(world),
+            world_layer,
+            vec![Survey {
+                source: survey.clone(),
+                layer,
+            }],
+        );
+        (stacked, survey)
+    }
+
+    fn tile_at(level: u32, lon: f64, lat: f64) -> TileCoord {
+        let n = GeographicTilingScheme::default().tiles_x(level) as f64;
+        TileCoord {
+            level,
+            x: ((lon + 180.0) / 360.0 * n) as u64,
+            y: ((lat + 90.0) / 180.0 * (n / 2.0)) as u64,
+        }
+    }
+
+    fn height_of(tile: &Fetched<Vec<u8>>) -> f32 {
+        crate::decode(&tile.value)
+            .expect("a mesh")
+            .header
+            .max_height
+    }
+
+    fn block<T>(f: impl std::future::Future<Output = T>) -> T {
+        futures_executor::block_on(f)
+    }
+
+    /// **The survey where it holds the tile, the world elsewhere**, and the
+    /// quadtree deeper inside the survey's footprint only.
+    #[test]
+    fn the_survey_serves_its_tiles_and_the_world_the_rest() {
+        let (stacked, _) = surveyed(-999.0);
+        let inside = block(stacked.fetch_tile(tile_at(14, 1.44, 43.6))).expect("a tile");
+        assert!((height_of(&inside) - 140.0).abs() < 0.01);
+        let outside = block(stacked.fetch_tile(tile_at(12, 5.0, 43.6))).expect("a tile");
+        assert!((height_of(&outside) - 100.0).abs() < 0.01);
+        let deep = block(stacked.fetch_tile(tile_at(17, 1.44, 43.6))).expect("a tile");
+        assert!((height_of(&deep) - 140.0).abs() < 0.01);
+        let layer = stacked.layer();
+        assert_eq!(layer.maxzoom, 18);
+        let has = |c: TileCoord| {
+            layer.available[c.level as usize]
+                .iter()
+                .any(|r| r.contains(c.x, c.y))
+        };
+        assert!(has(tile_at(17, 1.44, 43.6)));
+        assert!(
+            !has(tile_at(17, 5.0, 43.6)),
+            "no deeper tiles outside the survey"
+        );
+    }
+
+    /// **A hole in the survey is the world's ground**, never black.
+    #[test]
+    fn a_hole_in_the_survey_is_the_worlds_ground() {
+        let (stacked, _) = surveyed(1.5);
+        let holed = block(stacked.fetch_tile(tile_at(12, 1.2, 43.6))).expect("the world's tile");
+        assert!((height_of(&holed) - 100.0).abs() < 0.01);
+    }
+
+    /// **A survey that fails fails the tile**: the client keeps the coarser
+    /// tile it has and asks again; no world tile is served, nor stored, in
+    /// the survey's place.
+    #[test]
+    fn a_failing_survey_fails_the_tile() {
+        let (stacked, survey) = surveyed(-999.0);
+        survey.down.store(true, Ordering::SeqCst);
+        let failed = block(stacked.fetch_tile(tile_at(14, 1.44, 43.6))).expect_err("failed");
+        assert!(!failed.is_absence(), "{failed}");
+    }
+}
