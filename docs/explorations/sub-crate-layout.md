@@ -103,7 +103,7 @@ three columns and **Pub.** are read from the manifests; the **Role** is the mani
 
 | Crate | Role | Dependents | Depends on | Pub. | Verdict | Reason |
 |---|---|---|---|---|---|---|
-| `tuile-core` | the render-agnostic 3D Tiles engine: parsing, traversal, decoding, geometry streaming | 35: atmosphere, bake, bench, bevy, bevy-viewer, bing, camera, cesium-ion, film, film-gpu, film-native, forecast-bench, globe-bulk, hydra, metrics, native-fetchers, orbit-probe, pack, pack-api, planetary, record, repository, sea, storage-foyer, tape, telemetry, terrain, tile-server, ui, usd, viewer, warm-cache, web, wgpu, wgpu-viewer (+dev: bench-run) | b3dm, budget | yes | stays top-level | the foundation; has no children by rule |
+| `tuile-core` | the render-agnostic 3D Tiles engine: parsing, traversal, decoding, geometry streaming | 34: atmosphere, bake, bevy, bevy-viewer, bing, camera, cesium-ion, film, film-gpu, film-native, forecast-bench, globe-bulk, hydra, metrics, native-fetchers, orbit-probe, pack, pack-api, planetary, record, repository, sea, storage-foyer, tape, telemetry, terrain, tile-server, ui, usd, viewer, warm-cache, web, wgpu, wgpu-viewer | b3dm, budget | yes | stays top-level | the foundation; has no children by rule |
 | `tuile-b3dm` | the legacy b3dm container: parse and encode | 1: core | — | yes | stays top-level | a standalone codec with no dependency; the inverse shape (§7, Q4) |
 | `tuile-pnts` *(in PR #627)* | the legacy point-cloud tile: parse into typed values | core, in #628 | — | yes | stays top-level | same as b3dm |
 | `tuile-ground` | the authoritative ground: a deterministic terrain contract | 0 | — | yes | stays top-level | bottom of the graph; nothing depends on it yet (§5) |
@@ -119,7 +119,7 @@ three columns and **Pub.** are read from the manifests; the **Role** is the mani
 
 | Crate | Role | Dependents | Depends on | Pub. | Verdict | Reason |
 |---|---|---|---|---|---|---|
-| `tuile-terrain` | quantized-mesh decoding, geographic tiling | 14: bake, bench, bevy, cesium-ion, film, forecast-bench, globe-bulk, heightfield-serve, orbit-probe, planetary, tape, viewer, warm-cache, wgpu-viewer (+dev: bench-run, film-gpu, film-native, wgpu) | core | yes | stays top-level | shared foundation |
+| `tuile-terrain` | quantized-mesh decoding, geographic tiling | 13: bake, bevy, cesium-ion, film, forecast-bench, globe-bulk, heightfield-serve, orbit-probe, planetary, tape, viewer, warm-cache, wgpu-viewer (+dev: film-gpu, film-native, wgpu) | core | yes | stays top-level | shared foundation |
 | `tuile-planetary` | terrain × imagery as one tile tree and loader | 10: bake, bevy, cesium-ion, film-native, globe-bulk, native-fetchers, orbit-probe, viewer, warm-cache, wgpu-viewer (+dev: wgpu) | bing, core, terrain | yes | stays top-level | shared foundation |
 | `tuile-camera` | the globe camera and input controller | 9: bevy, budget-sim, forecast-bench, orbit-probe, record, tape, telemetry, ui, viewer (+dev: wgpu-viewer) | core | yes | stays top-level | shared foundation; becomes a parent |
 | `tuile-forecast-bench` | validation bench of the camera's forecast | 0 | camera, core, terrain | no | **sub-crate of `tuile-camera`** → `crates/tuile-camera/forecast-bench` | benches `tuile-camera`'s predictor (`src/predict.rs`, read); terrain is an instrument |
@@ -154,7 +154,7 @@ three columns and **Pub.** are read from the manifests; the **Role** is the mani
 | `tuile-native-fetchers` | native HTTP fetchers: pooled client, disk and memory cache | 8: bake, bevy, farm, globe-bulk, orbit-probe, viewer, warm-cache, wgpu-viewer | cesium-ion, core, planetary | yes | stays top-level | a transport for every native host |
 | `tuile-web` | browser transport: fetch, the protocol over postMessage | 2: bevy, viewer | cesium-ion, core | yes | stays top-level | a transport for every web host |
 | `tuile-storage-foyer` | memory-over-disk content store (native) | 5: film-native, orbit-probe, pack-api, viewer, warm-cache | core | yes | stays top-level | its only parent would be the core, which has no children; merge question in §5 |
-| `tuile-tile-server` | source tiles kept once: PMTiles archives per zone and layer on object storage | 4: bake, film-native, pack-api, repository (+dev: bench) | bing, core | yes | stays top-level | shared store; name question in §5 |
+| `tuile-tile-server` | source tiles kept once: PMTiles archives per zone and layer on object storage | 4: bake, film-native, pack-api, repository | bing, core | yes | stays top-level | shared store; name question in §5 |
 | `tuile-repository` | repositories over the buckets that hold packs, tapes, source tiles | 2: film-native, pack-api | core, farm, pack, radiometry, tile-server | yes | stays top-level | shared; becomes a parent |
 | `tuile-pack-api` | a local, read-only HTTP API over those buckets | 0 | core, farm, repository, storage-foyer, tile-server | no | **sub-crate of `tuile-repository`** → `crates/tuile-repository/pack-api` | "the routes and what they mean are `tuile_repository::bench`'s" (read: README); a host of one library. storage-foyer is its cache |
 | `tuile-farm` | a render farm's object storage: ranged reads, multipart writes, film assembly | 3: film-native, pack-api, repository | mp4, native-fetchers, pack | yes | stays top-level | three consumers |
@@ -170,9 +170,9 @@ three columns and **Pub.** are read from the manifests; the **Role** is the mani
 
 | Crate | Role | Dependents | Depends on | Pub. | Verdict | Reason |
 |---|---|---|---|---|---|---|
-| `tuile-wgpu` | the reference wgpu backend (native + wasm) | 4: bevy, globe-bulk, orbit-probe, viewer (+dev: bench-run, record) | atmosphere, core, overlay, sea | yes | stays top-level | shared by every interactive host |
+| `tuile-wgpu` | the reference wgpu backend (native + wasm) | 4: bevy, globe-bulk, orbit-probe, viewer (+dev: record) | atmosphere, core, overlay, sea | yes | stays top-level | shared by every interactive host |
 | `tuile-bevy` | the globe inside a Bevy application, on the host's device | 1: bevy-viewer | atmosphere, camera, core, metrics, native-fetchers, planetary, telemetry, terrain, web, wgpu | yes | stays top-level | a host of its own that composes the globe (ten crates), not an adapter of one; fails test 2 |
-| `tuile-viewer` | the interactive viewer as a library | 3: bench-run, terminal, wgpu-viewer | atmosphere, camera, cesium-ion, core, metrics, native-fetchers, overlay, planetary, sea, storage-foyer, tape, telemetry, terrain, ui, web, wgpu | no | stays top-level | an application library; becomes a parent (it already holds `ios/`, `android/`, `macos/`) |
+| `tuile-viewer` | the interactive viewer as a library | 2: terminal, wgpu-viewer | atmosphere, camera, cesium-ion, core, metrics, native-fetchers, overlay, planetary, sea, storage-foyer, tape, telemetry, terrain, ui, web, wgpu | no | stays top-level | an application library; becomes a parent (it already holds `ios/`, `android/`, `macos/`) |
 | `tuile-viewer-bundle` | packages the viewer as a macOS bundle, draws its icon | 0 | — | no | **sub-crate of `tuile-viewer`** → `crates/tuile-viewer/bundle` | no Rust dependency on the viewer, but reads its files in ten places through `include_str!` and its shells call it with `-p tuile-viewer-bundle` (read); test 1 is met by its files, not its manifest |
 | `tuile-terminal` | the globe in a terminal: the viewer off screen, frames as pixels or cells | 0 (+dev: wgpu-viewer) | viewer | no | **sub-crate of `tuile-viewer`** → `crates/tuile-viewer/terminal` | a front end of the viewer alone |
 | `tuile-metrics` | the core's counters through the metrics facade and a Prometheus endpoint | 4: bake, bevy, telemetry, viewer (+dev: wgpu-viewer) | core | yes | stays top-level | shared |
@@ -186,10 +186,10 @@ three columns and **Pub.** are read from the manifests; the **Role** is the mani
 | `tuile-bake` | bakes a frame range into a pack | 2: film-native, hydra | bing, cesium-ion, core, film, metrics, native-fetchers, pack, planetary, tape, terrain, tile-server | yes | stays top-level | a pipeline stage with two consumers |
 | `tuile-film` | a pre-baked film read frame by frame, no GPU, no I/O | 3: bake, film-gpu, film-native (+dev: pack-api) | atmosphere, core, overlay, pack, sea, terrain | yes | stays top-level | shared; becomes a parent |
 | `tuile-film-gpu` | renders a pre-baked film on wgpu | 1: film-native | atmosphere, core, film, overlay, sea | yes | **sub-crate of `tuile-film`** → `crates/tuile-film/gpu` | the GPU backend of the film reader; adds no branch (every dependency is already the film's); its one dependent is the film family |
-| `tuile-film-native` | renders a film natively from packs and the tile store | 2: bench-run, record | atmosphere, bake, cesium-ion, core, farm, film, film-gpu, mp4, pack, planetary, radiometry, repository, storage-foyer, tape, tile-server, ui | yes | stays top-level | composes sixteen crates; fails test 2 |
+| `tuile-film-native` | renders a film natively from packs and the tile store | 1: record | atmosphere, bake, cesium-ion, core, farm, film, film-gpu, mp4, pack, planetary, radiometry, repository, storage-foyer, tape, tile-server, ui | yes | stays top-level | composes sixteen crates; fails test 2 |
 | `tuile-radiometry` | radiometric harmonisation of imagery tiles | 2: film-native, repository (+dev: pack-api) | — | yes | stays top-level | bottom of the graph |
-| `tuile-mp4` | H.264 samples into an mp4, in memory | 3: bench-run, farm, film-native | — | yes | stays top-level | bottom of the graph, shared |
-| `tuile-tape` | record a camera path and fly it again, in MCAP | 6: bake, bench, film-native, record, usd, viewer (+dev: bench-run, film-gpu, wgpu, wgpu-viewer) | camera, core, terrain | yes | stays top-level | shared |
+| `tuile-mp4` | H.264 samples into an mp4, in memory | 2: farm, film-native | — | yes | stays top-level | bottom of the graph, shared |
+| `tuile-tape` | record a camera path and fly it again, in MCAP | 5: bake, film-native, record, usd, viewer (+dev: film-gpu, wgpu, wgpu-viewer) | camera, core, terrain | yes | stays top-level | shared |
 | `tuile-record` | a recorded viewer session as an mp4 and a Parquet sidecar | 0 | atmosphere, camera, core, film-native, tape | no | **undecided**: a tool of the tape (it reads `tuile_tape::session`), of the viewer (which records the sessions), or of the bench family? | see Q5 |
 
 ### USD and Hydra
@@ -198,13 +198,6 @@ three columns and **Pub.** are read from the manifests; the **Role** is the mani
 |---|---|---|---|---|---|---|
 | `tuile-usd` | the manifest stage: a camera path and a Globe prim, as `.usda` text | 0 | core, tape | yes | stays top-level | a standalone library and CLI by rule 6; its graph parent (tape) is not its subject |
 | `tuile-hydra` | C ABI over the geometry server, for an OpenUSD/Hydra plugin | 0 | bake, core, pack | no | stays top-level | a façade over three crates; the graph names bake as a parent, which is not its subject |
-
-### The flight bench
-
-| Crate | Role | Dependents | Depends on | Pub. | Verdict | Reason |
-|---|---|---|---|---|---|---|
-| `tuile-bench` | the flight bench's tools: scenario file → tape over a terrain | 0 | core, tape, terrain (+dev: tile-server) | no | stays top-level | the bench family's parent |
-| `tuile-bench-run` | the bench's run: headless viewer frames encoded into the run's film | 0 | film-native, mp4, viewer (+dev: core, tape, terrain, wgpu) | no | **sub-crate of `tuile-bench`, once PR #652 lands** → `crates/tuile-bench/run` | on `main` it does not depend on `tuile-bench`; #652 adds that dependency (read: its diff). Before it, test 1 fails |
 
 ### Examples (workspace members under `examples/`)
 
@@ -224,14 +217,14 @@ holds npm and Python packages, not crates (read). Neither is in scope.
 
 ### Count
 
-| Verdict | On `main` (51 members) | Incoming (9) | Total |
+| Verdict | On `main` (49 members) | Incoming (9) | Total |
 |---|---|---|---|
-| stays top-level (or in `examples/`) | 41 | 3 (`tuile-scene`, `tuile-pnts`, `tuile-catalogue`) | 44 |
-| sub-crate | 8 (`budget-sim`, `forecast-bench`, `star-catalogue`, `pack-api`, `viewer-bundle`, `terminal`, `film-gpu`, `bench-run` after #652) | 4 (`air-calibration`, the three scene bindings) | 12 |
+| stays top-level (or in `examples/`) | 40 | 3 (`tuile-scene`, `tuile-pnts`, `tuile-catalogue`) | 43 |
+| sub-crate | 7 (`budget-sim`, `forecast-bench`, `star-catalogue`, `pack-api`, `viewer-bundle`, `terminal`, `film-gpu`) | 4 (`air-calibration`, the three scene bindings) | 11 |
 | could be merged as a module | 0 | 0 | 0 |
 | undecided | 2 (`record`, `wgpu-viewer`) | 2 (`datasets`, `server`) | 4 |
 
-Of the 41 that stay on `main`, 7 are examples.
+Of the 40 that stay on `main`, 7 are examples.
 
 ## 4. The proposed tree
 
@@ -294,13 +287,10 @@ crates/
 │   — USD
 ├── tuile-usd/
 ├── tuile-hydra/
-│   — the flight bench
-└── tuile-bench/
-    └── run/                       tuile-bench-run (after PR #652)
 ```
 
-`crates/` goes from 43 entries to 35 on `main` (40 once the five incoming top-level crates land,
-against 52 without nesting) (deduced). Families are comments here only: directories are crates, never
+`crates/` goes from 41 entries to 34 on `main` (39 once the five incoming top-level crates land,
+against 50 without nesting) (deduced). Families are comments here only: directories are crates, never
 family folders, because a family folder would be a directory that is not a crate.
 
 ## 5. Adjacent questions for 1.x (listed, not designed)
@@ -332,14 +322,14 @@ family folders, because a family folder would be a directory that is not a crate
   server, and `tuile-server` is coming beside it as the dataset server.
 - `tuile-star-catalogue` and `tuile-catalogue` (incoming) share a word and nothing else; nesting
   the first under the atmosphere helps the tree, not the name.
-- `bench` names three unrelated things: the flight bench (`tuile-bench`, `tuile-bench-run`), the
+- `bench` names two unrelated things: the
   camera forecast's bench (`tuile-forecast-bench`) and a PNG decoder comparison
   (`tuile-decode-bench`). `tuile-pack-api`'s README calls its API "the bench's API" (read).
 - `tuile-wgpu-viewer` is the shipped application, not a wgpu example (Q6).
 
 **`publish = false` against `docs/releasing.md`.**
 - Unpublished on `main` but not listed in the release doc's "Not published" table:
-  `tuile-bench`, `tuile-bench-run`, `tuile-budget-sim`, `tuile-forecast-bench`, `tuile-terminal`
+  `tuile-budget-sim`, `tuile-forecast-bench`, `tuile-terminal`
   (read). The table lists the other six (`viewer`, `viewer-bundle`, `record`, `star-catalogue`,
   `hydra`, `pack-api`) correctly.
 - Published but missing from the release doc's topological order: `tuile-budget` (which the core
@@ -379,12 +369,11 @@ change, no rename.
 | 3 | repository | `tuile-pack-api` → `tuile-repository/pack-api` | none | none |
 | 4 | viewer | `tuile-viewer-bundle` → `tuile-viewer/bundle`, `tuile-terminal` → `tuile-viewer/terminal` (+ `tuile-wgpu-viewer` if Q6 says yes) | none for bundle and terminal; #553 edits `examples/wgpu-viewer` | none for #629, #640, #553 on the viewer itself; #553 only if Q6 moves the app |
 | 5 | atmosphere | `tuile-star-catalogue` → `tuile-atmosphere/star-catalogue` | none | none for #620, #644 (they edit atmosphere files that stay). `tuile-air-calibration` is best created at its nested path inside #645 itself, as the scene bindings are |
-| 6 | bench | `tuile-bench-run` → `tuile-bench/run` | #652 | after #652 merges; doing it before would force #652 to rebase and would nest a crate that does not yet depend on its parent |
-| 7 | film | `tuile-film-gpu` → `tuile-film/gpu` | #548, #561, #620, #628, #645 | the costliest: five PRs in three stacks (#620 → #644 → #645; #627 → #628 → #629) and two singles (#548, #561). git's rename detection carries most edits to the new paths; new files they add under the old directory and the `path = "../tuile-film-gpu"` lines conflict. Pick a moment when those have merged or are parked |
+| 6 | film | `tuile-film-gpu` → `tuile-film/gpu` | #548, #561, #620, #628, #645 | the costliest: five PRs in three stacks (#620 → #644 → #645; #627 → #628 → #629) and two singles (#548, #561). git's rename detection carries most edits to the new paths; new files they add under the old directory and the `path = "../tuile-film-gpu"` lines conflict. Pick a moment when those have merged or are parked |
 
 Every move also edits the root `members` list, which the seven crate-adding PRs edit too (#621,
 #627, #632, #642, #645, #648, #649, read): a one-line conflict each, resolved by keeping both
-lines. Moves 1–5 can go in any order; 6 waits for #652; 7 waits for the film stacks. The scene
+lines. Moves 1–5 can go in any order; 6 waits for the film stacks. The scene
 bindings are not in this table: their nesting happens inside #621, #648 and #649.
 
 **What each move must prove**, in its pull request:
@@ -392,7 +381,7 @@ bindings are not in this table: their nesting happens inside #621, #648 and #649
   directory that moves, read);
 - `cargo package --list -p <parent>` lists no file of the child (for published parents:
   `tuile-budget`, `tuile-camera`, `tuile-repository`, `tuile-atmosphere`, `tuile-film`); for an
-  unpublished parent (`tuile-viewer`, `tuile-bench`) the list is shown anyway;
+  unpublished parent (`tuile-viewer`) the list is shown anyway;
 - the release dry run (`release-crates.yml` on `workflow_dispatch`) gives the same order as before
   (it fails today at packaging on the git dependencies listed in `docs/releasing.md`; the proof is
   that it fails at the same place);
@@ -432,9 +421,7 @@ bindings are not in this table: their nesting happens inside #621, #648 and #649
    today, and a tiler can use them without the engine; nesting them under the core would suggest
    they are the core's internals.
 5. **`tuile-record`: where?** Recommendation: leave it top-level for now. It reads the tape's
-   session format and encodes through `tuile-film-native`; neither parent passes test 2 cleanly. If
-   it ends up as the bench's instrument (it and `tuile-bench-run` both turn viewer frames into an
-   mp4 with measures), nest it under `tuile-bench`.
+   session format and encodes through `tuile-film-native`; neither parent passes test 2 cleanly.
 6. **`tuile-wgpu-viewer`: an example or the application?** It is what the macOS release builds.
    Recommendation: move it to `crates/tuile-viewer/app` with the viewer family (move 4), and decide
    separately whether its name should change; this document keeps names unchanged.

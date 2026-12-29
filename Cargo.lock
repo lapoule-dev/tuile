@@ -10723,62 +10723,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tuile-bench"
-version = "0.21.0"
-dependencies = [
- "axum",
- "bytes",
- "futures-util",
- "glam 0.33.2",
- "image",
- "pmtiles",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tempfile",
- "tokio",
- "toml 1.1.8+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
- "tuile-core",
- "tuile-geoid",
- "tuile-raster",
- "tuile-raster-bake",
- "tuile-tape",
- "tuile-terrain",
- "url",
-]
-
-[[package]]
-name = "tuile-bench-run"
-version = "0.21.0"
-dependencies = [
- "async-trait",
- "bytes",
- "chrono",
- "image",
- "mcap",
- "pollster",
- "rand 0.9.4",
- "serde_json",
- "sha2 0.11.0",
- "tempfile",
- "tokio",
- "tuile-bench",
- "tuile-core",
- "tuile-film-native",
- "tuile-mp4",
- "tuile-native-fetchers",
- "tuile-raster-bake",
- "tuile-tape",
- "tuile-terrain",
- "tuile-viewer",
- "tuile-wgpu",
- "url",
- "wgpu",
-]
-
-[[package]]
 name = "tuile-bevy"
 version = "0.21.0"
 dependencies = [

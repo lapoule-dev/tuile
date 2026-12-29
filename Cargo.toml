@@ -4,8 +4,6 @@ members = [
     "crates/tuile-air-calibration",
     "crates/tuile-atmosphere",
     "crates/tuile-bake",
-    "crates/tuile-bench",
-    "crates/tuile-bench-run",
     "crates/tuile-b3dm",
     "crates/tuile-bevy",
     "crates/tuile-bing",

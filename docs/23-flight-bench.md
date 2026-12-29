@@ -10,6 +10,12 @@ to the next.
 | Waypoints at a height above the ground (`agl=`) | **In review** (#494) |
 | Everything else in this document | **Specified here**, not started |
 
+The composer, the corridor server, the runner and the checker are not in this
+repository: their crates were removed from it. What stays here is the session
+format the comparison page (`integrations/bench/web`) and the lab (`lab/bench`)
+read. Wherever this document speaks of the composer, the runner or the checker,
+it says what a producer of a session owes those readers.
+
 Every field of the data contract below is marked **exists today** (with its file
 and line) or **to be written** (with the lot that writes it, §7). A lot codes to
 this document. A change to the contract is made in this document, in the same
@@ -80,13 +86,13 @@ from the session's raw topics (§3.6).
 
 | Part | Lives in | What exists today |
 |---|---|---|
-| Scenario composer: a scenario file becomes a tape | `tuile-bench` (new tool crate) | Waypoint paths (`crates/tuile-tape/src/waypoints.rs`). `agl=` waypoints and `WaypointPath::plan_over(&dyn Ground, &Follow)` in #494. Zoom and orbit generators exist only as subcommands of the `tuile-tape` binary (`crates/tuile-tape/src/bin/tuile-tape/zoom.rs`, `orbit.rs`). `tuile-tape` takes the ground it is handed and gains no dependency. |
+| Scenario composer: a scenario file becomes a tape | not in this repository | Waypoint paths (`crates/tuile-tape/src/waypoints.rs`). `agl=` waypoints and `WaypointPath::plan_over(&dyn Ground, &Follow)` in #494. Zoom and orbit generators exist only as subcommands of the `tuile-tape` binary (`crates/tuile-tape/src/bin/tuile-tape/zoom.rs`, `orbit.rs`). `tuile-tape` takes the ground it is handed and gains no dependency. |
 | Wall-clock playback | `tuile-tape` (the tape's wall frame period, sampling by instant); `tuile-viewer` (`Pace` on the app and the headless entry) | Playback is frame-locked: one pose per drawn frame (`crates/tuile-viewer/src/app/tape.rs:124`, `Headless::fly` at `crates/tuile-viewer/src/control/mod.rs:758`). |
 | Runner | beside the headless runner, `examples/wgpu-viewer` | `Headless` (`crates/tuile-viewer/src/control/mod.rs`). Its `step` (`:543`) runs on the wall's refresh, but its picture read blocks on the GPU every frame (`crates/tuile-viewer/src/app/offscreen.rs:135`). |
 | Capture | `tuile-viewer` (readback buffer, aux targets, the run's sink writing `/video`); `tuile-film-native` (encoder) | `tuile_wgpu::ReadbackRing` (`crates/tuile-wgpu/src/readback.rs:140`) never waits and counts drops. A window's recording uses it (`crates/tuile-viewer/src/recording.rs:112`, `PictureSettings`: 30 fps, half scale, JPEG, `:134`) and writes its pictures on `/frame` (`Tape::push_picture`). The headless streaming capture hands every drawn frame to a `FrameSink` (#515). The film's hardware encode loop (`crates/tuile-film-native/src/encode.rs`, `nvenc.rs`). |
 | Lifecycle topics | `tuile-budget` (records), `tuile-viewer` (tape sink), the fetchers (`/fetch/*`) | `BudgetObserver` (`crates/tuile-budget/src/observe.rs:167`), wired only in tests. `StepRecord` (`:93`), `FrameRecord` (`:134`), `BudgetEvent` (`:47`). Only `/budget/step` is on a tape, as aggregates (`crates/tuile-viewer/src/control/log.rs:153`). The planned topics are in `docs/explorations/graphics-budget-to-be-and-spec.md` (the MCAP session tape, §16). |
-| Corridor and shaped server | `tuile-bench` (bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
-| Checker | `tuile-bench` | `tuile-record` diagnoses luma flicker and black ground (`crates/tuile-record/src/diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
+| Corridor and shaped server | `tuile-raster-bake` (corridor format, bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
+| Checker | not in this repository | `tuile-record` diagnoses luma flicker and black ground (`crates/tuile-record/src/diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
 | Bucket, job, image build, CI launch | `integrations/bench/` | The film's GPU batch jobs (`integrations/film/infra`, `docs/22-film-jobs.md`) and their launcher (`tuile-launch-job`, `crates/tuile-farm`). |
 | Comparison page | `integrations/bench/` (edge worker and static page) | Nothing. |
 | Notebooks | `lab/bench` (typed package, strict typing, `# %%` notebooks paired by role, as `lab/overzoom`); reads `session.mcap` only, with the `mcap` Python package | The package and its notebooks (#501). |
@@ -428,7 +434,7 @@ as `/budget/dropped`. A run whose counts are not all zero is invalid (§4).
 | `/budget/clock` | `tuile.BudgetClock` | budget sink | once, the log's first message | `budget_us_at_origin`: the budget clock's reading at the run's origin | written (#512) |
 | `/budget/dropped` | `tuile.BudgetDropped` | budget sink | once, when the log closes | per topic, the messages the writer's queue refused | written (#512) |
 | `/budget/handover` | `tuile.BudgetHandover` | budget sink | once, when the log closes | `step`: {`calls`, `total_us`, `worst_us`}, what the step observer's whole call cost the thread that decides; `topics`: per topic {`offered` (dropped ones included), `total_us`, `worst_us`}, what copying its record and offering it cost the thread that produced it | written (#512) |
-| `/server/requests` | `tuile.ServerRequest` | the runner, from the corridor server's sink | every request | §3.1 | the record exists (`crates/tuile-bench/src/server.rs`); written into the session in L9 |
+| `/server/requests` | `tuile.ServerRequest` | the runner, from the corridor server's sink | every request | §3.1 | written by the runner |
 | `/flight/segments` | `tuile.FlightSegments` | copied from the tape | once | below | to be written: in the tape (#510's composer, now), copied into the session when the tape is flown (below) |
 | `/flight/frame` | `tuile.FlightFrame` | copied from the tape | once per **tape** frame | below | as `/flight/segments` |
 | `/video` | `foxglove.CompressedVideo` | the capture's sink | every captured drawn frame | below | to be written (L4) |
@@ -561,7 +567,7 @@ with its index among the frames drawn; no sink encodes or writes it. The run's
 sink (#559) encodes the frames it is handed off the render thread into a
 film, a gap (`missed`) a placeholder picture; when the run ends the runner
 writes the film's samples into the session as `/video`, sample *n* at drawn
-frame *n* (`crates/tuile-bench-run/src/video.rs`, L4).
+frame *n* (L4).
 
 #### `/anomalies`: the detectors' rows
 
@@ -642,7 +648,7 @@ There is no lifecycle table and no lifecycle topic. A resource's lifecycle is
 read, by the checker and by the lab alike, from the raw topics already in
 `session.mcap`, joined by **resource** (the string of §3.4) and
 **generation**. The checker reads the waits (below, **The wait**) for the
-download delay (L8a, `crates/tuile-bench-run/src/check/delay.rs`): a wait
+download delay (L8a): a wait
 is opened by the need and closed by the first exact draw, the mesh for a
 tile and, for a drape, the deepest level the tile's need asks on its layer.
 The per-attempt columns are still to be written, for the lab (L13).
@@ -745,9 +751,8 @@ A computed topic of `session.mcap`: **one message per drawn frame per
 detector**, messages with zero pixels included. Written by the checker (L8),
 into the run's `session.mcap`, before the run is stored (§3.4: in chunks of
 its own, after every recorded message). The detector is a field: one topic
-for every detector, never a topic per detector. Written by the checker
-(`crates/tuile-bench-run/src/check/`): `hole_missing`, `holes` and
-`download_delay` since L8a; a detector not yet evaluated has no rows, and
+for every detector, never a topic per detector. L8a covers `hole_missing`,
+`holes` and `download_delay`; a detector not yet evaluated has no rows, and
 the manifest's `checker.unevaluated` names it.
 
 - Topic `/anomalies`, schema `tuile.Anomaly`, `json` with a `jsonschema`
@@ -851,8 +856,8 @@ its canonical form (keys sorted, numbers in shortest round-trip form); the
 corridor digest it names is one of its keys, so a changed corridor is a changed
 scenario. The waypoint syntax is `tuile-tape`'s (#494).
 
-Read and composed by `tuile-bench scenario <file> <out-dir> --terrain-url <url>`,
-which reads the ground from the terrain it is given and writes, under
+Read and composed by the composer, which reads the ground from the terrain it
+is given and writes, under
 `<out-dir>`, the two objects of §3.2 at their keys:
 `scenarios/<name>/<digest>/{scenario.toml, tape.mcap}`. The runner uploads
 that directory as it is.
@@ -910,7 +915,6 @@ seconds = 30
 ```
 
 The values above show the syntax; they are not a flight whose segments join.
-`crates/tuile-bench/scenarios/pyrenees-low.toml` is one that does.
 
 **Waypoints**: `<lon>,<lat>,<height|agl=height>:<heading>,<pitch>[:<speed>]`,
 in degrees, metres and m/s (#494).
@@ -1020,7 +1024,7 @@ The verdict is the manifest's `validity` (§3.3), inside the run's
 
 ## 5. Detectors
 
-Every threshold is a checker option (`tuile-bench check --<option>`). Its
+Every threshold is a checker option. Its
 resolved value is written to the manifest (`checker.options`, §3.3).
 
 **Still frames** are the consecutive frame pairs inside a `hold` segment whose
@@ -1104,18 +1108,18 @@ document holds it back.
 | L1b | `tuile-viewer`: `Pace::Wall` / `Pace::Frame` on the app and the headless entry; `/viewer/pace` | with a refresh slower than the tape, a wall-paced run ends at the tape's duration and draws the poses of the wall instants | 5 | L1a | on `main` (#503) |
 | L2 | Headless capture through the readback buffer; `/viewer/frame`, `/viewer/uploads` in the headless log; the invariant of §4 as part of the verdict | a sink made slow makes the run invalid with `readback_full`, and no frame waits | 8 | — | on `main` (#515 and its follow-ups) |
 | L3 | Waypoints at a height above the ground | `crates/tuile-tape/tests/agl.rs` | — | — | on `main` (#494) |
-| L4 | The capture encoded into the session's video topic: the film's hardware encoder (a software encoder where no card is present), H.264 with no B-frames, one `/video` message per captured drawn frame; messages, never an mp4 | `/video` messages equal captured frames, each at its drawn frame, key frames at the cadence of §3.4, and a decoded message is the frame drawn | 6 | L2 | written: #559 encodes every drawn frame while it is drawn; the runner writes the film into `session.mcap` as `/video` (`crates/tuile-bench-run/src/video.rs`), H.264 or, from the software encoder, AV1; the comparison page decodes H.264 only, and a card's H.264 encoder on Linux is still to be bound (L10) |
+| L4 | The capture encoded into the session's video topic: the film's hardware encoder (a software encoder where no card is present), H.264 with no B-frames, one `/video` message per captured drawn frame; messages, never an mp4 | `/video` messages equal captured frames, each at its drawn frame, key frames at the cadence of §3.4, and a decoded message is the frame drawn | 6 | L2 | written: #559 encodes every drawn frame while it is drawn; the runner writes the film into `session.mcap` as `/video` H.264 or, from the software encoder, AV1; the comparison page decodes H.264 only, and a card's H.264 encoder on Linux is still to be bound (L10) |
 | L5 | Aux targets in the real pass: ids, depth, luma; `/aux/draws`; written as topics of `session.mcap` | on a fixture, the centre pixel's id is the draw item drawn there | 14 | L2 | not written |
 | L6 | Corridor bake (GLO-30 → quantized-mesh, orthos → PMTiles) and the shaped loopback server | on loopback, the measured latency and bandwidth fall within the profile's spread | 12 | — | #517 (corridor format, shaped server), #558 (bake) |
-| L7 | `tuile-bench` crate; scenario composer, the flight as composed written into the tape (`/flight/*`) and copied into the session when it is flown | a synthetic ground: the path at `agl=300` stays at 300 m ± the follow tolerance; segments that do not join are refused | 6 | L3 | composer on `main` (#509, #514); flight topics #541 |
-| L8a–e | Checker, writing `/anomalies` and `tuile.bench.summary` into the session: lifecycle and `hole_missing`; `hole_coarse` and `hole_texture_late`; `flicker`; `texture_change`; `vertex_change` | each one: a synthetic session with one known hole, flicker or pop is found where it is, and a still one finds nothing | 5 × 5 | L0, L5 | L8a written: `tuile-bench-run check`, run by the runner before a run is stored (`crates/tuile-bench-run/src/check/`): `hole_missing` and `holes` from `/aux/ids` and `/camera`, `download_delay` from the waits, the summary, the completed manifest, `topics_dropped` judged; until L5 writes `/aux/ids`, a real run's hole rows are left unevaluated. L8b–e not written |
-| L9 | Runner beside the headless runner; `/server/requests` into the session; manifest; validity | a local directory store receives the layout of §3.2: one `session.mcap`, complete, carrying `tuile.bench.manifest` as its data section's last record; a session without it is listed as unfinished | 8 | L1b, L2, L4, L6 | written: `tuile-bench-run run` (`crates/tuile-bench-run/src/runner.rs`) stores one finished `session.mcap` with `/server/requests` and the manifest; `topics_dropped` is left in `validity.unevaluated` for the checker (L8); the pictures are `/video` (L4) |
+| L7 | Scenario composer, the flight as composed written into the tape (`/flight/*`) and copied into the session when it is flown | a synthetic ground: the path at `agl=300` stays at 300 m ± the follow tolerance; segments that do not join are refused | 6 | L3 | composer removed from this repository |
+| L8a–e | Checker, writing `/anomalies` and `tuile.bench.summary` into the session: lifecycle and `hole_missing`; `hole_coarse` and `hole_texture_late`; `flicker`; `texture_change`; `vertex_change` | each one: a synthetic session with one known hole, flicker or pop is found where it is, and a still one finds nothing | 5 × 5 | L0, L5 | L8a written: the checker, run by the runner before a run is stored: `hole_missing` and `holes` from `/aux/ids` and `/camera`, `download_delay` from the waits, the summary, the completed manifest, `topics_dropped` judged; until L5 writes `/aux/ids`, a real run's hole rows are left unevaluated. L8b–e not written |
+| L9 | Runner beside the headless runner; `/server/requests` into the session; manifest; validity | a local directory store receives the layout of §3.2: one `session.mcap`, complete, carrying `tuile.bench.manifest` as its data section's last record; a session without it is listed as unfinished | 8 | L1b, L2, L4, L6 | written: the runner stores one finished `session.mcap` with `/server/requests` and the manifest; `topics_dropped` is left in `validity.unevaluated` for the checker (L8); the pictures are `/video` (L4) |
 | L10 | Launch from CI: image built per commit, job run by federated identity | the launcher's assembled request for a commit; the batch API's dry run | 8 | L9 | not written |
 | L11 | `integrations/bench/`: bucket, job, access policy, image build | an apply previews with no change on a second run | 6 | L9 | not written; §8 says what it needs |
 | L12 | Edge worker and page | range and listing answers of the worker; the tape-instant alignment function | 18 | L8, L11 | #592 (worker reads the session, read-only API, page reads through it); waits on L8 and L11 to show real runs |
 | L13 | `lab/bench`: package and three notebooks, reading `session.mcap` only: the lifecycle waterfall per level across versions; deficit along the trajectory against speed and height above the ground; the anatomy of swaps (pop size against cause) | strict typing; a reader test on a small generated MCAP session | 8 | L8 | #614 (lab), #542 (reads `session.mcap`); waits on L8 for real anomalies |
 
-What is left, in the order it unblocks the rest: L9 (the runner: it is what makes a run at all), L4's `/video` messages, L0x, L5, then L8a–e; L10 and L11 need the owner's accounts (§8) and come last. The table's state is kept true by the pull request that changes it.
+The composer, checker and runner lots (L4, L7 to L9) are no longer in this repository (§ head of this document).
 
 ## 8. What only the owner can do
 

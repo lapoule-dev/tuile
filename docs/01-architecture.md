@@ -59,8 +59,6 @@ tuile/
 │   │   — georeferenced rasters
 │   ├── tuile-raster/          # georeferenced rasters read from GeoTIFF files, and the coordinate systems that place them (native)
 │   ├── tuile-raster-bake/     # georeferenced rasters baked into quantized-mesh terrain and JPEG imagery PMTiles archives, memory bounded; the corridor's format (native)
-│   │   — the flight bench
-│   ├── tuile-bench-run/       # a headless run's frames encoded into its film while drawn, sample n frame n
 │   │   — storage and serving
 │   ├── tuile-tile-server/     # the source-tile store: PMTiles archives per zone and layer on object storage
 │   ├── tuile-repository/      # repositories over the buckets; the read API as request → reply
