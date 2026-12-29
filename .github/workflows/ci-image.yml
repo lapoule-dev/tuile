@@ -9,9 +9,9 @@
 #
 # On tuile-linux, whose pod has no Docker: the run starts its own BuildKit
 # daemon (rootless: a user namespace of the job's own user, no privilege, no
-# socket of the host), builds against it, and the daemon dies with the job.
-# Nothing is provisioned. The daemon, the docker CLI (login and buildx only,
-# there is no dockerd) and buildx are downloaded pinned by checksum.
+# socket of the host), builds against it with buildctl, and the daemon dies with
+# the job. Nothing is provisioned. The daemon is downloaded pinned by checksum
+# (download.docker.com is not reachable from the pod: no docker CLI).
 # `push` false (the default) builds and discards: no image is written, so a run
 # from a branch cannot touch a tag. The push uses the workflow's own token
 # (`packages: write`), so for it to work the two packages (tuile-ci,
@@ -50,15 +50,7 @@ jobs:
           }
           get https://github.com/moby/buildkit/releases/download/v0.35.2/buildkit-v0.35.2.linux-amd64.tar.gz \
             4c4f173e211d644cc02b04f6af5701d570888edcc28509e2b2835fa1cff49b67 buildkit.tgz
-          get https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64 \
-            903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4 buildx
-          get https://download.docker.com/linux/static/stable/x86_64/docker-29.10.2.tgz \
-            6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9 docker.tgz
           tar -xzf "$t/dl/buildkit.tgz" -C "$t"
-          tar -xzf "$t/dl/docker.tgz" -C "$t/dl" docker/docker
-          mv "$t/dl/docker/docker" "$t/bin/docker"
-          mkdir -p "$HOME/.docker/cli-plugins"
-          install -m 755 "$t/dl/buildx" "$HOME/.docker/cli-plugins/docker-buildx"
           echo "$t/bin" >> "$GITHUB_PATH"
           id; uname -r; cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || true
           cat /proc/sys/user/max_user_namespaces || true
@@ -78,7 +70,7 @@ jobs:
             sleep 1
           done
           buildctl --addr "unix://$sock" debug workers || { cat "$RUNNER_TEMP/buildkitd.log"; exit 1; }
-          docker buildx create --name ci --driver remote "unix://$sock"
+          echo "TUILE_BUILDKIT_ADDR=unix://$sock" >> "$GITHUB_ENV"
       - name: Build and push
         env:
           GHCR_USER: ${{ github.actor }}
@@ -88,7 +80,7 @@ jobs:
         run: |
           [ -n "$TUILE_CI_RUNNER" ] || unset TUILE_CI_RUNNER
           [ -n "$TUILE_CI_PUSH" ] || unset TUILE_CI_PUSH
-          TUILE_BUILDER=ci scripts/build-ci-images.sh | tee "$RUNNER_TEMP/build.out"
+          scripts/build-ci-images.sh | tee "$RUNNER_TEMP/build.out"
           { echo '### CI images'; grep -E '^=== [a-z]+: (pushed|not pushed) ' "$RUNNER_TEMP/build.out" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Stop the daemon
         if: always()

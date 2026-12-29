@@ -32,7 +32,10 @@
 #   TUILE_CI_BUILD_ARGS="--build-arg RUST_VERSION=1.101.0 --build-arg RUSTUP_VERSION=…"
 # The tag is derived from the Dockerfile's ARG values, so an override is in it.
 #
-#   TUILE_BUILDER       buildx builder to run on                      (always)
+#   TUILE_BUILDER       buildx builder to run on                      (unless TUILE_BUILDKIT_ADDR)
+#   TUILE_BUILDKIT_ADDR a BuildKit daemon address (unix://...): build with
+#                       `buildctl` against it, no docker CLI needed (the CI image
+#                       workflow starts its own daemon in the run)
 #   TUILE_CI_REGISTRY   default ghcr.io/lapoule-dev
 #   TUILE_CI_RUNNER     the actions-runner image the pod image starts from
 #                       (default: the one pinned in the infra's tuile-linux values)
@@ -44,8 +47,8 @@ DOCKERFILE="${REPO_ROOT}/integrations/docker/Dockerfile.ci"
 CONTEXT="${REPO_ROOT}/integrations/docker"
 
 case "${1:-}" in -h|--help) sed -n '5,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
-if [ -z "${TUILE_BUILDER:-}" ]; then
-    echo "error: TUILE_BUILDER is not set — the buildx builder to build on" >&2
+if [ -z "${TUILE_BUILDER:-}" ] && [ -z "${TUILE_BUILDKIT_ADDR:-}" ]; then
+    echo "error: TUILE_BUILDER (a buildx builder) or TUILE_BUILDKIT_ADDR (a BuildKit daemon) is not set" >&2
     exit 2
 fi
 
@@ -79,7 +82,13 @@ if [ -n "$PUSH" ]; then
     for d in cli-plugins buildx contexts; do
         ln -s "${DOCKER_CONFIG:-$HOME/.docker}/${d}" "$DOCKER_CONFIG_DIR/${d}" 2>/dev/null || true
     done
-    printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker login ghcr.io -u "$GHCR_USER" --password-stdin > /dev/null
+    if [ -n "${TUILE_BUILDKIT_ADDR:-}" ]; then
+        # buildctl reads the credentials of $DOCKER_CONFIG/config.json: write them, no docker CLI.
+        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > "$DOCKER_CONFIG_DIR/config.json"
+        chmod 600 "$DOCKER_CONFIG_DIR/config.json"
+    else
+        printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker login ghcr.io -u "$GHCR_USER" --password-stdin > /dev/null
+    fi
 fi
 
 build() { # $1=name, $2=image name, then the extra build args
@@ -88,15 +97,31 @@ build() { # $1=name, $2=image name, then the extra build args
     ref="${REGISTRY}/${image}:${TAG}"
     meta="$(mktemp)"
     start=$(date +%s)
-    echo "=== ${name}: ${ref} on ${TUILE_BUILDER}"
-    local out=(--output "type=cacheonly")
-    [ -z "$PUSH" ] || out=(--output "type=image,name=${ref},push=true")
-    # shellcheck disable=SC2086
-    DOCKER_CONFIG="${DOCKER_CONFIG_DIR:-${DOCKER_CONFIG:-$HOME/.docker}}" \
-        docker buildx build --builder "$TUILE_BUILDER" --platform linux/amd64 --progress plain \
-        -f "$DOCKERFILE" --metadata-file "$meta" \
-        --build-arg "IMAGE_VARIANT=${name}" ${TUILE_CI_BUILD_ARGS:-} "$@" \
-        "${out[@]}" "$CONTEXT"
+    echo "=== ${name}: ${ref} on ${TUILE_BUILDKIT_ADDR:-${TUILE_BUILDER}}"
+    local out="type=cacheonly"
+    [ -z "$PUSH" ] || out="type=image,name=${ref},push=true"
+    if [ -n "${TUILE_BUILDKIT_ADDR:-}" ]; then
+        local bargs=()
+        # "--build-arg K=V" pairs, from the run's overrides then this image's
+        # shellcheck disable=SC2206
+        local words=(${TUILE_CI_BUILD_ARGS:-} "$@") i
+        for ((i = 0; i < ${#words[@]}; i++)); do
+            [ "${words[i]}" = "--build-arg" ] && { bargs+=(--opt "build-arg:${words[i + 1]}"); i=$((i + 1)); }
+        done
+        DOCKER_CONFIG="${DOCKER_CONFIG_DIR:-${DOCKER_CONFIG:-$HOME/.docker}}" \
+            buildctl --addr "$TUILE_BUILDKIT_ADDR" build --progress plain \
+            --frontend dockerfile.v0 --local "context=${CONTEXT}" --local "dockerfile=$(dirname "$DOCKERFILE")" \
+            --opt "filename=$(basename "$DOCKERFILE")" --opt platform=linux/amd64 \
+            --opt "build-arg:IMAGE_VARIANT=${name}" "${bargs[@]}" \
+            --output "$out" --metadata-file "$meta"
+    else
+        # shellcheck disable=SC2086
+        DOCKER_CONFIG="${DOCKER_CONFIG_DIR:-${DOCKER_CONFIG:-$HOME/.docker}}" \
+            docker buildx build --builder "$TUILE_BUILDER" --platform linux/amd64 --progress plain \
+            -f "$DOCKERFILE" --metadata-file "$meta" \
+            --build-arg "IMAGE_VARIANT=${name}" ${TUILE_CI_BUILD_ARGS:-} "$@" \
+            --output "$out" "$CONTEXT"
+    fi
     echo "=== ${name}: built in $(( $(date +%s) - start )) s"
     if [ -n "$PUSH" ]; then
         local digest
