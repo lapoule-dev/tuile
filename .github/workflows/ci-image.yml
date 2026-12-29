@@ -43,9 +43,9 @@ jobs:
       - name: Tools
         run: |
           set -euo pipefail
-          t="$RUNNER_TEMP/tools"; mkdir -p "$t/bin" "$t/dl"
+          t="$RUNNER_TEMP/tools"; id; uname -r; mkdir -p "$t/bin" "$t/dl"
           get() { # url sha256 file
-            curl -fsSL --retry 3 -o "$t/dl/$3" "$1"
+            echo "get $3"; curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$t/dl/$3" "$1"
             echo "$2  $t/dl/$3" | sha256sum -c -
           }
           get https://github.com/moby/buildkit/releases/download/v0.35.2/buildkit-v0.35.2.linux-amd64.tar.gz \
