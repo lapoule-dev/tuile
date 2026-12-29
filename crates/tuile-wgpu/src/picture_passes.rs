@@ -31,15 +31,32 @@ pub struct PicturePasses {
     /// frame's depth is read back through, and the passes drawn after the
     /// frame's pass.
     distance: Option<wgpu::Buffer>,
+    /// Where the picture sits in the frame, `x, y, width, height` in pixels
+    /// (all zero: the frame itself), read by the passes at binding 1.
+    picture: Option<wgpu::Buffer>,
+    rect: [u32; 4],
 }
 
 /// The viewer's own bindings beside the passes', where one reads the
 /// distance: the frame's depth, and the inverse of the projection it was
 /// drawn with.
+fn picture_entry() -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding: 1,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
 fn distance_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     vec![
         wgpu::BindGroupLayoutEntry {
-            binding: 1,
+            binding: 2,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Depth,
@@ -49,7 +66,7 @@ fn distance_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
             count: None,
         },
         wgpu::BindGroupLayoutEntry {
-            binding: 2,
+            binding: 3,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
@@ -69,6 +86,8 @@ impl PicturePasses {
             bind: None,
             pipelines: Vec::new(),
             distance: None,
+            picture: None,
+            rect: [0; 4],
         }
     }
 
@@ -85,11 +104,10 @@ impl PicturePasses {
             .manifests()
             .any(|m| m.pass.as_ref().is_some_and(|pass| pass.distance));
         let webgl = gpu.device.adapter_info().backend == wgpu::Backend::Gl;
-        let own = if reads {
-            distance_entries()
-        } else {
-            Vec::new()
-        };
+        let mut own = vec![picture_entry()];
+        if reads {
+            own.extend(distance_entries());
+        }
         let passes = Passes::of(
             &gpu.device,
             &gpu.queue,
@@ -173,15 +191,33 @@ impl PicturePasses {
                 mapped_at_creation: false,
             })
         });
+        let picture = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tuile picture passes: the picture's rectangle"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue
+            .write_buffer(&picture, 0, bytemuck::cast_slice(&[0u32; 4]));
         Ok(Self {
             // Where the distance is read, the group holds the frame's depth
             // and is made with it, each frame ([`Self::render_after`]).
             bind: (!reads)
-                .then(|| passes.bind_group(&gpu.device, &[]))
+                .then(|| {
+                    passes.bind_group(
+                        &gpu.device,
+                        &[wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: picture.as_entire_binding(),
+                        }],
+                    )
+                })
                 .flatten(),
             passes,
             pipelines,
             distance,
+            picture: Some(picture),
+            rect: [0; 4],
         })
     }
 
@@ -210,8 +246,22 @@ impl PicturePasses {
             .write_buffer(buffer, 0, bytemuck::cast_slice(&inverse));
     }
 
-    /// Where the picture sits in the frame (corner, size), in pixels.
-    pub fn set_picture(&mut self, _gpu: &GpuContext, _origin: (u32, u32), _size: (u32, u32)) {}
+    /// Where the picture sits in the frame, in pixels: its top-left corner
+    /// and its size, where a letterbox leaves bars around it. The passes
+    /// are drawn inside it only, and are handed `coord` from its corner and
+    /// the distance read at the pixel under it. Left alone, the picture is the
+    /// frame itself, as a film's.
+    pub fn set_picture(&mut self, gpu: &GpuContext, origin: (u32, u32), size: (u32, u32)) {
+        let rect = [origin.0, origin.1, size.0, size.1];
+        let Some(buffer) = &self.picture else {
+            return;
+        };
+        if rect != self.rect {
+            gpu.queue
+                .write_buffer(buffer, 0, bytemuck::cast_slice(&rect));
+            self.rect = rect;
+        }
+    }
 
     pub fn is_empty(&self) -> bool {
         self.passes.is_empty()
@@ -260,7 +310,8 @@ impl PicturePasses {
         encoder: &mut wgpu::CommandEncoder,
         frame: &FramePass<'_>,
     ) {
-        let (Some(eye), Some(depth)) = (&self.distance, frame.depth) else {
+        let (Some(eye), Some(picture), Some(depth)) = (&self.distance, &self.picture, frame.depth)
+        else {
             return;
         };
         if !(0..self.passes.len()).any(|i| self.passes.drawn(i)) {
@@ -271,10 +322,14 @@ impl PicturePasses {
             &[
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(depth),
+                    resource: picture.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
                     resource: eye.as_entire_binding(),
                 },
             ],
@@ -294,6 +349,12 @@ impl PicturePasses {
             })],
             ..Default::default()
         });
+        // Inside the picture only: the bars around it keep what was drawn.
+        let [x, y, w, h] = self.rect;
+        if w != 0 && h != 0 {
+            pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+            pass.set_scissor_rect(x, y, w, h);
+        }
         for (i, pipeline) in self.pipelines.iter().enumerate() {
             if !self.passes.drawn(i) {
                 continue;
@@ -317,18 +378,26 @@ fn tuile_picture_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     return vec4f(at * 2.0 - 1.0, 0.0, 1.0);
 }
 ";
+    out += "
+// The picture in the frame: its corner and size in pixels; size 0, the frame.
+@group(0) @binding(1) var<uniform> tuile_viewer_picture: vec4u;
+";
     let distance = if reads {
         out += "
-@group(0) @binding(1) var tuile_viewer_depth: texture_depth_multisampled_2d;
+@group(0) @binding(2) var tuile_viewer_depth: texture_depth_multisampled_2d;
 // From clip space back to world positions relative to the eye.
-@group(0) @binding(2) var<uniform> tuile_viewer_unproject: mat4x4f;
+@group(0) @binding(3) var<uniform> tuile_viewer_unproject: mat4x4f;
 
-// Metres from the eye to what the frame drew at `coord`, along its line of
-// sight; `TUILE_FAR` where it drew nothing (the depth as cleared).
+// Metres from the eye to what the frame drew at `coord`, counted from the
+// picture's corner, along its line of sight; `TUILE_FAR` where it drew
+// nothing (the depth as cleared).
 fn tuile_viewer_distance(coord: vec2u) -> f32 {
-    let depth = textureLoad(tuile_viewer_depth, coord, 0);
+    let depth = textureLoad(tuile_viewer_depth, coord + tuile_viewer_picture.xy, 0);
     if (depth >= 1.0) { return TUILE_FAR; }
-    let size = vec2f(textureDimensions(tuile_viewer_depth));
+    var size = vec2f(textureDimensions(tuile_viewer_depth));
+    if (tuile_viewer_picture.z > 0u && tuile_viewer_picture.w > 0u) {
+        size = vec2f(tuile_viewer_picture.zw);
+    }
     let uv = (vec2f(coord) + 0.5) / size;
     let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
     let at = tuile_viewer_unproject * ndc;
@@ -347,7 +416,7 @@ fn tuile_viewer_distance(coord: vec2u) -> f32 {
 @fragment
 fn tuile_picture_{i}(@builtin(position) at: vec4f) -> @location(0) vec4f {{
     tuile_frame = tuile_frame_of_eye;
-    let coord = vec2u(at.xy);
+    let coord = vec2u(at.xy) - tuile_viewer_picture.xy;
     return {call};
 }}
 "

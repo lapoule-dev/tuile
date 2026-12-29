@@ -928,12 +928,15 @@ impl App {
         // What the hosts' passes over the picture are asked for: the first
         // eye, through the ground's projection.
         let seen = {
-            let (w, h) = self.viewport();
+            // The picture, not the window: its size is what the rays and the
+            // depth are read against, its corner where `coord` starts.
+            let letterbox = self.picture();
             let camera = self.controller.camera;
             super::extensions::Seen {
                 camera,
                 aspect: self.aspect(),
-                viewport: (w as u32, h as u32),
+                viewport: (letterbox.width, letterbox.height),
+                origin: (letterbox.x, letterbox.y),
                 view_proj: camera.view_proj_with_clearance(
                     camera.position,
                     self.aspect(),

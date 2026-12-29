@@ -69,6 +69,8 @@ pub(super) struct Seen {
     pub camera: tuile_camera::GlobeCamera,
     pub aspect: f32,
     pub viewport: (u32, u32),
+    /// Where the picture's top-left corner sits in the frame.
+    pub origin: (u32, u32),
     /// The projection from positions relative to the eye: the ground's.
     pub view_proj: [f32; 16],
     pub instant: f64,
@@ -113,6 +115,7 @@ impl OnDevice {
             rows: None,
         };
         self.passes.set_view(gpu, seen.view_proj);
+        self.passes.set_picture(gpu, seen.origin, seen.viewport);
         if let Err(refused) = self.passes.frame(gpu, &frame) {
             tracing::error!("the host's passes over the picture stop: {refused}");
             self.passes = PicturePasses::none();
