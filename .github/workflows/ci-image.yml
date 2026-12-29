@@ -62,7 +62,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/x"
           unshare -Ur --propagation unchanged sh -c 'id -u; cat /proc/self/uid_map; mount -t tmpfs none "$1" && echo tmpfs-ok' sh "$RUNNER_TEMP/x" 2>&1 || true
           unshare -Urm --propagation unchanged sh -c 'mount -t tmpfs none "$1" && echo tmpfs-in-mountns-ok' sh "$RUNNER_TEMP/x" 2>&1 || true
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined 2>&1 || true
+          cat /proc/self/uid_map /proc/self/setgroups; ls -l /proc/self/ns/user
+          unshare -U sh -c 'cat /proc/self/status | grep CapEff; readlink /proc/self/ns/user' 2>&1 || true
+          unshare -U --map-user=0 id 2>&1 || true
+          unshare -U --map-current-user id 2>&1 || true
           which newuidmap; grep runner /etc/subuid || true
+          true; grep runner /etc/subuid || true
       - name: BuildKit daemon (rootless, dies with the job)
         run: |
           set -euo pipefail
