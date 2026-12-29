@@ -54,6 +54,15 @@ jobs:
           echo "$t/bin" >> "$GITHUB_PATH"
           id; uname -r; cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || true
           cat /proc/sys/user/max_user_namespaces || true
+      - name: Probe
+        continue-on-error: true
+        run: |
+          grep -E 'Seccomp|NoNewPrivs|CapEff' /proc/self/status
+          cat /proc/self/attr/current 2>&1 || true
+          mkdir -p "$RUNNER_TEMP/x"
+          unshare -Ur --propagation unchanged sh -c 'id -u; cat /proc/self/uid_map; mount -t tmpfs none "$1" && echo tmpfs-ok' sh "$RUNNER_TEMP/x" 2>&1 || true
+          unshare -Urm --propagation unchanged sh -c 'mount -t tmpfs none "$1" && echo tmpfs-in-mountns-ok' sh "$RUNNER_TEMP/x" 2>&1 || true
+          which newuidmap; grep runner /etc/subuid || true
       - name: BuildKit daemon (rootless, dies with the job)
         run: |
           set -euo pipefail
