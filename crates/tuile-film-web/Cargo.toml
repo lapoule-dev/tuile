@@ -30,6 +30,15 @@ futures-channel = { workspace = true }
 tuile-core = { version = "0.21.0", path = "../tuile-core" }
 # The renderer every host makes a film with, on the page's device.
 tuile-film-render = { version = "0.21.0", path = "../tuile-film-render" }
+# A film from a scene document (`film`): the bake every host makes a
+# pack with, the scene, its sources, its cameras, the relief under them.
+tuile-bake = { version = "0.21.0", path = "../tuile-bake" }
+tuile-pack = { version = "0.21.0", path = "../tuile-pack" }
+tuile-planetary = { version = "0.21.0", path = "../tuile-planetary" }
+tuile-scene = { version = "0.21.0", path = "../tuile-scene" }
+tuile-tape = { version = "0.21.0", path = "../tuile-tape" }
+tuile-terrain = { version = "0.21.0", path = "../tuile-terrain" }
+web-time = { workspace = true }
 wgpu = { workspace = true }
 # The render's chunk cache: its contract, kept in the private file system.
 tuile-repository = { version = "0.21.0", path = "../tuile-repository" }
@@ -47,7 +56,11 @@ web-sys = { version = "0.3", features = [
     "FileSystemHandle",
     "FileSystemRemoveOptions",
     "FileSystemWritableFileStream",
+    "Headers",
     "Navigator",
+    "Request",
+    "RequestInit",
+    "Response",
     "StorageManager",
     "Window",
     "WorkerGlobalScope",
@@ -59,5 +72,4 @@ web-sys = { version = "0.3", features = [
 glam = { workspace = true }
 # The test film's one texture, a PNG as a bake writes it.
 image = { workspace = true }
-tuile-pack = { version = "0.21.0", path = "../tuile-pack" }
 wasm-bindgen-test = { workspace = true }

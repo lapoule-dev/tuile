@@ -19,6 +19,10 @@
 //! the store's small objects, the source tiles a bake reads — is kept there
 //! too (`kept::OpfsKept`).
 //!
+//! A host's page makes a film from a scene document with `film::start`:
+//! baked and rendered there, every tile downloaded by the browser, the
+//! render reading them in a tile store served over HTTP (`ranged::Ranged`).
+//!
 //! How many workers it runs on, and how that falls when a worker's GPU
 //! gives out, is `crew`: arithmetic, built and tested on every target.
 //!
@@ -30,6 +34,8 @@ pub mod crew;
 #[cfg(target_arch = "wasm32")]
 pub mod chunks;
 #[cfg(target_arch = "wasm32")]
+pub mod film;
+#[cfg(target_arch = "wasm32")]
 pub mod kept;
 #[cfg(target_arch = "wasm32")]
 pub mod objects;
@@ -37,5 +43,7 @@ pub mod objects;
 pub mod opfs;
 #[cfg(target_arch = "wasm32")]
 pub mod part;
+#[cfg(target_arch = "wasm32")]
+pub mod ranged;
 #[cfg(target_arch = "wasm32")]
 pub mod webcodecs;
