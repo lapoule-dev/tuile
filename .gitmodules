@@ -1,0 +1,9 @@
+# Test assets fetched as submodules, pinned by commit. CI initialises only the
+# ones a job needs, shallowly; nothing here is built or linked.
+#
+# The clones under references/ are deliberately NOT declared here: they are a
+# local reading aid, gitignored, and listed in CLAUDE.md.
+[submodule "fixtures/gltf-2-1"]
+	path = fixtures/gltf-2-1
+	url = https://github.com/rudybear/gltf-interactivity.git
+	shallow = true
