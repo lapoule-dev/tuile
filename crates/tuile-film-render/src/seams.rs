@@ -279,6 +279,7 @@ fn content_of(tile: &TileIn<'_>) -> DecodedTileContent {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions: tile
                 .mesh
                 .positions

@@ -44,6 +44,7 @@ fn surface() -> DecodedTileContent {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             normals: Some(vec![[0.0, 0.0, 1.0]; 3]),
             uvs: Some(vec![[0.0, 0.0]; 3]),

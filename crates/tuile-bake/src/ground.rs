@@ -389,6 +389,7 @@ impl Kept {
             }
         };
         let mut mesh = DecodedMesh {
+            bound: None,
             positions,
             normals: None,
             uvs,

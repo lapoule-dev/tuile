@@ -40,6 +40,7 @@ fn quad_content(origin: DVec3) -> DecodedTileContent {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions: vec![
                 [-1.0, 1.0, 0.0],
                 [1.0, 1.0, 0.0],
@@ -895,6 +896,7 @@ fn a_coarse_tableland_seen_from_orbit_through_the_air_shows_none_of_its_facets()
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             uvs: Some(vec![[0.0, 0.0]; positions.len()]),
             positions,
             normals: Some(normals),

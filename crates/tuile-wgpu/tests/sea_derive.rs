@@ -58,6 +58,7 @@ fn coast() -> DecodedTileContent {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions: vec![
                 [-HALF, HALF, 0.0],
                 [HALF, HALF, 0.0],

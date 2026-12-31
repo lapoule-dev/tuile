@@ -53,6 +53,7 @@ impl KeptTile {
             kept: Arc::new(Kept::of(tile, origin, mesh)),
             as_it_came: as_it_came.then(|| {
                 Arc::new(DecodedMesh {
+                    bound: None,
                     positions: mesh.positions.clone(),
                     normals: None,
                     uvs: mesh.uvs.clone(),
@@ -81,6 +82,7 @@ impl KeptTile {
             kept,
             as_it_came: as_it_came.then(|| {
                 let mut mesh = DecodedMesh {
+                    bound: None,
                     normals: None,
                     material: Default::default(),
                     ..mesh

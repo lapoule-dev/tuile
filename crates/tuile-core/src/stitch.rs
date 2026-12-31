@@ -2038,6 +2038,7 @@ pub fn clipped(
         .map(|(indices, (us, vs, s))| {
             let mut index = vec![u32::MAX; cutting.positions.len()];
             let mut out = DecodedMesh {
+                bound: None,
                 positions: Vec::new(),
                 normals: cutting.normals.as_ref().map(|_| Vec::new()),
                 uvs: Some(Vec::new()),
@@ -2124,6 +2125,7 @@ fn assembled(mesh: &DecodedMesh, origin: DVec3, cut: &Cut) -> DecodedMesh {
         return mesh.clone();
     }
     let mut out = DecodedMesh {
+        bound: None,
         positions: Vec::new(),
         normals: mesh.normals.as_ref().map(|_| Vec::new()),
         uvs: Some(Vec::new()),
@@ -2555,6 +2557,7 @@ mod tests {
             withheld_drape: None,
             copyright: None,
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions,
                 normals: None,
                 uvs: Some(uvs),

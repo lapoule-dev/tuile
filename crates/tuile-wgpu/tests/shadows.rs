@@ -44,6 +44,7 @@ fn gpu() -> Option<GpuContext> {
 fn grey(positions: Vec<[f32; 3]>, normal: [f32; 3]) -> DecodedMesh {
     let n = positions.len();
     DecodedMesh {
+        bound: None,
         positions,
         normals: Some(vec![normal; n]),
         uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]),

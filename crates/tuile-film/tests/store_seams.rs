@@ -49,6 +49,7 @@ fn built(tile: TileCoord, from: TileCoord, bytes: &[u8]) -> DecodedTileContent {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions: mesh
                 .positions
                 .as_chunks::<12>()

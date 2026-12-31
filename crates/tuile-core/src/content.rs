@@ -497,6 +497,64 @@ pub struct DecodedMesh {
     pub uvs: Option<Vec<[f32; 2]>>,
     pub indices: Vec<u32>,
     pub material: MaterialDesc,
+    /// What the asset declared this mesh's node to occupy, in the same frame
+    /// as `positions`.
+    ///
+    /// `Some` only where a glTF 2.1 asset gave its node a `boundingVolume`
+    /// *and* asked for 2.1 by its `minVersion`. A producer's claim, not a
+    /// measurement: it is what lets a consumer place or cull this mesh
+    /// without reading a single vertex.
+    pub bound: Option<MeshBound>,
+}
+
+/// An axis-aligned box in the frame a [`DecodedMesh`]'s positions are in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshBound {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+impl MeshBound {
+    /// The box over `points`, or `None` for none.
+    pub fn over(points: impl IntoIterator<Item = [f32; 3]>) -> Option<Self> {
+        points
+            .into_iter()
+            .fold(None, |held: Option<Self>, p| match held {
+                None => Some(Self { min: p, max: p }),
+                Some(mut b) => {
+                    for axis in 0..3 {
+                        b.min[axis] = b.min[axis].min(p[axis]);
+                        b.max[axis] = b.max[axis].max(p[axis]);
+                    }
+                    Some(b)
+                }
+            })
+    }
+
+    /// The smallest box holding both.
+    pub fn union(self, other: Self) -> Self {
+        let mut out = self;
+        for axis in 0..3 {
+            out.min[axis] = out.min[axis].min(other.min[axis]);
+            out.max[axis] = out.max[axis].max(other.max[axis]);
+        }
+        out
+    }
+
+    /// The eight corners, which is what a consumer transforms.
+    pub fn corners(&self) -> [[f32; 3]; 8] {
+        let (lo, hi) = (self.min, self.max);
+        [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+        ]
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -987,6 +1045,87 @@ fn decode_glb(
     ))
 }
 
+/// The box a node declares it occupies, in the frame the decode puts its
+/// positions in.
+///
+/// `None` unless the asset asked for glTF 2.1 by its `minVersion`. A bounding
+/// volume is a producer's claim, and a claim that under-covers is geometry
+/// culled while it is on screen -- the one failure this project does not
+/// allow. Gating it on `minVersion` is the same rule `node.visible` follows,
+/// and for the same reason: a feature that can *remove* coverage binds only
+/// once the asset asks for the version that defines it.
+///
+/// `None` too for a shape that is neither a box nor a sphere. The axis-
+/// aligned box over a capsule or a convex mesh is computable, but a wrong one
+/// is worse than none, and nothing reads this yet that could check it.
+fn declared_bound(
+    node: &gltf::Node<'_>,
+    world: DMat4,
+    origin: DVec3,
+    binds: bool,
+) -> Option<MeshBound> {
+    if !binds {
+        return None;
+    }
+    // The volume's own corners, in the node's local frame. A sphere is taken
+    // as the box around it, which is what an axis-aligned bound of a sphere
+    // is; a rotated box is taken by its corners, so the box over them covers
+    // it whatever the rotation.
+    let corners: Vec<DVec3> = match node.bounding_volume()? {
+        gltf::scene::BoundingVolume::Box {
+            half_extents,
+            rotation,
+            translation,
+        } => {
+            let turn = glam::DQuat::from_xyzw(
+                f64::from(rotation[0]),
+                f64::from(rotation[1]),
+                f64::from(rotation[2]),
+                f64::from(rotation[3]),
+            )
+            .normalize();
+            let half = DVec3::new(
+                f64::from(half_extents[0]),
+                f64::from(half_extents[1]),
+                f64::from(half_extents[2]),
+            );
+            let at = DVec3::new(
+                f64::from(translation[0]),
+                f64::from(translation[1]),
+                f64::from(translation[2]),
+            );
+            (0..8)
+                .map(|corner| {
+                    let sign = |bit: u32| if corner & (1 << bit) == 0 { -1.0 } else { 1.0 };
+                    at + turn * (half * DVec3::new(sign(0), sign(1), sign(2)))
+                })
+                .collect()
+        }
+        gltf::scene::BoundingVolume::Sphere {
+            radius,
+            translation,
+        } => {
+            let r = f64::from(radius);
+            let at = DVec3::new(
+                f64::from(translation[0]),
+                f64::from(translation[1]),
+                f64::from(translation[2]),
+            );
+            (0..8)
+                .map(|corner| {
+                    let sign = |bit: u32| if corner & (1 << bit) == 0 { -r } else { r };
+                    at + DVec3::new(sign(0), sign(1), sign(2))
+                })
+                .collect()
+        }
+    };
+
+    MeshBound::over(corners.into_iter().map(|c| {
+        let local = world.transform_point3(c) - origin;
+        [local.x as f32, local.y as f32, local.z as f32]
+    }))
+}
+
 /// Draws the glTF asset a node stands in for, underneath that node.
 ///
 /// Nothing here fails the tile. A missing file, a chain too deep, a payload
@@ -1103,6 +1242,9 @@ fn walk_node(
 
     if let Some(mesh) = node.mesh() {
         let normal_matrix = glam::DMat3::from_mat4(world).inverse().transpose();
+        // What the asset says this node occupies, in the frame the positions
+        // below end up in. Read once per node, not once per primitive.
+        let declared = declared_bound(node, world, origin, walk.visibility_binds);
         for prim in mesh.primitives() {
             let Some(mode) = prim.try_mode() else {
                 // glTF 2.1 allows a "Custom Topology Type": any integer, which
@@ -1170,6 +1312,7 @@ fn walk_node(
                 uvs,
                 indices,
                 material,
+                bound: declared,
             });
         }
     }
@@ -1878,6 +2021,7 @@ pub(crate) mod tests {
     #[test]
     fn a_shed_mesh_is_charged_what_it_was_whole() {
         let mesh = DecodedMesh {
+            bound: None,
             positions: vec![[0.0; 3]; 1089],
             normals: None,
             uvs: Some(vec![[0.0; 2]; 1089]),
