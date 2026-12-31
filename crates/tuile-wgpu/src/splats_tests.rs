@@ -85,16 +85,81 @@ fn a_picture_of_no_size_draws_no_field() {
     .drawable());
 }
 
-/// The defaults are the conventional ones, and each is a number with a
-/// reason rather than a knob: three standard deviations is where a gaussian
-/// falls below a byte of alpha, and the dilation is what keeps a splat
-/// narrower than a pixel from falling through the raster.
+/// The defaults are numbers with a reason rather than knobs, and the reason
+/// is checked here, not quoted.
 #[test]
-fn the_default_law_is_the_conventional_cut() {
+fn the_quad_ends_where_the_gaussian_runs_out_of_alpha() {
     let frame = SplatsFrame::default();
-    assert_eq!(frame.reach, 3.0);
     assert_eq!(frame.dilation, 0.3);
-    // At three standard deviations a gaussian is at e^{-4.5}, which is
-    // under a 255th: past it there is no byte of alpha left to draw.
-    assert!((-0.5f32 * 9.0).exp() < 1.0 / 255.0);
+    let alpha = |r: f32| (-0.5 * r * r).exp();
+    let byte = 1.0 / 255.0;
+    // At the cut there is no byte of alpha left to draw...
+    assert!(
+        alpha(frame.reach) <= byte,
+        "a quad cut at {} standard deviations still has {} alpha, over a byte",
+        frame.reach,
+        alpha(frame.reach)
+    );
+    // ...and a hair inside it there still is, so the cut is the nearest
+    // place the quad can end without ending on an edge.
+    assert!(alpha(frame.reach - 0.01) > byte);
+    // Three, the number usually quoted, is not that place: it leaves a rim
+    // at over twice a byte, and a rim is what makes an ellipse look square.
+    assert!(alpha(3.0) > 2.0 * byte);
+}
+
+/// A cloud that carries a field of gaussian splats is not drawn as points.
+///
+/// This is the test that fails on squares. The point pass draws one opaque
+/// square a point, of a size the cloud never asked for; drawn over a field
+/// it hides every ellipse behind it, and the picture that comes out is a
+/// point cloud — hard edges, no falloff, no orientation — with a splat
+/// field's memory behind it, paid for and never seen.
+#[test]
+fn a_cloud_that_carries_a_field_is_not_drawn_as_points() {
+    use std::sync::Arc;
+    use tuile_core::splats::{DecodedSplats, SplatColourSpace};
+
+    let field = DecodedSplats {
+        means: vec![[0.0, 0.0, 0.0]],
+        rotations: vec![[0.0, 0.0, 0.0, 1.0]],
+        scales: vec![[0.1, 0.2, 0.3]],
+        opacities: vec![0.9],
+        sh0: vec![[0.1, 0.2, 0.3]],
+        sh_rest: None,
+        colour_space: SplatColourSpace::SrgbRec709Display,
+        centre: [0.0, 0.0, 0.0],
+        radius: 0.0,
+        extent: 0.3,
+    };
+    let cloud = || {
+        DecodedSplats::point_cloud(
+            &field.means,
+            &field.sh0,
+            &field.opacities,
+            field.colour_space,
+            field.extent,
+        )
+    };
+    let plain = cloud();
+    assert!(
+        plain.splats.is_none(),
+        "the fallback cloud carries no field"
+    );
+    let mut charged = cloud();
+    charged.splats = Some(Arc::new(field));
+
+    // Alone, a plain cloud is drawn: a point cloud is still a point cloud.
+    let only_plain: Vec<_> = drawn_as_points(std::slice::from_ref(&plain)).collect();
+    assert_eq!(only_plain.len(), 1);
+
+    // Beside it, the charged one is left to the splat pass alone.
+    let both = vec![plain, charged];
+    let drawn: Vec<_> = drawn_as_points(&both).collect();
+    assert_eq!(
+        drawn.len(),
+        1,
+        "a cloud carrying a field must not also be drawn as points"
+    );
+    assert!(drawn[0].splats.is_none());
 }

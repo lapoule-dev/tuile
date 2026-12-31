@@ -182,9 +182,15 @@ pub struct SplatsFrame {
     pub picture_px: [u32; 2],
     /// The vertical field of view, radians.
     pub fovy_rad: f32,
-    /// How far out a splat's quad reaches, in standard deviations. Three is
-    /// the conventional cut: past it a gaussian contributes less than a
-    /// 255th of its peak, which is less than a byte of alpha.
+    /// How far out a splat's quad reaches, in standard deviations.
+    ///
+    /// [`CUT`] by default: the distance at which a gaussian falls under a
+    /// byte of alpha, and so the nearest place the quad can end without
+    /// ending on an edge. Three, the number usually quoted, is not that
+    /// place — at three standard deviations a gaussian is still at 1.1% of
+    /// its peak, three times a byte, and a quad cut there ends on a visible
+    /// rim. That is one of the ways a field of ellipses comes out looking
+    /// like a field of squares.
     pub reach: f32,
     /// Added to the projected covariance's diagonal, pixels squared, so
     /// that a splat narrower than a pixel is widened to one rather than
@@ -196,13 +202,19 @@ pub struct SplatsFrame {
     pub max_px: f32,
 }
 
+/// How far out a quad reaches, in standard deviations: where a gaussian
+/// falls under a byte of alpha, `sqrt(2 ln 255)`. Nearer than this the quad
+/// ends while the splat still has alpha to draw, and the splat gets an edge
+/// it never had; further is fill rate spent on nothing.
+const CUT: f32 = 3.329_043;
+
 impl Default for SplatsFrame {
     fn default() -> Self {
         Self {
             view: glam::Mat4::IDENTITY.to_cols_array(),
             picture_px: [0, 0],
             fovy_rad: std::f32::consts::FRAC_PI_2,
-            reach: 3.0,
+            reach: CUT,
             dilation: 0.3,
             max_px: 1024.0,
         }
@@ -381,6 +393,18 @@ impl SplatsPipeline {
             }
         }
     }
+}
+
+/// The clouds of `content` that are drawn as points.
+///
+/// A cloud that carries a field of gaussian splats is **not** one of them.
+/// That cloud is the *fallback* the extension describes — what a reader
+/// which cannot draw ellipses should draw in their place — and a reader
+/// that draws both puts one hard opaque square over every ellipse. The
+/// field is still there, behind, and never seen: the picture is a point
+/// cloud wearing a splat field's memory.
+pub(crate) fn drawn_as_points(clouds: &[DecodedPoints]) -> impl Iterator<Item = &DecodedPoints> {
+    clouds.iter().filter(|cloud| cloud.splats.is_none())
 }
 
 #[cfg(test)]

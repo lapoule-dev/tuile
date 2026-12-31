@@ -1596,11 +1596,10 @@ pub(crate) fn prepare_in(
         .map(|m| prepare_mesh(gpu, m, &textures, &passes, bound, derived, &mut gpu_bytes))
         .collect::<Vec<_>>();
     gpu_bytes += charged;
-    let points: Vec<crate::points::PreparedPoints> = content
-        .points
-        .iter()
-        .map(|p| crate::points::prepare_points(gpu, p))
-        .collect();
+    let points: Vec<crate::points::PreparedPoints> =
+        crate::splats::drawn_as_points(&content.points)
+            .map(|p| crate::points::prepare_points(gpu, p))
+            .collect();
     gpu_bytes += points.iter().map(|p| p.bytes).sum::<usize>();
     let splats: Vec<crate::splats::PreparedSplats> = content
         .points
