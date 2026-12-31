@@ -124,6 +124,11 @@ SOURCES BY ADDRESS (no catalog, no token; each replaces the host's own):
                                  the globe shows. Without the flag, the
                                  `tilesets` setting, else TUILE_TILESETS. Their
                                  credits are kept on screen while they are drawn
+    --tileset-url <url|path>[,…] 3D Tiles tilesets named by the address of
+                       their own root document, over http, https or a file on
+                       this machine, each with no credential sent. On offer
+                       beside the host's own, named after the directory they
+                       sit in, and switched on in View > 3D Tiles
     --tileset-filter <k>=<v>[,…] what the tilesets state of the filter on a
                                  surface whose material carries its light:
                                  brightness, contrast and pivot, each a number
@@ -389,6 +394,9 @@ pub(crate) struct Addresses {
     /// `--catalogue`: a catalogue of map sources, by URL or path, whose
     /// layers are listed beside the host's (`crate::catalogue`).
     pub catalogue: Option<String>,
+    /// `--tileset-url`: 3D Tiles tilesets named by their own root document,
+    /// on offer beside the host's (`crate::native::opened`).
+    pub tilesets: Vec<crate::native::opened::NamedTileset>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -576,7 +584,7 @@ where
     let mut here = false;
     let mut imagery: Option<String> = None;
     // The flags that take text: each at most once.
-    let mut texts: [(&str, Option<String>); 23] = [
+    let mut texts: [(&str, Option<String>); 24] = [
         ("--terrain-url", None),
         ("--imagery-template", None),
         ("--imagery-scheme", None),
@@ -593,6 +601,7 @@ where
         ("--replay-period", None),
         ("--config", None),
         ("--tileset", None),
+        ("--tileset-url", None),
         ("--imagery-encode-level", None),
         ("--lighting", None),
         ("--tileset-filter", None),
@@ -686,7 +695,7 @@ where
     if here && (seen[0] || seen[1]) {
         return Err("--here and --lon/--lat both say where to start; give one".to_owned());
     }
-    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, replay), (_, replay_period), (_, config), (_, tileset), (_, encode_level), (_, lighting), (_, tileset_filter), (_, scene), (_, catalogue), (_, steep_faces), (_, sea)] =
+    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, replay), (_, replay_period), (_, config), (_, tileset), (_, tileset_url), (_, encode_level), (_, lighting), (_, tileset_filter), (_, scene), (_, catalogue), (_, steep_faces), (_, sea)] =
         texts;
     let tileset_filter = tileset_filter
         .map(|text| tileset_filter_named(&text))
@@ -731,6 +740,10 @@ where
     let tilesets = tileset
         .map(|text| asset_list("--tileset", &text))
         .transpose()?;
+    addresses.tilesets = match tileset_url {
+        Some(text) => named_tilesets(&text)?,
+        None => Vec::new(),
+    };
     let encode_level = encode_level
         .map(|text| tuile_wgpu::encode_level_named(&text))
         .transpose()?;
@@ -782,6 +795,25 @@ fn period_named(text: &str) -> Result<tuile_tape::Pace, String> {
     let (num, den) = text.split_once('/').ok_or_else(bad)?;
     let number = |n: &str| n.trim().parse::<u64>().map_err(|_| bad());
     tuile_tape::Pace::new(number(num)?, number(den)?).map_err(|e| format!("--replay-period: {e}"))
+}
+
+/// `--tileset-url`'s text: one address, or several separated by commas. A
+/// comma cannot appear in a URL's path unescaped, so splitting on one is
+/// safe for an address and would not be for a file name — a path holding a
+/// comma is given as a `file:` URL with the comma escaped.
+#[cfg(not(target_arch = "wasm32"))]
+fn named_tilesets(text: &str) -> Result<Vec<crate::native::opened::NamedTileset>, String> {
+    let named: Result<Vec<_>, String> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(crate::native::opened::NamedTileset::parse)
+        .collect();
+    let named = named.map_err(|why| format!("--tileset-url: {why}"))?;
+    if named.is_empty() {
+        return Err("--tileset-url names no tileset".to_owned());
+    }
+    Ok(named)
 }
 
 /// `--tileset-filter`'s text, `brightness=0.8,contrast=1.1,pivot=0.18`:
@@ -952,6 +984,8 @@ fn addresses(
         terrain,
         imagery,
         catalogue: None,
+        // Set by the caller, which has read `--tileset-url`.
+        tilesets: Vec::new(),
     })
 }
 
