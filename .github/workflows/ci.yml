@@ -160,6 +160,11 @@ jobs:
     runs-on: tuile-linux
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The glTF 2.1 test assets, which the content tests read. Shallow
+          # and only here: no other job reads a submodule, and a clone they
+          # do not need is a minute they do not have to spend.
+          submodules: true
       - uses: ./.github/actions/test-build
         with:
           budget: ${{ github.event_name == 'push' }}
