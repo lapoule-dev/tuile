@@ -10,6 +10,7 @@ its documented example key pair: public documentation values, not secrets.
 
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import io
 import os
@@ -555,6 +556,59 @@ class FakeS3:
 
 
 MIB = 1024 * 1024
+
+
+class StillOpen(io.BufferedIOBase):
+    """One framed answer on a connection the store keeps open, which is what
+    a store does with a keep-alive connection. An unbounded read of it ends
+    only when the store closes, minutes later; a bounded one ends at once."""
+
+    def __init__(self, answer):
+        self.answer = io.BytesIO(answer)
+        self.unbounded = 0
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            self.unbounded += 1
+            raise AssertionError("read to the end of the connection: it waits for the close")
+        return self.answer.read(size)
+
+    def readline(self, limit=-1):
+        return self.answer.readline(limit)
+
+    def readable(self):
+        return True
+
+
+class AnswerWithNoBody(unittest.TestCase):
+    """A write is answered `200` with `Content-Length: 0` and an ETag: there
+    is no body to read, and reading one anyway waits for the store to hang
+    up. It did: every object written cost the store's idle timeout, about
+    120 s, whatever wait the client allowed, and `check`, which allows 15 s,
+    failed every build."""
+
+    ANSWER = b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nETag: "d41d8cd9"\r\n\r\n'
+
+    def response(self, answer=None):
+        stream = StillOpen(self.ANSWER if answer is None else answer)
+        sock = mock.Mock()
+        sock.makefile.return_value = stream
+        response = http.client.HTTPResponse(sock)
+        response.begin()
+        return response, stream
+
+    def test_an_empty_body_is_not_read_to_the_end_of_the_connection(self):
+        response, stream = self.response()
+        self.assertEqual(ci_store._read(response), b"")
+        self.assertEqual(stream.unbounded, 0,
+                         "an answer framed by its length is read to that length")
+
+    def test_a_body_is_read_to_its_length_and_no_further(self):
+        answer = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbody"
+        response, stream = self.response(answer)
+        self.assertEqual(ci_store._read(response), b"body")
+        self.assertEqual(stream.unbounded, 0,
+                         "an answer framed by its length is read to that length")
 
 
 class Multipart(unittest.TestCase):
