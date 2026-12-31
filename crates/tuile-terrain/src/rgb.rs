@@ -67,7 +67,7 @@ use tuile_core::raster::{
     ImageryCoord, ImageryProvider, RasterError, TilingScheme, MERCATOR_MAX_LAT,
 };
 
-use crate::heightfield::{HeightfieldSource, Heights, Outside, TileSteps};
+use crate::heightfield::{HeightfieldSource, Heights, Outside, Simplification, TileSteps};
 use crate::layer::LayerJson;
 use crate::source::{TerrainSource, TerrainSourceError};
 use crate::tiling::{GeoRect, GeographicTilingScheme, TileCoord};
@@ -209,6 +209,10 @@ pub struct RgbTerrainSource {
     /// The steps along a terrain tile's side, by level: the entry's
     /// declaration, the default where it says nothing.
     pub tile_steps: TileSteps,
+    /// How far a tile's mesh may depart from the grid it is sampled from,
+    /// handed to the [`HeightfieldSource`] that lays the tiles. A host sets
+    /// it; the default states each tile at its own geometric error.
+    pub simplify: Simplification,
 }
 
 impl RgbTerrainSource {
@@ -219,6 +223,7 @@ impl RgbTerrainSource {
             images,
             encoding,
             tile_steps: TileSteps::default(),
+            simplify: Simplification::default(),
         }
     }
 
@@ -276,6 +281,7 @@ impl RgbTerrainSource {
             heights: mosaic,
             max_level: self.max_level(),
             tile_steps: self.tile_steps.clone(),
+            simplify: self.simplify,
             outside: Outside::Ellipsoid,
             normal_reach_m: 0.0,
         }

@@ -48,7 +48,7 @@ use tuile_core::wcs::GetCoverage;
 use tuile_core::wms::GetMap;
 use url::Url;
 
-use crate::heightfield::{Grid, HeightfieldSource, Outside, TileSteps};
+use crate::heightfield::{Grid, HeightfieldSource, Outside, Simplification, TileSteps};
 use crate::layer::LayerJson;
 use crate::projected::{ProjectedBox, Projection, TiledFiles};
 use crate::source::{TerrainSource, TerrainSourceError};
@@ -287,6 +287,10 @@ pub struct SurveyTerrainSource {
     /// declaration, the default where it says nothing. The grid asked of
     /// the service is as many samples a side, and the ring around them.
     pub tile_steps: TileSteps,
+    /// How far a tile's mesh may depart from the grid it is sampled from,
+    /// handed to the [`HeightfieldSource`] that lays the tiles. A host sets
+    /// it; the default states each tile at its own geometric error.
+    pub simplify: Simplification,
 }
 
 /// The farthest from its datum a height of the ground lies, metres: the
@@ -325,6 +329,7 @@ impl SurveyTerrainSource {
             levels,
             offset: None,
             tile_steps: TileSteps::default(),
+            simplify: Simplification::default(),
         })
     }
 
@@ -365,9 +370,16 @@ impl SurveyTerrainSource {
         layer
     }
 
-    /// Degrees between two vertices of a terrain tile at `level`.
+    /// The samples a side the service is asked for at `level`: the grid the
+    /// mesh will be built from, declaration and simplification together
+    /// ([`crate::heightfield::sampled_vertices_per_side`]).
+    fn sampled_per_side(&self, level: u32) -> usize {
+        crate::heightfield::sampled_vertices_per_side(&self.tile_steps, level, &self.simplify)
+    }
+
+    /// Degrees between two samples of a terrain tile at `level`.
     fn vertex_spacing(&self, level: u32) -> f64 {
-        let steps = f64::from(self.tile_steps.at(level));
+        let steps = (self.sampled_per_side(level) - 1) as f64;
         360.0 / (GeographicTilingScheme::default().tiles_x(level) as f64 * steps)
     }
 
@@ -397,7 +409,7 @@ impl SurveyTerrainSource {
             north: north.to_radians(),
         };
         let half = s / 2.0;
-        let size = (self.tile_steps.vertices_per_side(coord.level) + 2) as u32;
+        let size = (self.sampled_per_side(coord.level) + 2) as u32;
         (
             places,
             (west - half, south - half, east + half, north + half),
@@ -488,6 +500,7 @@ impl SurveyTerrainSource {
             heights: grid,
             max_level: self.levels.1,
             tile_steps: self.tile_steps.clone(),
+            simplify: self.simplify,
             outside: Outside::NoSuchTile,
             normal_reach_m: 0.0,
         }

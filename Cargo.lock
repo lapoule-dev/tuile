@@ -11704,6 +11704,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-simplify"
+version = "0.22.0"
+
+[[package]]
 name = "tuile-star-catalogue"
 version = "0.22.0"
 dependencies = [
@@ -11821,6 +11825,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tuile-core",
+ "tuile-simplify",
  "tuile-terrain-fixtures",
  "url",
 ]
