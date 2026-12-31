@@ -11849,6 +11849,7 @@ dependencies = [
  "futures-executor",
  "futures-util",
  "glam 0.33.2",
+ "gltf",
  "half",
  "image",
  "kamadak-exif",

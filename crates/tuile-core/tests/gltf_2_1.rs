@@ -918,24 +918,6 @@ fn textured_triangle(image: &[u8], graft: Option<&str>) -> Vec<u8> {
         }}],
         "textures": [{ "source": 0 }],
         "images": [{ "bufferView": 2, "mimeType": "image/png" }],
-/// One triangle whose node declares `volume` as its bounding volume, over
-/// `shapes`.
-fn triangle_bounded_by(
-    asset: serde_json::Value,
-    shapes: serde_json::Value,
-    volume: serde_json::Value,
-) -> Vec<u8> {
-    let (bin, idx_offset) = triangle_bin();
-    let json = serde_json::json!({
-        "asset": asset,
-        "scene": 0,
-        "scenes": [{ "nodes": [0] }],
-        "nodes": [{ "mesh": 0, "boundingVolume": volume }],
-        "shapes": shapes,
-        "meshes": [{ "primitives": [{
-            "attributes": { "POSITION": 0 },
-            "indices": 1,
-        }]}],
         "buffers": [{ "byteLength": bin.len() }],
         "bufferViews": [
             { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
@@ -994,6 +976,35 @@ fn a_grafted_material_points_at_its_own_texture() {
         "the host wears slot 0 and the graft wears slot 1, not both slot 0"
     );
 }
+
+/// One triangle whose node declares `volume` as its bounding volume, over
+/// `shapes`.
+fn triangle_bounded_by(
+    asset: serde_json::Value,
+    shapes: serde_json::Value,
+    volume: serde_json::Value,
+) -> Vec<u8> {
+    let (bin, idx_offset) = triangle_bin();
+    let json = serde_json::json!({
+        "asset": asset,
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0, "boundingVolume": volume }],
+        "shapes": shapes,
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
     glb(&json, &bin)
 }
 
