@@ -552,7 +552,6 @@ pub(crate) fn keep_ground_mesh(chosen: &tuile_terrain::Simplification) {
 
 /// The ground mesh the last session of the viewer named `name` left, if it
 /// left one that reads as one.
-#[allow(dead_code)]
 pub(crate) fn ground_mesh_kept(name: &str) -> Option<tuile_terrain::Simplification> {
     storage()
         .and_then(|s| s.get_item(&ground_mesh_key(name)).ok().flatten())
