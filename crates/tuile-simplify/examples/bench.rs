@@ -24,15 +24,19 @@ use tuile_simplify::{worst_error, Errors, Grid};
 const SIDE: usize = 257;
 
 fn main() {
-    // Ground with a ridge and some roughness: smooth enough to simplify,
-    // rough enough that it is not a trick.
+    // Ground at four scales: a ridge, side valleys, gullies, and a metre of
+    // texture. Deliberately **not** noise one sample wide — ground that
+    // jumps metres between neighbouring samples cannot be simplified by
+    // anything, and a run against it measures only that. (It was measured
+    // against exactly that by mistake once, and read as a result.)
     let heights: Vec<f32> = (0..SIDE)
         .flat_map(|y| (0..SIDE).map(move |x| (x as f32, y as f32)))
         .map(|(x, y)| {
-            let (u, v) = (x / 18.0, y / 18.0);
-            260.0 * u.sin() * v.cos()
-                + 40.0 * (2.3 * u).sin() * (1.7 * v).sin()
-                + 4.0 * ((x * 7.0 + y * 13.0) % 11.0)
+            let (u, v) = (x / 60.0, y / 60.0);
+            420.0 * u.sin() * v.cos()
+                + 60.0 * (2.7 * u).sin() * (2.1 * v).sin()
+                + 8.0 * (9.0 * u).sin() * (7.0 * v).cos()
+                + (31.0 * u).sin()
         })
         .collect();
     let grid = Grid::new(SIDE, &heights).expect("a grid of 2^k + 1");
@@ -56,7 +60,13 @@ fn main() {
     let errors = Errors::of(&grid);
     let pass = started.elapsed();
 
-    println!("A tile of {SIDE} points a side, {full} triangles as a grid.\n");
+    println!("A tile of {SIDE} points a side, {full} triangles as a grid.");
+    println!(
+        "heights {:.1} to {:.1} m; the hierarchy's worst is {:.2} m.\n",
+        heights.iter().copied().fold(f32::MAX, f32::min),
+        heights.iter().copied().fold(f32::MIN, f32::max),
+        errors.worst(),
+    );
     println!(
         "  the control, walking the grid's cells once : {:>8.2} ms",
         control_took.as_secs_f64() * 1000.0
@@ -75,8 +85,9 @@ fn main() {
         let tin = errors.mesh(tolerance);
         let cut = started.elapsed();
         println!(
-            "{tolerance:<12} {:>9} {:>11.1}x {:>10.3} {:>7.2} ms",
+            "{tolerance:<12} {:>9} ({:>7} promised) {:>11.1}x {:>10.3} {:>7.2} ms",
             tin.triangle_count(),
+            errors.triangles_at(tolerance),
             full as f64 / tin.triangle_count().max(1) as f64,
             worst_error(&grid, &tin),
             cut.as_secs_f64() * 1000.0,
