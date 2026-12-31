@@ -226,7 +226,7 @@ impl HostPass {
         frame: HostFrame<'_>,
         paint: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) {
-        self.encode_kept(gpu, encoder, frame, Kept::ALL, paint);
+        self.encode_kept(gpu, encoder, frame, Kept::ALL, None, paint);
     }
 
     /// [`HostPass::encode`], keeping of the host's attachments only what
@@ -237,9 +237,29 @@ impl HostPass {
         encoder: &mut wgpu::CommandEncoder,
         frame: HostFrame<'_>,
         kept: Kept,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
         paint: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) {
         let layout = self.layout;
+        // One pass where the host lends its stencil, two where a depth is
+        // carried across: the stamp that begins the span goes on the first
+        // and the one that ends it on the last, so the span is the frame's
+        // whichever way it is drawn.
+        let (opens, closes) = match &timestamps {
+            None => (None, None),
+            Some(writes) => (
+                Some(wgpu::RenderPassTimestampWrites {
+                    query_set: writes.query_set,
+                    beginning_of_pass_write_index: writes.beginning_of_pass_write_index,
+                    end_of_pass_write_index: None,
+                }),
+                Some(wgpu::RenderPassTimestampWrites {
+                    query_set: writes.query_set,
+                    beginning_of_pass_write_index: None,
+                    end_of_pass_write_index: writes.end_of_pass_write_index,
+                }),
+            ),
+        };
         let colour_load = match frame.clear {
             Some(c) => wgpu::LoadOp::Clear(c),
             None => wgpu::LoadOp::Load,
@@ -279,6 +299,7 @@ impl HostPass {
                     }),
                     stencil_ops: stencil,
                 }),
+                timestamp_writes: timestamps,
                 ..Default::default()
             });
             paint(&mut pass);
@@ -304,6 +325,7 @@ impl HostPass {
                     }),
                     stencil_ops: stencil,
                 }),
+                timestamp_writes: opens,
                 ..Default::default()
             });
             if let Some(group) = &import {
@@ -326,6 +348,7 @@ impl HostPass {
                 }),
                 stencil_ops: None,
             }),
+            timestamp_writes: closes,
             ..Default::default()
         });
         pass.set_pipeline(&crossing.export);

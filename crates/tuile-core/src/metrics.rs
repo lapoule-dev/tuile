@@ -742,7 +742,8 @@ pub struct Metrics {
     // timestamps, one pass at a time, and are absent where the adapter has
     // no stopwatch (`wgpu::Features::TIMESTAMP_QUERY`).
     /// The ground, the sea, the sky and the overlays, as the card timed its
-    /// own pass.
+    /// own pass — the scene's pass alone, so that this and the two below
+    /// add up to the frame and a reader sees which of them grew.
     pub gpu_frame_seconds: Timer,
     /// The sun's maps, as the card timed them: the same ground again, once
     /// per cascade, with no imagery and no air.

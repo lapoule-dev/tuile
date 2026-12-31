@@ -182,6 +182,10 @@ pub fn draw_to_surface(
         ring
     });
     gpu.queue.submit([encoder.finish()]);
+    if let Some(timing) = gpu.frame_timing.as_ref() {
+        timing.submitted();
+        timing.collect();
+    }
     if let Some(ring) = record {
         ring.submitted();
     }
@@ -231,6 +235,10 @@ pub fn draw_to_texture(
         capture.capture(gpu, &mut encoder, texture, targets.size());
     }
     gpu.queue.submit([encoder.finish()]);
+    if let Some(timing) = gpu.frame_timing.as_ref() {
+        timing.submitted();
+        timing.collect();
+    }
 }
 
 /// The frame's passes, into `targets` and resolved into `drawable` — or
@@ -286,6 +294,10 @@ fn encode_frame(
     // this one. It lends its depth's stencil, so the pass is drawn straight
     // into it, and it asks for a fresh frame.
     let (depth, depth_kept) = targets.frame_depth();
+    // The card's own stopwatch over this frame's passes, read back a frame
+    // later ([`crate::frame_timing`]).
+    let timing = gpu.frame_timing.as_ref();
+    let scene_stamps = timing.and_then(|t| t.writes(crate::frame_timing::Span::Scene));
     HostPass::new(gpu, TargetLayout::own(format)).encode_kept(
         gpu,
         &mut encoder,
@@ -306,6 +318,7 @@ fn encode_frame(
             samples: after.is_some(),
             depth: depth_kept,
         },
+        scene_stamps,
         |pass| {
             paint(pass);
             if let Some(over) = over_scene {
@@ -331,8 +344,10 @@ fn encode_frame(
         // The picture: the scene through the grid, into the display's
         // target, then what is drawn over it. Both attachments are the
         // frame's transient ones, cleared, resolved and discarded here.
+        let picture_stamps = timing.and_then(|t| t.writes(crate::frame_timing::Span::Picture));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tuile picture"),
+            timestamp_writes: picture_stamps,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &targets.colour,
                 resolve_target: Some(resolve),
@@ -362,6 +377,12 @@ fn encode_frame(
     }
     if let (Some(encode), Some(view)) = (targets.encode.as_ref(), encoded) {
         encode.encode(&mut encoder, view);
+    }
+    // After every pass that may have stamped, on the encoder the frame is
+    // submitted with: the sun's own encoder went first, so its stamps are
+    // in the set by now.
+    if let Some(timing) = timing {
+        timing.resolve_into(&mut encoder);
     }
     encoder
 }
