@@ -42,6 +42,7 @@
 //! | `--pictures DIR` | where each run's last picture goes, once settled: `<pattern>.png`, eye 0 |
 //! | `--idle S` | after settling, wait up to `S` seconds for every load and upload to land (drapes included, which the settling does not see), and say how long it took |
 //! | `--hold S` | then keep the view still for `S` seconds more, logged: what a still view costs |
+//! | `--survey S` | which survey terrains are laid: `off` (the default), `on` for every one the catalogue can draw, or catalogue ids separated by commas |
 //! | `--budget-topics-queue N` | also write the budget's topics into each session log (`/budget/need`, `/budget/events`, `/budget/decisions`, `/budget/draw`, `/budget/frame`, `/fetch/done`, `/fetch/cancels`), through a writer thread that may be `N` messages behind before it drops (and counts) the next; not for a relaunching pattern |
 //!
 //! A run's log flies again in the application: `--replay <log>.mcap`.
@@ -62,11 +63,12 @@ use tuile_viewer::control::{
     compression_named, Device, Headless, ImageryCompression, Obligations, Start, State,
     TopicsOptions, Verdict,
 };
+use tuile_viewer::survey_terrain::SurveyTerrain;
 
 const USAGE: &str = "headless list
 headless run <pattern|all> [--device D] [--hz N] [--memory-gib N] [--watch S] [--logs DIR] [--json PATH]
              [--imagery-compression off|auto|bc7|astc] [--pictures DIR] [--idle S] [--hold S]
-             [--budget-topics-queue N]
+             [--budget-topics-queue N] [--survey off|on|<ids>]
 
 The patterns ask the real catalog: TUILE_ION_TOKEN must be set. See the source's documentation.";
 
@@ -80,6 +82,7 @@ struct Asked {
     idle: Option<f64>,
     hold: Option<f64>,
     topics: Option<TopicsOptions>,
+    survey: SurveyTerrain,
 }
 
 fn device(name: &str, memory_gib: Option<f64>) -> Result<Device, String> {
@@ -171,6 +174,7 @@ fn read(args: &[String]) -> Result<Option<Asked>, String> {
             "--idle",
             "--hold",
             "--budget-topics-queue",
+            "--survey",
         ]
         .contains(key)
         {
@@ -190,11 +194,17 @@ fn read(args: &[String]) -> Result<Option<Asked>, String> {
         idle: number("--idle")?,
         hold: number("--hold")?,
         topics: queue.map(|queue| TopicsOptions { queue }),
+        survey: flags
+            .get("--survey")
+            .map_or_else(|| Ok(SurveyTerrain::Off), |name| SurveyTerrain::named(name))?,
     }))
 }
 
 /// What one pattern came to.
 struct Outcome {
+    /// The geometry its settled frame submits, by level, and which source
+    /// the tiles came from.
+    geometry: serde_json::Value,
     /// Frames drawn, and their `took` at the 50th and 99th percentile, ms.
     frames: (usize, f64, f64),
     verdict: Verdict,
@@ -219,11 +229,13 @@ fn start(
     log: Option<PathBuf>,
     compression: ImageryCompression,
     topics: Option<TopicsOptions>,
+    survey: &SurveyTerrain,
 ) -> Start {
     Start {
         budget_topics: log.as_ref().and(topics),
         log,
         imagery_compression: compression,
+        survey_terrain: survey.clone(),
         ..pattern.start(proxy.host(place.join("http")), place.join("tiles"))
     }
 }
@@ -239,8 +251,16 @@ fn play(pattern: &Pattern, proxy: &catalog::Proxy, asked: &Asked) -> Result<Outc
     let dir = place()?;
     let log = logs.join(format!("{}.mcap", pattern.key));
     let mut run = if pattern.relaunch {
-        let mut first = Headless::start(start(pattern, proxy, dir.path(), None, compression, None))
-            .map_err(|e| e.to_string())?;
+        let mut first = Headless::start(start(
+            pattern,
+            proxy,
+            dir.path(),
+            None,
+            compression,
+            None,
+            &asked.survey,
+        ))
+        .map_err(|e| e.to_string())?;
         first.settle(pattern.watch);
         // What it was still fetching lands before it is put away.
         let _ = first.wait_until(5.0, State::idle);
@@ -253,6 +273,7 @@ fn play(pattern: &Pattern, proxy: &catalog::Proxy, asked: &Asked) -> Result<Outc
             Some(log),
             compression,
             topics,
+            &asked.survey,
         ))
         .map_err(|e| e.to_string())?
     };
@@ -311,6 +332,32 @@ fn play(pattern: &Pattern, proxy: &catalog::Proxy, asked: &Asked) -> Result<Outc
             peak as f64 / 1e6
         );
     }
+    // The geometry the settled frame submits, and which source it came
+    // from: a tile is one tile whatever its grid, and a survey's tile is
+    // four times the triangles of a world tile at the same level. Read from
+    // the process's own counters, which this run is the only writer of.
+    let geometry = {
+        let m = tuile_core::metrics::metrics();
+        let triangles = m.drawn_triangles_by_level.occupied();
+        let total: u64 = triangles.iter().map(|(_, n)| n).sum();
+        println!(
+            "  geometry: {:.2} M triangles a frame over {} draws, {} tiles; survey tiles \
+             fetched {}, world {}",
+            total as f64 / 1e6,
+            m.drawn_draws_by_level.total(),
+            m.drawn_by_level.total(),
+            m.survey_tiles_by_level.total(),
+            m.world_tiles_by_level.total(),
+        );
+        json!({
+            "triangles_total": total,
+            "triangles_by_level": triangles,
+            "draws_by_level": m.drawn_draws_by_level.occupied(),
+            "drawn_by_level": m.drawn_by_level.occupied(),
+            "survey_tiles_by_level": m.survey_tiles_by_level.occupied(),
+            "world_tiles_by_level": m.world_tiles_by_level.occupied(),
+        })
+    };
     // The settled picture, as the run's own offscreen eye drew it.
     if let Some(dir) = pictures {
         let path = dir.join(format!("{}.png", pattern.key));
@@ -332,6 +379,7 @@ fn play(pattern: &Pattern, proxy: &catalog::Proxy, asked: &Asked) -> Result<Outc
     let frames = frame_times(run.history());
     let log = run.finish()?;
     Ok(Outcome {
+        geometry,
         frames,
         verdict,
         came_up,
@@ -517,6 +565,7 @@ fn main() {
             "key": pattern.key,
             "name": pattern.name,
             "frames": {"drawn": outcome.frames.0, "p50_ms": outcome.frames.1, "p99_ms": outcome.frames.2},
+            "geometry": outcome.geometry,
             "device": device_name(pattern.device),
             "size": [pattern.size.0, pattern.size.1],
             "scale": pattern.scale,

@@ -64,7 +64,7 @@
 
 /// Which of the catalogue's survey terrains a session lays. See the module.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) enum SurveyTerrain {
+pub enum SurveyTerrain {
     /// None at all: nothing of a survey is resolved, selected or asked for.
     #[default]
     Off,
@@ -76,14 +76,14 @@ pub(crate) enum SurveyTerrain {
 }
 
 impl SurveyTerrain {
-    pub(crate) const OFF: &'static str = "off";
-    pub(crate) const AUTOMATIC: &'static str = "automatic";
+    pub const OFF: &'static str = "off";
+    pub const AUTOMATIC: &'static str = "automatic";
 
     /// `off` or `automatic` — and `0`/`1`, `false`/`true`, `no`/`yes`, a
     /// phone's settings switch keeping a boolean, where on means
     /// `automatic` — else the catalogue ids of the surveys to lay, separated
     /// by commas. Anything else is the sentence that says what it takes.
-    pub(crate) fn named(text: &str) -> Result<Self, String> {
+    pub fn named(text: &str) -> Result<Self, String> {
         let text = text.trim();
         match text.to_ascii_lowercase().as_str() {
             "off" | "0" | "false" | "no" | "none" => return Ok(Self::Off),
@@ -116,7 +116,7 @@ impl SurveyTerrain {
     }
 
     /// What [`Self::named`] reads back.
-    pub(crate) fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match self {
             Self::Off => Self::OFF.to_owned(),
             Self::Automatic => Self::AUTOMATIC.to_owned(),
@@ -125,13 +125,13 @@ impl SurveyTerrain {
     }
 
     /// Whether any survey at all is laid.
-    pub(crate) fn is_on(&self) -> bool {
+    pub fn is_on(&self) -> bool {
         *self != Self::Off
     }
 
     /// Whether the survey of this catalogue id is laid, of those the
     /// catalogue lists and that can be drawn.
-    pub(crate) fn includes(&self, id: &str) -> bool {
+    pub fn includes(&self, id: &str) -> bool {
         match self {
             Self::Off => false,
             Self::Automatic => true,
