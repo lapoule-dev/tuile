@@ -522,9 +522,9 @@ impl MeshBound {
             .fold(None, |held: Option<Self>, p| match held {
                 None => Some(Self { min: p, max: p }),
                 Some(mut b) => {
-                    for axis in 0..3 {
-                        b.min[axis] = b.min[axis].min(p[axis]);
-                        b.max[axis] = b.max[axis].max(p[axis]);
+                    for ((low, high), c) in b.min.iter_mut().zip(b.max.iter_mut()).zip(p) {
+                        *low = low.min(c);
+                        *high = high.max(c);
                     }
                     Some(b)
                 }
@@ -534,9 +534,12 @@ impl MeshBound {
     /// The smallest box holding both.
     pub fn union(self, other: Self) -> Self {
         let mut out = self;
-        for axis in 0..3 {
-            out.min[axis] = out.min[axis].min(other.min[axis]);
-            out.max[axis] = out.max[axis].max(other.max[axis]);
+        let theirs = other.min.into_iter().zip(other.max);
+        for ((low, high), (their_low, their_high)) in
+            out.min.iter_mut().zip(out.max.iter_mut()).zip(theirs)
+        {
+            *low = low.min(their_low);
+            *high = high.max(their_high);
         }
         out
     }
