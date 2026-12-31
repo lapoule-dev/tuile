@@ -114,6 +114,11 @@ pub(crate) enum Ask {
         index: usize,
         asset: i64,
     },
+    /// How far a tile's ground mesh may depart from the grid its source
+    /// samples: one of the rungs the LiDAR menu offers
+    /// (`crate::ground_mesh::OFFERED`). Kept, and the next session is the
+    /// one built to it, for the reason a survey's own switch is.
+    GroundMesh(tuile_terrain::Simplification),
 }
 
 /// The rates the clock steps through, scene seconds a second: backwards an
@@ -176,6 +181,10 @@ pub(crate) struct State {
     /// bit each by their order: bit 0 the first. None by default, and while
     /// one is off nothing of it is asked for (`crate::survey_terrain`).
     pub surveys: u32,
+    /// How far a tile's ground mesh may depart from the grid its source
+    /// samples (`crate::ground_mesh`): a rung of the LiDAR menu, taking
+    /// hold when the viewer next opens.
+    pub ground_mesh: tuile_terrain::Simplification,
 }
 
 impl State {
@@ -202,6 +211,7 @@ impl State {
             lit: snapshot.lighting.is_on(),
             sea: snapshot.sea,
             surveys: snapshot.surveys,
+            ground_mesh: snapshot.ground_mesh,
         }
     }
 
@@ -276,6 +286,7 @@ impl Ask {
                 asset,
                 on: !now.survey_on(index),
             }),
+            Self::GroundMesh(simplify) => Command::GroundMesh(simplify),
             Self::ToggleLighting => Command::Lighting(if now.lit {
                 crate::lighting::Lighting::Off
             } else {
@@ -348,6 +359,7 @@ impl Ask {
             Self::ToggleLighting => Some(now.lit),
             Self::ToggleSea => Some(now.sea.is_on()),
             Self::ToggleSurvey { index, .. } => Some(now.survey_on(index)),
+            Self::GroundMesh(simplify) => Some(now.ground_mesh == simplify),
             Self::Do(_)
             | Self::NextDiagnostic
             | Self::NextImagery
@@ -468,6 +480,19 @@ fn lidar_section(surveys: &[SurveyChoice]) -> Option<Vec<Entry>> {
             },
         })
         .collect();
+    lidar.push(Entry::Separator);
+    lidar.push(Entry::Note {
+        title: "Ground mesh".to_owned(),
+    });
+    lidar.extend(
+        crate::ground_mesh::OFFERED
+            .iter()
+            .map(|(title, simplify)| Entry::Item {
+                title: (*title).to_owned(),
+                ask: Box::new(Ask::GroundMesh(*simplify)),
+                key: None,
+            }),
+    );
     lidar.push(Entry::Separator);
     lidar.push(Entry::Note {
         title: "Laid from the next time this viewer opens".to_owned(),
@@ -971,6 +996,7 @@ impl Default for State {
             lit: false,
             sea: crate::sea::Sea::default(),
             surveys: 0,
+            ground_mesh: tuile_terrain::Simplification::default(),
         }
     }
 }
@@ -1185,6 +1211,7 @@ mod tests {
     fn every_command_is_reachable_from_the_menu() {
         let layers = three();
         let now = State {
+            ground_mesh: tuile_terrain::Simplification::default(),
             layers: layers.len(),
             ..State::default()
         };
@@ -1238,6 +1265,7 @@ mod tests {
     fn the_check_marks_are_the_state() {
         let layers = three();
         let now = State {
+            ground_mesh: tuile_terrain::Simplification::default(),
             wireframe: true,
             frozen: false,
             diagnostic: 2,
@@ -1420,6 +1448,7 @@ mod tests {
     #[test]
     fn a_press_delivered_twice_asks_for_the_same_thing_twice() {
         let now = State {
+            ground_mesh: tuile_terrain::Simplification::default(),
             wireframe: false,
             frozen: true,
             // On the last diagnostic view, so the next is the first again.

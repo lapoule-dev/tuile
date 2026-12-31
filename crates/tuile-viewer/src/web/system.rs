@@ -531,6 +531,34 @@ pub(crate) fn survey_terrain_kept(name: &str) -> Option<crate::survey_terrain::S
         .and_then(|text| crate::survey_terrain::SurveyTerrain::named(&text).ok())
 }
 
+/// Where the ground mesh a person chose is kept for the next session of the
+/// viewer named `name`.
+fn ground_mesh_key(name: &str) -> String {
+    format!("tuile-viewer/ground-mesh/{name}")
+}
+
+/// Keeps `chosen` for the next session; the default forgets it.
+pub(crate) fn keep_ground_mesh(chosen: &tuile_terrain::Simplification) {
+    let Some(storage) = storage() else {
+        return;
+    };
+    let key = ground_mesh_key(&name());
+    let _ = if *chosen == tuile_terrain::Simplification::default() {
+        storage.remove_item(&key)
+    } else {
+        storage.set_item(&key, &crate::ground_mesh::name(chosen))
+    };
+}
+
+/// The ground mesh the last session of the viewer named `name` left, if it
+/// left one that reads as one.
+#[allow(dead_code)]
+pub(crate) fn ground_mesh_kept(name: &str) -> Option<tuile_terrain::Simplification> {
+    storage()
+        .and_then(|s| s.get_item(&ground_mesh_key(name)).ok().flatten())
+        .and_then(|text| crate::ground_mesh::named(&text).ok())
+}
+
 /// Keeps `link` as the view the next session of this viewer opens on, or —
 /// with `None` — forgets the last one.
 pub(crate) fn keep_the_view(link: Option<&str>) {

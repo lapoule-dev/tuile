@@ -171,6 +171,7 @@ attribution = "Mesh"
 /// The session of a viewer given only the catalogue: no host, no server.
 fn session(catalogue: Catalogue) -> CatalogueSources {
     CatalogueSources {
+        simplify: tuile_terrain::Simplification::default(),
         inner: Err("no host".to_owned()),
         catalogue,
         base: None,

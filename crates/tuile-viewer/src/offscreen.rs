@@ -459,6 +459,8 @@ pub fn from_command_line(
             &crate::host::Machine,
             crate::native::survey_terrain_kept,
         ),
+        // And to the tolerance the window was left on.
+        crate::ground_mesh::chosen(None, crate::native::ground_mesh_kept),
     );
     let store = tuile_storage_foyer::default_cache_dir()
         .join(format!("{}-offscreen", host.identity().store));
@@ -593,6 +595,7 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
     });
     let (requests, queue) = std::sync::mpsc::channel();
     let config = ViewerConfig {
+        ground_mesh: crate::ground_mesh::chosen(None, crate::native::ground_mesh_kept),
         // Driven through its own entries, not through a frame host.
         frame_host: None,
         controller: tuile_camera::CameraController::new(
