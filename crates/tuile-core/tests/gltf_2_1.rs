@@ -1128,3 +1128,248 @@ fn a_bounding_volume_without_its_shape_is_no_bound() {
     assert_eq!(content.meshes.len(), 1);
     assert!(content.meshes[0].bound.is_none());
 }
+
+/// One triangle whose `POSITION` is held in `component_type`, with `bytes` as
+/// its three vertices.
+///
+/// No public asset holds a POSITION in any of glTF 2.1's five new component
+/// types, so these are written here rather than read from the asset set: a
+/// crafted asset proves a *reader's* behaviour, which is what is being
+/// asserted, and it is reviewable as text instead of as a binary blob in the
+/// history.
+fn triangle_positions_of(component_type: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut bin = bytes.to_vec();
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let idx_offset = bin.len();
+    for i in &INDICES {
+        bin.extend_from_slice(&i.to_le_bytes());
+    }
+    let json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": component_type, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
+    glb(&json, &bin)
+}
+
+/// `float16` (5131) positions are read, and read as the halves they are.
+///
+/// glTF 2.1 adds the component type; its mesh-attribute table does not list
+/// it for POSITION, so this is a file a conforming producer would not write.
+/// A reader still has to answer it, because the accessor schema allows it and
+/// a tile is a stranger's bytes.
+#[test]
+fn half_precision_positions_are_read() {
+    let halves: Vec<u8> = POSITIONS
+        .iter()
+        .flatten()
+        .flat_map(|c| half::f16::from_f32(*c).to_le_bytes())
+        .collect();
+    let bytes = triangle_positions_of(5131, &halves);
+
+    let content = decode(&bytes, &hints()).expect("half-precision positions are not a refusal");
+    assert_eq!(content.meshes.len(), 1);
+    // glTF's Y-up becomes the tileset's Z-up: (x, y, z) -> (x, -z, y). The
+    // longest edge of this triangle is three metres whichever way it is held.
+    let reach = content.meshes[0]
+        .positions
+        .iter()
+        .map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt())
+        .fold(0.0f32, f32::max);
+    assert!(
+        (reach - 3.0).abs() < 0.01,
+        "half precision holds three metres to better than a centimetre: {reach}"
+    );
+}
+
+/// `float64` (5130) positions are read.
+#[test]
+fn double_precision_positions_are_read() {
+    let doubles: Vec<u8> = POSITIONS
+        .iter()
+        .flatten()
+        .flat_map(|c| f64::from(*c).to_le_bytes())
+        .collect();
+    let bytes = triangle_positions_of(5130, &doubles);
+
+    let content = decode(&bytes, &hints()).expect("double-precision positions are not a refusal");
+    assert_eq!(content.meshes.len(), 1);
+    assert_eq!(content.meshes[0].positions.len(), 3);
+}
+
+/// `int32` (5124) positions are read.
+#[test]
+fn thirty_two_bit_integer_positions_are_read() {
+    let ints: Vec<u8> = POSITIONS
+        .iter()
+        .flatten()
+        .flat_map(|c| (*c as i32).to_le_bytes())
+        .collect();
+    let bytes = triangle_positions_of(5124, &ints);
+
+    let content = decode(&bytes, &hints()).expect("32-bit integer positions are not a refusal");
+    assert_eq!(content.meshes.len(), 1);
+}
+
+/// `int64` and `uint64` positions are not drawn, and do not take the tile
+/// down either.
+///
+/// An f32 vertex cannot hold a 64-bit integer coordinate, and narrowing one
+/// silently is the jitter this project's precision protocol exists to avoid.
+/// The primitive is skipped; a tile that holds another primitive still draws
+/// it.
+#[test]
+fn sixty_four_bit_integer_positions_are_skipped_not_fatal() {
+    for component_type in [5134u32, 5135] {
+        let wide: Vec<u8> = POSITIONS
+            .iter()
+            .flatten()
+            .flat_map(|c| (*c as i64).to_le_bytes())
+            .collect();
+        let bytes = triangle_positions_of(component_type, &wide);
+
+        let content = decode(&bytes, &hints()).expect("a 64-bit integer position is not a refusal");
+        assert!(
+            content.meshes.is_empty(),
+            "component type {component_type} is not narrowed into f32 behind the caller's back"
+        );
+    }
+}
+
+/// A quantized `TANGENT` does not take the tile down.
+///
+/// Nothing in tuile reads tangents; what matters is that the glTF reader
+/// answers the attribute instead of falling into `unreachable!()` on its
+/// component type, which is what it did.
+#[test]
+fn a_quantized_tangent_does_not_take_the_tile_down() {
+    let (mut bin, idx_offset) = triangle_bin();
+    let tangent_offset = bin.len();
+    for _ in 0..3 {
+        for v in [0i16, 32767, 0, 32767] {
+            bin.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0, "TANGENT": 2 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": tangent_offset, "byteLength": 24 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+            { "bufferView": 2, "componentType": 5122, "count": 3, "type": "VEC4",
+              "normalized": true },
+        ],
+    });
+    let bytes = glb(&json, &bin);
+
+    let content = decode(&bytes, &hints()).expect("a quantized tangent is not a refusal");
+    assert_eq!(content.meshes.len(), 1);
+    assert_eq!(content.meshes[0].positions.len(), 3);
+}
+
+/// A WebP base colour is read, and read because of what the bytes are.
+///
+/// `EXT_texture_webp` is core at glTF 2.1, which means a 2.1 asset may put a
+/// WebP image in `images` with no extension declared at all. tuile reads the
+/// format from the bytes rather than from `mimeType`, so this works whatever
+/// the asset claims -- and that is the point: a producer that writes
+/// `image/png` over WebP bytes still gets its texture.
+#[test]
+fn a_webp_base_colour_is_read() {
+    // The smallest lossy WebP: a RIFF container around a VP8 keyframe for one
+    // opaque pixel. Written here because no public glTF 2.1 asset carries one
+    // in a glb.
+    let webp = webp_pixel();
+    let (mut bin, idx_offset) = triangle_bin();
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let image_offset = bin.len();
+    bin.extend_from_slice(&webp);
+
+    for claimed in ["image/webp", "image/png"] {
+        let json = serde_json::json!({
+            "asset": asset_2_1(),
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "indices": 1,
+                "material": 0,
+            }]}],
+            "materials": [{ "pbrMetallicRoughness": {
+                "baseColorTexture": { "index": 0 }
+            }}],
+            "textures": [{ "source": 0 }],
+            "images": [{ "bufferView": 2, "mimeType": claimed }],
+            "buffers": [{ "byteLength": bin.len() }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+                { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+                { "buffer": 0, "byteOffset": image_offset, "byteLength": webp.len() },
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+                { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+            ],
+        });
+        let bytes = glb(&json, &bin);
+
+        let content = decode(&bytes, &hints()).expect("a WebP base colour is not a refusal");
+        assert_eq!(content.meshes.len(), 1, "claimed as {claimed}");
+        assert_eq!(
+            content.textures.len(),
+            1,
+            "the WebP is read whatever the asset claims it is: {claimed}"
+        );
+        assert!(
+            content.meshes[0].material.base_color_texture.is_some(),
+            "and the material points at it: {claimed}"
+        );
+    }
+}
+
+/// A two-by-two opaque square, as a lossless WebP.
+///
+/// Encoded here rather than written out by hand: a hand-written VP8 stream
+/// that does not decode would make this test assert that WebP is *refused*,
+/// which is the opposite of what it is for.
+fn webp_pixel() -> Vec<u8> {
+    let pixels: Vec<u8> = std::iter::repeat_n([200u8, 120, 60, 255], 4)
+        .flatten()
+        .collect();
+    let mut out = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut out)
+        .encode(&pixels, 2, 2, image::ExtendedColorType::Rgba8)
+        .expect("a two-by-two square encodes as lossless WebP");
+    out
+}
