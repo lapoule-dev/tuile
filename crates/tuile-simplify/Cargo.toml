@@ -1,0 +1,21 @@
+[package]
+name = "tuile-simplify"
+description = "A grid of heights as a triangulated irregular network, to a stated error"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+# Nothing. The arithmetic is integer edge functions and one determinant, and
+# a crate with no dependencies compiles to wasm by not having the question.
+[dependencies]
+
