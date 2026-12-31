@@ -101,6 +101,7 @@ pub fn to_decoded_with(
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions,
             normals,
             // The mesh states its own tile coordinates, so they are used rather
@@ -1324,6 +1325,7 @@ pub fn fill_content(
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions,
             normals: Some(normals),
             uvs: Some(uvs),
@@ -1499,6 +1501,7 @@ pub fn globe_shell(colour: [f32; 4]) -> DecodedTileContent {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions,
             normals: Some(normals),
             uvs: Some(uvs),

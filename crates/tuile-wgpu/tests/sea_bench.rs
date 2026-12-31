@@ -26,6 +26,7 @@ fn quad(water: Option<WaterMask>) -> DecodedTileContent {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions: vec![[-s, s, 0.0], [s, s, 0.0], [-s, -s, 0.0], [s, -s, 0.0]],
             normals: Some(vec![[0.0, 0.0, 1.0]; 4]),
             uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]),

@@ -672,6 +672,7 @@ mod tests {
             withheld_drape: None,
             copyright: None,
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions,
                 normals: None,
                 uvs: Some(uvs),

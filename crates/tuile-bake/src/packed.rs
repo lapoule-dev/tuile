@@ -207,6 +207,7 @@ impl Packed {
 
         let textured = baked.texture.is_some();
         let mesh = DecodedMesh {
+            bound: None,
             positions: f32x3(&baked.positions),
             normals: (!baked.normals.is_empty()).then(|| f32x3(&baked.normals)),
             uvs: (!baked.uvs.is_empty()).then(|| f32x2(&baked.uvs)),

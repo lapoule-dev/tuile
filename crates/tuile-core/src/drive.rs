@@ -598,6 +598,7 @@ mod tests {
         let mesh = DecodedTileContent {
             points: Vec::new(),
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions: vec![[1.0, 2.0, 3.0]; 5],
                 normals: None,
                 uvs: Some(vec![[0.5; 2]; 5]),

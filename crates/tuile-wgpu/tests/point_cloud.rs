@@ -43,6 +43,7 @@ fn ground(half: f32) -> DecodedTileContent {
     let mut content = DecodedTileContent::of_points(cloud(&[]), ORIGIN);
     content.points.clear();
     content.meshes.push(DecodedMesh {
+        bound: None,
         positions: vec![
             [0.0, -half, -half],
             [0.0, half, -half],

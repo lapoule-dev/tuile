@@ -752,6 +752,7 @@ mod tests {
         Arc::new(DecodedTileContent {
             points: Vec::new(),
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions,
                 normals: None,
                 uvs: None,

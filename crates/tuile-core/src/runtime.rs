@@ -2848,6 +2848,7 @@ mod tests {
         let content = |positions: Vec<[f32; 3]>, indices: Vec<u32>| DecodedTileContent {
             points: Vec::new(),
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions,
                 normals: None,
                 uvs: None,
@@ -4343,6 +4344,7 @@ mod tests {
         let content = || DecodedTileContent {
             points: Vec::new(),
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
                 normals: None,
                 uvs: None,

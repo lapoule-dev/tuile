@@ -1598,13 +1598,31 @@ fn bounds_of(
     let ways = glam::DMat3::from_cols(east, up.cross(east), up);
     let there = ways.transpose() * glam::Mat3::from_mat4(transform).as_dmat3();
     let moved = ways.transpose() * transform.w_axis.truncate().as_dvec3();
-    let (low, high) = meshes
+    // What the asset declared, where every mesh declared something, and the
+    // vertices otherwise.
+    //
+    // Eight corners a mesh instead of every vertex: a tile of a hundred
+    // thousand vertices is bounded by reading none of them. All or nothing,
+    // because a union over the meshes that declared a volume does not cover
+    // the ones that did not -- and a box that does not cover its geometry is
+    // geometry culled while it is on screen.
+    let declared: Option<Vec<[f32; 3]>> = meshes
         .iter()
-        .flat_map(|m| m.positions.iter())
-        .map(|p| there * glam::Vec3::from(*p).as_dvec3() + moved)
-        .fold(None, |held: Option<(DVec3, DVec3)>, p| {
-            Some(held.map_or((p, p), |(low, high)| (low.min(p), high.max(p))))
-        })?;
+        .map(|m| m.bound.map(|b| b.corners()))
+        .collect::<Option<Vec<_>>>()
+        .filter(|all| !all.is_empty())
+        .map(|all| all.into_iter().flatten().collect());
+    let widen = |held: Option<(DVec3, DVec3)>, p: [f32; 3]| {
+        let p = there * glam::Vec3::from(p).as_dvec3() + moved;
+        Some(held.map_or((p, p), |(low, high)| (low.min(p), high.max(p))))
+    };
+    let (low, high) = match declared {
+        Some(corners) => corners.into_iter().fold(None, widen),
+        None => meshes
+            .iter()
+            .flat_map(|m| m.positions.iter().copied())
+            .fold(None, widen),
+    }?;
     let half = (high - low) / 2.0;
     Some(tuile_core::math::Obb {
         center: origin + ways * ((low + high) / 2.0),
@@ -2650,6 +2668,7 @@ mod tests {
             "the layout every pipeline binds"
         );
         let mesh = DecodedMesh {
+            bound: None,
             positions: vec![[0.0; 3]; 7],
             normals: None,
             uvs: None,

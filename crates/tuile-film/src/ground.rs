@@ -846,6 +846,7 @@ mod tests {
             }
         }
         let mesh = DecodedMesh {
+            bound: None,
             positions,
             normals: None,
             uvs: Some(uvs),
