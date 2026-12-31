@@ -75,6 +75,36 @@ use crate::path::Path;
 
 /// The operators of the language's design (sections 4, 4b, 5 and 5b) that
 /// this version does not evaluate.
+///
+/// Two of them were held back for wanting a reading order that
+/// [`Expr::at`] — pure, and read at any instant in any order — was thought
+/// not to have. One of them does not:
+///
+/// - **`retime`** is function composition and nothing more: `of.at(by.at(t))`,
+///   an argument read on a clock the scene remaps. It is pure, it is read at
+///   any instant in any order, and its range is its argument's — the image of
+///   part of a domain is inside the image of all of it. It wants no new
+///   machinery, only a decision about how it meets the shown clock's own
+///   remapping (`time.settle_s`), which is the author's to make before it
+///   lands.
+///
+/// - **`pursue`** does carry state. A value that chases another with a lag
+///   is an ordinary differential equation, so with a stated start it IS a
+///   function of time and deterministic in the mathematical sense; what it
+///   is not is *readable at an instant*. Its value at one second depends on
+///   every second before it, so reading it costs the whole history, and two
+///   hosts that integrate it differently draw different pictures. That
+///   matters here in particular: a film is rendered in parts, in parallel,
+///   and joined — a part beginning at the ten-thousandth picture would have
+///   to integrate the ten thousand before it, or draw something the whole
+///   film does not.
+///
+///   It can be made deterministic, and only one way: the step is stated on
+///   the **scene's** clock rather than taken from the picture's rate, so the
+///   sequence integrated is a function of the scene alone and every host,
+///   every part and every rate walk the same steps. What that costs — the
+///   history every part must walk before its first picture — is the price,
+///   and it is the author's call whether to pay it.
 pub const LATER_OPERATORS: &[&str] = &[
     "of",
     "previous",
@@ -952,7 +982,7 @@ impl<'de, V: ExprValue> Deserialize<'de> for Expr<V> {
 }
 
 /// The operators read where a number, an angle or a triple is, in the
-/// order the reader tells them apart by ([`crate::decode`] knows at most
+/// order the reader tells them apart by (the reader knows at most
 /// four). `ExprPlace` reads `keys` alone: summing two places or scaling
 /// one has no meaning on an ellipsoid, and a share of the way between two
 /// is what `keys` already gives.
