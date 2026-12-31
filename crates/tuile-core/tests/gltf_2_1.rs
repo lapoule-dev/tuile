@@ -386,7 +386,7 @@ fn a_quantized_uv_set_is_read() {
 
 /// Two triangles under two nodes, one of which `visible` marks.
 fn two_nodes(asset: serde_json::Value, second_visible: bool) -> Vec<u8> {
-    let bin = triangle_bin();
+    let (bin, idx_offset) = triangle_bin();
     let json = serde_json::json!({
         "asset": asset,
         "scene": 0,
@@ -402,8 +402,8 @@ fn two_nodes(asset: serde_json::Value, second_visible: bool) -> Vec<u8> {
         }]}],
         "buffers": [{ "byteLength": bin.len() }],
         "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
-            { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
         ],
         "accessors": [
             { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
@@ -466,7 +466,7 @@ fn an_invisible_node_is_not_drawn_once_the_asset_asks_for_2_1() {
 /// Visibility is inherited: a child of an invisible node is not drawn either.
 #[test]
 fn visibility_is_inherited_by_the_subtree() {
-    let bin = triangle_bin();
+    let (bin, idx_offset) = triangle_bin();
     let json = serde_json::json!({
         "asset": asset_2_1(),
         "scene": 0,
@@ -481,8 +481,8 @@ fn visibility_is_inherited_by_the_subtree() {
         }]}],
         "buffers": [{ "byteLength": bin.len() }],
         "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
-            { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
         ],
         "accessors": [
             { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
@@ -509,7 +509,7 @@ fn the_uv_set_read_is_the_one_the_material_asks_for() {
         .iter()
         .flat_map(|v| v.to_le_bytes())
         .collect();
-    let mut bin = triangle_bin();
+    let (mut bin, idx_offset) = triangle_bin();
     let uv_offset = bin.len();
     bin.extend_from_slice(&uv);
 
@@ -530,8 +530,8 @@ fn the_uv_set_read_is_the_one_the_material_asks_for() {
         }],
         "buffers": [{ "byteLength": bin.len() }],
         "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
-            { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
             { "buffer": 0, "byteOffset": uv_offset, "byteLength": uv.len() },
         ],
         "accessors": [
