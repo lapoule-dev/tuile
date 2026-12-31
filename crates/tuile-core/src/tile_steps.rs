@@ -164,6 +164,12 @@ impl TileSteps {
     pub fn sample_spacing_m(&self) -> Option<f64> {
         self.sample_spacing_m
     }
+
+    /// The geometric error (metres) of a tile at `level` built on this
+    /// declaration: [`grid_geometric_error`] of the steps it gives there.
+    pub fn geometric_error(&self, level: u32) -> f64 {
+        grid_geometric_error(level, self.at(level))
+    }
 }
 
 /// What a tile whose mesh is a grid of `vertices_per_side²` vertices costs a
@@ -190,6 +196,29 @@ pub fn grid_mesh_cost(vertices_per_side: u64) -> crate::budget::cost::Cost {
 /// (two root tiles, each 180° a side), metres.
 pub fn tile_side_m(level: u32) -> f64 {
     std::f64::consts::PI * WGS84_A / 2f64.powi(level.min(62) as i32)
+}
+
+/// The geometric error (metres) of a tile at `level` whose grid takes
+/// `steps` along its side: a quarter of the distance between two of its
+/// vertices.
+///
+/// **A quarter of the spacing** is the convention every quantized-mesh
+/// terrain is authored under, and the quantity it stands for is real: a grid
+/// of samples cannot show relief shorter than its own spacing, and what it
+/// misses between two samples is about a quarter of that distance on the
+/// terrain it was measured over.
+///
+/// The one thing the convention usually leaves out is the grid. A level's
+/// error is written as if every tile took 64 steps a side — the 65 × 65
+/// heightmap the format grew up with — so two sources laying 76 and 152
+/// steps at one level are priced alike, and the denser of the two is
+/// refined as though it were the sparser. It is not: 152 steps at a level
+/// put a vertex exactly where 76 steps one level deeper would, so a tile of
+/// it already carries the detail the level below would have been asked for.
+/// Hence the steps, by level, from the source's own declaration
+/// ([`TileSteps::at`]).
+pub fn grid_geometric_error(level: u32, steps: u32) -> f64 {
+    0.25 * tile_side_m(level) / f64::from(steps.max(1))
 }
 
 /// The samples `spacing` metres apart across a tile at `level`, rounded
@@ -340,6 +369,41 @@ mod tests {
             true,
         );
         assert!(default >= surface.gpu.0);
+    }
+
+    /// A tile's error is a quarter of its own vertex spacing, so a level's
+    /// error is a function of the grid and not of the level alone: 152 steps
+    /// at a level are the same spacing — and the same error — as 76 steps
+    /// one level deeper, which is why refining the denser of the two buys
+    /// detail it already has.
+    #[test]
+    fn the_error_follows_the_grid_and_not_the_level_alone() {
+        for level in 0..24 {
+            assert!(
+                (grid_geometric_error(level, 152) - grid_geometric_error(level + 1, 76)).abs()
+                    < 1e-12
+            );
+            // A quarter of the spacing, which is what the convention says.
+            let spacing = tile_side_m(level) / 152.0;
+            assert!((grid_geometric_error(level, 152) - spacing / 4.0).abs() < 1e-12);
+            // Twice the steps, half the error.
+            assert!(
+                (grid_geometric_error(level, 76) / grid_geometric_error(level, 152) - 2.0).abs()
+                    < 1e-9
+            );
+        }
+        // Nought steps make no tile; it is priced as one step rather than
+        // as an infinity.
+        assert_eq!(
+            grid_geometric_error(3, 0),
+            grid_geometric_error(3, 1),
+            "no tile has nought steps"
+        );
+        // And through a declaration: the sample spacing trims the steps
+        // past level 18, so the error stops shrinking there.
+        let survey = read(r#"{"steps": 152, "sample_spacing_m": 0.5}"#).unwrap();
+        assert!((survey.geometric_error(18) - grid_geometric_error(18, 152)).abs() < 1e-12);
+        assert!((survey.geometric_error(19) - survey.geometric_error(18)).abs() < 1e-12);
     }
 
     #[test]
