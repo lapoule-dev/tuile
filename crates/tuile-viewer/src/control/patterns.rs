@@ -249,8 +249,10 @@ pub fn survey_close() -> Pattern {
     );
     // Longer than the others: a survey's tiles are one web-map request each
     // and its service paces them, so the picture takes longer to come up
-    // than a run over the world's relief does.
-    p.warm = 40.0;
+    // than a run over the world's relief does. Still inside the bound every
+    // pattern keeps — a suite nobody waits through — and a run that wants
+    // longer says so (`--warm`, `--watch`, `--idle`).
+    p.warm = 28.0;
     p
 }
 
