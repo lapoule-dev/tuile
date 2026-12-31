@@ -10918,6 +10918,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-catalogue-sources"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "image",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tuile-catalogue",
+ "tuile-cesium-ion",
+ "tuile-core",
+ "tuile-planetary",
+ "tuile-terrain",
+ "url",
+]
+
+[[package]]
 name = "tuile-cesium-ion"
 version = "0.22.0"
 dependencies = [
@@ -12031,6 +12049,7 @@ dependencies = [
  "tuile-atmosphere",
  "tuile-camera",
  "tuile-catalogue",
+ "tuile-catalogue-sources",
  "tuile-cesium-ion",
  "tuile-core",
  "tuile-extension",

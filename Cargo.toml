@@ -36,6 +36,7 @@ members = [
     "crates/tuile-simplify",
     "crates/tuile-camera",
     "crates/tuile-catalogue",
+    "crates/tuile-catalogue-sources",
     "crates/tuile-datasets",
     "crates/tuile-geoid",
     "crates/tuile-native-fetchers",
