@@ -32,6 +32,7 @@ members = [
     "crates/tuile-scene/python",
     "crates/tuile-scene/web",
     "crates/tuile-sea",
+    "crates/tuile-spz",
     "crates/tuile-server",
     "crates/tuile-simplify",
     "crates/tuile-camera",
