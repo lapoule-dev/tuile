@@ -47,7 +47,12 @@ const VIEWPORT: (f64, f64) = (960.0, 540.0);
 const SSE: f64 = 4.0;
 const BAKE_MAX: u32 = 2048;
 /// The finest terrain the made-up source has.
-const DEEPEST: u32 = 14;
+///
+/// Deep enough that division, which stops [`tuile_terrain::tree::REACH_PAST_DATA`]
+/// levels past a source's data, still reaches the levels this film's camera
+/// asks for seven hundred metres up: a frame is a many-tile frame, which is
+/// what [`a_film_is_the_pack_recorded_on_every_target`] reads it for.
+const DEEPEST: u32 = 18;
 
 struct Relief;
 
@@ -234,8 +239,19 @@ fn a_film_is_the_pack_recorded_on_every_target() {
     let packed = baked();
     let pack = tuile_pack::Pack::open(&packed.bytes).expect("a pack");
     assert_eq!(pack.scene_digest(), packed.scene);
-    let tiles = pack.frame(FRAMES).expect("the last frame").len();
+    let frame = pack.frame(FRAMES).expect("the last frame");
+    let tiles = frame.len();
     assert!(tiles > 20, "a frame of {tiles} tiles is no globe");
+    // And beside the count, the depth it is a count of: division carries on
+    // [`tuile_terrain::tree::REACH_PAST_DATA`] levels past the source's data and
+    // stops there, so this is the finest tile a frame can hold. A count that
+    // falls because the tree stopped dividing earlier says so here first.
+    let deepest = frame.iter().map(|tile| u32::from(tile.level())).max();
+    assert_eq!(
+        deepest,
+        Some(DEEPEST + tuile_terrain::tree::REACH_PAST_DATA),
+        "the frame does not reach the deepest level the tree allows"
+    );
     assert_eq!(
         (sha256(&packed.bytes).as_str(), packed.bytes.len()),
         RECORDED,
