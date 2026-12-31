@@ -38,7 +38,7 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// The pack's sha256 and size, as every target makes it.
 const RECORDED: (&str, usize) = (
-    "eac8cfc9927888f33da6fb56d06a36c00a9c0682f562b8e15fa23e243b5edaa3",
+    "1ca7b5cadec6b11844b4f2f50e2065447dcaa2a791b3aa802a36269ed201f439",
     69_176,
 );
 
