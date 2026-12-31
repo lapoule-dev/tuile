@@ -25,6 +25,12 @@
 //! a little behind it, which is what a moving measurement wants anyway, and
 //! no frame ever blocks on the card to be measured.
 //!
+//! The price of never waiting is that a frame drawn while the last one's
+//! numbers are still coming back stamps nothing, so roughly every other
+//! frame carries a measurement. A mean over half the frames is still the
+//! mean; what it is not is a per-frame trace, and nothing here pretends to
+//! be one.
+//!
 //! Without [`wgpu::Features::TIMESTAMP_QUERY`] there is no query set and no
 //! measurement: [`FrameTiming::new`] answers `None`, every call is a no-op,
 //! and the timers stay empty rather than holding a made-up number.
