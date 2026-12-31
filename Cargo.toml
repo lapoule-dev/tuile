@@ -184,7 +184,7 @@ mixtrics = "0.2"
 # from its place, and neighbours stepped against each other. A git
 # dependency: crates.io refuses it, so no crate that depends on this can be
 # published there until upstream takes the change.
-gltf = { git = "https://github.com/lapoule-dev/gltf", rev = "f0bf47df8d8e555b97c3c81dd40427e7b7f40c37" }
+gltf = { git = "https://github.com/lapoule-dev/gltf", rev = "379617f7df742dd88aa63904e855331ed4b6572a" }
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 nalgebra-sparse = "0.12"
 petgraph = { version = "0.8", default-features = false }
