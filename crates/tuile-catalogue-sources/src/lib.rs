@@ -635,8 +635,11 @@ impl CatalogueSources {
     }
 }
 
-/// Whether the entry leaves part of the world to what is under it.
-fn covers_part(source: &Source) -> bool {
+/// Whether the entry leaves part of the world to what is under it: it is
+/// an overlay, it names a fallback, it keeps to a box, or it starts deeper
+/// than level 0. One that does is drawn over what is under it
+/// ([`Sources::imagery`]), never alone and never as a hole.
+pub fn covers_part(source: &Source) -> bool {
     source.kind == Kind::Overlay
         || source.fallback.is_some()
         || source.coverage.bbox.is_some()

@@ -21,6 +21,7 @@ use tuile_bake::open::Ground;
 use tuile_bake::tape::TapeBake;
 use tuile_catalogue::entry::Reader;
 use tuile_catalogue::{Catalogue, Kind, Source};
+use tuile_catalogue_sources::{asset_of as catalogue_asset, covers_part, is_survey};
 use tuile_farm::modules::RunModules;
 use tuile_farm::RunStore;
 use tuile_film::{BakedView, Hosted, SceneFilm, SceneSource};
@@ -143,11 +144,17 @@ pub async fn set_out(
     if bake.ground != Ground::Ion && stated.iter().any(|source| source.is_some()) {
         return Err("the scene names its ground's sources, and the film is asked another".into());
     }
+    // An entry the bake reads itself needs the catalogue it is read from.
+    let mut catalogued = false;
     if bake.terrain.is_none() {
         if let Some(source) = &sources.terrain {
             match relief(source, catalogue)? {
                 Named::Asset(asset) => bake.terrain = Some(asset),
                 Named::Address(url) => bake.addressed.terrain = Some(url),
+                Named::Catalogued(asset) => {
+                    bake.terrain = Some(asset);
+                    catalogued = true;
+                }
             }
         }
     }
@@ -156,8 +163,15 @@ pub async fn set_out(
             match imagery(source, catalogue)? {
                 Named::Asset(asset) => bake.imagery = Some(asset),
                 Named::Address(layer) => bake.addressed.imagery = Some(layer),
+                Named::Catalogued(asset) => {
+                    bake.imagery = Some(asset);
+                    catalogued = true;
+                }
             }
         }
+    }
+    if catalogued {
+        bake.catalogue = catalogue.cloned();
     }
     let film = match film.ground_wanted() {
         Some(wanted) => {
@@ -177,6 +191,11 @@ pub async fn set_out(
 enum Named<A> {
     Asset(i64),
     Address(A),
+    /// An entry of the catalogue the bake reads itself, by the number its
+    /// id gives ([`catalogue_asset`]): a relief surveyed from the air, an
+    /// imagery over part of the world. A film hands the bake a
+    /// [`CatalogueSources`] to answer those numbers.
+    Catalogued(i64),
 }
 
 /// The relief `source` names, `catalogue` reading its entry.
@@ -195,8 +214,13 @@ fn relief(source: &SceneSource, catalogue: Option<&Catalogue>) -> Result<Named<u
             match &entry.reader {
                 Reader::QuantizedMesh { url } => Ok(Named::Address(url.clone())),
                 Reader::AssetService { asset } => Ok(Named::Asset(*asset)),
+                // A relief surveyed from the air — a coverage service, a
+                // catalogue of scenes, a grid of files — is read by the
+                // catalogue's own sources, which the bake is given.
+                _ if is_survey(entry) => Ok(Named::Catalogued(catalogue_asset(id))),
                 _ => Err(format!(
-                    "the catalogue's {id:?}: a relief a film reads from a `layer.json` or an asset"
+                    "the catalogue's {id:?}: a relief a film reads from a `layer.json`, an asset, \
+                     or a survey of the ground"
                 )
                 .into()),
             }
@@ -229,11 +253,12 @@ fn imagery(
             if !matches!(entry.kind, Kind::Imagery | Kind::Map) {
                 return Err(format!("the catalogue's {id:?} is no imagery").into());
             }
-            if entry.fallback.is_some() || entry.coverage.bbox.is_some() {
-                return Err(format!(
-                    "the catalogue's {id:?} covers part of the world: a film draws one imagery, over all of it"
-                )
-                .into());
+            // An imagery of one country, or of any part of the world, is
+            // read by the catalogue's own sources: there it is drawn as a
+            // layer over the imagery under it, and where it stops that one
+            // shows. Never a hole.
+            if covers_part(entry) {
+                return Ok(Named::Catalogued(catalogue_asset(id)));
             }
             let latest = entry
                 .date
@@ -368,11 +393,12 @@ id = "example.survey"
 name = "Survey relief"
 kind = "terrain"
 reader = "file-grid"
-template = "https://s.example.org/{x}_{y}.tif"
+template = "https://s.example.org/{e}_{n}.tif"
 crs = 2154
-square_m = 1000.0
+square_size = 1000.0
+elevation_encoding = "geotiff"
 vertical_datum = "ellipsoid"
-bbox = { west = 2.0, south = 42.4, east = 3.2, north = 42.9 }
+bbox = [2.0, 42.4, 3.2, 42.9]
 zoom = [12, 18]
 licence = "etalab-2.0"
 attribution = "(c) Survey"
@@ -384,7 +410,7 @@ kind = "imagery"
 reader = "tile-template"
 template = "https://o.example.org/{z}/{x}/{y}.jpg"
 crs = 3857
-bbox = { west = -5.3, south = 41.2, east = 9.7, north = 51.2 }
+bbox = [-5.3, 41.2, 9.7, 51.2]
 zoom = [0, 19]
 licence = "etalab-2.0"
 attribution = "(c) National ortho"

@@ -34,6 +34,7 @@ pub mod addressed;
 pub mod bake;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod by_index_tests;
+mod catalogued;
 #[cfg(not(target_arch = "wasm32"))]
 mod globe;
 #[cfg(not(target_arch = "wasm32"))]

@@ -57,6 +57,9 @@ tuile-atmosphere = { version = "0.22.0", path = "../tuile-atmosphere", features 
 tuile-scene = { version = "0.22.0", path = "../tuile-scene" }
 # A scene's sources named by a catalogue's entries (`scene::set_out`).
 tuile-catalogue = { version = "0.22.0", path = "../tuile-catalogue" }
+# Those entries as a globe's sources: a surveyed relief and an imagery over
+# part of the world, which the bake reads through them (`scene`).
+tuile-catalogue-sources = { version = "0.22.0", path = "../tuile-catalogue-sources" }
 tuile-tape = { version = "0.22.0", path = "../tuile-tape" }
 tuile-farm = { version = "0.22.0", path = "../tuile-farm" }
 # A scene's camera module: found by its digest in the run, then by its

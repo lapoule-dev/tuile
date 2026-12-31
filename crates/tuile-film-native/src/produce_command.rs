@@ -830,6 +830,7 @@ pub async fn run(
         },
         substitute: None,
         sources: None,
+        catalogue: None,
         addressed: Default::default(),
         detail: Vec::new(),
     };

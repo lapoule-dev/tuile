@@ -57,6 +57,13 @@ pub struct TapeBake {
     /// A pack is named by those numbers, which are the host's to keep apart
     /// from any other source's. `None`: `ground`'s.
     pub sources: Option<crate::SourcesHandle>,
+    /// The catalogue a scene names its sources in, when any of them is one
+    /// the bake reads itself: a relief surveyed from the air, an imagery
+    /// over part of the world ([`crate::catalogued`]). Its entries are
+    /// asked for by the numbers their ids give, and every other number
+    /// goes to the sources under it. `None`: the bake is the one it always
+    /// was.
+    pub catalogue: Option<tuile_catalogue::Catalogue>,
     /// A relief and an imagery named by their addresses, in place of the
     /// numbers above ([`crate::addressed`]): what a scene names by `url`,
     /// by `tiles` or by a catalogue entry. Each is asked for by a number of
@@ -224,6 +231,7 @@ impl TapeBake {
             config.sources = Some(sources.clone());
         }
         self.address(&mut config);
+        self.catalogued(&mut config);
         // The far tiles' substitute and its rule, set before the digest.
         if let Some(substitute) = &self.substitute {
             config = config.with_substitute(substitute.source.clone(), substitute.rule());
@@ -279,6 +287,22 @@ impl TapeBake {
             open_imagery.map(|handle| handle.0),
         );
         config.sources = Some(crate::globe::SourcesHandle(std::sync::Arc::new(addressed)));
+    }
+
+    /// The catalogue's entries as sources over what `config` already has,
+    /// when the bake is given a catalogue: see [`crate::catalogued`].
+    fn catalogued(&self, config: &mut GlobeConfig) {
+        use crate::addressed::Under;
+        let Some(catalogue) = &self.catalogue else {
+            return;
+        };
+        let under = match &config.sources {
+            Some(host) => Under::Host(std::sync::Arc::clone(&host.0)),
+            None => Under::Ion(self.token.clone()),
+        };
+        config.sources = Some(crate::globe::SourcesHandle(std::sync::Arc::new(
+            crate::catalogued::Catalogued::new(catalogue.clone(), under, self.cache_dir.clone()),
+        )));
     }
 
     /// The tile store's layers this bake's tiles live in: the terrain's, and
@@ -575,6 +599,7 @@ mod tests {
             night: Default::default(),
             substitute: None,
             sources: None,
+            catalogue: None,
             addressed: Default::default(),
             detail: Vec::new(),
         }

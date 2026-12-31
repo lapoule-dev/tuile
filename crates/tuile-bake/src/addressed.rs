@@ -94,13 +94,54 @@ pub(crate) fn terrain_layer(asset: i64) -> tuile_tile_server::LayerDef {
     }
 }
 
-/// What answers for the numbers the addresses do not name.
+/// What answers for the numbers a wrapper's own sources do not name: the
+/// addressed ones' ([`AddressedSources`]) and the catalogue's
+/// ([`crate::catalogued::Catalogued`]).
 #[derive(Clone)]
 pub(crate) enum Under {
     /// The host's own sources.
     Host(Arc<dyn Sources>),
     /// ion's, with this token. Never logged.
     Ion(String),
+}
+
+impl Under {
+    /// What it names, ready to ask: the host's sources as they are, or
+    /// ion's made with `http` and the token — which is never logged.
+    pub(crate) async fn resolved(
+        &self,
+        http: &Arc<NativeHttp>,
+    ) -> Result<Arc<dyn Sources>, String> {
+        Ok(match self {
+            Under::Host(sources) => Arc::clone(sources),
+            Under::Ion(token) => {
+                if token.trim().is_empty() {
+                    return Err("a source of the service needs a token, and none is given".into());
+                }
+                Arc::new(tuile_cesium_ion::IonSources::new(
+                    Arc::clone(http),
+                    Arc::clone(http),
+                    token.clone(),
+                ))
+            }
+        })
+    }
+}
+
+/// The bake's transport: pooled, cached, patient — a bake is all or
+/// nothing (see `RetryConfig::patient`).
+pub(crate) async fn bake_http(cache_dir: &Option<PathBuf>) -> Result<Arc<NativeHttp>, String> {
+    let transport = TransportConfig {
+        retry: RetryConfig::patient(),
+        ..match cache_dir {
+            Some(dir) => TransportConfig::at(dir),
+            None => TransportConfig::at(tuile_native_fetchers::default_cache_dir()),
+        }
+    };
+    NativeHttp::with_transport(transport)
+        .await
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
 }
 
 /// The addressed sources, over `under`.
@@ -130,42 +171,16 @@ impl AddressedSources {
         }
     }
 
-    /// The bake's transport: pooled, cached, patient — a bake is all or
-    /// nothing (see `RetryConfig::patient`).
     async fn http(&self) -> Result<Arc<NativeHttp>, String> {
         self.http
-            .get_or_try_init(|| async {
-                let transport = TransportConfig {
-                    retry: RetryConfig::patient(),
-                    ..match &self.cache_dir {
-                        Some(dir) => TransportConfig::at(dir),
-                        None => TransportConfig::at(tuile_native_fetchers::default_cache_dir()),
-                    }
-                };
-                NativeHttp::with_transport(transport)
-                    .await
-                    .map(Arc::new)
-                    .map_err(|e| e.to_string())
-            })
+            .get_or_try_init(|| async { bake_http(&self.cache_dir).await })
             .await
             .cloned()
     }
 
     async fn under(&self) -> Result<Arc<dyn Sources>, String> {
-        Ok(match &self.under {
-            Under::Host(sources) => Arc::clone(sources),
-            Under::Ion(token) => {
-                if token.trim().is_empty() {
-                    return Err("a source of the service needs a token, and none is given".into());
-                }
-                let http = self.http().await?;
-                Arc::new(tuile_cesium_ion::IonSources::new(
-                    Arc::clone(&http),
-                    http,
-                    token.clone(),
-                ))
-            }
-        })
+        let http = self.http().await?;
+        self.under.resolved(&http).await
     }
 }
 

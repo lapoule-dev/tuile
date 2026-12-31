@@ -1015,6 +1015,7 @@ mod tests {
             night: Default::default(),
             substitute: None,
             sources: None,
+            catalogue: None,
             addressed: Default::default(),
             detail: Vec::new(),
         }
