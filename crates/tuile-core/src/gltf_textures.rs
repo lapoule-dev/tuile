@@ -148,15 +148,11 @@ fn sources(json: &serde_json::Value, index: usize) -> Vec<usize> {
 /// Reads the base-colour textures of `doc`'s materials. `glb` is the file
 /// `doc` was read from; `plan` says which block formats the consumer holds.
 pub(crate) fn read(
-    glb: &[u8],
+    json: &serde_json::Value,
     doc: &gltf::Document,
     buffers: &[gltf::buffer::Data],
     plan: StoredPlan,
 ) -> Result<Textures, ContentError> {
-    let chunk = gltf::Glb::from_slice(glb)?;
-    let json: serde_json::Value =
-        serde_json::from_slice(&chunk.json).map_err(|_| ContentError::Malformed("glTF JSON"))?;
-
     let mut out = Textures::default();
     // Per image: the slot it was given, or what it was refused for.
     let mut images: HashMap<usize, Result<usize, TextureError>> = HashMap::new();
@@ -173,7 +169,7 @@ pub(crate) fn read(
             out.material_slots.push(*slot);
             continue;
         }
-        let candidates = sources(&json, texture);
+        let candidates = sources(json, texture);
         let mut first_error = None;
         let mut slot = None;
         for image in candidates {
