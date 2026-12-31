@@ -12,6 +12,320 @@ from typing import Literal
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
 
+Degrees: TypeAlias = float
+"""
+An angle in degrees: any finite number, read modulo a turn, interpolated
+the short way round.
+"""
+
+
+Ease: TypeAlias = Literal['linear', 'smooth', 'pass', 'step']
+"""
+How a key's value leaves it for the next key's.
+
+- ``Literal['linear']``: At a constant rate: the speed changes at once at each key. The ease of a key that writes none.
+
+- ``Literal['smooth']``: Starts at rest and comes to rest at the next key (a cubic with no slope at either end).
+
+- ``Literal['pass']``: Through the key without stopping: a monotone cubic (Fritsch and Carlson, 1980), whose speed carries across a key between two `pass` stretches and whose value never leaves the interval between two neighbouring keys. A key that is not between two `pass` stretches, and the first and the last key, are passed at rest.
+
+- ``Literal['step']``: Holds the key's value and cuts to the next one at its time.
+"""
+
+
+KeyAngle: TypeAlias = tuple[float, Degrees] | tuple[float, Degrees, Ease]
+"""
+One key: `[time, value]`, or `[time, value, ease]`.
+
+- ``tuple[float, Degrees]``: `[time, value]`: seconds on the part's clock, then the value, left linearly for the next key.
+
+- ``tuple[float, Degrees, Ease]``: `[time, value, ease]`: the value, left for the next key as the ease says.
+"""
+
+
+class KeysAngle(TypedDict, closed=True):
+    """
+    The `keys` operator: keys whose times strictly increase, at least one.
+    """
+    keys: list[KeyAngle]
+    """
+    `[time, value]` or `[time, value, ease]`: seconds on the part's
+    clock, the value, and how it leaves for the next key (`linear` when
+    none is written).
+    """
+
+
+class AddNumber(TypedDict, closed=True):
+    """
+    The `add` operator: two arguments or more, summed number by number at
+    every instant. An angle sums as it is written — the short way round is
+    for moving between two angles, not for adding them.
+    """
+    add: list[ExprNumber]
+
+
+KeyNumber: TypeAlias = tuple[float, float] | tuple[float, float, Ease]
+"""
+One key: `[time, value]`, or `[time, value, ease]`.
+
+- ``tuple[float, float]``: `[time, value]`: seconds on the part's clock, then the value, left linearly for the next key.
+
+- ``tuple[float, float, Ease]``: `[time, value, ease]`: the value, left for the next key as the ease says.
+"""
+
+
+class KeysNumber(TypedDict, closed=True):
+    """
+    The `keys` operator: keys whose times strictly increase, at least one.
+    """
+    keys: list[KeyNumber]
+    """
+    `[time, value]` or `[time, value, ease]`: seconds on the part's
+    clock, the value, and how it leaves for the next key (`linear` when
+    none is written).
+    """
+
+
+LerpArgsNumber = TypedDict(
+    'LerpArgsNumber',
+    {
+        'from': ExprNumber,
+        'to': ExprNumber,
+        'by': ExprNumber,
+    },
+    closed=True,
+)
+"""
+`lerp`'s arguments. "Between" is the value's own: an angle goes the
+short way round, a triple channel by channel, a number straight.
+"""
+
+
+class LerpNumber(TypedDict, closed=True):
+    """
+    The `lerp` operator: two values and the share of the way between them.
+    """
+    lerp: LerpArgsNumber
+
+
+class MulArgsNumber(TypedDict, closed=True):
+    """
+    `mul`'s arguments. The factor is a number whatever the value is: an
+    angle times an angle has no meaning, an angle times a number has.
+    """
+    of: ExprNumber
+    """
+    The value multiplied.
+    """
+    by: ExprNumber
+    """
+    What it is multiplied by, on the same clock.
+    """
+
+
+class MulNumber(TypedDict, closed=True):
+    """
+    The `mul` operator: a value and the number it is multiplied by.
+    """
+    mul: MulArgsNumber
+
+
+ExprNumber: TypeAlias = float | KeysNumber | AddNumber | MulNumber | LerpNumber
+"""
+A property's value: a constant, or a function of the part's clock.
+
+- ``float``: A literal.
+
+- ``KeysNumber``: `{ keys: [[time, value], …] }`.
+
+- ``AddNumber``: `{ add: [a, b, …] }`: its arguments summed, number by number.
+
+- ``MulNumber``: `{ mul: { of: a, by: n } }`: a value times a number.
+
+- ``LerpNumber``: `{ lerp: { from: a, to: b, by: s } }`: a share of the way from one value to another.
+"""
+
+
+LerpArgsAngle = TypedDict(
+    'LerpArgsAngle',
+    {
+        'from': ExprAngle,
+        'to': ExprAngle,
+        'by': ExprNumber,
+    },
+    closed=True,
+)
+"""
+`lerp`'s arguments. "Between" is the value's own: an angle goes the
+short way round, a triple channel by channel, a number straight.
+"""
+
+
+class LerpAngle(TypedDict, closed=True):
+    """
+    The `lerp` operator: two values and the share of the way between them.
+    """
+    lerp: LerpArgsAngle
+
+
+class MulArgsAngle(TypedDict, closed=True):
+    """
+    `mul`'s arguments. The factor is a number whatever the value is: an
+    angle times an angle has no meaning, an angle times a number has.
+    """
+    of: ExprAngle
+    """
+    The value multiplied.
+    """
+    by: ExprNumber
+    """
+    What it is multiplied by, on the same clock.
+    """
+
+
+class MulAngle(TypedDict, closed=True):
+    """
+    The `mul` operator: a value and the number it is multiplied by.
+    """
+    mul: MulArgsAngle
+
+
+ExprAngle: TypeAlias = Degrees | KeysAngle | AddAngle | MulAngle | LerpAngle
+"""
+A property's value: a constant, or a function of the part's clock.
+
+- ``Degrees``: A literal.
+
+- ``KeysAngle``: `{ keys: [[time, value], …] }`.
+
+- ``AddAngle``: `{ add: [a, b, …] }`: its arguments summed, number by number.
+
+- ``MulAngle``: `{ mul: { of: a, by: n } }`: a value times a number.
+
+- ``LerpAngle``: `{ lerp: { from: a, to: b, by: s } }`: a share of the way from one value to another.
+"""
+
+
+class AddAngle(TypedDict, closed=True):
+    """
+    The `add` operator: two arguments or more, summed number by number at
+    every instant. An angle sums as it is written — the short way round is
+    for moving between two angles, not for adding them.
+    """
+    add: list[ExprAngle]
+
+
+class Place(TypedDict, closed=True):
+    """
+    A place: WGS 84 longitude and latitude in degrees, and a height in
+    metres above the ellipsoid.
+    """
+    lon: float
+    """
+    Degrees, east positive, -180 to 180.
+    """
+    lat: float
+    """
+    Degrees, north positive, -90 to 90.
+    """
+    height_m: float
+    """
+    Metres above the WGS 84 ellipsoid. Not above the ground: the relief
+    is a source, not known when the document is read.
+    """
+
+
+KeyPlace: TypeAlias = tuple[float, Place] | tuple[float, Place, Ease]
+"""
+One key: `[time, value]`, or `[time, value, ease]`.
+
+- ``tuple[float, Place]``: `[time, value]`: seconds on the part's clock, then the value, left linearly for the next key.
+
+- ``tuple[float, Place, Ease]``: `[time, value, ease]`: the value, left for the next key as the ease says.
+"""
+
+
+class KeysPlace(TypedDict, closed=True):
+    """
+    The `keys` operator: keys whose times strictly increase, at least one.
+    """
+    keys: list[KeyPlace]
+    """
+    `[time, value]` or `[time, value, ease]`: seconds on the part's
+    clock, the value, and how it leaves for the next key (`linear` when
+    none is written).
+    """
+
+
+LerpArgsPlace = TypedDict(
+    'LerpArgsPlace',
+    {
+        'from': ExprPlace,
+        'to': ExprPlace,
+        'by': ExprNumber,
+    },
+    closed=True,
+)
+"""
+`lerp`'s arguments. "Between" is the value's own: an angle goes the
+short way round, a triple channel by channel, a number straight.
+"""
+
+
+class LerpPlace(TypedDict, closed=True):
+    """
+    The `lerp` operator: two values and the share of the way between them.
+    """
+    lerp: LerpArgsPlace
+
+
+class MulArgsPlace(TypedDict, closed=True):
+    """
+    `mul`'s arguments. The factor is a number whatever the value is: an
+    angle times an angle has no meaning, an angle times a number has.
+    """
+    of: ExprPlace
+    """
+    The value multiplied.
+    """
+    by: ExprNumber
+    """
+    What it is multiplied by, on the same clock.
+    """
+
+
+class MulPlace(TypedDict, closed=True):
+    """
+    The `mul` operator: a value and the number it is multiplied by.
+    """
+    mul: MulArgsPlace
+
+
+ExprPlace: TypeAlias = Place | KeysPlace | AddPlace | MulPlace | LerpPlace
+"""
+A property's value: a constant, or a function of the part's clock.
+
+- ``Place``: A literal.
+
+- ``KeysPlace``: `{ keys: [[time, value], …] }`.
+
+- ``AddPlace``: `{ add: [a, b, …] }`: its arguments summed, number by number.
+
+- ``MulPlace``: `{ mul: { of: a, by: n } }`: a value times a number.
+
+- ``LerpPlace``: `{ lerp: { from: a, to: b, by: s } }`: a share of the way from one value to another.
+"""
+
+
+class AddPlace(TypedDict, closed=True):
+    """
+    The `add` operator: two arguments or more, summed number by number at
+    every instant. An angle sums as it is written — the short way round is
+    for moving between two angles, not for adding them.
+    """
+    add: list[ExprPlace]
+
+
 Colour: TypeAlias = str | tuple[float, float, float, float]
 """
 A colour (section 4, "Values"): a hex string is sRGB, as every design
@@ -81,52 +395,6 @@ Brought = TypedDict(
 """
 Something an author brings in place of a shipped part: a module and
 the arguments it is called with.
-"""
-
-
-Ease: TypeAlias = Literal['linear', 'smooth', 'pass', 'step']
-"""
-How a key's value leaves it for the next key's.
-
-- ``Literal['linear']``: At a constant rate: the speed changes at once at each key. The ease of a key that writes none.
-
-- ``Literal['smooth']``: Starts at rest and comes to rest at the next key (a cubic with no slope at either end).
-
-- ``Literal['pass']``: Through the key without stopping: a monotone cubic (Fritsch and Carlson, 1980), whose speed carries across a key between two `pass` stretches and whose value never leaves the interval between two neighbouring keys. A key that is not between two `pass` stretches, and the first and the last key, are passed at rest.
-
-- ``Literal['step']``: Holds the key's value and cuts to the next one at its time.
-"""
-
-
-KeyNumber: TypeAlias = tuple[float, float] | tuple[float, float, Ease]
-"""
-One key: `[time, value]`, or `[time, value, ease]`.
-
-- ``tuple[float, float]``: `[time, value]`: seconds on the part's clock, then the value, left linearly for the next key.
-
-- ``tuple[float, float, Ease]``: `[time, value, ease]`: the value, left for the next key as the ease says.
-"""
-
-
-class KeysNumber(TypedDict, closed=True):
-    """
-    The `keys` operator: keys whose times strictly increase, at least one.
-    """
-    keys: list[KeyNumber]
-    """
-    `[time, value]` or `[time, value, ease]`: seconds on the part's
-    clock, the value, and how it leaves for the next key (`linear` when
-    none is written).
-    """
-
-
-ExprNumber: TypeAlias = float | KeysNumber
-"""
-A property's value: a constant, or a function of the part's clock.
-
-- ``float``: A literal.
-
-- ``KeysNumber``: `{ keys: [[time, value], …] }`.
 """
 
 
@@ -282,45 +550,6 @@ A body of the author's given by a module implementing `body`.
 """
 
 
-Degrees: TypeAlias = float
-"""
-An angle in degrees: any finite number, read modulo a turn, interpolated
-the short way round.
-"""
-
-
-KeyAngle: TypeAlias = tuple[float, Degrees] | tuple[float, Degrees, Ease]
-"""
-One key: `[time, value]`, or `[time, value, ease]`.
-
-- ``tuple[float, Degrees]``: `[time, value]`: seconds on the part's clock, then the value, left linearly for the next key.
-
-- ``tuple[float, Degrees, Ease]``: `[time, value, ease]`: the value, left for the next key as the ease says.
-"""
-
-
-class KeysAngle(TypedDict, closed=True):
-    """
-    The `keys` operator: keys whose times strictly increase, at least one.
-    """
-    keys: list[KeyAngle]
-    """
-    `[time, value]` or `[time, value, ease]`: seconds on the part's
-    clock, the value, and how it leaves for the next key (`linear` when
-    none is written).
-    """
-
-
-ExprAngle: TypeAlias = Degrees | KeysAngle
-"""
-A property's value: a constant, or a function of the part's clock.
-
-- ``Degrees``: A literal.
-
-- ``KeysAngle``: `{ keys: [[time, value], …] }`.
-"""
-
-
 class Direction(TypedDict, closed=True):
     """
     A true direction in the sky, each angle an expression of scene time.
@@ -362,58 +591,6 @@ A body beyond the Sun, the Moon and the stars.
 Subject: TypeAlias = Literal['subject']
 """
 The word `subject`.
-"""
-
-
-class Place(TypedDict, closed=True):
-    """
-    A place: WGS 84 longitude and latitude in degrees, and a height in
-    metres above the ellipsoid.
-    """
-    lon: float
-    """
-    Degrees, east positive, -180 to 180.
-    """
-    lat: float
-    """
-    Degrees, north positive, -90 to 90.
-    """
-    height_m: float
-    """
-    Metres above the WGS 84 ellipsoid. Not above the ground: the relief
-    is a source, not known when the document is read.
-    """
-
-
-KeyPlace: TypeAlias = tuple[float, Place] | tuple[float, Place, Ease]
-"""
-One key: `[time, value]`, or `[time, value, ease]`.
-
-- ``tuple[float, Place]``: `[time, value]`: seconds on the part's clock, then the value, left linearly for the next key.
-
-- ``tuple[float, Place, Ease]``: `[time, value, ease]`: the value, left for the next key as the ease says.
-"""
-
-
-class KeysPlace(TypedDict, closed=True):
-    """
-    The `keys` operator: keys whose times strictly increase, at least one.
-    """
-    keys: list[KeyPlace]
-    """
-    `[time, value]` or `[time, value, ease]`: seconds on the part's
-    clock, the value, and how it leaves for the next key (`linear` when
-    none is written).
-    """
-
-
-ExprPlace: TypeAlias = Place | KeysPlace
-"""
-A property's value: a constant, or a function of the part's clock.
-
-- ``Place``: A literal.
-
-- ``KeysPlace``: `{ keys: [[time, value], …] }`.
 """
 
 

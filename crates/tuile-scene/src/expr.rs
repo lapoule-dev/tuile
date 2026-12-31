@@ -6,7 +6,32 @@
 //!
 //! The one encoding of section 4 of the design: a literal is itself, and
 //! everything else is an object with **one key, the operator**, whose value
-//! is its arguments. Every part reads one operator, `keys`:
+//! is its arguments. Every part reads four — `keys`, and the algebra that
+//! builds a curve from others:
+//!
+//! ```yaml
+//! heading_deg: { add: [90, { keys: [[0, -5], [10, 5]] }] }   # a base and a motion
+//! pitch_deg: { mul: { of: { keys: … }, by: 3 } }             # a value times a number
+//! field_deg: { lerp: { from: 50, to: 42, by: 0.5 } }         # a share of the way
+//! ```
+//!
+//! `add` sums its two arguments or more, number by number — an angle as it
+//! is written, since the short way round is for moving between two angles
+//! and not for adding them. `mul` multiplies a value by a **number**,
+//! whatever the value is: an angle times an angle has no meaning, an angle
+//! times a number has. `lerp` takes a share of the way from one value to
+//! another, "between" being the value's own — an angle the short way, a
+//! triple channel by channel — and the share is held to nought and one by
+//! the reader rather than clamped in silence.
+//!
+//! Each is bounded where the language bounds a value: [`Expr::range`] says
+//! the least and greatest each number can take over the whole clock, and
+//! it is sound for every operator here. Where a place is read the algebra
+//! is a later version's: summing two places or scaling one has no meaning
+//! on an ellipsoid, and a share of the way between two is what `keys`
+//! already gives.
+//!
+//! `keys` itself:
 //!
 //! ```yaml
 //! contrast: 1.05                                          # a constant
@@ -33,7 +58,8 @@
 //! design is known by name and refused as not in this version
 //! ([`crate::ErrorKind::OperatorNotInThisVersion`]), so that a document
 //! written for a later version is never misread as a typo. The enum is
-//! `non_exhaustive`: the algebra lands in it, operator by operator.
+//! `non_exhaustive`: the rest of the algebra lands in it, operator by
+//! operator.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -65,9 +91,6 @@ pub const LATER_OPERATORS: &[&str] = &[
     "then",
     "blend",
     "clear",
-    "add",
-    "mul",
-    "lerp",
     "clamp",
     "min",
     "max",
@@ -101,6 +124,12 @@ pub(crate) const PLACED_OPERATORS: &[(&str, &str)] = &[
         "where a place or a line is read: a pose's `eye`, the subject of `follow`, the line of `timed`, a layer's `from`",
     ),
     ("course", "where a heading is read: `heading_deg` of a pose or of `follow`"),
+    // The algebra: read where a number, an angle or a triple is. Summing
+    // two places or scaling one has no meaning on an ellipsoid, and a
+    // share of the way between two is what `keys` already gives.
+    ("add", "where a number, an angle or a triple is read, not where a place is"),
+    ("mul", "where a number, an angle or a triple is read, not where a place is"),
+    ("lerp", "where a number, an angle or a triple is read, not where a place is"),
 ];
 
 /// A value an expression may take: a number, an angle in degrees, a triple
@@ -318,13 +347,73 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Key<V> {
 /// A property's value: a constant, or a function of the part's clock.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[cfg_attr(feature = "types", derive(specta::Type))]
-#[serde(untagged)]
+#[serde(untagged, bound = "V: ExprValue")]
 #[non_exhaustive]
 pub enum Expr<V> {
     /// A literal.
     Constant(V),
     /// `{ keys: [[time, value], …] }`.
     Keys(Keys<V>),
+    /// `{ add: [a, b, …] }`: its arguments summed, number by number.
+    Add(Add<V>),
+    /// `{ mul: { of: a, by: n } }`: a value times a number.
+    Mul(Mul<V>),
+    /// `{ lerp: { from: a, to: b, by: s } }`: a share of the way from one
+    /// value to another.
+    Lerp(Lerp<V>),
+}
+
+/// The `add` operator: two arguments or more, summed number by number at
+/// every instant. An angle sums as it is written — the short way round is
+/// for moving between two angles, not for adding them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields, bound = "V: ExprValue")]
+pub struct Add<V> {
+    #[schemars(length(min = 2))]
+    add: Vec<Expr<V>>,
+}
+
+/// The `mul` operator: a value and the number it is multiplied by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields, bound = "V: ExprValue")]
+pub struct Mul<V> {
+    mul: MulArgs<V>,
+}
+
+/// `mul`'s arguments. The factor is a number whatever the value is: an
+/// angle times an angle has no meaning, an angle times a number has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields, bound = "V: ExprValue")]
+pub struct MulArgs<V> {
+    /// The value multiplied.
+    of: Box<Expr<V>>,
+    /// What it is multiplied by, on the same clock.
+    by: Box<Expr<f64>>,
+}
+
+/// The `lerp` operator: two values and the share of the way between them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields, bound = "V: ExprValue")]
+pub struct Lerp<V> {
+    lerp: LerpArgs<V>,
+}
+
+/// `lerp`'s arguments. "Between" is the value's own: an angle goes the
+/// short way round, a triple channel by channel, a number straight.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields, bound = "V: ExprValue")]
+pub struct LerpArgs<V> {
+    /// The value at a share of nought.
+    from: Box<Expr<V>>,
+    /// The value at a share of one.
+    to: Box<Expr<V>>,
+    /// The share of the way, nought to one, on the same clock.
+    by: Box<Expr<f64>>,
 }
 
 /// The `keys` operator: keys whose times strictly increase, at least one.
@@ -520,6 +609,42 @@ impl<V: ExprValue> Keys<V> {
     }
 }
 
+impl<V> Lerp<V> {
+    /// The value at a share of nought.
+    pub fn from(&self) -> &Expr<V> {
+        &self.lerp.from
+    }
+
+    /// The value at a share of one.
+    pub fn to(&self) -> &Expr<V> {
+        &self.lerp.to
+    }
+
+    /// The share of the way, nought to one.
+    pub fn by(&self) -> &Expr<f64> {
+        &self.lerp.by
+    }
+}
+
+impl<V> Mul<V> {
+    /// The value multiplied.
+    pub fn of(&self) -> &Expr<V> {
+        &self.mul.of
+    }
+
+    /// What it is multiplied by.
+    pub fn by(&self) -> &Expr<f64> {
+        &self.mul.by
+    }
+}
+
+impl<V> Add<V> {
+    /// The arguments summed, in order.
+    pub fn arguments(&self) -> &[Expr<V>] {
+        &self.add
+    }
+}
+
 impl<V: ExprValue> Expr<V> {
     /// A constant.
     pub fn constant(value: V) -> Self {
@@ -538,36 +663,131 @@ impl<V: ExprValue> Expr<V> {
         Keys::eased(keys).map(Expr::Keys)
     }
 
+    /// `add`: the arguments summed, number by number. Two or more, since
+    /// one is no sum.
+    pub fn add(arguments: Vec<Expr<V>>) -> std::result::Result<Self, ErrorKind> {
+        if arguments.len() < 2 {
+            return Err(ErrorKind::WrongType {
+                expected: "a list of two expressions or more",
+                found: crate::error::Found::List,
+            });
+        }
+        Ok(Expr::Add(Add { add: arguments }))
+    }
+
+    /// `mul`: a value times a number. Named for what it does rather than
+    /// for the operator, which `std::ops::Mul` has the other name of.
+    pub fn scaled(of: Expr<V>, by: Expr<f64>) -> Self {
+        Expr::Mul(Mul {
+            mul: MulArgs {
+                of: Box::new(of),
+                by: Box::new(by),
+            },
+        })
+    }
+
+    /// `lerp`: a share of the way from one value to another. The share is
+    /// held to nought and one by the reader; built here it is taken as it
+    /// is given.
+    pub fn lerp(from: Expr<V>, to: Expr<V>, by: Expr<f64>) -> Self {
+        Expr::Lerp(Lerp {
+            lerp: LerpArgs {
+                from: Box::new(from),
+                to: Box::new(to),
+                by: Box::new(by),
+            },
+        })
+    }
+
     /// The value at `t` seconds on the part's clock.
     pub fn at(&self, t: f64) -> V {
         match self {
             Expr::Constant(value) => value.clone(),
             Expr::Keys(keys) => keys.at(t),
+            Expr::Add(Add { add }) => {
+                let mut sum = add[0].at(t);
+                for argument in &add[1..] {
+                    sum = V::shifted(&sum, &numbers(&argument.at(t)));
+                }
+                sum
+            }
+            Expr::Mul(Mul { mul }) => {
+                let by = mul.by.at(t);
+                mul.of.at(t).map_numbers(&|x| x * by)
+            }
+            Expr::Lerp(Lerp { lerp }) => V::lerp(&lerp.from.at(t), &lerp.to.at(t), lerp.by.at(t)),
         }
     }
 
     /// Whether the value moves with the clock: the expression's domain is
-    /// the part's time rather than a constant (section 4).
+    /// the part's time rather than a constant (section 4). An operator
+    /// moves when any argument of it does.
     pub fn depends_on_time(&self) -> bool {
-        matches!(self, Expr::Keys(_))
+        match self {
+            Expr::Constant(_) => false,
+            Expr::Keys(_) => true,
+            Expr::Add(Add { add }) => add.iter().any(Expr::depends_on_time),
+            Expr::Mul(Mul { mul }) => mul.of.depends_on_time() || mul.by.depends_on_time(),
+            Expr::Lerp(Lerp { lerp }) => {
+                lerp.from.depends_on_time()
+                    || lerp.to.depends_on_time()
+                    || lerp.by.depends_on_time()
+            }
+        }
     }
 
-    /// The times of its keys; none for a constant.
+    /// The times of its keys, its arguments' included; none for a
+    /// constant.
     pub fn times(&self) -> Vec<f64> {
         match self {
             Expr::Constant(_) => Vec::new(),
             Expr::Keys(keys) => keys.keys.iter().map(Key::time).collect(),
+            Expr::Add(Add { add }) => add.iter().flat_map(Expr::times).collect(),
+            Expr::Mul(Mul { mul }) => {
+                let mut times = mul.of.times();
+                times.extend(mul.by.times());
+                times
+            }
+            Expr::Lerp(Lerp { lerp }) => {
+                let mut times = lerp.from.times();
+                times.extend(lerp.to.times());
+                times.extend(lerp.by.times());
+                times
+            }
         }
     }
 
     /// The same expression, each value's numbers passed through `f`. Exact
-    /// for an affine `f`: every ease commutes with an affine map (a linear
-    /// stretch, a smooth one, a step, and the monotone cubic, whose slopes
-    /// and limits scale with the secants).
+    /// for an affine `f` on a constant, on keys and on `lerp`: every ease
+    /// commutes with an affine map (a linear stretch, a smooth one, a step,
+    /// and the monotone cubic, whose slopes and limits scale with the
+    /// secants), and so does a share of the way between two values.
+    ///
+    /// On `add` and `mul` it is exact for a **linear** `f` alone: it maps
+    /// every argument of a sum, and of a product the value and not the
+    /// factor, so `f(a + b) = f(a) + f(b)` and `f(a × n) = f(a) × n` are
+    /// what it rests on. An affine `f` with an offset would add that offset
+    /// once per argument.
     pub(crate) fn map_numbers(&self, f: &dyn Fn(f64) -> f64) -> Self {
         match self {
             Expr::Constant(value) => Expr::Constant(value.map_numbers(f)),
             Expr::Keys(keys) => Expr::Keys(keys.map(|v| v.map_numbers(f))),
+            Expr::Add(Add { add }) => Expr::Add(Add {
+                add: add.iter().map(|a| a.map_numbers(f)).collect(),
+            }),
+            Expr::Mul(Mul { mul }) => Expr::Mul(Mul {
+                mul: MulArgs {
+                    of: Box::new(mul.of.map_numbers(f)),
+                    by: mul.by.clone(),
+                },
+            }),
+            Expr::Lerp(Lerp { lerp }) => Expr::Lerp(Lerp {
+                lerp: LerpArgs {
+                    from: Box::new(lerp.from.map_numbers(f)),
+                    to: Box::new(lerp.to.map_numbers(f)),
+                    by: lerp.by.clone(),
+                },
+            }),
         }
     }
 
@@ -601,16 +821,123 @@ impl<V: ExprValue> Expr<V> {
                 }
                 Ok(())
             }
+            // A share of the way between two values never leaves them, so
+            // holding each end to the bound holds the whole of it — and
+            // says which end is out.
+            Expr::Lerp(Lerp { lerp }) => {
+                let at = path.key("lerp");
+                lerp.by.within(&at.key("by"), 0.0, 1.0, SHARE)?;
+                lerp.from.within(&at.key("from"), min, max, bound)?;
+                lerp.to.within(&at.key("to"), min, max, bound)
+            }
+            // A sum and a product are bounded by what their arguments can
+            // take ([`Expr::range`]), which is the whole of what they can
+            // take: nothing here is let through unchecked.
+            operator => {
+                let at = path.key(match operator {
+                    Expr::Add(_) => "add",
+                    _ => "mul",
+                });
+                for (index, (least, most)) in self.range().into_iter().enumerate() {
+                    let at = match index {
+                        0 if self.range().len() == 1 => at.clone(),
+                        i => at.index(i),
+                    };
+                    decode::within(least, &at, min, max, bound)?;
+                    decode::within(most, &at, min, max, bound)?;
+                }
+                Ok(())
+            }
         }
     }
+
+    /// The least and the greatest each number of the value can take over
+    /// the whole clock, component by component.
+    ///
+    /// Sound for every operator this version reads, and that is what lets
+    /// the algebra stand where a value is bounded. A constant is a point;
+    /// keys lie between their keys, since every ease stays between the two
+    /// it joins; a sum's range is its arguments' summed; a product's is the
+    /// least and greatest of the four corner products, which covers a
+    /// negative factor; and a share of the way between two values never
+    /// leaves the pair, whatever the share.
+    ///
+    /// Wider than the curve in places — a sum of two keys that are never
+    /// both at their greatest at once never reaches the sum of the two —
+    /// and that is the safe side: it refuses a little more than it must,
+    /// and lets nothing out of bounds through.
+    pub fn range(&self) -> Vec<(f64, f64)> {
+        match self {
+            Expr::Constant(value) => numbers(value).into_iter().map(|x| (x, x)).collect(),
+            Expr::Keys(keys) => {
+                let mut range: Vec<(f64, f64)> = Vec::new();
+                for key in &keys.keys {
+                    for (i, x) in numbers(key.value()).into_iter().enumerate() {
+                        match range.get_mut(i) {
+                            Some(span) => *span = (span.0.min(x), span.1.max(x)),
+                            None => range.push((x, x)),
+                        }
+                    }
+                }
+                range
+            }
+            Expr::Add(Add { add }) => {
+                let mut range = add[0].range();
+                for argument in &add[1..] {
+                    for (i, (least, most)) in argument.range().into_iter().enumerate() {
+                        if let Some(span) = range.get_mut(i) {
+                            *span = (span.0 + least, span.1 + most);
+                        }
+                    }
+                }
+                range
+            }
+            Expr::Mul(Mul { mul }) => {
+                let by = mul.by.range().first().copied().unwrap_or((1.0, 1.0));
+                mul.of
+                    .range()
+                    .into_iter()
+                    .map(|(least, most)| corners(least, most, by))
+                    .collect()
+            }
+            Expr::Lerp(Lerp { lerp }) => {
+                let (from, to) = (lerp.from.range(), lerp.to.range());
+                from.into_iter()
+                    .zip(to)
+                    .map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)))
+                    .collect()
+            }
+        }
+    }
+}
+
+/// The least and greatest product of a value in `[least, most]` and a
+/// factor in `by`: the four corners, since either may be negative.
+fn corners(least: f64, most: f64, by: (f64, f64)) -> (f64, f64) {
+    let products = [least * by.0, least * by.1, most * by.0, most * by.1];
+    products
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)))
+}
+
+/// The numbers a value holds, in order: what `add` shifts by.
+fn numbers<V: ExprValue>(value: &V) -> Vec<f64> {
+    value.components().into_iter().map(|(_, x)| x).collect()
 }
 
 impl<'de, V: ExprValue> Shaped<'de> for Expr<V> {
     const NAME: &'static str = V::EXPR_FORM;
 
+    /// The shape says which operator the reader found, by its place in the
+    /// list the form registry holds for this value — [`OPERATORS`] where a
+    /// number, an angle or a triple is, `["keys"]` where a place is, so
+    /// only the first arm is ever reached for a place.
     fn read<A: VariantAccess<'de>>(shape: Shape, node: A) -> std::result::Result<Self, A::Error> {
         match shape {
             Shape::MapWithKey => node.newtype_variant().map(Expr::Keys),
+            Shape::MapWithOther => node.newtype_variant().map(Expr::Add),
+            Shape::MapWithThird => node.newtype_variant().map(Expr::Mul),
+            Shape::MapWithFourth => node.newtype_variant().map(Expr::Lerp),
             _ => node.newtype_variant().map(Expr::Constant),
         }
     }
@@ -624,11 +951,34 @@ impl<'de, V: ExprValue> Deserialize<'de> for Expr<V> {
     }
 }
 
+/// The operators read where a number, an angle or a triple is, in the
+/// order the reader tells them apart by ([`crate::decode`] knows at most
+/// four). `ExprPlace` reads `keys` alone: summing two places or scaling
+/// one has no meaning on an ellipsoid, and a share of the way between two
+/// is what `keys` already gives.
+pub const OPERATORS: &[&str] = &["keys", "add", "mul", "lerp"];
+
 /// An expression's form, before its values are read: a literal, or an
-/// object with exactly one key, its operator, which is `keys` — a list of
-/// `[time, value]` or `[time, value, ease]` items whose times are numbers
-/// that strictly increase.
+/// object with exactly one key, its operator — one of [`OPERATORS`], whose
+/// arguments are well formed.
 pub(crate) fn check_form(value: &Value, path: &Path) -> Result<()> {
+    let Value::Object(entries) = value else {
+        return Ok(());
+    };
+    let (operator, arguments) = only_key(entries, path)?;
+    let at = path.key(operator);
+    match operator.as_str() {
+        "keys" => check_keys(arguments, &at),
+        "add" => check_add(arguments, &at),
+        "mul" => check_named(arguments, &at, &["of", "by"]),
+        "lerp" => check_named(arguments, &at, &["from", "to", "by"]),
+        name => refuse_operator(name, &at),
+    }
+}
+
+/// An expression's form where a place is read: `keys` alone, the rest of
+/// the algebra a later version's.
+pub(crate) fn check_place_form(value: &Value, path: &Path) -> Result<()> {
     let Value::Object(entries) = value else {
         return Ok(());
     };
@@ -639,6 +989,48 @@ pub(crate) fn check_form(value: &Value, path: &Path) -> Result<()> {
         name => refuse_operator(name, &at),
     }
 }
+
+/// `add`'s arguments: a list of two expressions or more. One is not a sum.
+fn check_add(value: &Value, path: &Path) -> Result<()> {
+    let Value::Array(items) = value else {
+        return decode::wrong(path, "a list of two expressions or more", value);
+    };
+    if items.len() < 2 {
+        return decode::wrong(path, "a list of two expressions or more", value);
+    }
+    for (i, item) in items.iter().enumerate() {
+        check_form(item, &path.index(i))?;
+    }
+    Ok(())
+}
+
+/// An operator whose arguments are named: every name read, each argument
+/// an expression of its own. `by` is a share or a factor, a number.
+fn check_named(value: &Value, path: &Path, names: &'static [&'static str]) -> Result<()> {
+    let Value::Object(entries) = value else {
+        return decode::wrong(path, "the operator's arguments, a map", value);
+    };
+    for name in names {
+        let Some(argument) = entries.get(*name) else {
+            return refuse(path, ErrorKind::Missing { field: name });
+        };
+        check_form(argument, &path.key(name))?;
+    }
+    if let Some(name) = entries.keys().find(|key| !names.contains(&key.as_str())) {
+        return refuse(
+            &path.key(name),
+            ErrorKind::UnknownField {
+                field: name.clone(),
+                expected: names,
+            },
+        );
+    }
+    Ok(())
+}
+
+/// What a `lerp`'s share is held to: a share of the way, and clamping one
+/// outside it in silence would be a lie.
+pub(crate) const SHARE: &str = "a share of the way, 0 to 1";
 
 /// The one key of an operator object.
 pub(crate) fn only_key<'v>(
@@ -869,21 +1261,45 @@ mod tests {
         assert_eq!(step.at(10.0), 10.0);
     }
 
-    fn number(text: &str) -> Expr<f64> {
-        serde_json::from_str(text).expect("an expression of numbers")
+    /// An expression of numbers read from a document: the only way in, and
+    /// the way an author writes one.
+    fn number(written: &str) -> Expr<f64> {
+        let text = format!(r#"{{"scene":0,"look":{{"exposure_ev":{written}}}}}"#);
+        match crate::from_json(&text)
+            .expect("a document")
+            .look
+            .expect("a look")
+            .exposure_ev
+            .expect("an exposure")
+        {
+            crate::look::Exposure::Stops(e) => e,
+            other => panic!("stops, not {other:?}"),
+        }
     }
 
-    fn angle(text: &str) -> Expr<Degrees> {
-        serde_json::from_str(text).expect("an expression of angles")
+    /// An expression of angles, read the same way.
+    fn angle(written: &str) -> Expr<Degrees> {
+        let text = format!(
+            r#"{{"scene":0,"camera":{{"pose":{{"eye":{{"lon":0,"lat":0,"height_m":9}},
+               "heading_deg":{written},"pitch_deg":0}}}}}}"#
+        );
+        let camera = crate::from_json(&text)
+            .expect("a document")
+            .camera
+            .expect("a camera");
+        match camera.pose.expect("a pose").heading_deg {
+            crate::camera::Heading::Expr(e) => e,
+            other => panic!("a plain heading, not {other:?}"),
+        }
     }
 
     /// `add`: its arguments summed, number by number, at every instant.
     #[test]
     fn add_sums_its_arguments() {
-        let e = number(r#"{"add":[2,{"keys":[[0,0],[10,10]]},0.5]}"#);
+        let e = number(r#"{"add":[2,{"keys":[[0,0],[10,6]]},0.5]}"#);
         assert_eq!(e.at(0.0), 2.5);
-        assert_eq!(e.at(5.0), 7.5);
-        assert_eq!(e.at(10.0), 12.5);
+        assert_eq!(e.at(5.0), 5.5);
+        assert_eq!(e.at(10.0), 8.5);
         assert!(e.depends_on_time());
 
         // A sum of constants is constant, and says so.
@@ -893,20 +1309,24 @@ mod tests {
 
         // Angles add as they are written: no short way round, which is for
         // moving between two angles, not for summing them.
-        let turned = angle(r#"{"add":[350,20]}"#);
-        assert_eq!(turned.at(0.0), Degrees(370.0));
+        let turned = angle(r#"{"add":[340,20]}"#);
+        assert_eq!(turned.at(0.0), Degrees(360.0));
 
-        // A triple adds channel by channel.
-        let rgb: Expr<[f64; 3]> =
-            serde_json::from_str(r#"{"add":[[1,2,3],[0.5,0,-1]]}"#).expect("a triple");
-        assert_eq!(rgb.at(0.0), [1.5, 2.0, 2.0]);
+        // A triple adds channel by channel. (Built here: a triple is
+        // written where a radiance is, and a body is more than one value.)
+        let rgb = Expr::add(vec![
+            Expr::constant([1.0, 2.0, 3.0]),
+            Expr::constant([0.5, 0.0, 1.0]),
+        ])
+        .expect("a sum of two");
+        assert_eq!(rgb.at(0.0), [1.5, 2.0, 4.0]);
     }
 
     /// `mul`: a value times a number, which may itself move.
     #[test]
     fn mul_scales_its_value_by_a_number() {
-        let e = number(r#"{"mul":{"of":{"keys":[[0,0],[10,10]]},"by":3}}"#);
-        assert_eq!(e.at(5.0), 15.0);
+        let e = number(r#"{"mul":{"of":{"keys":[[0,0],[10,3]]},"by":3}}"#);
+        assert_eq!(e.at(5.0), 4.5);
         assert!(e.depends_on_time());
 
         // The factor moves on the same clock.
@@ -916,8 +1336,7 @@ mod tests {
 
         // An angle and a triple scale, number by number.
         assert_eq!(angle(r#"{"mul":{"of":30,"by":2}}"#).at(0.0), Degrees(60.0));
-        let rgb: Expr<[f64; 3]> =
-            serde_json::from_str(r#"{"mul":{"of":[1,2,3],"by":0.5}}"#).expect("a triple");
+        let rgb = Expr::scaled(Expr::constant([1.0, 2.0, 3.0]), Expr::constant(0.5));
         assert_eq!(rgb.at(0.0), [0.5, 1.0, 1.5]);
     }
 
@@ -925,10 +1344,10 @@ mod tests {
     /// reading of "between" gives — an angle the short way round.
     #[test]
     fn lerp_goes_from_one_value_to_another() {
-        let e = number(r#"{"lerp":{"from":10,"to":20,"by":{"keys":[[0,0],[10,1]]}}}"#);
-        assert_eq!(e.at(0.0), 10.0);
-        assert_eq!(e.at(5.0), 15.0);
-        assert_eq!(e.at(10.0), 20.0);
+        let e = number(r#"{"lerp":{"from":2,"to":8,"by":{"keys":[[0,0],[10,1]]}}}"#);
+        assert_eq!(e.at(0.0), 2.0);
+        assert_eq!(e.at(5.0), 5.0);
+        assert_eq!(e.at(10.0), 8.0);
 
         // An angle takes the short way, as it does between two keys.
         let short = angle(r#"{"lerp":{"from":350,"to":10,"by":0.5}}"#);
@@ -942,11 +1361,11 @@ mod tests {
     #[test]
     fn the_operators_nest() {
         let e = number(
-            r#"{"add":[{"mul":{"of":{"keys":[[0,1],[4,5]]},"by":2}},
-                       {"lerp":{"from":0,"to":10,"by":0.5}}]}"#,
+            r#"{"add":[{"mul":{"of":{"keys":[[0,1],[4,3]]},"by":2}},
+                       {"lerp":{"from":0,"to":4,"by":0.5}}]}"#,
         );
-        // At 2 s the keys are 3, doubled 6, plus 5 of the lerp.
-        assert_eq!(e.at(2.0), 11.0);
+        // At 2 s the keys are 2, doubled 4, plus 2 of the lerp.
+        assert_eq!(e.at(2.0), 6.0);
         // Its times are its arguments', in order.
         assert_eq!(e.times(), vec![0.0, 4.0]);
     }
@@ -957,9 +1376,9 @@ mod tests {
     fn the_operators_commute_with_a_linear_map() {
         let f = |x: f64| -2.7 * x;
         for text in [
-            r#"{"add":[2,{"keys":[[0,0],[10,10]]},0.5]}"#,
-            r#"{"mul":{"of":{"keys":[[0,1],[4,5]]},"by":2}}"#,
-            r#"{"lerp":{"from":10,"to":20,"by":{"keys":[[0,0],[10,1]]}}}"#,
+            r#"{"add":[2,{"keys":[[0,0],[10,6]]},0.5]}"#,
+            r#"{"mul":{"of":{"keys":[[0,1],[4,3]]},"by":2}}"#,
+            r#"{"lerp":{"from":2,"to":8,"by":{"keys":[[0,0],[10,1]]}}}"#,
         ] {
             let e = number(text);
             let image = e.map_numbers(&f);
