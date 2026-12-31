@@ -21,7 +21,7 @@
 //! attribute is *decoded* is a separate question, asserted where that lands.
 
 use glam::{DMat4, DVec3};
-use tuile_core::content::{decode, ContentHints};
+use tuile_core::content::{decode, ContentHints, ExternalFiles};
 use tuile_core::texels::StoredPlan;
 
 /// Three vertices and the triangle over them, as glTF writes them.
@@ -710,4 +710,176 @@ fn a_buffer_resolves_the_chunk_it_names() {
         xs.iter().all(|x| *x < 5.0),
         "the buffer read chunk 2, not the decoy in chunk 1: {xs:?}"
     );
+}
+
+/// An asset holding one node that stands in for the glTF in `uri`, beside one
+/// node of its own that draws the triangle.
+fn asset_referring_to(uri: &str) -> Vec<u8> {
+    let (bin, idx_offset) = triangle_bin();
+    let json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{ "nodes": [0, 1] }],
+        "nodes": [
+            { "mesh": 0 },
+            { "externalAsset": 0, "translation": [10.0, 0.0, 0.0] },
+        ],
+        "files": [{ "uri": uri, "mimeType": "model/gltf-binary" }],
+        "externalAssets": [{ "file": 0 }],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
+    glb(&json, &bin)
+}
+
+const BASE: &str = "https://tiles.test/t/0/content.glb";
+
+fn externals(pairs: &[(&str, Vec<u8>)]) -> ExternalFiles {
+    pairs
+        .iter()
+        .map(|(uri, bytes)| (uri.to_string(), bytes.clone()))
+        .collect()
+}
+
+fn decode_at(
+    bytes: &[u8],
+    base: &str,
+    files: &ExternalFiles,
+) -> tuile_core::content::DecodedTileContent {
+    let url = url::Url::parse(base).expect("base url");
+    tuile_core::content::decode_with_externals(
+        bytes,
+        &hints(),
+        tuile_core::content::Externals {
+            base: Some(&url),
+            files,
+        },
+    )
+    .expect("the asset decodes")
+    .0
+}
+
+/// A node that stands in for a glTF held in another file draws that file's
+/// scene, underneath the node's own transform.
+#[test]
+fn an_external_asset_is_drawn_where_its_node_puts_it() {
+    let files = externals(&[(
+        "https://tiles.test/t/0/sub.glb",
+        triangle_with(asset_2_1(), serde_json::json!(4), None),
+    )]);
+    let content = decode_at(&asset_referring_to("sub.glb"), BASE, &files);
+
+    assert_eq!(
+        content.meshes.len(),
+        2,
+        "the asset's own triangle, and the one the external file holds"
+    );
+    // The grafting node translates by +10 along x. glTF is Y-up and the
+    // decode rotates to Z-up, so the asset's own triangle sits at the origin
+    // and the grafted one ten metres away from it, whichever axis that is.
+    let far = content
+        .meshes
+        .iter()
+        .flat_map(|m| m.positions.iter())
+        .map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt())
+        .fold(0.0f32, f32::max);
+    assert!(
+        far > 9.0,
+        "the external asset is placed by the node that names it, not at the origin: {far}"
+    );
+}
+
+/// An external asset that did not arrive is a hole, not a lost tile.
+///
+/// The file may be absent, refused, or simply past the fetch bound. Whichever
+/// it is, the pieces of the scene that did arrive are still drawn: refusing
+/// the tile is how one missing file takes the rest of the ground with it.
+#[test]
+fn an_external_asset_that_did_not_arrive_leaves_the_rest_drawn() {
+    let content = decode_at(&asset_referring_to("sub.glb"), BASE, &ExternalFiles::new());
+
+    assert_eq!(
+        content.meshes.len(),
+        1,
+        "the asset's own triangle is drawn even though the external file is absent"
+    );
+}
+
+/// A reference is relative to the asset that wrote it.
+///
+/// The same `sub.glb` written by a tile in another directory is another file.
+/// Resolving it against the wrong base is how a tile draws its neighbour's
+/// geometry.
+#[test]
+fn a_reference_resolves_against_the_asset_that_wrote_it() {
+    let files = externals(&[(
+        "https://tiles.test/elsewhere/sub.glb",
+        triangle_with(asset_2_1(), serde_json::json!(4), None),
+    )]);
+    let content = decode_at(&asset_referring_to("sub.glb"), BASE, &files);
+
+    assert_eq!(
+        content.meshes.len(),
+        1,
+        "a file of that name under another directory is not this asset's"
+    );
+}
+
+/// An asset that refers to itself terminates.
+///
+/// The specification forbids a cycle; a stranger's file is not bound by it,
+/// and the decode must come back whatever the file says.
+#[test]
+fn a_cycle_of_external_assets_terminates() {
+    let itself = asset_referring_to("content.glb");
+    let files = externals(&[("https://tiles.test/t/0/content.glb", itself.clone())]);
+    let content = decode_at(&itself, BASE, &files);
+
+    // Each level draws its own triangle and grafts the next, so the depth
+    // bound is what stops this. What matters is that it stops.
+    assert!(
+        content.meshes.len() <= tuile_core::content::MAX_EXTERNAL_DEPTH + 1,
+        "the chain is bounded, not followed forever: {} meshes",
+        content.meshes.len()
+    );
+}
+
+/// Only the files some `externalAssets` entry names are fetched.
+///
+/// A `files` entry nothing refers to is a declaration. Fetching it spends a
+/// request on bytes no node can draw, and the fetch bound is shared with the
+/// files that *are* referred to.
+#[test]
+fn the_files_nothing_refers_to_are_not_fetched() {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&json_of(&asset_referring_to("sub.glb"))).expect("json");
+    json["files"]
+        .as_array_mut()
+        .expect("files")
+        .push(serde_json::json!({ "uri": "unused.glb", "mimeType": "model/gltf-binary" }));
+    let bytes = glb(&json, &[]);
+
+    let refs = tuile_core::content::external_refs(&bytes).expect("the references read");
+    assert_eq!(
+        refs,
+        vec!["sub.glb".to_string()],
+        "the declared-but-unreferred file is not among them"
+    );
+}
+
+/// The JSON chunk of a version-2 container.
+fn json_of(glb: &[u8]) -> Vec<u8> {
+    let len = u32::from_le_bytes(glb[12..16].try_into().expect("chunk length")) as usize;
+    glb[20..20 + len].to_vec()
 }
