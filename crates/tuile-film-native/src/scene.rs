@@ -362,6 +362,32 @@ url = "https://t.example.org/layer.json"
 vertical_datum = "ellipsoid"
 licence = "CC-BY-4.0"
 attribution = "(c) Relief"
+
+[[source]]
+id = "example.survey"
+name = "Survey relief"
+kind = "terrain"
+reader = "file-grid"
+template = "https://s.example.org/{x}_{y}.tif"
+crs = 2154
+square_m = 1000.0
+vertical_datum = "ellipsoid"
+bbox = { west = 2.0, south = 42.4, east = 3.2, north = 42.9 }
+zoom = [12, 18]
+licence = "etalab-2.0"
+attribution = "(c) Survey"
+
+[[source]]
+id = "example.ortho"
+name = "National ortho"
+kind = "imagery"
+reader = "tile-template"
+template = "https://o.example.org/{z}/{x}/{y}.jpg"
+crs = 3857
+bbox = { west = -5.3, south = 41.2, east = 9.7, north = 51.2 }
+zoom = [0, 19]
+licence = "etalab-2.0"
+attribution = "(c) National ortho"
 "#;
 
     fn catalogue() -> Catalogue {
@@ -411,6 +437,31 @@ attribution = "(c) Relief"
             asset: 3954,
         });
         assert_eq!(imagery(&asset, None).unwrap(), Named::Asset(3954));
+    }
+
+    /// **A relief surveyed from the air and an imagery of one country are
+    /// drawn by a film**: both are asked of the film's own sources by the
+    /// number the catalogue's id gives, which is how the viewer asks for
+    /// them. A film that refused them drew the world's coarse relief under
+    /// a scene that named the fine one, and drew no national imagery at
+    /// all.
+    #[test]
+    fn a_survey_and_a_part_of_the_world_are_read_by_a_film() {
+        let catalogue = catalogue();
+        assert_eq!(
+            relief(&id("example.survey"), Some(&catalogue)).unwrap(),
+            Named::Catalogued(catalogue_asset("example.survey"))
+        );
+        assert_eq!(
+            imagery(&id("example.ortho"), Some(&catalogue)).unwrap(),
+            Named::Catalogued(catalogue_asset("example.ortho"))
+        );
+        // And the world's own sources are still named as they were: the
+        // covering layer is read beside them, not in place of them.
+        assert_eq!(
+            relief(&id("example.relief"), Some(&catalogue)).unwrap(),
+            Named::Address(url::Url::parse("https://t.example.org/layer.json").unwrap())
+        );
     }
 
     /// What a film cannot read is refused by name: an entry with no
