@@ -324,7 +324,9 @@ pub fn datumed(
     })
 }
 
-#[async_trait::async_trait]
+// As the trait itself is declared: a browser's futures are not `Send`.
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl TerrainSource for Datumed {
     async fn fetch_tile(
         &self,
