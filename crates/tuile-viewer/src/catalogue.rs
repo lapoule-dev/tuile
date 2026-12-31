@@ -1121,7 +1121,10 @@ credential = { name = "EXAMPLE_TOKEN" }
                 "Keyed",
                 "Alpha",
                 "1.0",
-                "credential = \"EXAMPLE_KEY\"\n"
+                // A credential is named in a table, as the schema has it
+                // and as the built-in catalogue writes it: a bare string
+                // is refused, and a refused entry is not listed at all.
+                "credential = { name = \"EXAMPLE_KEY\" }\n"
             ),
             survey("c.coarse", "Coarse", "Zeta", "2.0", ""),
         );
