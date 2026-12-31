@@ -33,7 +33,7 @@ SHARED = Path(__file__).resolve().parents[2] / "tests" / "shared"
 DIGESTS: dict[str, str] = json.loads((SHARED / "digests.json").read_text())
 # The package's own examples, and the digest of the one that is a film.
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-FLIGHT = "sha256:100f43ec2cc1d500d6abefddae3bde304049db6f19d9a320419663c618db1a54"
+FLIGHT = "sha256:602b97d51a088ef2ef0c769ddad2fded774557c833465cf0d67696324b7ecb18"
 
 
 class Shared(unittest.TestCase):

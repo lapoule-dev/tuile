@@ -751,7 +751,8 @@ fn a_picture_whose_counts_make_no_picture() {
     // The encoding is the picture's own section, and its rate is a rate.
     let e = json(r#"{"scene":0,"picture":{"encode":{"codec":"h264","mbps":0}}}"#);
     assert_eq!(e.path.pointer(), "/picture/encode/mbps");
-    // Nothing else is read under either.
+    // Nothing else is read under either, and the key that is not read is
+    // named.
     let e = json(r#"{"scene":0,"picture":{"bitrate":12}}"#);
-    assert_eq!(e.path.pointer(), "/picture");
+    assert_eq!(e.path.pointer(), "/picture/bitrate");
 }

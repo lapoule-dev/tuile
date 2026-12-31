@@ -386,6 +386,96 @@ pub struct Time {
     pub settle_s: Option<f64>,
 }
 
+/// `picture`: what is to be made of the scene. Nothing here describes the
+/// world — it is the picture the world is drawn into, and every mode of
+/// drawing makes one: a film of a stated size and rate, a window, a
+/// recording. Each value is optional, and a host that cannot set one says
+/// so at its node rather than drop it ([`crate::host::picture`]).
+///
+/// Expressions are not read here: one picture is made of a whole scene,
+/// and a size that changed halfway through would be two films.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct Picture {
+    /// The picture's width in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_px: Option<f64>,
+    /// The picture's height in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height_px: Option<f64>,
+    /// Pictures a second. The shown clock is this one: a film of 24 and a
+    /// film of 60 show the same seconds, with different pictures in them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+    /// Samples a pixel, on a side: 2 draws four samples for each pixel of
+    /// the picture and resolves them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub samples: Option<f64>,
+    /// The largest screen-space error, in pixels of this picture, that the
+    /// selection leaves on screen: the smaller, the finer the ground it
+    /// climbs down to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_px: Option<f64>,
+    /// How the pictures are encoded, for a host that records them. A host
+    /// that shows them and keeps none refuses this node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encode: Option<Encode>,
+}
+
+/// `picture.encode`: how the pictures are kept. The codec is a name the
+/// host knows, not a name the language fixes — what a machine can encode
+/// is the machine's, and a host refuses a name it has no encoder for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct Encode {
+    /// The encoder's name, as the host knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    /// Megabits a second. Left out: the encoder's own, by the picture's
+    /// size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mbps: Option<f64>,
+}
+
+impl Picture {
+    fn check(&self, path: &Path) -> Result<()> {
+        // Each is a count of something, so each has a floor. Pixels and
+        // samples are counted, which the language writes as doubles like
+        // every other number; a host rounds them.
+        for (value, key, least, what) in [
+            (self.width_px, "width_px", 1.0, "a width in pixels"),
+            (self.height_px, "height_px", 1.0, "a height in pixels"),
+            (self.fps, "fps", f64::MIN_POSITIVE, "pictures a second"),
+            (self.samples, "samples", 1.0, "samples a pixel, on a side"),
+            (
+                self.error_px,
+                "error_px",
+                f64::MIN_POSITIVE,
+                "an error in pixels",
+            ),
+        ] {
+            if let Some(value) = value {
+                decode::within(value, &path.key(key), least, f64::MAX, what)?;
+            }
+        }
+        if let Some(Encode {
+            mbps: Some(mbps), ..
+        }) = &self.encode
+        {
+            decode::within(
+                *mbps,
+                &path.key("encode").key("mbps"),
+                f64::MIN_POSITIVE,
+                f64::MAX,
+                "megabits a second",
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl Time {
     /// `time.at` as Unix seconds; `None` when it is `now` or left out.
     pub fn at_unix(&self) -> Option<f64> {
@@ -482,6 +572,11 @@ pub struct Document {
     pub layers: Option<Vec<Layer>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<Camera>,
+    /// What is to be made of the scene, not what the scene is: the size of
+    /// the picture, its rate, how it is sampled and how it is encoded.
+    /// Every value optional, and a host takes only what it can set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
     /// The authoring tool's own value: anything it keeps to edit the scene
     /// again, never read by a player and outside the scene's digest.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -593,6 +688,7 @@ impl Default for Document {
             ground: None,
             layers: None,
             camera: None,
+            picture: None,
             authoring: None,
         }
     }
@@ -630,6 +726,9 @@ impl Document {
         }
         if let Some(time) = &self.time {
             time.check(&path.key("time"))?;
+        }
+        if let Some(picture) = &self.picture {
+            picture.check(&path.key("picture"))?;
         }
         if let Some(ground) = &self.ground {
             ground.check(&path.key("ground"))?;

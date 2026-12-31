@@ -88,11 +88,12 @@ pub struct Args {
     frames: Option<Stretch>,
 
     // ── what is baked ──────────────────────────────────────────────────
-    /// The picture's size, `<width>x<height>`.
-    #[arg(long, default_value = "1920x1080", value_parser = resolution)]
-    resolution: (u32, u32),
+    /// The picture's size, `<width>x<height>`. Default: the scene's
+    /// `picture`, else 1920x1080.
+    #[arg(long, value_parser = resolution)]
+    resolution: Option<(u32, u32)>,
     /// The selection's largest screen-space error, in pixels. Default: the
-    /// engine's.
+    /// scene's `picture.error_px`, else the engine's.
     #[arg(long)]
     sse: Option<f64>,
     /// The imagery layer, as its source's asset; negative for none.
@@ -114,15 +115,16 @@ pub struct Args {
     content: tuile_pack::Content,
 
     // ── how it is rendered ─────────────────────────────────────────────
-    /// Frames a second.
-    #[arg(long, default_value_t = 30)]
-    fps: u32,
+    /// Frames a second. Default: the scene's `picture.fps`, else 30.
+    #[arg(long)]
+    fps: Option<u32>,
     /// The picture's size against the size baked for.
     #[arg(long, default_value_t = 1.0)]
     scale: f32,
-    /// Samples a pixel, a side.
-    #[arg(long, default_value_t = 2)]
-    supersample: u32,
+    /// Samples a pixel, a side. Default: the scene's `picture.samples`,
+    /// else 2.
+    #[arg(long)]
+    supersample: Option<u32>,
     /// The encoder: `h264` — the machine's own (NVENC on an NVIDIA card,
     /// VideoToolbox on a Mac) — or `nvenc-h264`; for a film of two eyes,
     /// `mv-hevc` (spatial video: AVFoundation on a Mac, NVENC on a card
@@ -130,9 +132,11 @@ pub struct Args {
     /// reads H.264 and spatial films.
     /// `mezzanine` is the HEVC Main10 a render node writes for the final
     /// stage, on an NVIDIA card.
-    #[arg(long, default_value = "h264", value_parser = ["h264", "nvenc-h264", "mezzanine", "mv-hevc", "nvenc-mv-hevc"])]
-    codec: String,
-    /// Megabits a second. Absent: the encoder's own by the picture's size.
+    /// Default: the scene's `picture.encode.codec`, else `h264`.
+    #[arg(long, value_parser = ["h264", "nvenc-h264", "mezzanine", "mv-hevc", "nvenc-mv-hevc"])]
+    codec: Option<String>,
+    /// Megabits a second. Absent: the scene's `picture.encode.mbps`, else
+    /// the encoder's own by the picture's size.
     #[arg(long)]
     mbps: Option<f64>,
     /// The sun, `<azimuth>,<elevation>` in degrees, where the film begins.
@@ -567,15 +571,59 @@ fn content(text: &str) -> Result<tuile_pack::Content, String> {
     }
 }
 
-/// How the film is rendered, as the command line says; the tape's clock, if
-/// it states one, when `--clock` does not give another.
-fn spec(args: &Args, tape_clock: Option<tuile_tape::Clock>) -> RenderSpec {
+/// The picture to make: a flag of the command line where one is given,
+/// what the scene says ([`tuile_scene::host::Picture`]) under it, and the
+/// command's own defaults under both. A tape states no picture, so its
+/// films are the defaults they always were.
+#[derive(Debug, Clone, PartialEq)]
+struct Picture {
+    width: u32,
+    height: u32,
+    fps: u32,
+    supersample: u32,
+    codec: String,
+    mbps: Option<f64>,
+    /// The selection's largest screen-space error, the bake's `sse`.
+    sse: Option<f64>,
+}
+
+impl Picture {
+    fn of(args: &Args, stated: &tuile_scene::host::Picture) -> Self {
+        let (width, height) = match args.resolution {
+            Some(size) => size,
+            None => (
+                stated.width_px.unwrap_or(1920),
+                stated.height_px.unwrap_or(1080),
+            ),
+        };
+        Self {
+            width,
+            height,
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            fps: args
+                .fps
+                .unwrap_or_else(|| stated.fps.unwrap_or(crate::scene::FPS).round().max(1.0) as u32),
+            supersample: args.supersample.or(stated.samples).unwrap_or(2),
+            codec: args
+                .codec
+                .clone()
+                .or_else(|| stated.codec.clone())
+                .unwrap_or_else(|| "h264".to_owned()),
+            mbps: args.mbps.or(stated.mbps),
+            sse: args.sse.or(stated.error_px),
+        }
+    }
+}
+
+/// How the film is rendered, as the command line and the scene say; the
+/// tape's clock, if it states one, when `--clock` does not give another.
+fn spec(args: &Args, made: &Picture, tape_clock: Option<tuile_tape::Clock>) -> RenderSpec {
     RenderSpec {
-        fps: args.fps,
+        fps: made.fps,
         scale: args.scale,
-        supersample: args.supersample,
-        codec: args.codec.clone(),
-        mbps: args.mbps,
+        supersample: made.supersample,
+        codec: made.codec.clone(),
+        mbps: made.mbps,
         sun: args.sun,
         exposure: args.exposure,
         contrast: args.contrast,
@@ -637,7 +685,17 @@ enum Cameras {
         poses: Vec<tuile_tape::Frame>,
         clock: Option<tuile_tape::Clock>,
     },
-    Scene(Box<tuile_film::SceneFilm>),
+    Scene(Box<tuile_film::SceneFilm>, tuile_scene::host::Picture),
+}
+
+impl Cameras {
+    /// What the scene says is to be made of it; a tape says nothing.
+    fn stated(&self) -> tuile_scene::host::Picture {
+        match self {
+            Self::Tape { .. } => tuile_scene::host::Picture::default(),
+            Self::Scene(_, made) => made.clone(),
+        }
+    }
 }
 
 impl Cameras {
@@ -657,11 +715,11 @@ impl Cameras {
             let file = here_or_fetched(store.as_ref(), &args.tape, scratch, &name).await?;
             let modules = crate::scene::modules_of(store, &args.tape);
             let hosted = crate::scene::with_modules(&file, hosted, &modules).await?;
-            let film = crate::scene::read_hosted(&file, f64::from(args.fps.max(1)), &hosted)?;
-            return Ok(Self::Scene(Box::new(film)));
+            let (film, made) = crate::scene::read_made(&file, args.fps.map(f64::from), &hosted)?;
+            return Ok(Self::Scene(Box::new(film), made));
         }
         let tape = here_or_fetched(store.as_ref(), &args.tape, scratch, "tape.mcap").await?;
-        let cameras = TapeBake::film_poses_of(&tape, args.fps.max(1))?;
+        let cameras = TapeBake::film_poses_of(&tape, args.fps.unwrap_or(30).max(1))?;
         println!("TAPE {}", cameras.timing);
         Ok(Self::Tape {
             poses: cameras.frames,
@@ -672,7 +730,7 @@ impl Cameras {
     fn frames(&self) -> u32 {
         match self {
             Self::Tape { poses, .. } => poses.len() as u32,
-            Self::Scene(film) => film.frames(),
+            Self::Scene(film, _) => film.frames(),
         }
     }
 }
@@ -723,11 +781,13 @@ pub async fn run(
     let store = Arc::new(ObjectRunStore::from_env()?);
     // What the render reads is kept here while the film is made.
     let scratch = tempfile::tempdir()?;
-    // The frame rate the film is joined at, below: the one a recording is
-    // resampled to, and a scene is cut at.
-    let fps = args.fps.max(1);
     let runs: Arc<dyn RunStore> = store.clone();
     let cameras = Cameras::of(&args, &runs, scratch.path(), hosted).await?;
+    // The picture to make: the flags over what the scene says. The rate is
+    // the one a recording is resampled to, a scene is cut at, and the film
+    // is joined at below.
+    let made = Picture::of(&args, &cameras.stated());
+    let fps = made.fps;
     let whole = Stretch {
         first: 1,
         last: cameras.frames(),
@@ -754,8 +814,8 @@ pub async fn run(
         token: std::env::var("TUILE_ION_TOKEN").unwrap_or_default(),
         cache_dir: std::env::var("TUILE_CACHE_DIR").ok().map(Into::into),
         poses: Vec::new(),
-        viewport: (f64::from(args.resolution.0), f64::from(args.resolution.1)),
-        sse: args.sse,
+        viewport: (f64::from(made.width), f64::from(made.height)),
+        sse: made.sse,
         terrain: args.terrain,
         imagery: args.imagery,
         content: args.content,
@@ -776,9 +836,9 @@ pub async fn run(
     let rendering = match cameras {
         Cameras::Tape { poses, clock } => {
             bake.poses = poses;
-            spec(&args, clock).rendering()?
+            spec(&args, &made, clock).rendering()?
         }
-        Cameras::Scene(film) => {
+        Cameras::Scene(film, _) => {
             let catalogue = match &args.catalogue {
                 Some(file) => {
                     let here =
@@ -788,7 +848,7 @@ pub async fn run(
                 None => None,
             };
             let film = crate::scene::set_out(*film, &mut bake, catalogue.as_ref()).await?;
-            spec(&args, None).rendering_of(&film)?
+            spec(&args, &made, None).rendering_of(&film)?
         }
     };
     let bake = match &args.substitute {
@@ -1067,10 +1127,9 @@ mod tests {
         assert_eq!(made.mbps, Some(12.0));
 
         // A flag wins over the scene, value by value.
-        let args = parsed(
-            "tuile-film-produce flight.yaml --resolution 3840x2160 --fps 60 --codec h264",
-        )
-        .expect("parse");
+        let args =
+            parsed("tuile-film-produce flight.yaml --resolution 3840x2160 --fps 60 --codec h264")
+                .expect("parse");
         let made = Picture::of(&args, &stated);
         assert_eq!((made.width, made.height, made.fps), (3840, 2160, 60));
         assert_eq!(made.codec, "h264");
@@ -1089,7 +1148,9 @@ mod tests {
     fn a_tape_alone_is_a_film_with_every_default() {
         let args = parsed("tuile-film-produce flight.mcap").expect("parse");
         assert_eq!(args.frames, None);
-        assert_eq!(args.resolution, (1920, 1080));
+        // Every picture flag left out: the scene's to state, and with no
+        // scene the command's own (`Picture::of`, below).
+        assert_eq!(args.resolution, None);
         assert_eq!(
             (
                 args.fps,
@@ -1100,15 +1161,20 @@ mod tests {
                 args.tries,
                 args.recoveries
             ),
-            (30, 450, 450, 1, 1, 3, 3)
+            (None, 450, 450, 1, 1, 3, 3)
         );
         assert_eq!(args.content, tuile_pack::Content::References);
         assert!(!args.bake_again && !args.render_again);
         assert!(args.imagery.is_none() && args.sse.is_none() && args.cache.is_none());
         // H.264, the one encoding whose parts join: the machine's own encoder
         // gives it, whichever the machine has.
-        assert_eq!(args.codec, "h264");
-        let rendering = spec(&args, None).rendering().expect("rendering");
+        assert_eq!(args.codec, None);
+        let made = Picture::of(&args, &tuile_scene::host::Picture::default());
+        assert_eq!((made.width, made.height, made.fps), (1920, 1080, 30));
+        // H.264, the one encoding whose parts join: the machine's own
+        // encoder gives it, whichever the machine has.
+        assert_eq!(made.codec, "h264");
+        let rendering = spec(&args, &made, None).rendering().expect("rendering");
         assert_eq!(
             rendering.bitrate, 0,
             "the encoder's own, by the picture's size"
@@ -1134,7 +1200,7 @@ mod tests {
         let read = Cameras::of(&asked(&file), &store, dir.path(), &Default::default())
             .await
             .expect("read");
-        assert!(matches!(read, Cameras::Scene(_)));
+        assert!(matches!(read, Cameras::Scene(..)));
         assert_eq!(read.frames(), 600);
         store.put(&file, "scenes/walk.json").await.expect("put");
         let kept = std::path::Path::new("store:scenes/walk.json");
@@ -1202,8 +1268,8 @@ mod tests {
         )
         .await
         .expect("read");
-        assert!(matches!(read, Cameras::Scene(_)));
-        if let Cameras::Scene(film) = read {
+        assert!(matches!(read, Cameras::Scene(..)));
+        if let Cameras::Scene(film, _) = read {
             let views = film.views([960.0, 540.0]).expect("cameras");
             assert_eq!(views.len(), 100);
             assert!(views.iter().all(|view| view.position == [7e6, 0.0, 0.0]));
@@ -1239,7 +1305,7 @@ mod tests {
                 last: 14599
             })
         );
-        assert_eq!(args.resolution, (3840, 2160));
+        assert_eq!(args.resolution, Some((3840, 2160)));
         assert_eq!(
             (args.sse, args.imagery, args.terrain),
             (Some(3.0), Some(3954), Some(1))
@@ -1250,7 +1316,8 @@ mod tests {
             (args.bakes, args.renders, args.step_minutes),
             (3, 2, Some(30))
         );
-        let rendering = spec(&args, None).rendering().expect("rendering");
+        let made = Picture::of(&args, &tuile_scene::host::Picture::default());
+        let rendering = spec(&args, &made, None).rendering().expect("rendering");
         assert_eq!(rendering.order.fps, 25);
         assert_eq!(rendering.sun, Some((255.0, 10.0)));
         assert_eq!(rendering.bitrate, 45_000_000);
@@ -1322,7 +1389,9 @@ mod tests {
             assert!(parsed(line).is_err(), "{line}");
         }
         let args = parsed("tuile-film-produce t.mcap --sky-light 1,2").expect("parse");
-        assert!(spec(&args, None).rendering().is_err());
+        assert!(spec(&args, &Picture::of(&args, &Default::default()), None)
+            .rendering()
+            .is_err());
         // An error for no tileset.
         assert!(parsed("tuile-film-produce t.mcap --tileset-sse 8").is_err());
     }
@@ -1333,7 +1402,7 @@ mod tests {
     fn a_tileset_is_drawn_over_the_globe_as_asked() {
         let args =
             parsed("tuile-film-produce t.mcap --tileset ion:7 --tileset-sse 8").expect("parse");
-        let tileset = spec(&args, None)
+        let tileset = spec(&args, &Picture::of(&args, &Default::default()), None)
             .rendering()
             .expect("rendering")
             .order
@@ -1342,7 +1411,7 @@ mod tests {
         assert_eq!(tileset.from, crate::tileset::TilesetFrom::Ion(7));
         assert_eq!(tileset.sse, 8.0);
         let none = parsed("tuile-film-produce t.mcap").expect("parse");
-        assert!(spec(&none, None)
+        assert!(spec(&none, &Picture::of(&none, &Default::default()), None)
             .rendering()
             .expect("rendering")
             .order

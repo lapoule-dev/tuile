@@ -11,7 +11,7 @@ use tuile_atmosphere::{AirTuning, AtmosphereParams, LookTuning};
 use crate::compile::{
     Composition, ResolvedAtmosphere, ResolvedExposure, ResolvedScene, ResolvedSun,
 };
-use crate::document::Document;
+use crate::document::{Document, Encode};
 use crate::sky::{Ephemeris, Switch};
 use crate::Expr;
 
@@ -287,7 +287,89 @@ fn placed(direction: &crate::sky::Direction) -> Result<PlacedSun, Refusal> {
     })
 }
 
-/// The air and the look at the scene's first instant, what of them changes
+/// What a host is to make of the scene: the picture's size, its rate, how
+/// it is sampled, how it is encoded. Every value is what the scene states
+/// or `None` — a host's own stands under each `None`, and `Picture` with
+/// nothing in it is a scene that says nothing of its picture.
+///
+/// The counts are whole here, rounded from the doubles every number of the
+/// language is written as; `width_px: 1280.4` is 1280 pixels.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Picture {
+    pub width_px: Option<u32>,
+    pub height_px: Option<u32>,
+    /// Pictures a second, as stated: a rate is not counted and is not
+    /// rounded.
+    pub fps: Option<f64>,
+    /// Samples a pixel, on a side.
+    pub samples: Option<u32>,
+    /// The selection's largest screen-space error, in pixels.
+    pub error_px: Option<f64>,
+    /// The encoder's name, as the host knows it.
+    pub codec: Option<String>,
+    pub mbps: Option<f64>,
+}
+
+impl Picture {
+    /// Refuses what a host drawing into a window of its own, at the
+    /// display's rate, and keeping no pictures cannot set: its size, its
+    /// rate and its encoding. The samples and the error it does set, and
+    /// takes.
+    pub fn drawn_into_a_window(&self) -> Result<(), Refusal> {
+        for (stated, at, why) in [
+            (
+                self.width_px.is_some(),
+                "/picture/width_px",
+                "a width: this host draws into a window of its own",
+            ),
+            (
+                self.height_px.is_some(),
+                "/picture/height_px",
+                "a height: this host draws into a window of its own",
+            ),
+            (
+                self.fps.is_some(),
+                "/picture/fps",
+                "a rate: this host draws at the display's rate",
+            ),
+            (
+                self.codec.is_some() || self.mbps.is_some(),
+                "/picture/encode",
+                "an encoding: this host shows its pictures and keeps none",
+            ),
+        ] {
+            if stated {
+                return refuse(at, why);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the scene says is to be made of it. Nothing is refused here: a
+/// picture states only what it states, and each host says what of it it
+/// cannot set ([`Picture::drawn_into_a_window`] for one that draws into a
+/// window).
+pub fn picture(document: &Document) -> Result<Picture, Refusal> {
+    let Some(stated) = &document.picture else {
+        return Ok(Picture::default());
+    };
+    // A count written as a double is the count it rounds to: the language
+    // has one number, and a picture is whole pixels and whole samples.
+    let count = |value: Option<f64>| value.map(|value| value.round().max(1.0) as u32);
+    let Encode { codec, mbps } = stated.encode.clone().unwrap_or_default();
+    Ok(Picture {
+        width_px: count(stated.width_px),
+        height_px: count(stated.height_px),
+        fps: stated.fps,
+        samples: count(stated.samples),
+        error_px: stated.error_px,
+        codec,
+        mbps,
+    })
+}
+
+/// The air and the look at the scene's first instant, what of them changes/// The air and the look at the scene's first instant, what of them changes
 /// as the shot goes ([`Air::over_time`]), and everything the engine does
 /// not take, refused by its node.
 ///

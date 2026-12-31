@@ -31,10 +31,10 @@ if TYPE_CHECKING:
     from tuile_scene.types import Document
 
 # The film: ten seconds of picture at twenty-four pictures a second, the
-# length the camera's last span states and the rate the film is cut at.
+# length the camera's last span states and the rate the scene's `picture`
+# states — the scene says what is to be made of it, so the command below
+# carries no flag of the picture at all.
 LENGTH_S = 10.0
-FPS = 24
-RESOLUTION = "1280x720"
 
 # The valley floor from Les Houches to the Mer de Glace, WGS 84 degrees and
 # metres above the ellipsoid: the line the eye travels along.
@@ -130,6 +130,14 @@ def document() -> Document:
             "clarity": 0.8,
             "aerial_perspective": "on",
         },
+        # What is to be made of the scene, not what the scene is.
+        "picture": {
+            "width_px": 1280,
+            "height_px": 720,
+            "fps": 24,
+            "samples": 2,
+            "encode": {"codec": "h264"},
+        },
         "look": {
             "exposure_ev": "auto",
             "contrast": 1.05,
@@ -162,10 +170,8 @@ def render(scene: Path, film: Path, work: Path) -> None:
     command = [
         "tuile-film-produce",
         str(scene),
-        "--resolution",
-        RESOLUTION,
-        "--fps",
-        str(FPS),
+        # No --resolution, no --fps, no --supersample, no --codec: the
+        # scene's `picture` says all four.
         # The packs carry their own tiles: nothing is asked of a bucket.
         "--content",
         "embedded",

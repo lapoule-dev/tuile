@@ -119,6 +119,13 @@ look:
   white_balance: daylight             # or three linear gains
   photo_shade: { own_facing: 0.5 }    # photographs shaded, not lit again; {} for the values given
   ground: lit                         # or flat
+picture:                              # what is to be MADE of the scene, not what the scene is
+  width_px: 1280                      # every value optional; a host's own stands under each
+  height_px: 720
+  fps: 24                             # pictures a second: the shown clock
+  samples: 2                          # samples a pixel, on a side
+  error_px: 3                         # the selection's largest screen-space error, in pixels
+  encode: { codec: h264, mbps: 12 }   # for a host that records; one that shows and keeps none refuses it
 authoring:                            # the authoring tool's own value: any JSON
   example.editor: { control: [[6.208, 45.837], [6.265, 45.845]], routed: foot }
 ```

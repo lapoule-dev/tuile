@@ -603,6 +603,22 @@
         }
       ]
     },
+    "Encode": {
+      "additionalProperties": false,
+      "description": "`picture.encode`: how the pictures are kept. The codec is a name the\nhost knows, not a name the language fixes — what a machine can encode\nis the machine's, and a host refuses a name it has no encoder for.",
+      "properties": {
+        "codec": {
+          "description": "The encoder's name, as the host knows it.",
+          "type": "string"
+        },
+        "mbps": {
+          "description": "Megabits a second. Left out: the encoder's own, by the picture's\nsize.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "Ephemeris": {
       "description": "`real` or `off`.",
       "oneOf": [
@@ -1740,6 +1756,46 @@
       },
       "type": "object"
     },
+    "Picture": {
+      "additionalProperties": false,
+      "description": "`picture`: what is to be made of the scene. Nothing here describes the\nworld — it is the picture the world is drawn into, and every mode of\ndrawing makes one: a film of a stated size and rate, a window, a\nrecording. Each value is optional, and a host that cannot set one says\nso at its node rather than drop it ([`crate::host::picture`]).\n\nExpressions are not read here: one picture is made of a whole scene,\nand a size that changed halfway through would be two films.",
+      "properties": {
+        "encode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Encode"
+            }
+          ],
+          "description": "How the pictures are encoded, for a host that records them. A host\nthat shows them and keeps none refuses this node."
+        },
+        "error_px": {
+          "description": "The largest screen-space error, in pixels of this picture, that the\nselection leaves on screen: the smaller, the finer the ground it\nclimbs down to.",
+          "format": "double",
+          "type": "number"
+        },
+        "fps": {
+          "description": "Pictures a second. The shown clock is this one: a film of 24 and a\nfilm of 60 show the same seconds, with different pictures in them.",
+          "format": "double",
+          "type": "number"
+        },
+        "height_px": {
+          "description": "The picture's height in pixels.",
+          "format": "double",
+          "type": "number"
+        },
+        "samples": {
+          "description": "Samples a pixel, on a side: 2 draws four samples for each pixel of\nthe picture and resolves them.",
+          "format": "double",
+          "type": "number"
+        },
+        "width_px": {
+          "description": "The picture's width in pixels.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "Pictures": {
       "description": "What an imagery layer's pictures are: `pictures:` of an `imagery` layer.\nThe words say what a pixel holds, and `reflectance` rather than\n\"albedo\", which in this language is one number, the light the whole\nground sends back to the air (`atmosphere`'s `ground_albedo`).",
       "oneOf": [
@@ -2417,6 +2473,14 @@
     },
     "look": {
       "$ref": "#/definitions/Look"
+    },
+    "picture": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Picture"
+        }
+      ],
+      "description": "What is to be made of the scene, not what the scene is: the size of\nthe picture, its rate, how it is sampled and how it is encoded.\nEvery value optional, and a host takes only what it can set."
     },
     "scene": {
       "description": "The language's version: 0.",

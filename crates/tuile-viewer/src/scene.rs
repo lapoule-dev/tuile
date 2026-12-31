@@ -241,6 +241,10 @@ pub fn opened_with(document: &Document, signals: &Signals) -> Result<Opened, Ref
     // This viewer lights its globe from the date alone: a Sun the scene
     // sets by hand is refused here, at its node, rather than dropped.
     host::sky(&scene)?.no_placed_sun()?;
+    // This viewer draws into a window of its own, at the display's rate,
+    // and keeps no picture: what the scene asks of the picture that a
+    // window cannot give is refused at its node.
+    host::picture(document)?.drawn_into_a_window()?;
     let moving = moves(&scene)?;
     let keyed = matches!(scene.pace, ResolvedPace::Clock(_));
     extensions(document)?;
@@ -975,6 +979,9 @@ mod tests {
             ),
             ("sky:\n  moon: off\n", "/sky/moon"),
             ("sky:\n  stars: off\n", "/sky/stars"),
+            ("picture:\n  width_px: 1280\n", "/picture/width_px"),
+            ("picture:\n  fps: 24\n", "/picture/fps"),
+            ("picture:\n  encode: { codec: h264 }\n", "/picture/encode"),
             ("atmosphere: off\n", "/atmosphere"),
             (
                 "atmosphere:\n  clarity: { keys: [[0, 1], [60, 0]] }\n",
