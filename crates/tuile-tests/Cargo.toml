@@ -74,6 +74,7 @@ flate2 = { workspace = true }
 futures-executor = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["alloc", "async-await", "std"] }
 glam = { workspace = true, features = ["serde"] }
+gltf = { workspace = true, features = ["KHR_materials_unlit"] }
 half = { workspace = true }
 image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
 kamadak-exif = { version = "^0.6.2" }
