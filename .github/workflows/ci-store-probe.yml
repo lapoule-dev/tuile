@@ -59,25 +59,22 @@ jobs:
             || echo "curl exit $?"
           echo '--- headers'; cat /tmp/put.head || true
           echo '--- body'; head -c 400 /tmp/put.body || true; echo
-      # The real client, signed. A put took 120.1 s with a 120 s wait and then
-      # SUCCEEDED, so the question is whether the store is about two minutes
-      # slow or whether the wait itself is what is being measured: with five
-      # minutes to answer, a real delay stays at about two minutes.
-      # Three puts in a row, and a get, say whether the cost is paid once (a
-      # first write warming something) or at every write.
-      - name: Three puts and a get, with five minutes for an answer
+      # Every write costs about 120 s whatever wait is allowed, and a read
+      # costs 0.1 s. Is that cost per request or per object? A file of three
+      # parts answers it: three times 120 s says per request, and no archive
+      # can go up; about 120 s once says per object, and the archive costs
+      # two minutes more than it did, with only the 15 s check in the way.
+      - name: A file of three parts, to see whether the cost is per request
         shell: bash
         env:
-          TUILE_CI_STORE_IO_TIMEOUT: '300'
+          TUILE_CI_STORE_IO_TIMEOUT: '600'
+          TUILE_CI_STORE_PART_BYTES: '5242880'
         run: |
           eval "$CI_STORE_MASK"
-          echo probe > /tmp/probe
-          key="$GITHUB_REPOSITORY/$GITHUB_RUN_ID/probe-$GITHUB_RUN_ATTEMPT"
-          for n in 1 2 3; do
-            echo "--- put $n"
-            time python3 scripts/ci-store.py put /tmp/probe "$key-$n" || echo "put exit $?"
-          done
-          echo "--- put 1 again, the same key"
-          time python3 scripts/ci-store.py put /tmp/probe "$key-1" || echo "put exit $?"
-          echo "--- get"
-          time python3 scripts/ci-store.py get "$key-1" /tmp/probe.back || echo "get exit $?"
+          head -c 12582912 /dev/urandom > /tmp/parts
+          time python3 scripts/ci-store.py put /tmp/parts \
+            "$GITHUB_REPOSITORY/$GITHUB_RUN_ID/parts-$GITHUB_RUN_ATTEMPT" || echo "put exit $?"
+          time python3 scripts/ci-store.py get \
+            "$GITHUB_REPOSITORY/$GITHUB_RUN_ID/parts-$GITHUB_RUN_ATTEMPT" /tmp/parts.back \
+            || echo "get exit $?"
+          cmp /tmp/parts /tmp/parts.back && echo "same bytes"
