@@ -99,9 +99,49 @@ impl Air {
     }
 }
 
-/// The sky the engine draws: the Sun, the Moon and the stars where the date
-/// puts them, nothing else.
-pub fn sky(scene: &ResolvedScene) -> Result<(), Refusal> {
+/// A Sun the scene sets by hand, as a host places it: one direction, for
+/// the whole of what is drawn. The angles are the document's, in degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedSun {
+    /// Degrees clockwise from true north.
+    pub azimuth_deg: f64,
+    /// Degrees above the true horizon.
+    pub elevation_deg: f64,
+}
+
+/// The sky a host draws of a scene: the Moon and the stars where the date
+/// puts them, and the Sun either from the date or [`Sky::sun`], set by the
+/// scene and placed by the host.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Sky {
+    /// The Sun the scene sets by hand; `None`: the date's.
+    pub sun: Option<PlacedSun>,
+}
+
+impl Sky {
+    /// Refuses a Sun set by hand, for a host that places only the date's:
+    /// the refusal is the host's, said at the scene's node rather than
+    /// dropped. A host that places one calls this not at all.
+    pub fn no_placed_sun(&self) -> Result<(), Refusal> {
+        if self.sun.is_some() {
+            return refuse(
+                "/sky/sun",
+                "a Sun set by hand: this host places the Sun from the date",
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The sky the engine draws: the Moon and the stars where the date puts
+/// them, and the Sun where the date puts it or where the scene sets it
+/// ([`Sky::sun`]) — nothing else.
+///
+/// A Sun set by hand is one direction for the whole of what is drawn: one
+/// whose angles change with time is refused at the angle that changes, and
+/// a host that cannot place a stated Sun refuses it itself
+/// ([`Sky::no_placed_sun`]).
+pub fn sky(scene: &ResolvedScene) -> Result<Sky, Refusal> {
     let sky = &scene.sky;
     if sky.backdrop.is_some() {
         return refuse(
@@ -115,20 +155,35 @@ pub fn sky(scene: &ResolvedScene) -> Result<(), Refusal> {
             "a body of the author's: the engine draws only the Sun and the Moon",
         );
     }
-    match sky.sun {
-        ResolvedSun::Real => {}
+    let sun = match &sky.sun {
+        ResolvedSun::Real => None,
         ResolvedSun::Off => {
             return refuse(
                 "/sky/sun",
-                "the Sun switched off: the engine places the Sun from the date",
+                "the Sun switched off: the engine places the Sun from the date, or where the scene sets it",
             )
         }
-        ResolvedSun::Fixed(_) => {
+        ResolvedSun::Fixed(direction) => Some(placed(direction)?),
+    };
+    // A Sun set by hand makes an undated sky: nothing says where the Moon
+    // stands or which stars are up, and the engine draws neither. The
+    // language switches the Moon off with such a Sun already (section 7);
+    // the stars are said off beside it, since the engine cannot give stars
+    // without a date and would otherwise drop them in silence.
+    if sun.is_some() {
+        if sky.moon != Ephemeris::Off {
             return refuse(
-                "/sky/sun",
-                "a Sun set by hand: the engine places the Sun from the date",
-            )
+                "/sky/moon",
+                "a Moon over a Sun set by hand: the engine draws the Moon from the date, and this sky has none",
+            );
         }
+        if sky.stars != Switch::Off {
+            return refuse(
+                "/sky/stars",
+                "stars over a Sun set by hand: the engine turns the stars by the date, and this sky has none — say `stars: off`",
+            );
+        }
+        return Ok(Sky { sun });
     }
     if sky.moon == Ephemeris::Off {
         return refuse(
@@ -142,7 +197,27 @@ pub fn sky(scene: &ResolvedScene) -> Result<(), Refusal> {
             "the stars switched off: the engine always draws them",
         );
     }
-    Ok(())
+    Ok(Sky { sun })
+}
+
+/// One Sun, from a direction set by hand: each angle read once, at the
+/// scene's first instant. One that moves is refused at the angle that
+/// moves — a host places one Sun for the whole of what it draws, and a
+/// moving one would be dropped in silence.
+fn placed(direction: &crate::sky::Direction) -> Result<PlacedSun, Refusal> {
+    fn steady<V: crate::expr::ExprValue>(expr: &Expr<V>, key: &str) -> Result<V, Refusal> {
+        if expr.depends_on_time() {
+            return refuse(
+                format!("/sky/sun/{key}"),
+                "a Sun that moves by hand: one Sun is placed for the whole of what is drawn",
+            );
+        }
+        Ok(expr.at(0.0))
+    }
+    Ok(PlacedSun {
+        azimuth_deg: steady(&direction.azimuth_deg, "azimuth_deg")?.0,
+        elevation_deg: steady(&direction.elevation_deg, "elevation_deg")?,
+    })
 }
 
 /// The air and the look, at the scene's first instant — refused when they
@@ -244,4 +319,93 @@ fn look(
         said.saturation = true;
     }
     Ok((look, said))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::Document;
+
+    fn scene(text: &str) -> (Document, ResolvedScene) {
+        let document = crate::from_json(text).expect("a scene");
+        let scene = document.compile();
+        (document, scene)
+    }
+
+    /// A Sun the scene sets by hand is no longer refused: it is handed to
+    /// the host, which places it.
+    #[test]
+    fn a_sun_set_by_hand_is_given_to_the_host() {
+        let (_, compiled) = scene(
+            r#"{"scene":0,"sky":{"sun":{"azimuth_deg":145,"elevation_deg":22.5},"stars":"off"}}"#,
+        );
+        let sky = sky(&compiled).expect("a sky the engine draws");
+        let placed = sky.sun.expect("a Sun placed by the scene");
+        assert_eq!(placed.azimuth_deg, 145.0);
+        assert_eq!(placed.elevation_deg, 22.5);
+    }
+
+    /// The date's Sun places nothing: the host follows the ephemeris.
+    #[test]
+    fn the_dates_sun_places_nothing() {
+        let (_, compiled) = scene(r#"{"scene":0,"sky":{"sun":"real"}}"#);
+        assert_eq!(sky(&compiled).expect("a sky").sun, None);
+    }
+
+    /// One Sun is placed for a whole shot: one that moves by hand is
+    /// refused where it is written.
+    #[test]
+    fn a_sun_that_moves_by_hand_is_refused() {
+        let (_, compiled) = scene(
+            r#"{"scene":0,"sky":{"sun":{"azimuth_deg":{"keys":[[0,120],[10,150]]},"elevation_deg":20},"stars":"off"}}"#,
+        );
+        let refusal = sky(&compiled).expect_err("a Sun that moves");
+        assert_eq!(refusal.path, "/sky/sun/azimuth_deg");
+    }
+
+    /// A host that places only the date's Sun refuses one set by hand
+    /// itself, and says so at its node.
+    #[test]
+    fn a_host_that_places_no_sun_of_its_own_refuses_one() {
+        let (_, compiled) = scene(
+            r#"{"scene":0,"sky":{"sun":{"azimuth_deg":145,"elevation_deg":22.5},"stars":"off"}}"#,
+        );
+        let sky = sky(&compiled).expect("a sky");
+        let refusal = sky
+            .no_placed_sun()
+            .expect_err("a Sun this host cannot place");
+        assert_eq!(refusal.path, "/sky/sun");
+        // The date's Sun is no trouble for such a host.
+        let (_, real) = scene(r#"{"scene":0,"sky":{"sun":"real"}}"#);
+        assert!(sky_of(&real).no_placed_sun().is_ok());
+    }
+
+    fn sky_of(scene: &ResolvedScene) -> Sky {
+        sky(scene).expect("a sky the engine draws")
+    }
+
+    /// An undated sky has no Moon and no stars: asking for either over a
+    /// Sun set by hand is refused where it is asked.
+    #[test]
+    fn a_moon_or_stars_over_a_placed_sun_are_refused() {
+        let placed = r#""sun":{"azimuth_deg":145,"elevation_deg":22.5}"#;
+        for (body, node) in [
+            (r#""moon":"real","stars":"off""#, "/sky/moon"),
+            (r#""stars":"on""#, "/sky/stars"),
+        ] {
+            let (_, compiled) = scene(&format!(r#"{{"scene":0,"sky":{{{placed},{body}}}}}"#));
+            assert_eq!(
+                sky(&compiled).expect_err("an undated sky").path,
+                node,
+                "{body}"
+            );
+        }
+    }
+
+    /// The Sun switched off is still refused: the engine places the Sun.
+    #[test]
+    fn the_sun_switched_off_is_still_refused() {
+        let (_, compiled) = scene(r#"{"scene":0,"sky":{"sun":"off"}}"#);
+        assert_eq!(sky(&compiled).expect_err("no Sun").path, "/sky/sun");
+    }
 }

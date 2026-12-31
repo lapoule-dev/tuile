@@ -349,9 +349,18 @@ for the look — and lists in `not_taken` every node the engine on this commit
 cannot take: a haze, the towns' glow, refraction on, aerial
 perspective off, a brought medium or air, flat ground.
 
-**Not mapped yet** (the next lot): the sky. The engine computes the Sun and
-the Moon from the date inside its renderers and has no input for a Sun set
-by hand, the Moon or stars switched off, a body of the author's or a
+[`host::sky`] says what a host draws of `sky`: the Moon and the stars from
+the date, and the Sun from the date or **where the scene sets it**
+(`sky.sun: { azimuth_deg, elevation_deg }`), handed back as a
+[`host::PlacedSun`] for the host to place. One direction for the whole of
+what is drawn: a Sun whose angles change with time is refused at the angle
+that changes. A host that lights only from the date refuses a stated Sun
+itself ([`host::Sky::no_placed_sun`]) rather than dropping it — the film
+places one, the interactive viewer does not yet.
+
+**Not mapped yet** (the next lot): the rest of the sky. The engine computes
+the Moon from the date inside its renderers and has no input for the Sun or
+the Moon switched off, the stars switched off, a body of the author's or a
 backdrop; `ResolvedSky` carries them for when it does. Nor `look.ground:
 flat`, which belongs to the renderers' lighting, not to the atmosphere crate.
 

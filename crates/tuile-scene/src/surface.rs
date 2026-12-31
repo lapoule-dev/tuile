@@ -38,8 +38,11 @@ pub fn check(text: &str, notation: &str) -> Result<Checked, Refusal> {
 
 /// Reads one document as [`check`] does, and refuses besides what the
 /// engine does not draw of its sky, its air and its look
-/// ([`crate::host`]): the Sun set by hand, the Moon switched off, an air
-/// or a look that changes with time. What every host of the engine
+/// ([`crate::host`]): the Moon switched off, the Sun switched off, an air
+/// or a look that changes with time. A Sun the scene sets by hand IS
+/// drawn — one direction for the whole shot — and a host that places only
+/// the date's refuses it itself ([`crate::host::Sky::no_placed_sun`]).
+/// What every host of the engine
 /// refuses, whether it makes a window, a page or a film — so that an
 /// author sees it where the scene is written, and not when a render is
 /// launched. A host's own refusals are the host's: a film's camera, its
@@ -110,6 +113,15 @@ mod tests {
     #[test]
     fn a_scene_the_engine_draws_is_checked_like_any_other() {
         let text = "scene: 0\nsky: { sun: real, moon: real, stars: on }\natmosphere: { use: clear, clarity: 0.8 }\n";
+        assert_eq!(drawn(text, "yaml").unwrap(), check(text, "yaml").unwrap());
+    }
+
+    /// A Sun set by hand is one the engine draws: `drawn` takes it, and a
+    /// host that cannot place one refuses it itself.
+    #[test]
+    fn a_sun_set_by_hand_is_drawn() {
+        let text =
+            "scene: 0\nsky: { sun: { azimuth_deg: 145, elevation_deg: 22.5 }, stars: off }\n";
         assert_eq!(drawn(text, "yaml").unwrap(), check(text, "yaml").unwrap());
     }
 
