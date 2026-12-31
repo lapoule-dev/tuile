@@ -742,11 +742,10 @@ fn decode_glb(
     // buffers and images exactly like `import_slice` does.
     let gltf::Gltf {
         document: doc,
-        blob,
-        // Every chunk of the container, which glTF 2.1's `buffer.chunk`
-        // indexes. Resolving a buffer through them lands with the container
-        // version 3 that needs it.
-        chunks: _,
+        // The first BIN chunk; the resolution below reads the chunk list
+        // instead, which holds that one and any others.
+        blob: _,
+        chunks,
     } = gltf::Gltf::from_slice_without_validation(glb)?;
     // Before the buffers: a compressed point primitive's buffer may be a
     // fallback with no data, and is refused by name, not by a load error.
@@ -755,7 +754,12 @@ fn decode_glb(
         return Err(ContentError::Unsupported(name.clone()));
     }
     crate::gltf_textures::check_required(&doc)?;
-    let buffers = gltf::import_buffers(&doc, None, blob)?;
+    // Through the chunks, not the blob: a glTF 2.1 container may hold several
+    // BIN chunks in any order, and a buffer names the one it wants with
+    // `chunk`. A version 2 container is parsed into chunks too -- its BIN
+    // chunk is chunk 1, which is what a buffer naming none refers to -- so
+    // this is the same resolution for a 2.0 tile, from the same bytes.
+    let buffers = gltf::import_buffers_from_chunks(&doc, None, &chunks)?;
     // The images are read here, not by the glTF reader: it knows PNG and
     // JPEG only and fails the whole tile on any other.
     let crate::gltf_textures::Textures {
