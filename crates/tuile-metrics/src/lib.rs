@@ -511,7 +511,7 @@ pub fn describe() {
 /// `_seconds_peak` (gauges). The sum is a gauge only because the recorder's
 /// counters are integers; it never goes down, and `rate(sum) / rate(count)` is
 /// the mean over any window.
-fn timers(m: &Metrics) -> [(&'static str, &'static str, &Timer); 18] {
+fn timers(m: &Metrics) -> [(&'static str, &'static str, &Timer); 21] {
     [
         ("traversal", "The traversal walk.", &m.traversal_seconds),
         (
@@ -570,6 +570,23 @@ fn timers(m: &Metrics) -> [(&'static str, &'static str, &Timer); 18] {
             "height_query",
             "A height query against a frame's ground.",
             &m.height_query_seconds,
+        ),
+        // Timed by the card itself, not by the processor: empty where the
+        // adapter has no stopwatch.
+        (
+            "gpu_frame",
+            "The frame's own pass, as the card timed it.",
+            &m.gpu_frame_seconds,
+        ),
+        (
+            "gpu_shadow",
+            "The sun's maps, as the card timed them.",
+            &m.gpu_shadow_seconds,
+        ),
+        (
+            "gpu_picture",
+            "The graded picture, as the card timed it.",
+            &m.gpu_picture_seconds,
         ),
     ]
 }
@@ -693,7 +710,7 @@ pub fn publish(m: &Metrics) {
     // One series name, two labels. The alternative — eight series names each
     // carrying a level label — makes `sum by (level)` across them impossible
     // without naming all eight.
-    let series: [(&str, &ByLevel); 9] = [
+    let series: [(&str, &ByLevel); 13] = [
         ("meshes", &m.meshes_by_level),
         ("mesh_bytes", &m.mesh_bytes_by_level),
         ("textures", &m.textures_by_level),
@@ -703,6 +720,11 @@ pub fn publish(m: &Metrics) {
         ("upsampled", &m.upsampled_by_level),
         ("selected", &m.selected_by_level),
         ("drawn", &m.drawn_by_level),
+        // The geometry behind those tiles, and which source it came from.
+        ("drawn_triangles", &m.drawn_triangles_by_level),
+        ("drawn_draws", &m.drawn_draws_by_level),
+        ("survey_tiles", &m.survey_tiles_by_level),
+        ("world_tiles", &m.world_tiles_by_level),
     ];
     for (name, values) in series {
         for level in 0..LEVELS as u32 {
