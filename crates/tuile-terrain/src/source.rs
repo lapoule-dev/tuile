@@ -57,6 +57,41 @@ pub trait TerrainSource: Send + Sync {
     }
 }
 
+/// What the quadtree asks a source about the grid under a tile.
+///
+/// [`TerrainSource::vertices_per_side`] behind a handle the tree can hold.
+/// The tree cannot hold the source itself — a source fetches, and a
+/// traversal never does — but the grid a tile is built on decides that
+/// tile's geometric error, which is the whole of what the traversal
+/// refines on. So this, and nothing else of the source, crosses over.
+///
+/// **Synchronous, no I/O, and a function of the tile alone**: two
+/// neighbours must be answered alike or the selection depends on which of
+/// them was asked first.
+pub trait TileGrid: Send + Sync + std::fmt::Debug {
+    /// Vertices along a side of the tile at `coord`, as the source that
+    /// serves it builds it. `None` where no source can say: a server's
+    /// quantized mesh carries vertices of its own.
+    fn vertices_per_side(&self, coord: TileCoord) -> Option<usize>;
+}
+
+/// A terrain source's grid, as [`TileGrid`]: the one question of it the
+/// quadtree asks, with the fetching left behind.
+#[derive(Clone)]
+pub struct SourceGrid(pub std::sync::Arc<dyn TerrainSource>);
+
+impl std::fmt::Debug for SourceGrid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SourceGrid")
+    }
+}
+
+impl TileGrid for SourceGrid {
+    fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
+        self.0.vertices_per_side(coord)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("terrain source: {0}")]
 pub struct TerrainSourceError(pub String, pub Absence);
