@@ -158,11 +158,11 @@ mod tests {
         );
         assert_eq!(
             on.changes(&off, Sea::default()),
-            [Command::SurveyTerrain(SurveyTerrain::On)]
+            [Command::Surveys(crate::steer::SurveyAsk::Automatic)]
         );
         assert_eq!(
             off.changes(&on, Sea::default()),
-            [Command::SurveyTerrain(SurveyTerrain::Off)]
+            [Command::Surveys(crate::steer::SurveyAsk::Off)]
         );
         assert_eq!(on.changes(&on, Sea::default()), []);
         assert_eq!(page(&[]).changes(&on, Sea::default()), []);

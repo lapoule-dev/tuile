@@ -989,26 +989,105 @@ credential = { name = "EXAMPLE_TOKEN" }
         );
         let loaded = Catalogue::read(text.as_bytes()).expect("a document");
         assert!(loaded.refusals.is_empty(), "{:?}", loaded.refusals);
-        let laid = surveys(
-            &loaded.catalogue,
-            &Provided::everything(),
-            SurveyTerrain::On,
+        let geoid = TerrainChoice {
+            asset: asset_of("example.geoid"),
+            cache: "survey-example.geoid".into(),
+        };
+        let laid =
+            |chosen: SurveyTerrain| surveys(&loaded.catalogue, &Provided::everything(), &chosen);
+        assert_eq!(laid(SurveyTerrain::Automatic), [geoid.clone()]);
+        assert!(
+            laid(SurveyTerrain::Off).is_empty(),
+            "and none at all while the LiDAR menu is off"
         );
+        // Chosen by id: that one, and nothing the choice does not name.
         assert_eq!(
-            laid,
-            [TerrainChoice {
-                asset: asset_of("example.geoid"),
-                cache: "survey-example.geoid".into(),
-            }]
+            laid(SurveyTerrain::Chosen(vec!["example.geoid".to_owned()])),
+            [geoid]
         );
         assert!(
-            surveys(
-                &loaded.catalogue,
-                &Provided::everything(),
-                SurveyTerrain::Off
+            laid(SurveyTerrain::Chosen(vec!["example.gridless".to_owned()])).is_empty(),
+            "one that cannot be drawn is not laid, chosen or not"
+        );
+        assert!(
+            laid(SurveyTerrain::Chosen(vec!["example.world".to_owned()])).is_empty(),
+            "a terrain that is no survey is never laid as one"
+        );
+    }
+
+    /// **The LiDAR menu lists every survey the catalogue holds**, chosen or
+    /// not: what each is, where it reaches, and — greyed, with the
+    /// credential named — the ones that cannot be chosen. In the
+    /// catalogue's order here; the menu puts them in the imagery menu's
+    /// (`crate::embed::survey_menu_order`, exercised in `crate::menu`).
+    #[test]
+    fn the_survey_listing_says_what_each_is_and_greys_what_needs_a_credential() {
+        let survey = |id: &str, name: &str, provider: &str, spacing: &str, key: &str| {
+            format!(
+                "[[source]]\nid = \"{id}\"\nname = \"{name}\"\nprovider = \"{provider}\"\n\
+                 kind = \"terrain\"\nreader = \"wms\"\nurl = \"https://m.example.org/wms\"\n\
+                 service_version = \"1.3.0\"\nlayers = \"dtm\"\nformat = \"image/x-bil;bits=32\"\n\
+                 crs = 4326\nvertical_datum = \"ellipsoid\"\nelevation_encoding = \"float32\"\n\
+                 elevation_no_data = -9999.0\ntile_steps = {{ steps = 152, sample_spacing_m = {spacing} }}\n\
+                 bbox = [-5.0, 41.0, 10.0, 51.0]\nzoom = [12, 19]\nlicence = \"CC0-1.0\"\n\
+                 attribution = \"(c) {provider}\"\n{key}"
             )
-            .is_empty(),
-            "and none at all while the surveys are off"
+        };
+        let text = format!(
+            "schema_version = 1\n{}{}{}",
+            survey("b.fine", "Fine", "Zeta", "0.5", ""),
+            survey(
+                "a.keyed",
+                "Keyed",
+                "Alpha",
+                "1.0",
+                "credential = \"EXAMPLE_KEY\"\n"
+            ),
+            survey("c.coarse", "Coarse", "Zeta", "2.0", ""),
+        );
+        let loaded = Catalogue::read(text.as_bytes()).expect("a document");
+        assert!(loaded.refusals.is_empty(), "{:?}", loaded.refusals);
+        let listed = survey_listing(
+            &loaded.catalogue,
+            &Provided {
+                named: &|_| false,
+                host: HostToken::Provided,
+            },
+        );
+        let ids: Vec<&str> = listed.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["b.fine", "a.keyed", "c.coarse"], "the catalogue's");
+        let ordered: Vec<&str> = crate::embed::survey_menu_order(&listed)
+            .into_iter()
+            .map(|i| listed[i].id.as_str())
+            .collect();
+        assert_eq!(
+            ordered,
+            ["a.keyed", "b.fine", "c.coarse"],
+            "by provider, then by what it is, then by name"
+        );
+        assert_eq!(
+            listed[1].note.as_deref(),
+            Some("needs EXAMPLE_KEY"),
+            "greyed, with the credential it waits for"
+        );
+        assert!(!listed[1].can_be_chosen());
+        assert!(listed[0].can_be_chosen() && listed[2].can_be_chosen());
+        assert_eq!(
+            listed[0].listed_title(),
+            "Fine · LiDAR terrain, 0.5 m · 41–51°N 5°W–10°E",
+            "what it is and where it reaches, beside its name"
+        );
+        assert_eq!(
+            listed[2].listed_title(),
+            "Coarse · LiDAR terrain, 2 m · 41–51°N 5°W–10°E"
+        );
+        assert_eq!(
+            listed[0].terrain,
+            TerrainChoice {
+                asset: asset_of("b.fine"),
+                cache: "survey-b.fine".into(),
+            },
+            "the terrain it is laid as when it is chosen"
         );
     }
 
@@ -1024,15 +1103,35 @@ credential = { name = "EXAMPLE_TOKEN" }
             built_in.sources().iter().any(is_survey),
             "the built-in catalogue names survey terrain"
         );
-        let laid = surveys(&built_in, &Provided::everything(), SurveyTerrain::default());
+        let laid = surveys(
+            &built_in,
+            &Provided::everything(),
+            &SurveyTerrain::default(),
+        );
         assert!(
             laid.is_empty(),
-            "no survey is laid over the terrain until a person turns surveys on: {laid:?}"
+            "no survey is laid over the terrain until a person chooses one: {laid:?}"
+        );
+        let automatic = surveys(
+            &built_in,
+            &Provided::everything(),
+            &SurveyTerrain::Automatic,
         );
         assert!(
-            !surveys(&built_in, &Provided::everything(), SurveyTerrain::On).is_empty(),
-            "and on, the catalogue's surveys are laid"
+            !automatic.is_empty(),
+            "and automatic lays the catalogue's surveys"
         );
+        // Every one of them is in the menu, so a person can pick it.
+        let listed = survey_listing(&built_in, &Provided::everything());
+        let drawable: Vec<_> = listed.iter().filter(|s| s.can_be_chosen()).collect();
+        assert_eq!(drawable.len(), automatic.len());
+        for survey in drawable {
+            assert!(
+                automatic.contains(&survey.terrain),
+                "{} is listed as drawable but never laid",
+                survey.id
+            );
+        }
     }
 
     #[test]

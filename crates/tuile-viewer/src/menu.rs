@@ -817,7 +817,7 @@ mod platform {
             let layers: Vec<ImageryChoice> = (0..9)
                 .map(|n| ImageryChoice::new(&format!("l{n}"), &format!("L{n}"), n, ""))
                 .collect();
-            for (_, entries) in layout(&layers, &[TilesetChoice::new("Mesh", 7)]) {
+            for (_, entries) in layout(&layers, &[TilesetChoice::new("Mesh", 7)], &[]) {
                 for entry in entries {
                     if let Entry::Item {
                         key: Some(key),
@@ -868,7 +868,7 @@ mod platform;
 )))]
 mod platform {
     use super::State;
-    use crate::embed::{ImageryChoice, TilesetChoice};
+    use crate::embed::{ImageryChoice, SurveyChoice, TilesetChoice};
 
     /// No menu bar on this platform: the keys are all there is.
     pub(crate) struct Installed;
@@ -877,6 +877,7 @@ mod platform {
         pub(crate) fn install(
             _layers: &'static [ImageryChoice],
             _tilesets: &[TilesetChoice],
+            _surveys: &[SurveyChoice],
         ) -> Option<Self> {
             None
         }
@@ -914,7 +915,7 @@ impl Default for State {
             compressed: false,
             lit: false,
             sea: crate::sea::Sea::default(),
-            survey_terrain: crate::survey_terrain::SurveyTerrain::default(),
+            surveys: 0,
         }
     }
 }
@@ -949,6 +950,46 @@ mod tests {
         ]
     }
 
+    /// Two surveys, as a catalogue lists them: one chosen by anybody, one
+    /// greyed for want of a credential.
+    fn two_surveys() -> Vec<SurveyChoice> {
+        vec![
+            survey("fr.ign.lidar-hd", "IGN LiDAR HD terrain", -11, None),
+            survey(
+                "xx.keyed.dtm",
+                "Keyed terrain",
+                -12,
+                Some("needs EXAMPLE_KEY"),
+            ),
+        ]
+    }
+
+    /// The same two with a third whose provider comes first: the menu lists
+    /// them by provider, each still switching its own.
+    fn three_surveys() -> Vec<SurveyChoice> {
+        let mut surveys = two_surveys();
+        let mut first = survey("at.bev.dtm", "BEV terrain", -13, None);
+        first.provider = Some("Austria".to_owned());
+        surveys.push(first);
+        surveys
+    }
+
+    fn survey(id: &str, name: &str, asset: i64, note: Option<&str>) -> SurveyChoice {
+        SurveyChoice {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            terrain: crate::embed::TerrainChoice {
+                asset,
+                cache: format!("survey-{id}"),
+            },
+            attribution: "© someone".to_owned(),
+            provider: None,
+            depicts: Some("LiDAR terrain, 1 m".to_owned()),
+            covers: Some("41–51°N 5°W–10°E".to_owned()),
+            note: note.map(ToOwned::to_owned),
+        }
+    }
+
     fn items(layers: &[ImageryChoice]) -> Vec<(String, Ask, Option<char>)> {
         layout(
             layers,
@@ -956,6 +997,7 @@ mod tests {
                 TilesetChoice::new("Photorealistic 3D Tiles", 2275207),
                 TilesetChoice::new("3D Tiles 96188", 96188),
             ],
+            &two_surveys(),
         )
         .into_iter()
         .flat_map(|(_, entries)| entries)
@@ -1011,7 +1053,7 @@ mod tests {
     fn a_layer_that_cannot_be_chosen_is_a_greyed_line() {
         let mut layers = three();
         layers[1].note = Some("needs EXAMPLE_KEY".to_owned());
-        let imagery = layout(&layers, &[])
+        let imagery = layout(&layers, &[], &[])
             .into_iter()
             .find(|(title, _)| *title == "Imagery")
             .expect("an Imagery menu")
@@ -1121,10 +1163,12 @@ mod tests {
         wanted.push(Command::Lighting(crate::lighting::Lighting::On));
         // The sea, from the state it is in: off by default.
         wanted.push(Command::Sea(crate::sea::Sea::default().turned(true)));
-        // The survey terrain, from the state it is in: off by default.
-        wanted.push(Command::SurveyTerrain(
-            crate::survey_terrain::SurveyTerrain::On,
-        ));
+        // Each survey terrain the host lists, switched from the state it is
+        // in: off by default, as a tileset is.
+        wanted.push(Command::Surveys(crate::steer::SurveyAsk::One {
+            asset: -11,
+            on: true,
+        }));
         for command in wanted {
             assert!(reachable.contains(&command), "{command:?} is on no menu");
         }
@@ -1159,7 +1203,7 @@ mod tests {
             compressed: true,
             lit: true,
             sea: crate::sea::Sea::default().turned(true),
-            survey_terrain: crate::survey_terrain::SurveyTerrain::On,
+            surveys: 0b1,
         };
         let marked: Vec<String> = items(&layers)
             .into_iter()
@@ -1171,11 +1215,11 @@ mod tests {
             [
                 "Lighting",
                 "Procedural Sea",
-                "Survey Terrain (LiDAR)",
                 "Wireframe",
                 "Diagnostic View: Coverage",
                 "Aerial with labels",
                 "Compress Imagery",
+                "IGN LiDAR HD terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E",
                 "Specification of the Context",
                 "3D Tiles 96188"
             ]
@@ -1187,6 +1231,83 @@ mod tests {
             Ask::NextDiagnostic,
         ] {
             assert_eq!(ask.checked(&now), None);
+        }
+    }
+
+    /// **The LiDAR menu is a section of its own, built like the 3D Tiles
+    /// one**: one switch a survey the host lists, several on at once, each
+    /// off until the person switches it on, in the imagery menu's order; one
+    /// that cannot be chosen listed greyed with what it waits for. No
+    /// section at all where the host offers no survey.
+    #[test]
+    fn the_lidar_menu_is_a_switch_for_each_survey() {
+        let layers = three();
+        let section = |surveys: &[SurveyChoice]| {
+            layout(&layers, &[], surveys)
+                .into_iter()
+                .find(|(title, _)| *title == "LiDAR")
+                .map(|(_, entries)| entries)
+        };
+        assert!(
+            section(&[]).is_none(),
+            "no LiDAR menu where the host offers no survey"
+        );
+        let lidar = section(&two_surveys()).expect("a LiDAR menu");
+        assert_eq!(
+            lidar.first(),
+            Some(&Entry::Item {
+                title: "IGN LiDAR HD terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E".to_owned(),
+                ask: Box::new(Ask::ToggleSurvey {
+                    index: 0,
+                    asset: -11,
+                }),
+                key: None,
+            }),
+            "a switch of its own, saying what it is and where it reaches"
+        );
+        assert!(
+            lidar.contains(&Entry::Note {
+                title: "Keyed terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E \
+                        — needs EXAMPLE_KEY"
+                    .to_owned()
+            }),
+            "one that cannot be chosen is greyed, with what it waits for: {lidar:?}"
+        );
+        // Listed by provider, each item still switching its own survey by
+        // the place the host gave it.
+        let by_provider = section(&three_surveys()).expect("a LiDAR menu");
+        let switched: Vec<(usize, i64)> = by_provider
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item { ask, .. } => match **ask {
+                    Ask::ToggleSurvey { index, asset } => Some((index, asset)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            switched,
+            [(2, -13), (0, -11)],
+            "the Austrian provider first, each switching the host's own place"
+        );
+        // Off until switched on, as a tileset is, and several at once.
+        let off = State {
+            layers: layers.len(),
+            ..State::default()
+        };
+        let both = State {
+            surveys: 0b11,
+            ..off
+        };
+        for (index, asset) in [(0, -11), (1, -12)] {
+            let ask = Ask::ToggleSurvey { index, asset };
+            assert_eq!(ask.checked(&off), Some(false));
+            assert_eq!(ask.checked(&both), Some(true));
+            assert_eq!(
+                ask.command(&off),
+                Command::Surveys(crate::steer::SurveyAsk::One { asset, on: true })
+            );
         }
     }
 
@@ -1270,7 +1391,7 @@ mod tests {
             compressed: true,
             lit: true,
             sea: crate::sea::Sea::default().turned(true),
-            survey_terrain: crate::survey_terrain::SurveyTerrain::On,
+            surveys: 0b1,
         };
         for (ask, command) in [
             (Ask::ToggleWireframe, Command::Wireframe(true)),
@@ -1299,8 +1420,24 @@ mod tests {
             ),
             (Ask::ToggleSea, Command::Sea(crate::sea::Sea::default())),
             (
-                Ask::ToggleSurveyTerrain,
-                Command::SurveyTerrain(crate::survey_terrain::SurveyTerrain::Off),
+                Ask::ToggleSurvey {
+                    index: 0,
+                    asset: -11,
+                },
+                Command::Surveys(crate::steer::SurveyAsk::One {
+                    asset: -11,
+                    on: false,
+                }),
+            ),
+            (
+                Ask::ToggleSurvey {
+                    index: 1,
+                    asset: -12,
+                },
+                Command::Surveys(crate::steer::SurveyAsk::One {
+                    asset: -12,
+                    on: true,
+                }),
             ),
         ] {
             assert_eq!(ask.command(&now), command);

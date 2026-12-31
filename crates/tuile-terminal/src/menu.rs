@@ -90,7 +90,7 @@ mod tests {
         let mut dead = ImageryChoice::new("dead", "Dead", 2, "");
         dead.note = Some("not served".to_owned());
         let layers = [ImageryChoice::new("one", "One", 1, ""), dead];
-        default_menu(&layers, &[TilesetChoice::new("Mesh", 7)])
+        default_menu(&layers, &[TilesetChoice::new("Mesh", 7)], &[])
     }
 
     fn drawn(menu: &[MenuSection], level: Level, cursor: usize, rows: u16) -> Vec<(String, bool)> {

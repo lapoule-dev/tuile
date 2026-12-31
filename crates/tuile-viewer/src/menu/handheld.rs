@@ -272,10 +272,10 @@ mod tests {
             (Shell::Terminal, "Centre on Current Location"),
         ];
         for shell in SHELLS {
-            let menu = Table::new(&layers(), &tilesets(), shell).sections(&State::default());
+            let menu = Table::new(&layers(), &tilesets(), &[], shell).sections(&State::default());
             let shown: Vec<String> = items(&menu).into_iter().map(|(title, ..)| title).collect();
             let mut missing: Vec<String> = Vec::new();
-            for (_, entries) in layout(&layers(), &tilesets()) {
+            for (_, entries) in layout(&layers(), &tilesets(), &[]) {
                 for entry in entries {
                     if let Entry::Item { title, ask, .. } = entry {
                         let reason = left_out(&ask, shell);
@@ -307,9 +307,9 @@ mod tests {
             ..State::default()
         };
         for shell in SHELLS {
-            let table = Table::new(&layers(), &tilesets(), shell);
+            let table = Table::new(&layers(), &tilesets(), &[], shell);
             for (title, id, _) in items(&table.sections(&now)) {
-                let asked = layout(&layers(), &tilesets())
+                let asked = layout(&layers(), &tilesets(), &[])
                     .into_iter()
                     .flat_map(|(_, entries)| entries)
                     .find_map(|entry| match entry {
@@ -331,7 +331,7 @@ mod tests {
     /// system's menu is made again only when one moved: never for the clock.
     #[test]
     fn the_check_marks_follow_the_state_and_nothing_else() {
-        let mut table = Table::new(&layers(), &tilesets(), Shell::Ios);
+        let mut table = Table::new(&layers(), &tilesets(), &[], Shell::Ios);
         let mark = |menu: &[Section], name: &str| {
             let found = items(menu).into_iter().find(|(title, ..)| title == name);
             found.expect("the item").2
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn notes_are_greyed_and_separators_separate() {
         for shell in SHELLS {
-            let menu = Table::new(&layers(), &tilesets(), shell).sections(&State::default());
+            let menu = Table::new(&layers(), &tilesets(), &[], shell).sections(&State::default());
             assert!(menu
                 .iter()
                 .flat_map(|section| &section.lines)

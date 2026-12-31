@@ -108,33 +108,70 @@ mod tests {
     /// default.
     #[test]
     fn said_then_kept_then_off() {
-        assert_eq!(chosen(None, || Some(SurveyTerrain::On)), SurveyTerrain::On);
         assert_eq!(
-            chosen(Some(SurveyTerrain::Off), || Some(SurveyTerrain::On)),
+            chosen(None, || Some(SurveyTerrain::Automatic)),
+            SurveyTerrain::Automatic
+        );
+        assert_eq!(
+            chosen(Some(SurveyTerrain::Off), || Some(SurveyTerrain::Automatic)),
             SurveyTerrain::Off
         );
-        assert_eq!(chosen(Some(SurveyTerrain::On), || None), SurveyTerrain::On);
     }
 
-    /// Everything the setting is named by reads back as itself; anything
-    /// else is a sentence that says what it takes.
+    /// Every choice is read back as it was written, and anything else is a
+    /// sentence that says what it takes.
     #[test]
-    fn it_is_read_as_it_is_written() {
+    fn a_choice_is_read_as_it_is_written() {
         for (text, name) in [
-            ("on", "on"),
+            ("off", "off"),
             (" OFF ", "off"),
-            ("1", "on"),
-            ("no", "off"),
-            ("TRUE", "on"),
+            ("0", "off"),
+            ("automatic", "automatic"),
+            ("on", "automatic"),
+            ("all", "automatic"),
+            ("fr.ign.lidar-hd", "fr.ign.lidar-hd"),
+            ("fr.ign.lidar-hd, de.by.dgm1", "fr.ign.lidar-hd,de.by.dgm1"),
         ] {
-            let chosen = SurveyTerrain::named(text).expect(text);
-            assert_eq!(chosen.name(), name);
-            assert_eq!(SurveyTerrain::named(chosen.name()), Ok(chosen));
+            let choice = SurveyTerrain::named(text).expect(text);
+            assert_eq!(choice.name(), name, "{text:?}");
+            assert_eq!(SurveyTerrain::named(&choice.name()), Ok(choice), "{text:?}");
         }
-        for wrong in ["", "lidar", "maybe"] {
+        for wrong in ["", "   ", ",", "the french one", "a,b c"] {
             assert!(SurveyTerrain::named(wrong).is_err(), "{wrong:?}");
         }
-        assert_eq!(SurveyTerrain::turned(true), SurveyTerrain::On);
-        assert_eq!(SurveyTerrain::turned(false), SurveyTerrain::Off);
+    }
+
+    /// Automatic takes every survey the catalogue lists; a chosen set takes
+    /// its own and no other.
+    #[test]
+    fn automatic_takes_them_all_and_a_chosen_set_takes_its_own() {
+        assert!(SurveyTerrain::Automatic.includes("anything.at.all"));
+        let one = SurveyTerrain::Chosen(vec!["de.by.dgm1".to_owned()]);
+        assert!(one.includes("de.by.dgm1"));
+        assert!(!one.includes("fr.ign.lidar-hd"));
+    }
+
+    /// **Switching one survey names a set**: from off it is that one alone,
+    /// from automatic it is every other, and the last one switched off is
+    /// off again — a session with nothing chosen asks nothing.
+    #[test]
+    fn switching_one_survey_names_the_set() {
+        let listed = listed();
+        let one = SurveyTerrain::Off.with("de.by.dgm1", true, &listed);
+        assert_eq!(one, SurveyTerrain::Chosen(vec!["de.by.dgm1".to_owned()]));
+        assert_eq!(one.with("de.by.dgm1", false, &listed), SurveyTerrain::Off);
+        let all_but = SurveyTerrain::Automatic.with("ch.swisstopo.alti", false, &listed);
+        assert_eq!(
+            all_but,
+            SurveyTerrain::Chosen(vec!["fr.ign.lidar-hd".to_owned(), "de.by.dgm1".to_owned()])
+        );
+        // Added back in the catalogue's order, not the order the switches
+        // were flicked in.
+        assert_eq!(
+            all_but.with("ch.swisstopo.alti", true, &listed),
+            SurveyTerrain::Chosen(listed.clone())
+        );
+        // Switching on one already on changes nothing.
+        assert_eq!(one.with("de.by.dgm1", true, &listed), one);
     }
 }

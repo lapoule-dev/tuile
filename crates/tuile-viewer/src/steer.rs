@@ -1949,16 +1949,23 @@ mod tests {
             })])
         );
         assert!(parse_url(&url("view?sea=rough")).is_err());
-        use crate::survey_terrain::SurveyTerrain;
+        assert_eq!(
+            parse_url(&url("view?survey-terrain=automatic")),
+            Ok(vec![Command::Surveys(SurveyAsk::Automatic)])
+        );
         assert_eq!(
             parse_url(&url("view?survey-terrain=on")),
-            Ok(vec![Command::SurveyTerrain(SurveyTerrain::On)])
+            Ok(vec![Command::Surveys(SurveyAsk::Automatic)])
         );
         assert_eq!(
             parse_url(&url("view?survey-terrain=off")),
-            Ok(vec![Command::SurveyTerrain(SurveyTerrain::Off)])
+            Ok(vec![Command::Surveys(SurveyAsk::Off)])
         );
-        assert!(parse_url(&url("view?survey-terrain=lidar")).is_err());
+        assert!(parse_url(&url("view?survey-terrain=,")).is_err());
+        assert!(
+            parse_url(&url("view?survey-terrain=fr.ign.lidar-hd")).is_err(),
+            "a link does not name one survey: the menu switches them"
+        );
         for wrong in [
             "tileset",
             "tileset?asset=7",

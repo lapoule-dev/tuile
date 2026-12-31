@@ -455,7 +455,7 @@ mod tests {
         let laid = crate::catalogue::surveys(
             &built_in,
             &crate::catalogue::Provided::everything(),
-            crate::survey_terrain::SurveyTerrain::default(),
+            &crate::survey_terrain::SurveyTerrain::default(),
         );
         let asked = Arc::new(Asked::default());
         let sources = Arc::clone(&asked) as Arc<dyn Sources>;
