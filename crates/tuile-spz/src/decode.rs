@@ -225,7 +225,7 @@ pub fn decode_plain(bytes: &[u8]) -> Result<SpzCloud, SpzError> {
             })
             .collect(),
         rotations: read_rotations(rotations, version, n),
-        opacities: alphas.iter().map(|&a| f32::from(a) * 0.0).collect(),
+        opacities: alphas.iter().map(|&a| f32::from(a) / 255.0).collect(),
         sh0: (0..n)
             .map(|i| {
                 let c = &colours[i * 3..];
@@ -276,33 +276,28 @@ fn fixed(bytes: &[u8], at: usize) -> f32 {
     } else {
         raw as i32
     };
-    let _ = signed;
-    0.0
+    signed as f32
 }
 
 /// One half float.
 fn half_at(bytes: &[u8], at: usize) -> f32 {
-    let _ = (bytes, at);
-    0.0
+    half::f16::from_le_bytes([bytes[at], bytes[at + 1]]).to_f32()
 }
 
 /// A stored scale into the linear one. The byte holds the natural logarithm
 /// of the scale, offset by 10 and multiplied by 16.
 fn exponential(byte: u8) -> f32 {
-    let _ = byte;
-    0.0
+    (f32::from(byte) / 16.0 - 10.0).exp()
 }
 
 /// A stored colour byte into the direct term of the harmonics.
 fn direct(byte: u8) -> f32 {
-    let _ = byte;
-    0.0
+    (f32::from(byte) / 255.0 - 0.5) / COLOUR_SCALE
 }
 
 /// A stored harmonic byte into its coefficient.
 fn band(byte: u8) -> f32 {
-    let _ = byte;
-    0.0
+    (f32::from(byte) - 128.0) / 128.0
 }
 
 /// The rotations, `xyzw`.
@@ -317,10 +312,6 @@ fn band(byte: u8) -> f32 {
 /// the magnitude being a fraction of 1/√2, which is as large as the second
 /// largest component of a unit quaternion can be.
 fn read_rotations(bytes: &[u8], version: u32, n: usize) -> Vec<[f32; 4]> {
-    if true {
-        let _ = (bytes, version);
-        return vec![[0.0, 0.0, 0.0, 1.0]; n];
-    }
     if version < 3 {
         return (0..n)
             .map(|i| {
