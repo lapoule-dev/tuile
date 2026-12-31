@@ -118,6 +118,25 @@ impl TerrainSource for Surveyed {
         }
         tile
     }
+
+    /// The grid under the tile: the first survey that holds it and can say,
+    /// else the world's.
+    ///
+    /// Asked by the graphics budget before a tile lands (what it costs) and
+    /// by the quadtree (what its geometric error is), so it is answered by
+    /// the same rule `fetch_tile` serves by — the first survey whose
+    /// `layer.json` holds the tile — and never by the world's for ground a
+    /// survey covers. Without this the whole chain answered `None` for
+    /// every tile of a surveyed globe: the budget counted a survey's mesh
+    /// at a default grid it does not use, and the tree priced it at a grid
+    /// it does not lay.
+    fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
+        self.surveys
+            .iter()
+            .filter(|s| s.has(coord))
+            .find_map(|s| s.source.vertices_per_side(coord))
+            .or_else(|| self.world.vertices_per_side(coord))
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +194,10 @@ mod tests {
                 Some(tile) if self.inner.tile(coord).is_ok() => Ok(Fetched::undated(tile.bytes)),
                 _ => Err(TerrainSourceError::no_such_tile("a hole")),
             }
+        }
+
+        fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
+            self.inner.vertices_per_side(coord)
         }
     }
 
@@ -308,6 +331,28 @@ mod tests {
                 m.survey_tiles_by_level.get(10)
             ),
             (1, 0)
+        );
+    }
+
+    /// **The grid under a tile is the grid of the source that serves it.**
+    ///
+    /// The whole chain answered `None` before, for every tile of a surveyed
+    /// globe: `Surveyed` did not forward the question, so the budget
+    /// counted a survey's mesh at a default grid it does not use and the
+    /// quadtree priced it at a spacing it does not lay.
+    #[test]
+    fn the_grid_under_a_tile_is_the_serving_sources() {
+        let (stacked, _) = surveyed(-999.0);
+        // Four steps a side in both fixtures, so what is proved here is
+        // which source was asked, not which number came back: inside the
+        // footprint the survey answers, outside it the world does, and past
+        // what either serves nobody does.
+        assert_eq!(stacked.vertices_per_side(tile_at(14, 1.44, 43.6)), Some(5));
+        assert_eq!(stacked.vertices_per_side(tile_at(12, 5.0, 43.6)), Some(5));
+        assert_eq!(
+            stacked.vertices_per_side(tile_at(14, 5.0, 43.6)),
+            None,
+            "deeper than the world serves, and outside the survey"
         );
     }
 
