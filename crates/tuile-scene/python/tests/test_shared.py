@@ -157,12 +157,9 @@ class Drawn(unittest.TestCase):
     def test_what_the_engine_does_not_draw_is_refused_at_its_node(self) -> None:
         # The sky is the date's: nothing of it is switched off or set.
         dark: Document = {"scene": 0, "sky": {"moon": "off"}}
-        # Only the air of the first instant is drawn.
-        lifting: Document = {
-            "scene": 0,
-            "atmosphere": {"use": "clear", "clarity": {"keys": [(0, 0.7), (10, 0.85)]}},
-        }
-        for document, node in ((dark, "/sky/moon"), (lifting, "/atmosphere")):
+        # A white balance the look has none to set.
+        balanced: Document = {"scene": 0, "look": {"white_balance": (1.0, 0.95, 0.9)}}
+        for document, node in ((dark, "/sky/moon"), (balanced, "/look/white_balance")):
             with self.subTest(node):
                 # The language takes it; only a host refuses it.
                 self.assertTrue(check(document).digest.startswith("sha256:"))
@@ -192,6 +189,19 @@ class Drawn(unittest.TestCase):
         with self.assertRaises(SceneRefusal) as caught:
             drawn(moving)
         self.assertEqual(caught.exception.path, "/sky/sun/azimuth_deg")
+
+    def test_an_air_and_a_grade_that_change_are_drawn(self) -> None:
+        # The haze lifting and the shot opening up through ten seconds: a
+        # host follows them frame by frame, so `drawn` takes them.
+        shot: Document = {
+            "scene": 0,
+            "atmosphere": {"use": "clear", "clarity": {"keys": [(0, 0.7), (10, 0.9)]}},
+            "look": {
+                "exposure_ev": {"keys": [(0, 0.0), (10, 1.5)]},
+                "contrast": {"keys": [(0, 1.0), (10, 1.2)]},
+            },
+        }
+        self.assertEqual(drawn(shot).digest, check(shot).digest)
 
     def test_the_example_flight_is_a_scene_the_engine_draws(self) -> None:
         flight = EXAMPLES / "chamonix_flight.py"

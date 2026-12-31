@@ -73,7 +73,7 @@ def drawn(document: types.Document) -> Checked:
     r"""
     Reads and digests a document as ``check`` does, and refuses besides what
     the engine does not draw of its sky, its air and its look: the Moon or the
-    Sun switched off, an air or a look that changes with time. The
+    Sun switched off, a white balance other than daylight. The
     refusal's ``code`` is then ``not-drawn``. What every host of the engine
     refuses, whether it makes a window, a page or a film — seen here rather
     than when a render is launched; a host's own refusals stay the host's.

@@ -339,10 +339,13 @@ impl Look {
 
     /// This look under `light`: its sun's place and strength and its dome
     /// are the light's, the light's exposure is added to its own and its
-    /// white balance laid over its own, and its air takes what the light says of it; its
-    /// saturation is scaled by the light's ([`FrameLight::saturation`]); contrast,
-    /// shadows and imagery stay the look's. A light whose
-    /// direction has no length leaves the sun where the look has it.
+    /// white balance laid over its own, and its air takes what the light says of it.
+    /// Where the light states a grade ([`FrameGrade`]) that value stands in
+    /// for the look's — the exposure it is opened by, its contrast, its
+    /// saturation — and the light's [`FrameLight::saturation`] then scales
+    /// whatever the saturation came to. Shadows and imagery stay the
+    /// look's. A light whose direction has no length leaves the sun where
+    /// the look has it.
     pub fn lit_by(self, light: FrameLight) -> Self {
         let lit = &light.illumination;
         Self {
@@ -353,19 +356,25 @@ impl Look {
                 .unwrap_or(self.to_sun),
             sun: Vec3::from_array(lit.sun_rgb),
             world: Vec3::from_array(lit.sky_ambient()),
-            exposure_ev: self.exposure_ev + lit.exposure_offset_ev_under(&self.camera),
+            exposure_ev: light.grade.exposure_ev.unwrap_or(self.exposure_ev)
+                + lit.exposure_offset_ev_under(&self.camera),
             white_balance: self.white_balance * Vec3::from_array(lit.white_balance()),
             haze: match (self.haze, light.air.haze_density) {
                 (Some(haze), Some(density)) => Some(Haze { density, ..haze }),
                 (haze, _) => haze,
             },
             turbidity: light.air.turbidity.or(self.turbidity),
-            // `1` is the look's own, to the bit: a product with one is the
-            // value it was.
-            saturation: if light.saturation == 1.0 {
-                self.saturation
-            } else {
-                self.saturation * light.saturation
+            contrast: light.grade.contrast.unwrap_or(self.contrast),
+            // The frame's own saturation where it states one, then the
+            // light's factor over it. `1` is the value it was, to the bit:
+            // a product with one changes nothing.
+            saturation: {
+                let stated = light.grade.saturation.unwrap_or(self.saturation);
+                if light.saturation == 1.0 {
+                    stated
+                } else {
+                    stated * light.saturation
+                }
             },
             ..self
         }
@@ -398,6 +407,10 @@ impl Look {
 pub struct FrameLight {
     pub illumination: ReferenceIllumination,
     pub air: FrameAir,
+    /// What the host states of this frame's grade; what it leaves unsaid
+    /// is the look's. A scene whose exposure opens or whose contrast
+    /// hardens as the shot goes states it here, frame by frame.
+    pub grade: FrameGrade,
     /// The frame's instant, Unix seconds UTC, when the host states it:
     /// what turns the stars of a physical sky. `None`: no stars.
     pub instant: Option<f64>,
@@ -406,6 +419,22 @@ pub struct FrameLight {
     /// the sky only: overlays are laid over the graded picture and keep
     /// their own colours, which is the host's to grey if it wants.
     pub saturation: f32,
+}
+
+/// What a host may say of a frame's grade; what it leaves unsaid is the
+/// look's. A stated value **replaces** the look's for that frame — unlike
+/// [`FrameLight::saturation`], which scales whatever the grade comes to,
+/// so that a fade to black and white still reads over a moving grade.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FrameGrade {
+    /// Stops the picture is opened by, in place of [`Look::exposure_ev`].
+    /// The camera's own offset is added to it, as it is to the look's.
+    pub exposure_ev: Option<f32>,
+    /// A power on the picture's luminance, in place of [`Look::contrast`].
+    pub contrast: Option<f32>,
+    /// In place of [`Look::saturation`], before
+    /// [`FrameLight::saturation`] scales it.
+    pub saturation: Option<f32>,
 }
 
 /// What a host may say of a frame's air; what it leaves unsaid is the
@@ -426,6 +455,7 @@ impl FrameLight {
         Self {
             illumination,
             air,
+            grade: FrameGrade::default(),
             instant: None,
             saturation: 1.0,
         }
@@ -470,6 +500,7 @@ impl FrameLight {
                 look.world.to_array(),
             ),
             air: FrameAir::default(),
+            grade: FrameGrade::default(),
             instant: None,
             saturation: 1.0,
         }

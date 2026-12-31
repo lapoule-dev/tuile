@@ -38,10 +38,15 @@ pub fn check(text: &str, notation: &str) -> Result<Checked, Refusal> {
 
 /// Reads one document as [`check`] does, and refuses besides what the
 /// engine does not draw of its sky, its air and its look
-/// ([`crate::host`]): the Moon switched off, the Sun switched off, an air
-/// or a look that changes with time. A Sun the scene sets by hand IS
-/// drawn — one direction for the whole shot — and a host that places only
-/// the date's refuses it itself ([`crate::host::Sky::no_placed_sun`]).
+/// ([`crate::host`]): the Moon switched off, the Sun switched off, a white
+/// balance other than daylight, an air whose thickness or ground changes
+/// with time.
+///
+/// What a host may or may not follow is the host's: a Sun set by hand, and
+/// an air or a grade that changes as the shot goes, are drawn by the engine
+/// — a film places the one and follows the other — and a host that cannot
+/// refuses them itself ([`crate::host::Sky::no_placed_sun`],
+/// [`crate::host::Air::steady_only`]).
 /// What every host of the engine
 /// refuses, whether it makes a window, a page or a film — so that an
 /// author sees it where the scene is written, and not when a render is
@@ -135,12 +140,22 @@ mod tests {
         assert!(check("scene: 0\nsky: { moon: off }\n", "yaml").is_ok());
     }
 
+    /// An air that changes as the shot goes is one the engine draws: a
+    /// host follows it frame by frame. A host that draws one air for a
+    /// whole shot refuses it itself.
     #[test]
-    fn an_air_that_changes_with_time_is_refused_at_its_node() {
+    fn an_air_that_changes_with_time_is_drawn() {
         let text =
             "scene: 0\natmosphere: { use: clear, clarity: { keys: [[0, 0.7], [10, 0.85]] } }\n";
+        assert_eq!(drawn(text, "yaml").unwrap(), check(text, "yaml").unwrap());
+    }
+
+    /// What no host follows is still refused where it is written.
+    #[test]
+    fn a_white_balance_no_host_sets_is_refused_at_its_node() {
+        let text = "scene: 0\nlook: { white_balance: [1, 0.95, 0.9] }\n";
         let refusal = drawn(text, "yaml").unwrap_err();
-        assert_eq!(refusal.path, "/atmosphere");
+        assert_eq!(refusal.path, "/look/white_balance");
         assert_eq!(refusal.code, "not-drawn");
         assert!(check(text, "yaml").is_ok());
     }

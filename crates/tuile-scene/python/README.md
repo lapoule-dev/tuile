@@ -19,8 +19,8 @@ Nothing of this package is written by hand in Python:
   carrying `path` (a JSON Pointer), `code` (the refusal's stable name) and
   `message`, the model's sentence. There is no second validator in Python.
   `drawn` reads as `check` does and refuses besides what the **engine** does
-  not draw of a scene's sky, air and look — the Moon switched off, an air
-  that changes with time (`code` is then `not-drawn`) —
+  not draw of a scene's sky, air and look — the Moon switched off, a white
+  balance other than daylight (`code` is then `not-drawn`) —
   so that an author sees it where the scene is written and not when a render
   is launched. What a particular host refuses beyond that stays the host's.
 - **The package's `__init__.py` and the extension's stub**
