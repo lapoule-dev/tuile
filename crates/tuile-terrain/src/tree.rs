@@ -344,7 +344,7 @@ impl TerrainTree {
 
     /// What the source lays along a tile's side where it serves it: the
     /// grid a tile's geometric error is a quarter of the spacing of
-    /// ([`Self::tile_error`]). Without one every tile keeps the
+    /// (`Self::tile_error`). Without one every tile keeps the
     /// quantized-mesh convention, which is what a server's own vertices
     /// deserve and what every tree did before.
     #[must_use]
