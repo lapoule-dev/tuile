@@ -74,7 +74,7 @@
 //! leave a vertex hanging on a neighbour's straight side, which is the one
 //! way a right-triangulated network tears. A test holds it to that.
 //!
-//! **Between tiles**, [`tuile_core::stitch`] already puts two drawn tiles'
+//! **Between tiles**, `tuile_core::stitch` already puts two drawn tiles'
 //! shared edge on one line, and it reads each tile's *real* edge chain off
 //! its mesh, not any step count: a side with fewer vertices becomes straight
 //! segments that interpolate and never decide, and it is given a vertex
