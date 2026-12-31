@@ -31,6 +31,8 @@
 //! sheen. They are carried as the signed bytes a compressed source stores and
 //! dequantised where they are evaluated.
 
+use glam::Vec3;
+
 use crate::points::{linear_to_srgb, DecodedPoints};
 
 /// The normalisation constant of the zeroth-order real spherical harmonic,
@@ -82,14 +84,13 @@ impl SphericalHarmonics {
         Self::coefficients_per_splat(self.degree) * 3
     }
 
-    /// How many splats these coefficients cover.
+    /// How many splats these coefficients cover. Zero for a degree of zero,
+    /// which carries no coefficient above degree 0 and so divides by nothing.
     pub fn len(&self) -> usize {
-        let per = self.values_per_splat();
-        if per == 0 {
-            0
-        } else {
-            self.coefficients.len() / per
-        }
+        self.coefficients
+            .len()
+            .checked_div(self.values_per_splat())
+            .unwrap_or(0)
     }
 
     /// Whether there are none.
@@ -184,23 +185,24 @@ impl DecodedSplats {
         colour_space: SplatColourSpace,
         spacing: f32,
     ) -> DecodedPoints {
-        let colours = means
+        debug_assert_eq!(means.len(), sh0.len(), "one coefficient triple a splat");
+        debug_assert_eq!(means.len(), opacities.len(), "one opacity a splat");
+        let colours = sh0
             .iter()
-            .enumerate()
-            .map(|(i, _)| {
-                let rgb = sh0[i].map(|c| (c * SH_C0 + SH_BIAS).clamp(0.0, 1.0));
+            .zip(opacities)
+            .map(|(c0, a)| {
+                let rgb = c0.map(|c| (c * SH_C0 + SH_BIAS).clamp(0.0, 1.0));
                 let encoded = match colour_space {
                     SplatColourSpace::SrgbRec709Display => rgb,
                     SplatColourSpace::LinRec709Display => {
                         rgb.map(|c| linear_to_srgb(f64::from(c)) as f32)
                     }
                 };
-                let a = opacities[i].clamp(0.0, 1.0);
                 [
                     byte(encoded[0]),
                     byte(encoded[1]),
                     byte(encoded[2]),
-                    byte(a),
+                    byte(*a),
                 ]
             })
             .collect();
@@ -218,9 +220,46 @@ impl DecodedSplats {
     /// The centre, radius and extent of a field, from its own means and
     /// scales. Derived, never stated: a source gives no such figures, and the
     /// staleness rule must not depend on one somebody chose.
-    pub fn bounds_of(_means: &[[f32; 3]], _scales: &[[f32; 3]]) -> ([f32; 3], f32, f32) {
-        ([0.0; 3], 0.0, 0.0)
+    pub fn bounds_of(means: &[[f32; 3]], scales: &[[f32; 3]]) -> ([f32; 3], f32, f32) {
+        if means.is_empty() {
+            return ([0.0; 3], 0.0, 0.0);
+        }
+        let mut lo = means[0];
+        let mut hi = means[0];
+        for m in means {
+            for a in 0..3 {
+                lo[a] = lo[a].min(m[a]);
+                hi[a] = hi[a].max(m[a]);
+            }
+        }
+        let centre = [
+            midpoint(lo[0], hi[0]),
+            midpoint(lo[1], hi[1]),
+            midpoint(lo[2], hi[2]),
+        ];
+        let c = Vec3::from_array(centre);
+        let radius = means
+            .iter()
+            .map(|m| (Vec3::from_array(*m) - c).length())
+            .fold(0.0f32, f32::max);
+        let extent = if scales.is_empty() {
+            0.0
+        } else {
+            let total: f32 = scales
+                .iter()
+                .map(|s| s[0].max(s[1]).max(s[2]))
+                .filter(|s| s.is_finite())
+                .sum();
+            total / scales.len() as f32
+        };
+        (centre, radius, extent)
     }
+}
+
+/// The midpoint of two coordinates, computed so that two means far from the
+/// origin do not add to an infinity on the way.
+fn midpoint(lo: f32, hi: f32) -> f32 {
+    lo + (hi - lo) * 0.5
 }
 
 /// A normalised value as the byte a colour carries.

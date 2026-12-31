@@ -60,7 +60,6 @@ fn the_diffuse_colour_is_the_degree_zero_coefficient_through_the_bias() {
 #[test]
 fn a_linear_field_is_encoded_into_the_fallback_cloud_and_an_srgb_one_is_not() {
     let means = vec![[0.0; 3]];
-    let scales = vec![[1.0; 3]];
     let sh0 = vec![[0.0; 3]];
     let opacities = vec![1.0];
     let srgb = DecodedSplats::point_cloud(

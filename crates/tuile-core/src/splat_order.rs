@@ -87,7 +87,11 @@ pub const BUCKETS: usize = 1 << 16;
 /// pays the 256 KiB histogram once rather than once a frame.
 #[derive(Debug, Default)]
 pub struct CountingSort {
+    /// One squared distance a splat.
+    depths: Vec<f32>,
+    /// One bucket a splat.
     keys: Vec<u16>,
+    /// A count a bucket, then the offset each bucket writes at.
     offsets: Vec<u32>,
 }
 
@@ -100,13 +104,73 @@ impl CountingSort {
     /// What its scratch holds, bytes — charged like anything else that sits
     /// in memory for a frame's sake.
     pub fn byte_size(&self) -> usize {
-        self.keys.capacity() * 2 + self.offsets.capacity() * 4
+        self.depths.capacity() * 4 + self.keys.capacity() * 2 + self.offsets.capacity() * 4
     }
 }
 
 impl SplatOrder for CountingSort {
-    fn order(&mut self, _splats: &DecodedSplats, _view: &SplatView, into: &mut Vec<u32>) {
+    fn order(&mut self, splats: &DecodedSplats, view: &SplatView, into: &mut Vec<u32>) {
         into.clear();
+        let n = splats.len();
+        if n == 0 {
+            return;
+        }
+        // Destructured so that each pass borrows one buffer: the scratch is
+        // the sorter's, and it is reused rather than allocated a frame.
+        let Self {
+            depths,
+            keys,
+            offsets,
+        } = self;
+
+        // Squared distance is monotone in distance, so it orders identically
+        // and costs no square root.
+        depths.clear();
+        depths.reserve(n);
+        let mut lo = f32::INFINITY;
+        let mut hi = f32::NEG_INFINITY;
+        for m in &splats.means {
+            let v = (Vec3::from_array(*m) - view.eye).length_squared();
+            // A mean that is not a number sorts nearest, where it covers the
+            // least. It is never dropped: a dropped splat is a hole.
+            let v = if v.is_finite() { v } else { 0.0 };
+            lo = lo.min(v);
+            hi = hi.max(v);
+            depths.push(v);
+        }
+
+        keys.clear();
+        keys.reserve(n);
+        let span = hi - lo;
+        if span > 0.0 {
+            // `as u16` saturates, so a product that rounds past the last
+            // bucket lands in it rather than wrapping to the first.
+            let scale = (BUCKETS - 1) as f32 / span;
+            keys.extend(depths.iter().map(|v| ((v - lo) * scale) as u16));
+        } else {
+            keys.resize(n, 0);
+        }
+
+        offsets.clear();
+        offsets.resize(BUCKETS, 0);
+        for k in keys.iter() {
+            offsets[*k as usize] += 1;
+        }
+        // Back to front: the largest key — the furthest splat — is written
+        // first, so the offsets run down from the top bucket.
+        let mut running = 0u32;
+        for bucket in (0..BUCKETS).rev() {
+            let count = offsets[bucket];
+            offsets[bucket] = running;
+            running += count;
+        }
+
+        into.resize(n, 0);
+        for (i, k) in keys.iter().enumerate() {
+            let at = &mut offsets[*k as usize];
+            into[*at as usize] = i as u32;
+            *at += 1;
+        }
     }
 }
 
@@ -132,8 +196,27 @@ impl SplatOrder for CountingSort {
 /// camera has swung through a large angle, and a field the camera is inside
 /// reorders every frame, because `d ≤ r` makes the first-order argument fail
 /// and the function says so.
-pub fn order_still_holds(_splats: &DecodedSplats, _was: &SplatView, _now: &SplatView) -> bool {
-    true
+pub fn order_still_holds(splats: &DecodedSplats, was: &SplatView, now: &SplatView) -> bool {
+    if splats.is_empty() {
+        return true;
+    }
+    let centre = Vec3::from_array(splats.centre);
+    let to_now = now.eye - centre;
+    // The eye within the field: the approximation the bound rests on does not
+    // hold, and a splat behind the eye reorders against one in front of it on
+    // any move at all.
+    if to_now.length() <= splats.radius {
+        return false;
+    }
+    let was_dir = (was.eye - centre).normalize_or_zero();
+    let now_dir = to_now.normalize_or_zero();
+    if was_dir == Vec3::ZERO || now_dir == Vec3::ZERO {
+        return false;
+    }
+    let turned = was_dir.dot(now_dir).clamp(-1.0, 1.0).acos();
+    // A field of splats with no size at all can never be ordered wrongly in a
+    // way the eye forgives, so it reorders on any turn.
+    splats.radius * turned <= splats.extent
 }
 
 /// How many adjacent pairs of `order` are out of their back-to-front order,
