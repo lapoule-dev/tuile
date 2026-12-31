@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# A throwaway probe of the runner's object store, to be deleted once the
+# store answers: `build` fails at `ci-store.py check` with "reading the
+# answer: TimeoutError", which says the store sent the answer's headers and
+# then nothing. This job says which of the two it is — an answer that never
+# ends, or one that is merely slow — and shows how an answer is framed.
+#
+# Like every other job, it names no bucket, endpoint or credential: all four
+# come from the runner's environment, and the first step masks every one of
+# them, so nothing here or in the log says where the store is.
+name: ci-store probe
+
+on:
+  pull_request:
+    paths: ['.github/workflows/ci-store-probe.yml']
+
+env:
+  CI_STORE_MASK: |
+    for v in TUILE_CI_STORE_BUCKET TUILE_CI_STORE_ENDPOINT \
+             TUILE_CI_STORE_KEY_ID TUILE_CI_STORE_SECRET; do
+      [ -z "${!v:-}" ] || echo "::add-mask::${!v}"
+    done
+
+jobs:
+  probe:
+    runs-on: tuile-linux
+    steps:
+      - uses: actions/checkout@v4
+      - name: What the runner was given, named but never printed
+        shell: bash
+        run: |
+          eval "$CI_STORE_MASK"
+          for v in TUILE_CI_STORE_BUCKET TUILE_CI_STORE_REGION \
+                   TUILE_CI_STORE_ENDPOINT TUILE_CI_STORE_KEY_ID \
+                   TUILE_CI_STORE_SECRET; do
+            echo "$v: $([ -n "${!v:-}" ] && echo set || echo unset)"
+          done
+      # Unsigned, so no credential is anywhere near curl: the store must
+      # answer AccessDenied, and its headers show how it frames an answer.
+      - name: An unsigned GET, and how its answer is framed
+        shell: bash
+        run: |
+          eval "$CI_STORE_MASK"
+          curl -sS -o /tmp/get.body -D /tmp/get.head --http1.1 --max-time 30 \
+            -w 'http=%{http_code} ver=%{http_version} connect=%{time_connect} total=%{time_total}\n' \
+            "$TUILE_CI_STORE_ENDPOINT/$TUILE_CI_STORE_BUCKET/" || echo "curl exit $?"
+          echo '--- headers'; cat /tmp/get.head || true
+          echo '--- body'; head -c 400 /tmp/get.body || true; echo
+      - name: An unsigned PUT, and how its answer is framed
+        shell: bash
+        run: |
+          eval "$CI_STORE_MASK"
+          curl -sS -o /tmp/put.body -D /tmp/put.head --http1.1 --max-time 30 \
+            -X PUT --data-binary 'probe' \
+            -w 'http=%{http_code} ver=%{http_version} connect=%{time_connect} total=%{time_total}\n' \
+            "$TUILE_CI_STORE_ENDPOINT/$TUILE_CI_STORE_BUCKET/probe/unsigned" \
+            || echo "curl exit $?"
+          echo '--- headers'; cat /tmp/put.head || true
+          echo '--- body'; head -c 400 /tmp/put.body || true; echo
+      # The real client, signed, with two minutes to answer instead of the
+      # fifteen seconds `check` caps itself at: slow and hung look the same at
+      # 15 s. `put`, not `check`, because `check` is what caps the wait.
+      - name: The client's own put and get, with two minutes for an answer
+        shell: bash
+        env:
+          TUILE_CI_STORE_IO_TIMEOUT: '120'
+        run: |
+          eval "$CI_STORE_MASK"
+          echo probe > /tmp/probe
+          time python3 scripts/ci-store.py put /tmp/probe \
+            "$GITHUB_REPOSITORY/$GITHUB_RUN_ID/probe-$GITHUB_RUN_ATTEMPT" || echo "put exit $?"
+          time python3 scripts/ci-store.py get \
+            "$GITHUB_REPOSITORY/$GITHUB_RUN_ID/probe-$GITHUB_RUN_ATTEMPT" /tmp/probe.back \
+            || echo "get exit $?"
