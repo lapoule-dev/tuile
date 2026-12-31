@@ -28,6 +28,8 @@ pub mod runtime;
 pub mod seam;
 pub mod smoothing;
 pub mod source;
+pub mod splat_order;
+pub mod splats;
 pub mod stack;
 pub mod stitch;
 pub mod storage;

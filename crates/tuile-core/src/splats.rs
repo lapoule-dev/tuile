@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+//! A field of 3D Gaussian splats: what `KHR_gaussian_splatting` describes,
+//! decoded and ready to draw.
+//!
+//! The extension is ratified and rides on a glTF mesh primitive whose mode is
+//! `POINTS`, so a field is placed exactly as a [`DecodedPoints`] cloud or a
+//! `DecodedMesh` is: means in the tile's local frame, relative to the
+//! content's `local_origin_ecef`, never in raw ECEF f32.
+//!
+//! Three things in here are worth reading before the code.
+//!
+//! **The point cloud is a field, not a code path.** Every field carries the
+//! [`DecodedPoints`] it degrades to ([`DecodedSplats::fallback`]), built once,
+//! here. A consumer that cannot draw ellipses — a terminal, a device without
+//! the capability, a frame before this field's first order has been
+//! computed — draws the fallback and draws *something*. No branch anywhere
+//! can produce nothing, which is what the extension itself asks for:
+//!
+//! > If this extension is not supported, implementations are expected to
+//! > follow the base glTF specification and thus render the splat primitive
+//! > as a point cloud.
+//!
+//! **Degree-0 spherical harmonics are kept as coefficients, not as a
+//! colour.** The colour is `sh0 * 0.282095 + 0.5`, and a consumer that
+//! relights the field has to act before that bias, not after it.
+//!
+//! **The higher degrees stay quantised.** As `f32` they are 108 to 540 bytes
+//! a splat, nine times the rest of it, for a contribution that is a specular
+//! sheen. They are carried as the signed bytes a compressed source stores and
+//! dequantised where they are evaluated.
+
+use crate::points::{linear_to_srgb, DecodedPoints};
+
+/// The normalisation constant of the zeroth-order real spherical harmonic,
+/// `½·√(1/π)`, as `KHR_gaussian_splatting` tabulates it.
+pub const SH_C0: f32 = 0.282_094_79;
+
+/// The bias the training's forward pass applies to the zeroth-order
+/// component, and which reconstruction applies again.
+pub const SH_BIAS: f32 = 0.5;
+
+/// What a field's reconstructed colours are in, as the extension's
+/// `colorSpace` property states it. Both values are display-referred: the
+/// field was trained for a screen, not for a scene's radiance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplatColourSpace {
+    /// `srgb_rec709_display`: BT.709 sRGB, display-referred.
+    SrgbRec709Display,
+    /// `lin_rec709_display`: BT.709 linear, display-referred.
+    LinRec709Display,
+}
+
+/// The spherical-harmonic coefficients above degree 0, as a compressed source
+/// stores them: one signed byte a channel, dequantised by `(b - 128) / 128`.
+///
+/// Laid out lowest degree first, order `m` ascending within a degree, and the
+/// three colour channels adjacent — the order the extension states and the
+/// order every compressed stream uses, so no transposition is needed on the
+/// way in or out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SphericalHarmonics {
+    /// 1, 2 or 3. A degree is all or nothing, and every lower degree is
+    /// present: the extension forbids a partial one.
+    pub degree: u8,
+    /// `coefficients_per_splat(degree) * 3` values a splat, splat after
+    /// splat.
+    pub coefficients: Vec<i8>,
+}
+
+impl SphericalHarmonics {
+    /// How many coefficients one splat carries above degree 0 at `degree`:
+    /// 3 at degree 1, 8 at degree 2, 15 at degree 3 — `(degree+1)² - 1`.
+    pub const fn coefficients_per_splat(degree: u8) -> usize {
+        let d = degree as usize + 1;
+        d * d - 1
+    }
+
+    /// Values a splat: three channels a coefficient.
+    pub const fn values_per_splat(&self) -> usize {
+        Self::coefficients_per_splat(self.degree) * 3
+    }
+
+    /// How many splats these coefficients cover.
+    pub fn len(&self) -> usize {
+        let per = self.values_per_splat();
+        if per == 0 {
+            0
+        } else {
+            self.coefficients.len() / per
+        }
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A field of 3D Gaussian splats, render-ready.
+///
+/// Built once, at decode. The three derived figures — [`Self::centre`],
+/// [`Self::radius`] and [`Self::extent`] — are what the ordering's staleness
+/// rule reads, so that the rule is a function of the data and not of a
+/// constant somebody tuned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedSplats {
+    /// The means, f32, relative to the content's `local_origin_ecef`, as a
+    /// `DecodedMesh`'s vertices are.
+    pub means: Vec<[f32; 3]>,
+    /// Unit quaternions in the glTF order (x, y, z, w). The extension
+    /// guarantees they are normalised, so a consumer uses them as they are.
+    pub rotations: Vec<[f32; 4]>,
+    /// The spread along the local principal axes, linear and never negative,
+    /// metres in the local frame.
+    pub scales: Vec<[f32; 3]>,
+    /// Already post-sigmoid, in `0..=1`: ready for blending, with nothing
+    /// further to apply.
+    pub opacities: Vec<f32>,
+    /// The degree-0 coefficients — not a colour. See the module's note.
+    pub sh0: Vec<[f32; 3]>,
+    /// Degrees 1 to 3, when the source carries them.
+    pub sh_rest: Option<SphericalHarmonics>,
+    /// What the reconstructed colours are in.
+    pub colour_space: SplatColourSpace,
+    /// The point cloud this field degrades to. Always present.
+    pub fallback: DecodedPoints,
+    /// The centre of the means' own bounds, local frame.
+    pub centre: [f32; 3],
+    /// The distance from [`Self::centre`] to the furthest mean, metres. Zero
+    /// for a field of one splat, and for an empty one.
+    pub radius: f32,
+    /// What one splat of this field spans, metres: the mean over the field of
+    /// each splat's largest scale. The ordering's staleness rule compares a
+    /// depth error against it, because an order that is wrong by less than one
+    /// splat's own size cannot change which splat covers a pixel.
+    pub extent: f32,
+}
+
+impl DecodedSplats {
+    /// How many splats.
+    pub fn len(&self) -> usize {
+        self.means.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.means.is_empty()
+    }
+
+    /// What the decoded copy holds in memory, bytes — the fallback cloud
+    /// included, because it is held with the field and charged with it.
+    pub fn byte_size(&self) -> usize {
+        self.means.len() * 12
+            + self.rotations.len() * 16
+            + self.scales.len() * 12
+            + self.opacities.len() * 4
+            + self.sh0.len() * 12
+            + self.sh_rest.as_ref().map_or(0, |s| s.coefficients.len())
+            + self.fallback.byte_size()
+    }
+
+    /// The colour one splat reconstructs to from its degree-0 coefficients
+    /// alone: `sh0 * 0.282095 + 0.5`, clamped, in the field's own colour
+    /// space. The view-dependent degrees add to it; this is the diffuse part
+    /// and the whole of it when no higher degree is carried.
+    pub fn diffuse_colour(&self, splat: usize) -> [f32; 3] {
+        self.sh0[splat].map(|c| (c * SH_C0 + SH_BIAS).clamp(0.0, 1.0))
+    }
+
+    /// Builds the point cloud a field degrades to: one point a splat, at its
+    /// mean, coloured by its diffuse colour and its opacity.
+    ///
+    /// `DecodedPoints::colours` holds sRGB-encoded RGB with a linear alpha, so
+    /// a field whose colour space is linear is encoded on the way in and one
+    /// that is already sRGB is not. The extension says the same thing about
+    /// its own `COLOR_0` fallback, from the other side: `COLOR_0` is linear
+    /// per core glTF, so a display-sRGB field has to be decoded to fill it.
+    pub fn point_cloud(
+        means: &[[f32; 3]],
+        sh0: &[[f32; 3]],
+        opacities: &[f32],
+        colour_space: SplatColourSpace,
+        spacing: f32,
+    ) -> DecodedPoints {
+        let colours = means
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                let rgb = sh0[i].map(|c| (c * SH_C0 + SH_BIAS).clamp(0.0, 1.0));
+                let encoded = match colour_space {
+                    SplatColourSpace::SrgbRec709Display => rgb,
+                    SplatColourSpace::LinRec709Display => {
+                        rgb.map(|c| linear_to_srgb(f64::from(c)) as f32)
+                    }
+                };
+                let a = opacities[i].clamp(0.0, 1.0);
+                [
+                    byte(encoded[0]),
+                    byte(encoded[1]),
+                    byte(encoded[2]),
+                    byte(a),
+                ]
+            })
+            .collect();
+        DecodedPoints {
+            positions: means.to_vec(),
+            colours: Some(colours),
+            normals: None,
+            columns: Vec::new(),
+            spacing,
+            // A splat's opacity is meant to be blended, always.
+            translucent: true,
+        }
+    }
+
+    /// The centre, radius and extent of a field, from its own means and
+    /// scales. Derived, never stated: a source gives no such figures, and the
+    /// staleness rule must not depend on one somebody chose.
+    pub fn bounds_of(_means: &[[f32; 3]], _scales: &[[f32; 3]]) -> ([f32; 3], f32, f32) {
+        ([0.0; 3], 0.0, 0.0)
+    }
+}
+
+/// A normalised value as the byte a colour carries.
+fn byte(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+#[cfg(test)]
+#[path = "splats_tests.rs"]
+mod tests;
