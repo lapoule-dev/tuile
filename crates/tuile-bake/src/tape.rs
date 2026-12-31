@@ -59,7 +59,7 @@ pub struct TapeBake {
     pub sources: Option<crate::SourcesHandle>,
     /// The catalogue a scene names its sources in, when any of them is one
     /// the bake reads itself: a relief surveyed from the air, an imagery
-    /// over part of the world ([`crate::catalogued`]). Its entries are
+    /// over part of the world ([`tuile_catalogue_sources`]). Its entries are
     /// asked for by the numbers their ids give, and every other number
     /// goes to the sources under it. `None`: the bake is the one it always
     /// was.
@@ -295,7 +295,7 @@ impl TapeBake {
     }
 
     /// The catalogue's entries as sources over what `config` already has,
-    /// when the bake is given a catalogue: see [`crate::catalogued`].
+    /// when the bake is given a catalogue: see the `catalogued` module.
     fn catalogued(&self, config: &mut GlobeConfig) {
         use crate::addressed::Under;
         let Some(catalogue) = &self.catalogue else {

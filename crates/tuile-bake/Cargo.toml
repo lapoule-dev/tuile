@@ -68,6 +68,11 @@ tuile-terrain = { version = "0.22.0", path = "../tuile-terrain" }
 # What its shell on a machine adds: a runtime, files, sources over HTTP, the
 # tile store.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# A catalogue of map sources a scene names its ground in, and those entries
+# as sources of the bake (`catalogued`): read over the machine's transport,
+# as `addressed` is.
+tuile-catalogue = { version = "0.22.0", path = "../tuile-catalogue" }
+tuile-catalogue-sources = { version = "0.22.0", path = "../tuile-catalogue-sources" }
 # The phase and wait gauges of a bake, on the facade the engine's metrics use.
 metrics = "0.24"
 tracing-subscriber = { workspace = true }
@@ -80,10 +85,6 @@ tracing-subscriber = { workspace = true }
 # that no host is named in. The dependency graph said the pack was a Hydra
 # artefact. It is not.
 tuile-cesium-ion = { version = "0.22.0", path = "../tuile-cesium-ion" }
-# A catalogue of map sources a scene names its ground in, and those entries
-# as sources of the bake (`catalogued`).
-tuile-catalogue = { version = "0.22.0", path = "../tuile-catalogue" }
-tuile-catalogue-sources = { version = "0.22.0", path = "../tuile-catalogue-sources" }
 tuile-bing = { version = "0.22.0", path = "../tuile-bing" }
 tuile-native-fetchers = { version = "0.22.0", path = "../tuile-native-fetchers" }
 # A film's substitute, read from a file in the viewer's vocabulary.
