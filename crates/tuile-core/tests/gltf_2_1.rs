@@ -555,3 +555,159 @@ fn the_uv_set_read_is_the_one_the_material_asks_for() {
         .expect("the set the material names is read, though it is not set 0");
     assert_eq!(uvs, &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
 }
+
+/// A GLB version 3 container, built chunk by chunk.
+///
+/// Version 3 reorders the chunk header — `uint32 chunkType, uint32
+/// chunkEncoding, uint64 chunkLength`, where version 2 writes length then
+/// type — aligns to eight rather than four, and excludes the padding from
+/// `chunkLength` rather than including it.
+fn glb_v3(chunks: &[([u8; 4], u32, Vec<u8>)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (ty, encoding, data) in chunks {
+        body.extend_from_slice(ty);
+        body.extend_from_slice(&encoding.to_le_bytes());
+        body.extend_from_slice(&(data.len() as u64).to_le_bytes());
+        body.extend_from_slice(data);
+        while !body.len().is_multiple_of(8) {
+            body.push(0);
+        }
+    }
+    let mut glb = Vec::with_capacity(16 + body.len());
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&3u32.to_le_bytes());
+    glb.extend_from_slice(&((16 + body.len()) as u64).to_le_bytes());
+    glb.extend_from_slice(&body);
+    glb
+}
+
+/// A tile in a version 3 container decodes.
+///
+/// The header is not version 2 with wider numbers: the chunk header is
+/// reordered, so a reader that only widened the integers reads a length where
+/// a type is. This is the case that catches that.
+#[test]
+fn a_version_3_container_decodes() {
+    let bin = triangle_bin();
+    let json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
+    let bytes = glb_v3(&[
+        (*b"JSON", 0, serde_json::to_vec(&json).expect("json")),
+        (*b"BIN\0", 0, bin),
+    ]);
+
+    let content = decode(&bytes, &hints()).expect("a version 3 container decodes");
+    assert_eq!(content.meshes.len(), 1);
+    assert_eq!(content.meshes[0].positions.len(), 3);
+}
+
+/// A chunk length no `usize` can hold is refused, not cast.
+///
+/// On wasm32 a `usize` is 32 bits, so any length above 4 GiB cannot be held
+/// at all, and a cast would wrap `u64::MAX` to something small and plausible
+/// — a slice read past its end, from a stranger's bytes.
+#[test]
+fn a_chunk_longer_than_the_file_is_refused_not_cast() {
+    let json = serde_json::json!({ "asset": asset_2_1(), "scenes": [{}], "scene": 0 });
+    let json_bytes = serde_json::to_vec(&json).expect("json");
+    let mut glb = Vec::new();
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&3u32.to_le_bytes());
+    glb.extend_from_slice(&((16 + 16 + json_bytes.len()) as u64).to_le_bytes());
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(&0u32.to_le_bytes());
+    glb.extend_from_slice(&u64::MAX.to_le_bytes());
+    glb.extend_from_slice(&json_bytes);
+
+    assert!(
+        decode(&glb, &hints()).is_err(),
+        "a chunk that claims the whole address space is refused"
+    );
+}
+
+/// A declared file length with its high bit set is refused.
+///
+/// glTF 2.1 requires the most significant bit of the `uint64` length to be 0,
+/// which keeps it representable as a signed 64-bit integer everywhere.
+#[test]
+fn a_file_length_with_its_high_bit_set_is_refused() {
+    let json = serde_json::to_vec(&serde_json::json!({ "asset": asset_2_1() })).expect("json");
+    let mut glb = Vec::new();
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&3u32.to_le_bytes());
+    glb.extend_from_slice(&(1u64 << 63).to_le_bytes());
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(&0u32.to_le_bytes());
+    glb.extend_from_slice(&(json.len() as u64).to_le_bytes());
+    glb.extend_from_slice(&json);
+
+    assert!(decode(&glb, &hints()).is_err());
+}
+
+/// A buffer that names a `BIN` chunk other than the first one resolves to it.
+///
+/// A version 3 container may hold several, in any order. The buffer here
+/// names chunk 2 — the second `BIN` — and the first holds bytes that would
+/// decode to different positions, so reading the wrong one is visible rather
+/// than merely untested.
+#[test]
+fn a_buffer_resolves_the_chunk_it_names() {
+    let wanted = triangle_bin();
+    // Same length, different positions: read the wrong chunk and the
+    // assertion below fails rather than passing by luck.
+    let mut decoy = Vec::new();
+    for c in [9.0f32, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0] {
+        decoy.extend_from_slice(&c.to_le_bytes());
+    }
+    decoy.extend_from_slice(&[0u8; 6]);
+
+    let json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": wanted.len(), "chunk": 2 }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
+    let bytes = glb_v3(&[
+        (*b"JSON", 0, serde_json::to_vec(&json).expect("json")),
+        (*b"BIN\0", 0, decoy),
+        (*b"BIN\0", 0, wanted),
+    ]);
+
+    let content = decode(&bytes, &hints()).expect("decodes");
+    assert_eq!(content.meshes.len(), 1);
+    let xs: Vec<f64> = content.meshes[0].positions.iter().map(|p| p.x).collect();
+    assert!(
+        xs.iter().all(|x| *x < 5.0),
+        "the buffer read chunk 2, not the decoy in chunk 1: {xs:?}"
+    );
+}
