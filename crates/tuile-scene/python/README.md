@@ -77,11 +77,20 @@ clean virtual environments on CPython 3.10 and 3.13, the tests run against
 the installed wheel, the package type-checked by pyright (strict), and the
 stub and `__init__.py` written again and compared. Linux x86-64 only.
 
-Publication, not done: wheels for Linux x86-64 and aarch64 (manylinux 2_28
-and musllinux 1_2), macOS arm64 and x86-64, and Windows x86-64 — one per
-platform thanks to the stable ABI; an sdist (which needs the workspace's
-crates beside the extension's, or a vendored tree); trusted publishing from
-a release workflow to the index. Nothing is published.
+The five wheels: `.github/workflows/wheels.yml`, asked for
+(`gh workflow run wheels.yml --ref <branch>`) or run on a release tag —
+Linux x86-64 and aarch64 (manylinux 2_28), macOS arm64 and x86-64, and
+Windows x86-64, one per platform thanks to the stable ABI. Each is an
+artifact of the run, kept a fortnight and downloaded by hand. The pull
+request builds and tests one wheel (`scene-python` in `ci.yml`); five on
+every push would buy nothing and the Linux runners are paid for by the hour.
+
+**Nothing is published.** No index, no token, no trusted publisher: a test
+reads every workflow of the repository and fails on the first step that
+would send a package anywhere (`tests/test_wheels.py`). The day that
+changes it is its own change, with the owner's word on it. Still missing
+for a release besides: an sdist, which needs the workspace's crates beside
+the extension's or a vendored tree.
 
 Not in this version: the rest of the expression algebra. Every number is a
 constant or `{ keys: … }`, and the operators read are `turn` and `course`

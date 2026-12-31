@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The wheels of `tuile-scene` (crates/tuile-scene/python), one per platform:
+# the stable ABI (abi3) means one wheel serves every CPython from 3.10 on, so
+# five builds cover what the package claims.
+#
+# Asked for, never automatic. The Linux runners are the project's own and are
+# paid for by the hour; five wheels on every pull request would buy nothing
+# that `scene-python` in ci.yml does not already prove. The pull request
+# builds and tests ONE wheel; this workflow builds the five that would be
+# released.
+#
+#   gh workflow run wheels.yml --ref <branch>
+#
+# **Nothing here sends a wheel to an index.** Each one is an artifact of the
+# run, kept for the days below and downloaded by hand. Doing more than that —
+# a trusted publisher, a token, an upload step — is a decision the owner
+# takes, and the day it is taken it lands as its own change with its own
+# review. A test holds this workflow, and every other one in the repository,
+# to that (`crates/tuile-scene/python/tests/test_wheels.py`).
+name: Wheels
+
+on:
+  workflow_dispatch:
+  # A release of the crates is the other moment five wheels are wanted: they
+  # are attached to the run, for whoever prepares the release to look at.
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: crates/tuile-scene/python
+
+jobs:
+  wheel:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      # One red platform does not hide the others: every wheel is attempted.
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: tuile-linux
+            # Built in maturin's manylinux container, so the wheel runs on a
+            # distribution older than the runner's.
+            manylinux: "2_28"
+          - target: aarch64-unknown-linux-gnu
+            runner: tuile-linux
+            manylinux: "2_28"
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+
+      # The two Apple targets and the Windows one are built on the runner
+      # itself; the Linux ones in maturin's container, which carries the old
+      # glibc the manylinux tag promises. Either way the lock is the
+      # workspace's (`locked = true` in pyproject.toml).
+      - name: the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          working-directory: crates/tuile-scene/python
+          args: --release --out dist
+          # The container has no network for cargo's registry on the
+          # self-hosted runner's network policy; the action mounts the
+          # checkout and the cargo home it already has.
+          sccache: "false"
+
+      # The wheel says what it is: the stable ABI tag the crate pins, and the
+      # files the package needs. The same list `scene-python` checks in
+      # ci.yml, so a wheel that ships less is red here too.
+      # `cp310-abi3`: the floor the crate pins (`abi3-py310`), so one wheel
+      # serves every CPython from 3.10 on.
+      - name: what the wheel ships
+        shell: bash
+        env:
+          ABI_TAG: cp310-abi3
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, sys, zipfile
+          dist = pathlib.Path("dist")
+          wheels = sorted(dist.glob("*.whl"))
+          if len(wheels) != 1:
+              sys.exit(f"::error::{len(wheels)} wheels in {dist}, expected one")
+          wheel = wheels[0]
+          print(wheel.name)
+          tag = os.environ["ABI_TAG"]
+          if tag not in wheel.name:
+              sys.exit(f"::error::{wheel.name} is not a {tag} wheel")
+          held = set(zipfile.ZipFile(wheel).namelist())
+          for item in (
+              "tuile_scene/__init__.py",
+              "tuile_scene/types.py",
+              "tuile_scene/py.typed",
+              "tuile_scene/_native/__init__.pyi",
+          ):
+              if item not in held:
+                  sys.exit(f"::error::the wheel lacks {item}")
+          if not any(name.startswith("tuile_scene/_native") and name.endswith((".so", ".dylib", ".pyd")) for name in held):
+              sys.exit("::error::the wheel lacks the extension")
+          PY
+
+      # An artifact of the run, kept and downloaded by hand. Not published.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.target }}
+          path: crates/tuile-scene/python/dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+  # What a release would carry, in one place: the five wheels together, so
+  # whoever prepares one downloads a single artifact and looks at it. Still
+  # not published.
+  wheels:
+    needs: wheel
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - shell: bash
+        working-directory: .
+        run: ls -l dist && echo "::notice::wheels built, published nowhere"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
