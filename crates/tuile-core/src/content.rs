@@ -858,6 +858,9 @@ struct Walk<'a> {
     depth: usize,
     meshes: Vec<DecodedMesh>,
     points: Vec<crate::points::DecodedPoints>,
+    /// How many textures this asset owns. A grafted asset's textures land
+    /// after them, so it is half of the offset a merged material's slot takes.
+    own_textures: usize,
     /// Textures an external asset brought with it, appended after this
     /// asset's own, with the merged materials' slots already offset.
     extra_textures: Vec<DecodedTexture>,
@@ -932,6 +935,7 @@ fn decode_glb(
         visibility_binds: doc.targets_2_1(),
         externals,
         depth,
+        own_textures: textures.len(),
         meshes: Vec::new(),
         points: Vec::new(),
         extra_textures: Vec::new(),
@@ -1034,9 +1038,12 @@ fn graft_external(
     };
 
     // The sub-asset indexed its textures from zero. They are appended after
-    // this asset's own and after whatever an earlier graft already added, so
-    // every merged material's slot moves by exactly that many.
-    let offset = walk.extra_textures.len();
+    // this asset's own *and* after whatever an earlier graft already added, so
+    // every merged material's slot moves by the sum of the two.
+    //
+    // Counting only the grafts is how a grafted surface came out wearing one
+    // of the host asset's textures.
+    let offset = walk.own_textures + walk.extra_textures.len();
     walk.extra_textures.extend(content.textures);
     walk.extra_refusals.extend(report.refused_textures);
     walk.meshes
