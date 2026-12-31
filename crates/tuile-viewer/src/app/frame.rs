@@ -541,11 +541,18 @@ impl App {
         let views = self.view_uniforms();
         let eye = self.controller.camera.position;
         let points = self.points_frame();
+        let splats = self.splats_frame();
         let sea = self.sea_drawn().copied();
         let Some(active) = self.active.as_mut() else {
             return;
         };
         active.renderer.set_points(&active.gpu.queue, &points);
+        active.renderer.set_splats(&active.gpu.queue, &splats);
+        // Every field back to front for this eye, before anything is
+        // painted: a field is blended, and none is drawn before its first
+        // order. Each field decides for itself whether the eye moved far
+        // enough to matter, so a still frame writes nothing.
+        active.pump.reorder_splats(&active.gpu.queue, eye);
         if let Some(view) = views.first() {
             active.renderer.set_view(&active.gpu.queue, view);
             // The sea stated, from this frame's render origin, the eye
@@ -683,6 +690,23 @@ impl App {
             picture_px: [w as u32, h as u32],
             fovy_rad: self.controller.camera.fovy as f32,
             size: tuile_wgpu::PointSize::attenuated(crate::surface::TILESET_ERROR_PX as f32),
+        }
+    }
+
+    /// How this frame projects its fields of gaussian splats: the camera's
+    /// own view matrix, which the view uniform does not carry, and the
+    /// picture the ellipses are sized in.
+    fn splats_frame(&self) -> tuile_wgpu::SplatsFrame {
+        let (w, h) = self.viewport();
+        let cam = self.controller.camera;
+        tuile_wgpu::SplatsFrame {
+            // About the same render origin the view uniform is about, which
+            // is the eye: a field placed about any other origin would sit
+            // beside its own ground.
+            view: cam.view_matrix(cam.position),
+            picture_px: [w as u32, h as u32],
+            fovy_rad: cam.fovy as f32,
+            ..Default::default()
         }
     }
 

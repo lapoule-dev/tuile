@@ -163,7 +163,7 @@ pub(crate) fn cloud_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-fn vertex_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn vertex_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::VERTEX,
