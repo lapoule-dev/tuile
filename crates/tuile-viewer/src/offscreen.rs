@@ -462,6 +462,9 @@ pub fn from_command_line(
     );
     let store = tuile_storage_foyer::default_cache_dir()
         .join(format!("{}-offscreen", host.identity().store));
+    // Every survey the host offers, a switch each in the LiDAR menu of the
+    // terminal's panel. Read before the host is handed over.
+    let surveys = host.survey_listing();
     Ok(Asked::Start(Box::new(OffscreenStart {
         host,
         store,
@@ -481,9 +484,7 @@ pub fn from_command_line(
         tilesets: taken.offered(Vec::new()),
         tilesets_on: taken.on.clone().unwrap_or_default(),
         tileset_fit: taken.fit,
-        // Every survey the host offers, a switch each in the LiDAR menu of
-        // the terminal's panel.
-        surveys: host.survey_listing(),
+        surveys,
     })))
 }
 
