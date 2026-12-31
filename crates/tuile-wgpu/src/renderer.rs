@@ -249,6 +249,9 @@ pub struct TileRenderer {
     /// Point clouds: their pipeline and the frame's size law
     /// ([`Self::set_points`]).
     points: crate::points::PointsPipeline,
+    /// Fields of gaussian splats: their pipeline and the frame's projection
+    /// law ([`Self::set_splats`]).
+    splats: crate::splats::SplatsPipeline,
 }
 
 /// What the ground reads of a host's paint ([`TileRenderer::set_paint`]).
@@ -475,6 +478,7 @@ impl TileRenderer {
         let direction = layout.direction;
         let samples = layout.samples;
         let points = crate::points::PointsPipeline::new(gpu, layout);
+        let splats = crate::splats::SplatsPipeline::new(gpu, layout);
         let target = layout;
         // Assembled, not one file: the two halves that are not about wgpu live
         // with the code they mirror — the air in `tuile-atmosphere`, the mosaic
@@ -1040,6 +1044,7 @@ impl TileRenderer {
             shapes,
             line_buf: None,
             points,
+            splats,
         }
     }
 
@@ -1050,6 +1055,21 @@ impl TileRenderer {
     /// called no point is drawn ([`Self::points_sized`]).
     pub fn set_points(&self, queue: &wgpu::Queue, frame: &crate::PointsFrame) {
         self.points.set_frame(queue, frame);
+    }
+
+    /// How this frame projects its fields of gaussian splats: the camera
+    /// matrix and the picture the ellipses are sized in
+    /// ([`crate::SplatsFrame`]). Call it whenever the camera or the picture
+    /// changes; until it is called no field is drawn
+    /// ([`Self::splats_framed`]).
+    pub fn set_splats(&self, queue: &wgpu::Queue, frame: &crate::SplatsFrame) {
+        self.splats.set_frame(queue, frame);
+    }
+
+    /// Whether fields are drawn: a projection was set ([`Self::set_splats`])
+    /// for a picture of some pixels.
+    pub fn splats_framed(&self) -> bool {
+        self.splats.framed()
     }
 
     /// Whether points are drawn: a size was set ([`Self::set_points`]) for a
@@ -1763,6 +1783,11 @@ impl TileRenderer {
         // marks untouched.
         self.points
             .render(pass, self.group0(), tiles.iter().copied());
+        // The fields of those clouds, after the points: an ellipse is
+        // blended over what is already there, so everything it blends over
+        // has to be drawn first.
+        self.splats
+            .render(pass, self.group0(), tiles.iter().copied());
         if let Some((buf, count)) = &self.line_buf {
             pass.set_pipeline(&self.lines);
             pass.set_bind_group(0, self.group0(), &[]);
@@ -1818,6 +1843,8 @@ impl TileRenderer {
         // around and under its points, which win or lose against it by
         // depth alone — a cloud never makes the ground vanish.
         self.points
+            .render(pass, self.group0(), tiles.iter().chain(&fallback).copied());
+        self.splats
             .render(pass, self.group0(), tiles.iter().chain(&fallback).copied());
     }
 
