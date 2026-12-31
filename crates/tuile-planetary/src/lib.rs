@@ -1041,7 +1041,10 @@ impl<K: std::hash::Hash + Eq, A> Drop for Leading<'_, K, A> {
 /// Generic over the terrain source `T` and imagery provider `I` — no ion, no
 /// Bing, no transport.
 pub struct PlanetaryLoader<T: TerrainSource, I: ImageryProvider> {
-    terrain: T,
+    /// Shared with the tree, which asks it one question and never fetches:
+    /// what grid the source lays under a tile
+    /// (`tuile_terrain::SourceGrid`, `TerrainTree::with_grid`).
+    terrain: Arc<T>,
     imagery: I,
     scheme: GeographicTilingScheme,
     opts: GlobeOptions,
@@ -2614,11 +2617,19 @@ where
     // The decoded height ranges bound the tree's volumes: the loader records
     // each tile's, the tree reads them (`TerrainTree::with_heights`).
     let heights = Arc::new(TerrainHeights::new(scheme));
+    // The source, shared: the loader fetches through it, and the tree asks
+    // it the one thing a tile's level does not say — how many vertices a
+    // side the source lays where it serves the tile. A survey declaring 152
+    // steps is priced at its own spacing, not at the 65-step convention a
+    // server's mesh is authored under.
+    let terrain = Arc::new(terrain);
+    let grid = tuile_terrain::SourceGrid(Arc::clone(&terrain) as Arc<dyn TerrainSource>);
     let tree: Box<dyn TileTree> = Box::new(
         TerrainTree::with_availability(layer, Arc::clone(&availability))
             .with_max_level(deepest_useful)
             .with_heights(Arc::clone(&heights))
-            .with_errors_allowed(opts.terrain_errors_allowed),
+            .with_errors_allowed(opts.terrain_errors_allowed)
+            .with_grid(Arc::new(grid)),
     );
     let (cache, meshes) = (opts.imagery_cache(), opts.mesh_cache());
     let substitute = opts.substitute.clone().map(|s| SideLane::of(s.0, &opts));
@@ -2813,7 +2824,7 @@ mod tests {
     fn concurrent_loads_ask_for_a_shared_ancestor_once() {
         let scheme = GeographicTilingScheme::default();
         let loader = PlanetaryLoader {
-            terrain: Barren(std::sync::atomic::AtomicUsize::new(0)),
+            terrain: Arc::new(Barren(std::sync::atomic::AtomicUsize::new(0))),
             imagery: CountingImagery(std::sync::atomic::AtomicUsize::new(0)),
             scheme,
             opts: GlobeOptions::default(),
@@ -2990,10 +3001,10 @@ mod tests {
                     availability.defer();
                 }
                 let loader = PlanetaryLoader {
-                    terrain: Revealing {
+                    terrain: Arc::new(Revealing {
                         turns: tiles.iter().zip(&order).map(|(c, k)| (*c, 3 * k)).collect(),
                         fetched: Mutex::default(),
-                    },
+                    }),
                     imagery: CountingImagery(std::sync::atomic::AtomicUsize::new(0)),
                     scheme,
                     opts: GlobeOptions::default(),
@@ -3088,7 +3099,7 @@ mod tests {
     fn a_loader(held: Option<HeldDrape>) -> PlanetaryLoader<NoTerrain, CountingImagery> {
         let scheme = GeographicTilingScheme::default();
         PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: CountingImagery(std::sync::atomic::AtomicUsize::new(0)),
             scheme,
             opts: GlobeOptions {
@@ -3180,7 +3191,7 @@ mod tests {
     ) -> PlanetaryLoader<NoTerrain, GatedImagery> {
         let scheme = GeographicTilingScheme::default();
         PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: GatedImagery {
                 asked: std::sync::atomic::AtomicUsize::new(0),
                 gate,
@@ -3293,7 +3304,7 @@ mod tests {
     fn late_loader(any_broken: bool) -> PlanetaryLoader<NoTerrain, LateImagery> {
         let scheme = GeographicTilingScheme::default();
         PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: LateImagery {
                 gate: Arc::default(),
                 any_broken,
@@ -3511,7 +3522,7 @@ mod tests {
         let switch = SwitchableImagery::new(Arc::new(Painted(10)));
         let scheme = GeographicTilingScheme::default();
         let loader = PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: switch.clone(),
             scheme,
             opts: GlobeOptions::default(),
@@ -3870,7 +3881,7 @@ mod tests {
     fn store_loader(cap: usize) -> PlanetaryLoader<StoredTerrain, Painted> {
         let scheme = GeographicTilingScheme::default();
         PlanetaryLoader {
-            terrain: StoredTerrain::default(),
+            terrain: Arc::new(StoredTerrain::default()),
             imagery: Painted(40),
             scheme,
             opts: GlobeOptions::default(),
@@ -4098,7 +4109,7 @@ mod tests {
     fn a_stored_imagery_tile_decoded_is_an_event_while_its_floor_is_not_held() {
         let scheme = GeographicTilingScheme::default();
         let loader = PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: StoredImagery(Mutex::default()),
             scheme,
             opts: GlobeOptions::default(),
@@ -4210,7 +4221,7 @@ mod tests {
     fn bay_from(finest: &[u8], stamped: bool, from: u32) -> PlanetaryLoader<NoTerrain, Bay> {
         let scheme = GeographicTilingScheme::default();
         PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: Bay {
                 finest: bytes::Bytes::copy_from_slice(finest),
                 stamped,
@@ -4368,7 +4379,7 @@ mod tests {
         let source: Arc<dyn ImageryProvider> = Arc::clone(source) as Arc<dyn ImageryProvider>;
         let sub = substitute.map(|s| SubstituteImagery(Arc::clone(s) as Arc<dyn ImageryProvider>));
         PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: Held(source),
             scheme,
             opts: GlobeOptions {
@@ -4465,7 +4476,7 @@ mod tests {
         let scheme = GeographicTilingScheme::default();
         let source: Arc<dyn ImageryProvider> = Arc::new(MercatorPainted(150));
         PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: Held(source),
             scheme,
             opts: GlobeOptions {
@@ -5018,7 +5029,7 @@ mod tests {
             ..GlobeOptions::default()
         };
         PlanetaryLoader {
-            terrain: NoTerrain,
+            terrain: Arc::new(NoTerrain),
             imagery: Held(source),
             scheme,
             cache: Mutex::new(ImageryCache::new(64)),
