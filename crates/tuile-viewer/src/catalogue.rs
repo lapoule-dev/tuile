@@ -441,6 +441,32 @@ impl TerrainSource for Datumed {
             ))),
         }
     }
+
+    /// The steps the entry declares, by level, as the reader will lay them
+    /// ([`survey_of`] hands the same declaration to the survey it builds).
+    ///
+    /// **From the declaration and never from [`Self::raised`].** The answer
+    /// is read by the graphics budget before a tile lands and by the
+    /// quadtree on every pass, and it must not depend on whether the
+    /// datum's grid has arrived — a selection that changed when a model
+    /// landed would depend on the order things arrived in. The declaration
+    /// is there from the start.
+    ///
+    /// Not answered at all where the entry declares nothing: the reader's
+    /// default is the reader's, and a tile is priced at the convention
+    /// until a source says otherwise.
+    ///
+    /// Only asked for tiles this survey's own `layer.json` holds
+    /// (`tuile_terrain::Surveyed`), so the footprint is already settled and
+    /// the level is all that is left to answer by.
+    fn vertices_per_side(&self, coord: tuile_terrain::TileCoord) -> Option<usize> {
+        Some(
+            self.entry
+                .tile_steps
+                .as_ref()?
+                .vertices_per_side(coord.level),
+        )
+    }
 }
 
 /// The catalogue's raster entries as imagery layers, in its order: see the
@@ -1171,6 +1197,81 @@ credential = { name = "EXAMPLE_TOKEN" }
                 cache: "survey-b.fine".into(),
             },
             "the terrain it is laid as when it is chosen"
+        );
+    }
+
+    /// **A survey's declared grid survives the wrappers.**
+    ///
+    /// The declaration is what the graphics budget counts a tile at before
+    /// it lands and what the quadtree prices its geometric error from
+    /// (`tuile_terrain::TerrainTree::with_grid`). It reaches neither if a
+    /// wrapper on the way forgets to forward the question — and `Datumed`,
+    /// which every survey with a vertical datum goes through, forgot: the
+    /// whole chain answered `None` for a relevé declaring 152 steps a side,
+    /// so the budget counted its meshes at a grid it does not use and the
+    /// tree refined them a level and more too far.
+    ///
+    /// Answered from the declaration and never from the datum's model, so
+    /// that the answer is the same before and after the model lands.
+    #[test]
+    fn a_surveys_declared_grid_survives_its_wrappers() {
+        use tuile_core::fetch::{FetchError, TileFetcher};
+
+        /// Nothing is fetched here: the answer comes from the declaration,
+        /// which is the point of the test.
+        struct NoFetches;
+
+        #[async_trait::async_trait]
+        impl TileFetcher for NoFetches {
+            async fn fetch(&self, url: &url::Url) -> Result<bytes::Bytes, FetchError> {
+                Err(FetchError::NotFound(url.clone()))
+            }
+        }
+
+        let built_in = crate::built_in_sources::catalogue().expect("the built-in catalogue");
+        let declaring: Vec<&Source> = built_in
+            .sources()
+            .iter()
+            .filter(|s| is_survey(s) && s.tile_steps.is_some())
+            .collect();
+        assert!(
+            !declaring.is_empty(),
+            "a built-in survey declares its grid, or this test proves nothing"
+        );
+        let mut finest = 0;
+        for entry in declaring {
+            let steps = entry.tile_steps.clone().expect("declared");
+            let datumed = Datumed {
+                entry: (*entry).clone(),
+                fetcher: Arc::new(NoFetches),
+                grids: Arc::new(NoFetches),
+                raised: tokio::sync::OnceCell::new(),
+            };
+            let source: Arc<dyn TerrainSource> = Arc::new(datumed);
+            for level in 10..=20 {
+                let coord = tuile_terrain::TileCoord::new(level, 0, 0);
+                assert_eq!(
+                    source.vertices_per_side(coord),
+                    Some(steps.vertices_per_side(level)),
+                    "{} at level {level}",
+                    entry.id
+                );
+            }
+            finest = finest.max(
+                source
+                    .vertices_per_side(tuile_terrain::TileCoord::new(18, 0, 0))
+                    .expect("declared"),
+            );
+        }
+        // And at least one of them is finer than the reader's default, or
+        // the forwarding above would cost nothing to get wrong: the LiDAR
+        // relevé lays 152 steps where the default is 76, which is four
+        // times the triangles a tile. (Another declares only a sample
+        // spacing, and is answered coarser than the default at fine levels
+        // — the same law, the other way.)
+        assert!(
+            finest > 77,
+            "nothing declares a grid finer than the default"
         );
     }
 
