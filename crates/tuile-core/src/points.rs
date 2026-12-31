@@ -767,6 +767,15 @@ pub(crate) fn compressed_triangles(
     }))
 }
 
+/// What a POINTS primitive's file says about it beyond its own accessors:
+/// its custom attributes, its compressed stream where it has one, and its
+/// splat extension where it is a field of gaussian splats.
+pub(crate) type PrimitiveExtras<'a> = (
+    &'a [(Arc<str>, usize)],
+    Option<&'a Compressed>,
+    Option<SplatPrimitive>,
+);
+
 /// A glTF POINTS primitive's points, its node's `world` composed above it.
 /// `None` for a primitive without positions.
 pub(crate) fn gltf_points(
@@ -774,11 +783,7 @@ pub(crate) fn gltf_points(
     world: DMat4,
     hints: &ContentHints,
     buffers: &[gltf::buffer::Data],
-    raw: (
-        &[(Arc<str>, usize)],
-        Option<&Compressed>,
-        Option<SplatPrimitive>,
-    ),
+    raw: PrimitiveExtras<'_>,
     doc: &gltf::Document,
 ) -> Result<Option<DecodedPoints>, ContentError> {
     let (custom, compressed, field) = raw;
