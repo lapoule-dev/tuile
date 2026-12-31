@@ -724,6 +724,9 @@ struct Walk<'a> {
     /// Per glTF material, the slot of its base colour among the textures.
     material_slots: &'a [Option<usize>],
     raw: crate::points::RawPoints,
+    /// Whether `node.visible` is honoured, which is so only once the asset
+    /// declares it needs glTF 2.1 -- see `walk_node`.
+    visibility_binds: bool,
     meshes: Vec<DecodedMesh>,
     points: Vec<crate::points::DecodedPoints>,
 }
@@ -772,6 +775,9 @@ fn decode_glb(
         doc: &doc,
         material_slots: &material_slots,
         raw,
+        // Read once: it parses a version string, and a tile may hold
+        // thousands of nodes.
+        visibility_binds: doc.targets_2_1(),
         meshes: Vec::new(),
         points: Vec::new(),
     };
@@ -822,6 +828,22 @@ fn walk_node(
     // of metres here, which f32 rounds by up to a quarter of a metre.
     let local = DMat4::from_cols_array_2d(&node.transform_f64().matrix());
     let world = parent_world * local;
+
+    // `node.visible` is the one promoted feature of glTF 2.1 that can *remove*
+    // coverage, and a hole in the ground is indistinguishable from a rendering
+    // fault. So it binds only once the asset declares, through
+    // `asset.minVersion`, that it needs 2.1 -- unlike the encodings
+    // (quantization, WebP, texture-coordinate gaps), which can only turn
+    // missing ground into drawn ground and are read whatever the asset says.
+    //
+    // Returning here drops the subtree, which is what inheritance means: a
+    // node is drawn only if it and every ancestor is visible. Nothing else in
+    // this decode depends on a node that draws nothing -- there is no
+    // skinning, no animation and no joint hierarchy in a tile's content -- so
+    // there is nothing left for the walk to collect below.
+    if walk.visibility_binds && !node.visible() {
+        return Ok(());
+    }
 
     if let Some(mesh) = node.mesh() {
         let normal_matrix = glam::DMat3::from_mat4(world).inverse().transpose();
@@ -929,6 +951,15 @@ fn triangles(
             }),
         );
     }
+    // The set the material asks for, not set 0. glTF has always allowed a
+    // material to name another, and at 2.1 the indices may have gaps, so set 0
+    // need not even exist: reading it blindly gave an untextured surface
+    // wherever a producer used TEXCOORD_1.
+    let uv_set = prim
+        .material()
+        .pbr_metallic_roughness()
+        .base_color_texture()
+        .map_or(0, |info| info.tex_coord());
     let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
     let Some(positions) = reader.read_positions() else {
         return Ok(None);
@@ -937,7 +968,9 @@ fn triangles(
     Ok(Some(Triangles {
         positions: positions.map(vec3).collect(),
         normals: reader.read_normals().map(|ns| ns.map(vec3).collect()),
-        uvs: reader.read_tex_coords(0).map(|tc| tc.into_f32().collect()),
+        uvs: reader
+            .read_tex_coords(uv_set)
+            .map(|tc| tc.into_f32().collect()),
         indices: reader.read_indices().map(|idx| idx.into_u32().collect()),
     }))
 }
