@@ -64,6 +64,11 @@ pub struct TapeBake {
     /// goes to the sources under it. `None`: the bake is the one it always
     /// was.
     pub catalogue: Option<tuile_catalogue::Catalogue>,
+    /// Reliefs surveyed from the air, laid over the terrain in order, by
+    /// the numbers their catalogue ids give: the finer ground where each
+    /// reaches, the terrain's where it stops. Empty where the scene asks
+    /// for none, which is how a scene comes — none is ever laid unasked.
+    pub surveys: Vec<i64>,
     /// A relief and an imagery named by their addresses, in place of the
     /// numbers above ([`crate::addressed`]): what a scene names by `url`,
     /// by `tiles` or by a catalogue entry. Each is asked for by a number of
@@ -301,7 +306,12 @@ impl TapeBake {
             None => Under::Ion(self.token.clone()),
         };
         config.sources = Some(crate::globe::SourcesHandle(std::sync::Arc::new(
-            crate::catalogued::Catalogued::new(catalogue.clone(), under, self.cache_dir.clone()),
+            crate::catalogued::Catalogued::new(
+                catalogue.clone(),
+                under,
+                self.cache_dir.clone(),
+                self.surveys.clone(),
+            ),
         )));
     }
 
@@ -600,6 +610,7 @@ mod tests {
             substitute: None,
             sources: None,
             catalogue: None,
+            surveys: Vec::new(),
             addressed: Default::default(),
             detail: Vec::new(),
         }

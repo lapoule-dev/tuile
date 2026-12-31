@@ -38,16 +38,25 @@ pub(crate) struct Catalogued {
     catalogue: Catalogue,
     under: Under,
     cache_dir: Option<PathBuf>,
+    /// The surveys laid over the terrain, in order: see
+    /// [`Sources::terrain`] below.
+    surveys: Vec<i64>,
     http: tokio::sync::OnceCell<Arc<NativeHttp>>,
     sources: tokio::sync::OnceCell<CatalogueSources>,
 }
 
 impl Catalogued {
-    pub(crate) fn new(catalogue: Catalogue, under: Under, cache_dir: Option<PathBuf>) -> Self {
+    pub(crate) fn new(
+        catalogue: Catalogue,
+        under: Under,
+        cache_dir: Option<PathBuf>,
+        surveys: Vec<i64>,
+    ) -> Self {
         Self {
             catalogue,
             under,
             cache_dir,
+            surveys,
             http: tokio::sync::OnceCell::new(),
             sources: tokio::sync::OnceCell::new(),
         }
@@ -109,8 +118,37 @@ impl Fetchers for Plain {
 
 #[async_trait::async_trait]
 impl Sources for Catalogued {
+    /// The terrain of `asset`, with every survey the bake was given laid
+    /// over it in order: the finer ground where each reaches, `asset`'s
+    /// where it stops.
+    ///
+    /// A survey is never asked for as the ground. It has no tile below
+    /// the level it begins at, so a globe whose relief were one would
+    /// have nothing coarse to draw: black, everywhere. Over the terrain
+    /// it is the ground it was surveyed to be.
+    ///
+    /// A survey that cannot be read is **left out with a warning**, and
+    /// the terrain under it is drawn: a service that is down costs detail,
+    /// never the ground.
     async fn terrain(&self, asset: i64) -> Result<(LayerJson, Arc<dyn TerrainSource>), String> {
-        self.sources().await?.terrain(asset).await
+        let sources = self.sources().await?;
+        let (layer, ground) = sources.terrain(asset).await?;
+        let mut laid = Vec::new();
+        for survey in &self.surveys {
+            match sources.terrain(*survey).await {
+                Ok((layer, source)) => laid.push(tuile_terrain::Survey { source, layer }),
+                Err(why) => tracing::warn!(
+                    survey,
+                    %why,
+                    "survey left out: the terrain under it is drawn"
+                ),
+            }
+        }
+        if laid.is_empty() {
+            return Ok((layer, ground));
+        }
+        let surveyed = tuile_terrain::Surveyed::new(ground, layer, laid);
+        Ok((surveyed.layer().clone(), Arc::new(surveyed)))
     }
 
     async fn imagery(&self, asset: i64) -> Result<Arc<dyn ImageryProvider>, String> {

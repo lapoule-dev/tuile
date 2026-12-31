@@ -135,6 +135,7 @@ fn bake() -> TapeBake {
         substitute: None,
         sources: Some(SourcesHandle(Arc::new(MadeUp))),
         catalogue: None,
+        surveys: Vec::new(),
         addressed: Default::default(),
         detail: Vec::new(),
     }

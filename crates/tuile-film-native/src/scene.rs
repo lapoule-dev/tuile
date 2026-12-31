@@ -170,6 +170,14 @@ pub async fn set_out(
             }
         }
     }
+    // Each survey the scene asks for, laid over the relief above in the
+    // scene's own order. None where it asks for none.
+    if bake.surveys.is_empty() {
+        for source in &sources.surveys {
+            bake.surveys.push(survey(source, catalogue)?);
+            catalogued = true;
+        }
+    }
     if catalogued {
         bake.catalogue = catalogue.cloned();
     }
@@ -214,19 +222,45 @@ fn relief(source: &SceneSource, catalogue: Option<&Catalogue>) -> Result<Named<u
             match &entry.reader {
                 Reader::QuantizedMesh { url } => Ok(Named::Address(url.clone())),
                 Reader::AssetService { asset } => Ok(Named::Asset(*asset)),
-                // A relief surveyed from the air — a coverage service, a
-                // catalogue of scenes, a grid of files — is read by the
-                // catalogue's own sources, which the bake is given.
-                _ if is_survey(entry) => Ok(Named::Catalogued(catalogue_asset(id))),
+                // A survey is laid over the ground, never the ground
+                // itself: it has no tile below the level it begins at, so
+                // a globe whose relief were one would have nothing coarse
+                // to draw anywhere — black, everywhere.
+                _ if is_survey(entry) => Err(format!(
+                    "the catalogue's {id:?} is a relief surveyed from the air, which is laid over \
+                     the ground and is not one: name it under `ground.surveyed`"
+                )
+                .into()),
                 _ => Err(format!(
-                    "the catalogue's {id:?}: a relief a film reads from a `layer.json`, an asset, \
-                     or a survey of the ground"
+                    "the catalogue's {id:?}: a relief a film reads from a `layer.json` or an asset"
                 )
                 .into()),
             }
         }
         SceneSource::Tiles { .. } => Err("a relief from a template of tiles".into()),
     }
+}
+
+/// A relief `source` names to be **laid over** the ground: a survey, and
+/// nothing else. Read by the bake's own sources, by the number the
+/// catalogue's id gives.
+fn survey(source: &SceneSource, catalogue: Option<&Catalogue>) -> Result<i64, Error> {
+    let SceneSource::Catalogue(id) = source else {
+        return Err("a survey laid over the ground is named in the catalogue".into());
+    };
+    let entry = entry(catalogue, id)?;
+    if !is_survey(entry) {
+        return Err(format!(
+            "the catalogue's {id:?} is no survey: what is laid over the ground is a relief \
+             surveyed from the air, read from a coverage service, a catalogue of scenes or a \
+             grid of files"
+        )
+        .into());
+    }
+    entry
+        .ellipsoidal_heights()
+        .map_err(|why| format!("{id}: {why}"))?;
+    Ok(catalogue_asset(id))
 }
 
 /// The imagery `source` names, `catalogue` reading its entry.
@@ -475,8 +509,8 @@ attribution = "(c) National ortho"
     fn a_survey_and_a_part_of_the_world_are_read_by_a_film() {
         let catalogue = catalogue();
         assert_eq!(
-            relief(&id("example.survey"), Some(&catalogue)).unwrap(),
-            Named::Catalogued(catalogue_asset("example.survey"))
+            survey(&id("example.survey"), Some(&catalogue)).unwrap(),
+            catalogue_asset("example.survey")
         );
         assert_eq!(
             imagery(&id("example.ortho"), Some(&catalogue)).unwrap(),
@@ -488,6 +522,32 @@ attribution = "(c) National ortho"
             relief(&id("example.relief"), Some(&catalogue)).unwrap(),
             Named::Address(url::Url::parse("https://t.example.org/layer.json").unwrap())
         );
+    }
+
+    /// **A survey is laid over the ground and is never the ground**: it
+    /// has no tile below the level it begins at, so a globe whose relief
+    /// were one would have nothing coarse to draw anywhere — black,
+    /// everywhere. Named as the ground it is refused, and the refusal says
+    /// where to name it instead; a world relief named as a survey is
+    /// refused as no survey.
+    #[test]
+    fn a_survey_is_laid_over_the_ground_and_is_never_the_ground() {
+        let catalogue = catalogue();
+        let why = relief(&id("example.survey"), Some(&catalogue))
+            .expect_err("a survey is no ground")
+            .to_string();
+        assert!(why.contains("ground.surveyed"), "{why}");
+        let why = survey(&id("example.relief"), Some(&catalogue))
+            .expect_err("a world relief is no survey")
+            .to_string();
+        assert!(why.contains("no survey"), "{why}");
+        let why = survey(
+            &SceneSource::Url("https://t.example/layer.json".to_owned()),
+            None,
+        )
+        .expect_err("a survey is named in the catalogue")
+        .to_string();
+        assert!(why.contains("catalogue"), "{why}");
     }
 
     /// What a film cannot read is refused by name: an entry with no

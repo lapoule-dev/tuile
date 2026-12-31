@@ -74,6 +74,8 @@ ground:                               # the host's own relief when left out
   from: { url: "https://tiles.example/terrain/layer.json" }   # or { catalogue: <id> }
   credential: TERRAIN_KEY             # a name the host resolves, never a value
   attribution: "Example relief"
+  surveyed:                           # reliefs surveyed from the air, laid over
+    - from: { catalogue: lidar.hd }   # `from`, in order. Empty: none is laid.
 layers:                               # the host's own pictures when there is no imagery layer
   - name: aerial
     kind: imagery
@@ -283,6 +285,29 @@ heights in metres above the ellipsoid, every number `f64`. Instants are
 RFC 3339 with their zone, compiled to Unix seconds (UTC). Headings run
 clockwise from true north; the pitch is the angle of the line of sight below
 the horizon.
+
+## A survey is laid over the ground, never the ground
+
+A **surveyed relief** — a region's heights at a metre or less a sample — is
+named under `ground.surveyed`, a list, and is laid over `ground.from` in
+the order given: the finer ground where each reaches, the ground's where
+it stops.
+
+It is never the ground itself. A survey has no tile at all below the level
+it begins at — level 12 for most, a few hundred metres a tile — so a globe
+whose relief were a survey would have nothing coarse to draw anywhere
+outside its box and nothing coarse inside it either: black, everywhere.
+Named as `ground.from`, it is refused, and the refusal says where to name
+it.
+
+**Nothing is laid unasked**: a scene that says nothing lays none. Each
+survey is read a box at a time from a service of its own, and the ones
+that cover a place answer many times over for a view that spans it — over
+one mountain valley, two of them answered 972 times with a refusal. A
+scene asks for the surveys it wants, or goes without.
+
+A survey that cannot be read is left out with a warning and the ground
+under it is drawn: a service that is down costs detail, never the ground.
 
 ## Curves built from curves
 

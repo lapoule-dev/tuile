@@ -1016,6 +1016,7 @@ mod tests {
             substitute: None,
             sources: None,
             catalogue: None,
+            surveys: Vec::new(),
             addressed: Default::default(),
             detail: Vec::new(),
         }

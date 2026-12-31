@@ -378,12 +378,53 @@ pub(crate) fn check_identifier(name: &str, path: &Path) -> Result<()> {
 #[serde(deny_unknown_fields)]
 pub struct Ground {
     pub from: Provider,
+    /// Reliefs surveyed from the air — a region's heights at a metre or
+    /// less a sample — **laid over** `from`, in order, the first that has
+    /// a tile serving it.
+    ///
+    /// Empty or left out, and nothing is laid: a scene asks for a survey
+    /// or goes without. None is ever laid unasked, because each is read a
+    /// box at a time from a service of its own and the ones that cover a
+    /// place answer many times over for a view that spans it.
+    ///
+    /// A survey is never the ground itself. It has no tile at all below
+    /// the level it begins at — level 12 for most, which is a few hundred
+    /// metres a tile — so a globe whose relief were a survey would have no
+    /// ground to draw anywhere outside its box and nothing coarse to draw
+    /// inside it: black, everywhere. Over the world's relief it is the
+    /// finer ground where it reaches, and the world's where it stops.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surveyed: Vec<Surveyed>,
     /// The name of the credential the host resolves for this source.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
     /// Whose relief, as the picture must credit it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attribution: Option<String>,
+}
+
+/// One surveyed relief laid over the ground ([`Ground::surveyed`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct Surveyed {
+    pub from: Provider,
+    /// The name of the credential the host resolves for this source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    /// Whose relief, as the picture must credit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<String>,
+}
+
+impl Surveyed {
+    pub(crate) fn check(&self, path: &Path) -> Result<()> {
+        self.from.check(&path.key("from"), Gives::Terrain)?;
+        if let Some(credential) = &self.credential {
+            check_credential(credential, &path.key("credential"))?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) const GROUND_LATER: &[(&str, &str)] = &[
@@ -397,6 +438,10 @@ pub(crate) const GROUND_LATER: &[(&str, &str)] = &[
 impl Ground {
     pub(crate) fn check(&self, path: &Path) -> Result<()> {
         self.from.check(&path.key("from"), Gives::Terrain)?;
+        let at = path.key("surveyed");
+        for (i, survey) in self.surveyed.iter().enumerate() {
+            survey.check(&at.index(i))?;
+        }
         if let Some(credential) = &self.credential {
             check_credential(credential, &path.key("credential"))?;
         }

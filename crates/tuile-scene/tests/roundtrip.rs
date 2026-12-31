@@ -381,6 +381,7 @@ fn ground() -> impl Strategy<Value = Ground> {
         proptest::option::of("[ -~]{0,24}"),
     )
         .prop_map(|(from, credential, attribution)| Ground {
+            surveyed: Vec::new(),
             from,
             credential,
             attribution,

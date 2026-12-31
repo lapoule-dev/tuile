@@ -1108,6 +1108,7 @@ fn bake_tape(token: String, args: &Args, tiles: Option<&tiles::Tiles>) -> Result
         substitute: None,
         sources: None,
         catalogue: None,
+        surveys: Vec::new(),
         addressed: Default::default(),
         detail: Vec::new(),
     };
