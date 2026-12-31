@@ -188,6 +188,7 @@ mod tests {
                 terrain: Some(url.clone()),
                 imagery: None,
                 catalogue: None,
+                tilesets: Vec::new(),
             },
         );
         assert_eq!(terrain_only.terrain().asset, URL_TERRAIN);
@@ -199,6 +200,7 @@ mod tests {
                 terrain: Some(url),
                 imagery: Some(template()),
                 catalogue: None,
+                tilesets: Vec::new(),
             },
         );
         let layers = both.imagery();

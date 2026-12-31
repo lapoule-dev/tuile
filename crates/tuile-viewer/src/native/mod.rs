@@ -17,6 +17,7 @@ pub(crate) mod launch;
 pub(crate) mod limits;
 mod listed;
 pub(crate) mod open;
+pub(crate) mod opened;
 pub(crate) mod scene;
 pub(crate) mod settings;
 pub(crate) mod store;
@@ -302,7 +303,10 @@ pub fn main(embedder: impl ViewerHost) -> ! {
     let ground_mesh = crate::ground_mesh::chosen(None, ground_mesh_kept);
     let embedder = configured::Configured::wrap(Arc::new(embedder), configured);
     let catalogue = addresses.catalogue.clone();
+    let named_tilesets = addresses.tilesets.clone();
     let embedder = open::Addressed::wrap(embedder, addresses);
+    // Tilesets named by their own address, beside the host's.
+    let embedder = opened::Opened::wrap(embedder, named_tilesets);
     let embedder = catalogued::Catalogued::wrap(
         embedder,
         catalogue.as_deref(),
@@ -504,7 +508,7 @@ fn session(
         (scene.compression, scene.encode_level, scene.lighting);
     // The 3D Tiles drawn over the globe: the flag, else the settings page,
     // else TUILE_TILESETS; none when nothing says.
-    let tilesets = match settings::tilesets(tilesets, &host::Machine) {
+    let mut tilesets = match settings::tilesets(tilesets, &host::Machine) {
         Ok(tilesets) => tilesets,
         Err(why) => {
             eprintln!("{}: {why}", embed::identity().executable);
@@ -517,6 +521,16 @@ fn session(
     // A scene's tilesets are offered beside the host's, and when it names
     // any it says which are on — unless `--tileset` said.
     let offered = taken.offered(embedder.tilesets());
+    // A tileset named by its own address — one of `--tileset-url`, which is
+    // every offered tileset whose number is negative (`opened::asset_of`) —
+    // is switched on. A person who typed a URL has said which tileset they
+    // want, and an entry that appeared in the menu switched off would
+    // answer that by drawing nothing.
+    for choice in &offered {
+        if choice.asset < 0 && !tilesets.contains(&choice.asset) {
+            tilesets.push(choice.asset);
+        }
+    }
     let on = match taken.on {
         Some(on) => on,
         None => settings::tilesets_on(tilesets, &offered, &host::Machine, tilesets_kept_on),
