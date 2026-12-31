@@ -425,7 +425,15 @@ def _exchange(store, method, path, params=(), body=None, extra=None):
         raise
 
 
-def _read(response, size=-1):
+def _read(response, size=None):
+    """The answer's body, to `size` bytes or to the length it declares.
+
+    `size` is never -1 here: `http.client` reads a negative size straight
+    from the socket, past the length the answer declares, and such a read
+    ends only when the store closes the connection — minutes, on a store
+    that keeps it alive. `None` reads to the declared length instead, which
+    for the empty answer of a write is no read at all.
+    """
     try:
         return response.read(size)
     except _CONNECTION_ERRORS as error:
