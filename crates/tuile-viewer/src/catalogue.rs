@@ -1075,7 +1075,7 @@ credential = { name = "EXAMPLE_TOKEN" }
         };
         let laid =
             |chosen: SurveyTerrain| surveys(&loaded.catalogue, &Provided::everything(), &chosen);
-        assert_eq!(laid(SurveyTerrain::Automatic), [geoid.clone()]);
+        assert_eq!(laid(SurveyTerrain::Automatic), std::slice::from_ref(&geoid));
         assert!(
             laid(SurveyTerrain::Off).is_empty(),
             "and none at all while the LiDAR menu is off"
