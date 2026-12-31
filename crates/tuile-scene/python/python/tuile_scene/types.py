@@ -12,14 +12,14 @@ from typing import Literal
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
 
-Degrees: TypeAlias = float
+Degrees: TypeAlias = "float"
 """
 An angle in degrees: any finite number, read modulo a turn, interpolated
 the short way round.
 """
 
 
-Ease: TypeAlias = Literal['linear', 'smooth', 'pass', 'step']
+Ease: TypeAlias = "Literal['linear', 'smooth', 'pass', 'step']"
 """
 How a key's value leaves it for the next key's.
 
@@ -33,7 +33,7 @@ How a key's value leaves it for the next key's.
 """
 
 
-KeyAngle: TypeAlias = tuple[float, Degrees] | tuple[float, Degrees, Ease]
+KeyAngle: TypeAlias = "tuple[float, Degrees] | tuple[float, Degrees, Ease]"
 """
 One key: `[time, value]`, or `[time, value, ease]`.
 
@@ -64,7 +64,7 @@ class AddNumber(TypedDict, closed=True):
     add: list[ExprNumber]
 
 
-KeyNumber: TypeAlias = tuple[float, float] | tuple[float, float, Ease]
+KeyNumber: TypeAlias = "tuple[float, float] | tuple[float, float, Ease]"
 """
 One key: `[time, value]`, or `[time, value, ease]`.
 
@@ -89,9 +89,9 @@ class KeysNumber(TypedDict, closed=True):
 LerpArgsNumber = TypedDict(
     'LerpArgsNumber',
     {
-        'from': ExprNumber,
-        'to': ExprNumber,
-        'by': ExprNumber,
+        'from': 'ExprNumber',
+        'to': 'ExprNumber',
+        'by': 'ExprNumber',
     },
     closed=True,
 )
@@ -130,7 +130,7 @@ class MulNumber(TypedDict, closed=True):
     mul: MulArgsNumber
 
 
-ExprNumber: TypeAlias = float | KeysNumber | AddNumber | MulNumber | LerpNumber
+ExprNumber: TypeAlias = "float | KeysNumber | AddNumber | MulNumber | LerpNumber"
 """
 A property's value: a constant, or a function of the part's clock.
 
@@ -149,9 +149,9 @@ A property's value: a constant, or a function of the part's clock.
 LerpArgsAngle = TypedDict(
     'LerpArgsAngle',
     {
-        'from': ExprAngle,
-        'to': ExprAngle,
-        'by': ExprNumber,
+        'from': 'ExprAngle',
+        'to': 'ExprAngle',
+        'by': 'ExprNumber',
     },
     closed=True,
 )
@@ -190,7 +190,7 @@ class MulAngle(TypedDict, closed=True):
     mul: MulArgsAngle
 
 
-ExprAngle: TypeAlias = Degrees | KeysAngle | AddAngle | MulAngle | LerpAngle
+ExprAngle: TypeAlias = "Degrees | KeysAngle | AddAngle | MulAngle | LerpAngle"
 """
 A property's value: a constant, or a function of the part's clock.
 
@@ -235,7 +235,7 @@ class Place(TypedDict, closed=True):
     """
 
 
-KeyPlace: TypeAlias = tuple[float, Place] | tuple[float, Place, Ease]
+KeyPlace: TypeAlias = "tuple[float, Place] | tuple[float, Place, Ease]"
 """
 One key: `[time, value]`, or `[time, value, ease]`.
 
@@ -260,9 +260,9 @@ class KeysPlace(TypedDict, closed=True):
 LerpArgsPlace = TypedDict(
     'LerpArgsPlace',
     {
-        'from': ExprPlace,
-        'to': ExprPlace,
-        'by': ExprNumber,
+        'from': 'ExprPlace',
+        'to': 'ExprPlace',
+        'by': 'ExprNumber',
     },
     closed=True,
 )
@@ -301,7 +301,7 @@ class MulPlace(TypedDict, closed=True):
     mul: MulArgsPlace
 
 
-ExprPlace: TypeAlias = Place | KeysPlace | AddPlace | MulPlace | LerpPlace
+ExprPlace: TypeAlias = "Place | KeysPlace | AddPlace | MulPlace | LerpPlace"
 """
 A property's value: a constant, or a function of the part's clock.
 
@@ -326,7 +326,7 @@ class AddPlace(TypedDict, closed=True):
     add: list[ExprPlace]
 
 
-Colour: TypeAlias = str | tuple[float, float, float, float]
+Colour: TypeAlias = "str | tuple[float, float, float, float]"
 """
 A colour (section 4, "Values"): a hex string is sRGB, as every design
 tool writes it; four numbers are linear red, green, blue and alpha.
@@ -337,13 +337,13 @@ tool writes it; four numbers are linear red, green, blue and alpha.
 """
 
 
-Arg: TypeAlias = bool | float | str | Colour
+Arg: TypeAlias = "bool | float | str | Colour"
 """
 An argument given to a module's parameter: a literal of its type.
 """
 
 
-Interface: TypeAlias = Literal['scalar-signal', 'pose-signal', 'constraint', 'layer', 'surface', 'medium', 'air', 'body', 'backdrop', 'format', 'provider', 'scale']
+Interface: TypeAlias = "Literal['scalar-signal', 'pose-signal', 'constraint', 'layer', 'surface', 'medium', 'air', 'body', 'backdrop', 'format', 'provider', 'scale']"
 """
 The language's extension interfaces (section 5b, "The extension
 interfaces").
@@ -361,7 +361,7 @@ class ModuleSource(TypedDict, closed=True):
     """
 
 
-ParamType: TypeAlias = Literal['number', 'angle', 'point', 'pose', 'colour', 'text', 'bool', 'data']
+ParamType: TypeAlias = "Literal['number', 'angle', 'point', 'pose', 'colour', 'text', 'bool', 'data']"
 """
 The type of a module's parameter: the language's value types (section
 4, "Values").
@@ -371,10 +371,10 @@ The type of a module's parameter: the language's value types (section
 Module = TypedDict(
     'Module',
     {
-        'from': ModuleSource,
-        'digest': str,
-        'implements': Interface,
-        'params': NotRequired[dict[str, ParamType]],
+        'from': 'ModuleSource',
+        'digest': 'str',
+        'implements': 'Interface',
+        'params': 'NotRequired[dict[str, ParamType]]',
     },
     closed=True,
 )
@@ -387,8 +387,8 @@ named by its digest.
 Brought = TypedDict(
     'Brought',
     {
-        'module': Module,
-        'with': NotRequired[dict[str, Arg]],
+        'module': 'Module',
+        'with': 'NotRequired[dict[str, Arg]]',
     },
     closed=True,
 )
@@ -412,7 +412,7 @@ class Haze(TypedDict, closed=True):
     """
 
 
-Preset: TypeAlias = Literal['clear', 'hazy']
+Preset: TypeAlias = "Literal['clear', 'hazy']"
 """
 A shipped atmosphere, by name: a partial overlay of the defaults, as
 the calibration file's `[[preset]]` entries are.
@@ -423,7 +423,7 @@ the calibration file's `[[preset]]` entries are.
 """
 
 
-Switch: TypeAlias = Literal['on', 'off']
+Switch: TypeAlias = "Literal['on', 'off']"
 """
 `on` or `off`. Written as the words: the profile reads `on` and `off`
 as strings, never as booleans.
@@ -484,7 +484,7 @@ class AlongMetres(TypedDict, closed=True):
     """
 
 
-Along: TypeAlias = float | AlongMetres
+Along: TypeAlias = "float | AlongMetres"
 """
 Where along a line: a share of its length, or metres from its start.
 
@@ -510,19 +510,19 @@ class AssetService(TypedDict, closed=True):
     """
 
 
-At: TypeAlias = str
+At: TypeAlias = "str"
 """
 The scene's date at the first picture.
 """
 
 
-Off: TypeAlias = Literal['off']
+Off: TypeAlias = "Literal['off']"
 """
 The word `off`.
 """
 
 
-Atmosphere: TypeAlias = Off | Air
+Atmosphere: TypeAlias = "Off | Air"
 """
 `atmosphere`: `off`, or an air.
 
@@ -530,7 +530,7 @@ Atmosphere: TypeAlias = Off | Air
 """
 
 
-Auto: TypeAlias = Literal['auto']
+Auto: TypeAlias = "Literal['auto']"
 """
 The word `auto`.
 """
@@ -539,9 +539,9 @@ The word `auto`.
 BroughtBody = TypedDict(
     'BroughtBody',
     {
-        'name': str,
-        'module': Module,
-        'with': NotRequired[dict[str, Arg]],
+        'name': 'str',
+        'module': 'Module',
+        'with': 'NotRequired[dict[str, Arg]]',
     },
     closed=True,
 )
@@ -582,13 +582,13 @@ class ConstantBody(TypedDict, closed=True):
     """
 
 
-Body: TypeAlias = ConstantBody | BroughtBody
+Body: TypeAlias = "ConstantBody | BroughtBody"
 """
 A body beyond the Sun, the Moon and the stars.
 """
 
 
-Subject: TypeAlias = Literal['subject']
+Subject: TypeAlias = "Literal['subject']"
 """
 The word `subject`.
 """
@@ -615,7 +615,7 @@ class Line(TypedDict, closed=True):
     """
 
 
-LineSource: TypeAlias = Line | Ref
+LineSource: TypeAlias = "Line | Ref"
 """
 A line read where one is needed: written in place, or a reference.
 
@@ -625,7 +625,7 @@ A line read where one is needed: written in place, or a reference.
 """
 
 
-When: TypeAlias = float | At
+When: TypeAlias = "float | At"
 """
 An instant of the scene: seconds after `time.at`, or a date.
 
@@ -635,7 +635,7 @@ An instant of the scene: seconds after `time.at`, or a date.
 """
 
 
-Stop: TypeAlias = tuple[Along, When]
+Stop: TypeAlias = "tuple[Along, When]"
 """
 A stop: `[where, when]`.
 """
@@ -681,7 +681,7 @@ class Timed(TypedDict, closed=True):
     timed: TimedArgs
 
 
-Track: TypeAlias = ExprPlace | Timed | Ref
+Track: TypeAlias = "ExprPlace | Timed | Ref"
 """
 A place over time: a constant place, keys of places on the shown clock,
 a line timed by stops on the scene's clock, or a reference to one.
@@ -694,7 +694,7 @@ a line timed by stops on the scene's clock, or a reference to one.
 """
 
 
-OffsetOf: TypeAlias = Subject | Track
+OffsetOf: TypeAlias = "Subject | Track"
 """
 Where an offset starts.
 
@@ -733,7 +733,7 @@ class Offset(TypedDict, closed=True):
     offset: OffsetArgs
 
 
-Gaze: TypeAlias = Offset | Track
+Gaze: TypeAlias = "Offset | Track"
 """
 A gaze: a place to look at, or an offset from one.
 
@@ -811,7 +811,7 @@ class Turn(TypedDict, closed=True):
     turn: TurnArgs
 
 
-Heading: TypeAlias = ExprAngle | Turn | Course
+Heading: TypeAlias = "ExprAngle | Turn | Course"
 """
 A heading: an angle expression, a turn, or the course of a timed line.
 
@@ -863,7 +863,7 @@ class Follow(TypedDict, closed=True):
     """
 
 
-Moment: TypeAlias = float | str
+Moment: TypeAlias = "float | str"
 """
 An instant of the film: a shown second, or the chapter of
 `time.chapters` at one.
@@ -949,16 +949,16 @@ class Clear(TypedDict, closed=True):
 Camera = TypedDict(
     'Camera',
     {
-        'pose': NotRequired[Pose],
-        'follow': NotRequired[Follow],
-        'then': NotRequired[list[CameraSpan]],
-        'blend_s': NotRequired[float],
-        'clear': NotRequired[Clear],
-        'field_deg': NotRequired[ExprNumber],
-        'use': NotRequired[str],
-        'with': NotRequired[dict[str, object]],
-        'inputs': NotRequired[dict[str, Ref]],
-        'until': NotRequired[Moment],
+        'pose': 'NotRequired[Pose]',
+        'follow': 'NotRequired[Follow]',
+        'then': 'NotRequired[list[CameraSpan]]',
+        'blend_s': 'NotRequired[float]',
+        'clear': 'NotRequired[Clear]',
+        'field_deg': 'NotRequired[ExprNumber]',
+        'use': 'NotRequired[str]',
+        'with': 'NotRequired[dict[str, object]]',
+        'inputs': 'NotRequired[dict[str, Ref]]',
+        'until': 'NotRequired[Moment]',
     },
     closed=True,
 )
@@ -968,7 +968,7 @@ the field of view, the blend between spans and the clearance.
 """
 
 
-Daylight: TypeAlias = Literal['daylight']
+Daylight: TypeAlias = "Literal['daylight']"
 """
 The word `daylight`.
 """
@@ -1027,7 +1027,7 @@ class NamedPlace(TypedDict, closed=True):
     """
 
 
-Definition: TypeAlias = Line | Timed | ExtensionDefinition | ModuleDefinition | NamedPlace
+Definition: TypeAlias = "Line | Timed | ExtensionDefinition | ModuleDefinition | NamedPlace"
 """
 What a name of `define` holds.
 
@@ -1046,7 +1046,7 @@ What a name of `define` holds.
 ProviderAssetService = TypedDict(
     'ProviderAssetService',
     {
-        'asset-service': AssetService,
+        'asset-service': 'AssetService',
     },
     closed=True,
 )
@@ -1060,7 +1060,7 @@ class ProviderRef(TypedDict, closed=True):
     ref: str
 
 
-Scheme: TypeAlias = Literal['webmercator', 'geographic']
+Scheme: TypeAlias = "Literal['webmercator', 'geographic']"
 """
 A tiling scheme of an imagery template.
 
@@ -1097,7 +1097,7 @@ class ProviderUrl(TypedDict, closed=True):
     url: str
 
 
-Provider: TypeAlias = ProviderUrl | ProviderTiles | ProviderCatalogue | ProviderAssetService | ProviderRef
+Provider: TypeAlias = "ProviderUrl | ProviderTiles | ProviderCatalogue | ProviderAssetService | ProviderRef"
 """
 Where a source comes from: its provider, and that provider's own way of
 naming the thing.
@@ -1117,9 +1117,9 @@ naming the thing.
 Surveyed = TypedDict(
     'Surveyed',
     {
-        'from': Provider,
-        'credential': NotRequired[str],
-        'attribution': NotRequired[str],
+        'from': 'Provider',
+        'credential': 'NotRequired[str]',
+        'attribution': 'NotRequired[str]',
     },
     closed=True,
 )
@@ -1131,10 +1131,10 @@ One surveyed relief laid over the ground ([`Ground::surveyed`]).
 Ground = TypedDict(
     'Ground',
     {
-        'from': Provider,
-        'surveyed': NotRequired[list[Surveyed]],
-        'credential': NotRequired[str],
-        'attribution': NotRequired[str],
+        'from': 'Provider',
+        'surveyed': 'NotRequired[list[Surveyed]]',
+        'credential': 'NotRequired[str]',
+        'attribution': 'NotRequired[str]',
     },
     closed=True,
 )
@@ -1143,7 +1143,7 @@ Ground = TypedDict(
 """
 
 
-LayerKind: TypeAlias = Literal['imagery', 'tileset', 'trail', 'text', 'extension']
+LayerKind: TypeAlias = "Literal['imagery', 'tileset', 'trail', 'text', 'extension']"
 """
 The kinds of layer this version reads.
 
@@ -1159,7 +1159,7 @@ The kinds of layer this version reads.
 """
 
 
-Pictures: TypeAlias = Literal['photograph', 'reflectance']
+Pictures: TypeAlias = "Literal['photograph', 'reflectance']"
 """
 What an imagery layer's pictures are: `pictures:` of an `imagery` layer.
 The words say what a pixel holds, and `reflectance` rather than
@@ -1188,7 +1188,7 @@ class Stalk(TypedDict, closed=True):
     """
 
 
-Field: TypeAlias = Literal['name', 'altitude_m']
+Field: TypeAlias = "Literal['name', 'altitude_m']"
 """
 The fields a layer may read of a place.
 
@@ -1205,7 +1205,7 @@ class Get(TypedDict, closed=True):
     get: Field
 
 
-Part: TypeAlias = str | Get
+Part: TypeAlias = "str | Get"
 """
 One part of a `text` written in parts.
 
@@ -1215,7 +1215,7 @@ One part of a `text` written in parts.
 """
 
 
-TextOf: TypeAlias = str | Get | list[Part]
+TextOf: TypeAlias = "str | Get | list[Part]"
 """
 `text`: what a `text` layer writes.
 
@@ -1227,7 +1227,7 @@ TextOf: TypeAlias = str | Get | list[Part]
 """
 
 
-TilesetGround: TypeAlias = Literal['replaced', 'kept']
+TilesetGround: TypeAlias = "Literal['replaced', 'kept']"
 """
 What a tileset does to the ground under it: `ground:` of a `tileset`
 layer.
@@ -1241,9 +1241,9 @@ layer.
 During = TypedDict(
     'During',
     {
-        'from': Moment,
-        'for_s': float,
-        'fade_s': NotRequired[float],
+        'from': 'Moment',
+        'for_s': 'float',
+        'fade_s': 'NotRequired[float]',
     },
     closed=True,
 )
@@ -1272,7 +1272,7 @@ class Near(TypedDict, closed=True):
     """
 
 
-Visible: TypeAlias = bool | Near | During
+Visible: TypeAlias = "bool | Near | During"
 """
 `visible`: whether a layer is drawn, or the event that shows it for a
 time of the film. Left out, it is drawn for the whole of it.
@@ -1291,24 +1291,24 @@ clock: `for_s` is seconds of picture, whatever the pace of the scene.
 Layer = TypedDict(
     'Layer',
     {
-        'name': str,
-        'kind': LayerKind,
-        'from': NotRequired[Provider],
-        'credential': NotRequired[str],
-        'attribution': NotRequired[str],
-        'pictures': NotRequired[Pictures],
-        'visible': NotRequired[Visible],
-        'opacity': NotRequired[ExprNumber],
-        'detail': NotRequired[float],
-        'ground': NotRequired[TilesetGround],
-        'width_ln': NotRequired[float],
-        'text': NotRequired[TextOf],
-        'size_ln': NotRequired[float],
-        'under': NotRequired[TextOf],
-        'stalk': NotRequired[Stalk],
-        'colour': NotRequired[Colour],
-        'use': NotRequired[str],
-        'with': NotRequired[dict[str, object]],
+        'name': 'str',
+        'kind': 'LayerKind',
+        'from': 'NotRequired[Provider]',
+        'credential': 'NotRequired[str]',
+        'attribution': 'NotRequired[str]',
+        'pictures': 'NotRequired[Pictures]',
+        'visible': 'NotRequired[Visible]',
+        'opacity': 'NotRequired[ExprNumber]',
+        'detail': 'NotRequired[float]',
+        'ground': 'NotRequired[TilesetGround]',
+        'width_ln': 'NotRequired[float]',
+        'text': 'NotRequired[TextOf]',
+        'size_ln': 'NotRequired[float]',
+        'under': 'NotRequired[TextOf]',
+        'stalk': 'NotRequired[Stalk]',
+        'colour': 'NotRequired[Colour]',
+        'use': 'NotRequired[str]',
+        'with': 'NotRequired[dict[str, object]]',
     },
     closed=True,
 )
@@ -1317,7 +1317,7 @@ One layer of `layers`.
 """
 
 
-Exposure: TypeAlias = Auto | ExprNumber
+Exposure: TypeAlias = "Auto | ExprNumber"
 """
 The exposure: the engine's own, or stops of the look's.
 
@@ -1327,7 +1327,7 @@ The exposure: the engine's own, or stops of the look's.
 """
 
 
-GroundLight: TypeAlias = Literal['lit', 'flat']
+GroundLight: TypeAlias = "Literal['lit', 'flat']"
 """
 How the ground is lit.
 
@@ -1389,7 +1389,7 @@ class PhotoShade(TypedDict, closed=True):
     """
 
 
-WhiteBalance: TypeAlias = Daylight | tuple[float, float, float]
+WhiteBalance: TypeAlias = "Daylight | tuple[float, float, float]"
 """
 The white balance, under the camera's own adaptation to the light.
 
@@ -1486,7 +1486,7 @@ class Picture(TypedDict, closed=True):
     """
 
 
-Ephemeris: TypeAlias = Literal['real', 'off']
+Ephemeris: TypeAlias = "Literal['real', 'off']"
 """
 `real` or `off`.
 
@@ -1496,7 +1496,7 @@ Ephemeris: TypeAlias = Literal['real', 'off']
 """
 
 
-Sun: TypeAlias = Ephemeris | Direction
+Sun: TypeAlias = "Ephemeris | Direction"
 """
 The Sun: real, off, or set by hand.
 
@@ -1534,7 +1534,7 @@ class Sky(TypedDict, closed=True):
     """
 
 
-KeyWhen: TypeAlias = tuple[float, When] | tuple[float, When, Ease]
+KeyWhen: TypeAlias = "tuple[float, When] | tuple[float, When, Ease]"
 """
 One key: `[time, value]`, or `[time, value, ease]`.
 
@@ -1566,7 +1566,7 @@ class UsePace(TypedDict, closed=True):
     """
 
 
-Pace: TypeAlias = float | KeysWhen | UsePace
+Pace: TypeAlias = "float | KeysWhen | UsePace"
 """
 `time.pace`: how the scene's clock follows the shown one.
 

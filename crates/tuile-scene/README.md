@@ -286,6 +286,35 @@ RFC 3339 with their zone, compiled to Unix seconds (UTC). Headings run
 clockwise from true north; the pitch is the angle of the line of sight below
 the horizon.
 
+## Content the language has and this version does not draw
+
+A scene that asks for something the design has is told so, with the kind
+named, rather than being told it misspelled a word. Two matter now:
+
+```yaml
+layers:
+  - { name: statue, kind: model,  from: { url: "https://a.example/statue.glb" } }
+  - { name: square, kind: splats, from: { url: "https://a.example/square.spz" } }
+```
+
+- **`model`** — one asset placed in the world, rather than content inside
+  a tileset's tiles. glTF 2.1 is what makes it worth having: a model may
+  name **external files**, so one address brings a whole scene of them,
+  and a node of it may be hidden or shown. It needs `from`, where it
+  stands, how it is turned, and what of it is drawn. It waits on an engine
+  that draws an asset outside a tileset's traversal, and on the glTF 2.1
+  reader.
+- **`splats`** — a cloud of Gaussian splats: not a mesh and not a point
+  cloud, each splat an oriented ellipsoid whose colour changes with the
+  direction it is seen from. It needs `from`, where it stands, and the two
+  things that decide what it costs — how many degrees of its spherical
+  harmonics are drawn, and how much of the cloud is drawn at all. It waits
+  on everything: nothing here reads or draws a splat yet.
+
+Both are drawn in the world, so both take the same `visible` as any layer:
+`always`, from an instant, or from when a timed line comes near. Neither
+is a reason for a surface of its own beside `layers`.
+
 ## A survey is laid over the ground, never the ground
 
 A **surveyed relief** — a region's heights at a metre or less a sample — is

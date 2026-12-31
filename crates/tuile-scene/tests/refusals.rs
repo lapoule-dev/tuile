@@ -854,3 +854,27 @@ fn a_surveyed_relief_is_asked_for_or_not_laid() {
     );
     assert_eq!(e.path.pointer(), "/ground/surveyed/0/credential");
 }
+
+/// **New content is named before it is read.** A scene that asks for a
+/// model of its own or a cloud of Gaussian splats is told the language has
+/// the kind and this version does not draw it — not that it misspelled
+/// something. The engine work each waits on is named in the design
+/// (`source::LATER_KINDS`).
+#[test]
+fn new_content_is_refused_by_capability_not_as_a_misspelling() {
+    for kind in ["model", "splats"] {
+        let e = json(&format!(
+            r#"{{"scene":0,"layers":[{{"name":"a","kind":"{kind}",
+                "from":{{"url":"https://a.example/a.glb"}}}}]}}"#
+        ));
+        assert_eq!(e.path.pointer(), "/layers/0/kind");
+        assert!(
+            matches!(e.kind, ErrorKind::NotInThisVersion { ref what } if what.contains(kind)),
+            "{e}"
+        );
+    }
+    // One that is neither in the language nor in this version is still a
+    // misspelling, and says the kinds there are.
+    let e = json(r#"{"scene":0,"layers":[{"name":"a","kind":"splat"}]}"#);
+    assert_eq!(e.path.pointer(), "/layers/0/kind");
+}

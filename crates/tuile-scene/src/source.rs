@@ -713,9 +713,34 @@ pub(crate) fn check_kind(value: &Value, path: &Path) -> Result<()> {
 }
 
 /// Layer kinds of the design that this version does not read.
+///
+/// Two of them are what new content arrives as, and both are named here
+/// rather than left to be read as a misspelling:
+///
+/// - **`model`** — one asset placed in the world, a glTF or a GLB of its
+///   own rather than content inside a tileset's tiles. glTF 2.1 is what
+///   makes it worth having: a model may name **external files**, so one
+///   address brings a whole scene of them, and a node of it may be hidden
+///   or shown. A `model` layer therefore needs `from` (an address or a
+///   catalogue entry), where it stands, how it is turned, and what of it
+///   is drawn — and `visible`, which every layer already has, times it.
+///   What it waits on: an engine that draws an asset outside a tileset's
+///   traversal, and the glTF 2.1 reader.
+/// - **`splats`** — a cloud of Gaussian splats, which is neither a mesh
+///   nor a point cloud: each splat is an oriented ellipsoid with a colour
+///   that changes with the direction it is seen from. A `splats` layer
+///   needs `from`, where it stands, and the two things that decide what it
+///   costs: how many degrees of its spherical harmonics are drawn (0 is a
+///   flat colour, 3 is every one of them, and the difference is most of
+///   the memory) and how much of the cloud is drawn at all. What it waits
+///   on: everything — nothing in this workspace reads or draws a splat
+///   yet.
+///
+/// Both are drawn in the world, so both take the same `visible` as any
+/// layer; neither is a reason for a surface of its own beside `layers`.
 const LATER_KINDS: &[&str] = &[
-    "path", "scatter", "icon", "polygon", "mesh", "column", "arc", "grid", "model", "picture",
-    "card", "sea",
+    "path", "scatter", "icon", "polygon", "mesh", "column", "arc", "grid", "model", "splats",
+    "picture", "card", "sea",
 ];
 
 /// One layer of `layers`.
