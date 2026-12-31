@@ -8,12 +8,21 @@ the language its authors use."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tuile_scene import SceneRefusal, check, from_json, from_yaml, language_version, schema
+from tuile_scene import (
+    SceneRefusal,
+    check,
+    drawn,
+    from_json,
+    from_yaml,
+    language_version,
+    schema,
+)
 
 if TYPE_CHECKING:
     # The generated types, for the type checker only: at run time a document
@@ -22,6 +31,9 @@ if TYPE_CHECKING:
 
 SHARED = Path(__file__).resolve().parents[2] / "tests" / "shared"
 DIGESTS: dict[str, str] = json.loads((SHARED / "digests.json").read_text())
+# The package's own examples, and the digest of the one that is a film.
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+FLIGHT = "sha256:100f43ec2cc1d500d6abefddae3bde304049db6f19d9a320419663c618db1a54"
 
 
 class Shared(unittest.TestCase):
@@ -126,6 +138,46 @@ class Shared(unittest.TestCase):
         with self.assertRaises(SceneRefusal) as caught:
             check({"scene": 0, "camera": {"pose": {"eye": eye, "heading_deg": 0, "pitch_deg": glide}}})
         self.assertEqual(caught.exception.path, "/camera/pose/pitch_deg/keys/0/2")
+
+
+class Drawn(unittest.TestCase):
+    """`drawn`: the language's reading, and besides it what the engine draws
+    of a scene's sky, air and look — so that an author sees the refusal here
+    and not when a film is launched."""
+
+    def test_a_scene_the_engine_draws_is_checked_like_any_other(self) -> None:
+        taken: Document = {
+            "scene": 0,
+            "sky": {"sun": "real", "moon": "real", "stars": "on"},
+            "atmosphere": {"use": "clear", "clarity": 0.8},
+            "look": {"exposure_ev": "auto", "contrast": 1.05},
+        }
+        self.assertEqual(drawn(taken).digest, check(taken).digest)
+
+    def test_what_the_engine_does_not_draw_is_refused_at_its_node(self) -> None:
+        # The sky is the date's: nothing of it is switched off or set.
+        dark: Document = {"scene": 0, "sky": {"moon": "off"}}
+        # Only the air of the first instant is drawn.
+        lifting: Document = {
+            "scene": 0,
+            "atmosphere": {"use": "clear", "clarity": {"keys": [(0, 0.7), (10, 0.85)]}},
+        }
+        for document, node in ((dark, "/sky/moon"), (lifting, "/atmosphere")):
+            with self.subTest(node):
+                # The language takes it; only a host refuses it.
+                self.assertTrue(check(document).digest.startswith("sha256:"))
+                with self.assertRaises(SceneRefusal) as caught:
+                    drawn(document)
+                self.assertEqual(caught.exception.path, node)
+                self.assertEqual(caught.exception.code, "not-drawn")
+
+    def test_the_example_flight_is_a_scene_the_engine_draws(self) -> None:
+        flight = EXAMPLES / "chamonix_flight.py"
+        loaded = importlib.util.spec_from_file_location("chamonix_flight", flight)
+        assert loaded is not None and loaded.loader is not None
+        module = importlib.util.module_from_spec(loaded)
+        loaded.loader.exec_module(module)
+        self.assertEqual(drawn(module.document()).digest, FLIGHT)
 
 
 class Refusals(unittest.TestCase):

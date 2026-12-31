@@ -1,13 +1,16 @@
 # tuile-scene (Python)
 
-The scene document from Python, for the parts the model reads in this
-version: `time.at`, `sky`, `atmosphere` and `look`.
+The scene document from Python: the whole of it the model reads in this
+version — `time`, `define`, `sky`, `atmosphere`, `look`, `ground`,
+`layers`, `camera` and `authoring` — written as plain data and handed to
+the Rust model, which alone decides.
 
 Nothing of this package is written by hand in Python:
 
 - **The functions and classes** are the Rust crate of this directory,
   `tuile-scene-python`, a PyO3 extension (`tuile_scene._native`).
-  `check(document)`, `from_json(text)` and `from_yaml(text)` hand the
+  `check(document)`, `drawn(document)`, `from_json(text)` and
+  `from_yaml(text)` hand the
   document to the model (`tuile-scene`), which validates it, writes its
   canonical form (RFC 8785 JSON) and its digest (`sha256:` and the
   hexadecimal SHA-256 of the canonical form) — the same as the Rust and
@@ -15,6 +18,11 @@ Nothing of this package is written by hand in Python:
   document in the YAML profile. A refusal is raised as `SceneRefusal`
   carrying `path` (a JSON Pointer), `code` (the refusal's stable name) and
   `message`, the model's sentence. There is no second validator in Python.
+  `drawn` reads as `check` does and refuses besides what the **engine** does
+  not draw of a scene's sky, air and look — the Sun set by hand, the Moon
+  switched off, an air that changes with time (`code` is then `not-drawn`) —
+  so that an author sees it where the scene is written and not when a render
+  is launched. What a particular host refuses beyond that stays the host's.
 - **The package's `__init__.py` and the extension's stub**
   (`tuile_scene/_native/__init__.pyi`) are written by pyo3-stub-gen from the
   crate's own items (feature `stubs`); `tests/stubs.rs` holds the committed
@@ -75,8 +83,27 @@ platform thanks to the stable ABI; an sdist (which needs the workspace's
 crates beside the extension's, or a vendored tree); trusted publishing from
 a release workflow to the index. Nothing is published.
 
-Not in this version: the rest of the language and every operator but
-`keys`.
+Not in this version: the rest of the expression algebra. Every number is a
+constant or `{ keys: … }`, and the operators read are `turn` and `course`
+where a heading is, `timed` and `ref` where a place is, `offset` where a
+gaze is. The others of the design (`add`, `mul`, `lerp`, `clamp`, `pursue`,
+`leash`, `velocity`, `retime`, `series`…) are known by name and refused as
+not in this version, so a document written for a later one is never misread
+as a typo.
+
+## An example
+
+`examples/chamonix_flight.py` writes a ten-second flight up the Arve valley
+— a line, a timed flight along it, the course it is looked along, the
+clearance over the relief, the morning's light, the air, the look, and the
+relief and pictures named by an asset of the host's service — and, given
+`--render`, hands the scene to `tuile-film-produce` for the film. The
+author of that scene writes Python and nothing else.
+
+```text
+python examples/chamonix_flight.py scene.yaml
+python examples/chamonix_flight.py scene.yaml --render film.mp4
+```
 
 ## The crate `tuile-scene-python`
 

@@ -1,7 +1,8 @@
 {
   "include": [
     "python/tuile_scene",
-    "tests"
+    "tests",
+    "examples"
   ],
   "pythonVersion": "3.10",
   "typeCheckingMode": "strict",
