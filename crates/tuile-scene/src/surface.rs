@@ -38,8 +38,11 @@ pub fn check(text: &str, notation: &str) -> Result<Checked, Refusal> {
 
 /// Reads one document as [`check`] does, and refuses besides what the
 /// engine does not draw of its sky, its air and its look
-/// ([`crate::host`]): the Sun set by hand, the Moon switched off, an air
-/// or a look that changes with time. What every host of the engine
+/// ([`crate::host`]): the Moon switched off, the Sun switched off, an air
+/// or a look that changes with time. A Sun the scene sets by hand IS
+/// drawn — one direction for the whole shot — and a host that places only
+/// the date's refuses it itself ([`crate::host::Sky::no_placed_sun`]).
+/// What every host of the engine
 /// refuses, whether it makes a window, a page or a film — so that an
 /// author sees it where the scene is written, and not when a render is
 /// launched. A host's own refusals are the host's: a film's camera, its

@@ -59,6 +59,9 @@ pub struct SceneFilm {
     /// The passes of the scene's extension layers, made of what its host
     /// has ([`SceneFilm::of_with`]); `None` for a scene with none.
     passes: Option<Registry>,
+    /// The Sun the scene sets by hand ([`SceneFilm::sun`]); `None`: the
+    /// date's, which each frame's instant gives.
+    sun: Option<host::PlacedSun>,
 }
 
 /// By what it is the film of: the document's digest and the cadence. A film
@@ -185,7 +188,7 @@ impl SceneFilm {
                 "no length: a film ends where the last span of `then` states its `until`",
             );
         };
-        host::sky(&scene)?;
+        let sky = host::sky(&scene)?;
         let passes = passes(&scene, offered, fps, length_s)?;
         Ok(Self {
             air: drawn_air(document, &scene)?,
@@ -195,6 +198,7 @@ impl SceneFilm {
             fps,
             length_s,
             passes,
+            sun: sky.sun,
         })
     }
 
@@ -216,6 +220,14 @@ impl SceneFilm {
 
     pub fn sources(&self) -> &SceneSources {
         &self.sources
+    }
+
+    /// The Sun the scene sets by hand, in degrees of azimuth from true
+    /// north and of elevation over the horizon: one Sun, for the whole
+    /// film. `None`: the date's, frame by frame
+    /// ([`crate::Overlays::light`]).
+    pub fn sun(&self) -> Option<(f64, f64)> {
+        self.sun.map(|sun| (sun.azimuth_deg, sun.elevation_deg))
     }
 
     pub fn fps(&self) -> f64 {
@@ -471,6 +483,12 @@ impl Overlays for SceneOverlays {
     }
 
     fn light(&mut self, frame: u32) -> Option<FrameLight> {
+        // A Sun the scene set by hand is one Sun for the whole film, placed
+        // once where the first camera stands (`tuile_film_native::setup`):
+        // the film's look carries it, and no frame is lit by its instant.
+        if self.film.sun.is_some() {
+            return None;
+        }
         Some(FrameLight::at_instant(
             self.film.instant(frame)?,
             &self.look,

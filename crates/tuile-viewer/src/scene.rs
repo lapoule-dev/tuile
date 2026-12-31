@@ -238,7 +238,9 @@ pub fn opened_with(document: &Document, signals: &Signals) -> Result<Opened, Ref
         .compile()
         .with_signals(signals, MODULE_PICTURES_A_SECOND)
         .or_else(|why| refuse("/camera/use", why.to_string()))?;
-    host::sky(&scene)?;
+    // This viewer lights its globe from the date alone: a Sun the scene
+    // sets by hand is refused here, at its node, rather than dropped.
+    host::sky(&scene)?.no_placed_sun()?;
     let moving = moves(&scene)?;
     let keyed = matches!(scene.pace, ResolvedPace::Clock(_));
     extensions(document)?;

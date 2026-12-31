@@ -421,7 +421,10 @@ impl RenderSpec {
     /// over the environment's, its tileset, and the instants its document
     /// dates. What the spec states itself wins over the scene.
     pub fn rendering_of(&self, film: &tuile_film::SceneFilm) -> Result<Rendering, Error> {
-        if film.instant(1).is_some() && (self.clock.is_some() || self.sun.is_some()) {
+        // A scene that sets its Sun by hand states the light itself: its
+        // frames are not dated for light, whatever else its clock drives.
+        let dated = film.instant(1).is_some() && film.sun().is_none();
+        if dated && (self.clock.is_some() || self.sun.is_some()) {
             return Err(
                 "the scene dates its frames, and their light is asked again: --clock or --sun"
                     .into(),
@@ -431,6 +434,10 @@ impl RenderSpec {
         film.tune(&mut air);
         let mut spec = self.clone();
         spec.atmosphere |= film.lit();
+        // The Sun the scene sets: the film's one Sun, placed where its
+        // first camera stands ([`Engine::open`]). A flag wins over it, as
+        // every flag wins over what the scene says.
+        spec.sun = spec.sun.or_else(|| film.sun());
         if let (None, Some(tileset)) = (&spec.tileset, &film.sources().tileset) {
             let asset = asset_of(&tileset.from)?;
             spec.tileset = Some(format!("ion:{asset}"));
@@ -438,9 +445,10 @@ impl RenderSpec {
                 .tileset_sse
                 .or(Some(crate::tileset::TILESET_ERROR_PX / tileset.detail));
         }
-        if let (None, Some(first)) = (&spec.clock, film.instant(1)) {
+        if let (None, true, Some(first)) = (&spec.clock, dated, film.instant(1)) {
             // Where the scene's clock is keyed no one step says it: each
-            // frame's light is the scene's own, and this is its start.
+            // frame's light is the scene's own, and this is its start. A
+            // scene that places its Sun dates no frame for light.
             let clock = tuile_tape::Clock {
                 start_utc: first,
                 seconds_per_frame: 0.0,

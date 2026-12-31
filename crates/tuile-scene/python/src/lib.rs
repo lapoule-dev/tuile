@@ -140,8 +140,8 @@ fn check(py: Python<'_>, document: &Bound<'_, PyAny>) -> PyResult<Checked> {
 }
 
 /// Reads and digests a document as ``check`` does, and refuses besides what
-/// the engine does not draw of its sky, its air and its look: the Sun set by
-/// hand, the Moon switched off, an air or a look that changes with time. The
+/// the engine does not draw of its sky, its air and its look: the Moon or the
+/// Sun switched off, an air or a look that changes with time. The
 /// refusal's ``code`` is then ``not-drawn``. What every host of the engine
 /// refuses, whether it makes a window, a page or a film — seen here rather
 /// than when a render is launched; a host's own refusals stay the host's.
@@ -155,8 +155,8 @@ fn check(py: Python<'_>, document: &Bound<'_, PyAny>) -> PyResult<Checked> {
     def drawn(document: types.Document) -> Checked:
         """
         Reads and digests a document as ``check`` does, and refuses besides what
-        the engine does not draw of its sky, its air and its look: the Sun set by
-        hand, the Moon switched off, an air or a look that changes with time. The
+        the engine does not draw of its sky, its air and its look: the Moon or the
+        Sun switched off, an air or a look that changes with time. The
         refusal's ``code`` is then ``not-drawn``. What every host of the engine
         refuses, whether it makes a window, a page or a film — seen here rather
         than when a render is launched; a host's own refusals stay the host's.
