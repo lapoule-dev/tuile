@@ -590,8 +590,14 @@ impl<H: Heights> HeightfieldSource<H> {
         }
         let own = samples.range();
         let range = beneath.map_or(own, |(lo, hi)| (own.0.min(lo), own.1.max(hi)));
+        // The same mesh a session lays ([`Self::relief_tile`]): what a bake
+        // writes and what a viewer draws are one tile, not two.
+        let bytes = match self.cut(&samples, coord.level) {
+            Some(tin) => samples.encoded_tin(&tin, range, &normals),
+            None => samples.encoded(range, &normals),
+        };
         Some(ReliefTile {
-            bytes: samples.encoded(range, &normals),
+            bytes,
             range,
             coord,
             samples,
