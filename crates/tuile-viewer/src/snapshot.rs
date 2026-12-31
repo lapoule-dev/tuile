@@ -92,6 +92,10 @@ pub(crate) struct Snapshot {
     pub lighting: crate::lighting::Lighting,
     /// The person's sea in force (`crate::sea`).
     pub sea: crate::sea::Sea,
+    /// Which of the session's survey terrains — the national LiDAR models a
+    /// catalogue names — are laid over the globe, a bit each by their order
+    /// (`crate::menu::State::surveys`, `crate::survey_terrain`).
+    pub surveys: u32,
 }
 
 impl Snapshot {
@@ -142,6 +146,7 @@ impl Snapshot {
             compression: tuile_wgpu::ImageryCompression::Off,
             lighting: crate::lighting::Lighting::Off,
             sea: crate::sea::Sea::default(),
+            surveys: 0,
         }
     }
 }

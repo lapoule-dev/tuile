@@ -50,13 +50,13 @@ fn every_shared_entry_is_in_the_panel_or_has_a_reason() {
         ImageryChoice::new("other", LAYER, 2, ""),
     ];
     let tilesets = [TilesetChoice::new(TILESET, 3)];
-    let panel: Vec<String> = default_menu(&layers, &tilesets)
+    let panel: Vec<String> = default_menu(&layers, &tilesets, &[])
         .into_iter()
         .flat_map(|section| section.lines)
         .filter(|line| line.id.is_some())
         .map(|line| line.title)
         .collect();
-    let shared: Vec<String> = shared_menu(&layers, &tilesets)
+    let shared: Vec<String> = shared_menu(&layers, &tilesets, &[])
         .into_iter()
         .flat_map(|(_, titles)| titles)
         .collect();

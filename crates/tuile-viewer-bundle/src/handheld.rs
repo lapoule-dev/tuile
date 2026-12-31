@@ -256,6 +256,10 @@ pub(crate) const LIGHTING_KEY: &str = "lighting";
 /// `tuile_viewer`'s `SEA_KEY`.
 pub(crate) const SEA_KEY: &str = "procedural_sea";
 
+/// The key the settings page keeps the survey terrain's switch under: the
+/// same as `tuile_viewer`'s `SURVEY_TERRAIN_KEY`.
+pub(crate) const SURVEY_TERRAIN_KEY: &str = "survey_terrain";
+
 /// The settings page: one secure text field for the credential, under the
 /// key the application reads first, and the choice of how imagery is held on
 /// the GPU — off unless the person picks otherwise, read at launch.
@@ -386,6 +390,30 @@ fn settings_bundle(credential: &Credential, out: &Path) -> anyhow::Result<()> {
     ] {
         sea.insert(key.into(), value);
     }
+    // The national LiDAR terrain models: off unless turned on, here or in
+    // the menu, which turns this same switch. Off, nothing of them is
+    // asked for at all, which is why they are off.
+    let mut survey_group = plist::Dictionary::new();
+    survey_group.insert("Type".into(), text("PSGroupSpecifier"));
+    survey_group.insert("Title".into(), text("Survey Terrain"));
+    survey_group.insert(
+        "FooterText".into(),
+        text(
+            "National LiDAR terrain, a metre a sample, laid over the relief \
+             where it is published: every one the catalogue names. Off, none \
+             is asked for at all. The LiDAR menu switches them one at a \
+             time. Laid from the next launch.",
+        ),
+    );
+    let mut survey = plist::Dictionary::new();
+    for (key, value) in [
+        ("Type", text("PSToggleSwitchSpecifier")),
+        ("Title", text("Survey Terrain (LiDAR)")),
+        ("Key", text(SURVEY_TERRAIN_KEY)),
+        ("DefaultValue", Boolean(false)),
+    ] {
+        survey.insert(key.into(), value);
+    }
     let mut root = plist::Dictionary::new();
     root.insert(
         "PreferenceSpecifiers".into(),
@@ -400,6 +428,8 @@ fn settings_bundle(credential: &Credential, out: &Path) -> anyhow::Result<()> {
             Dictionary(lighting),
             Dictionary(sea_group),
             Dictionary(sea),
+            Dictionary(survey_group),
+            Dictionary(survey),
         ]),
     );
     Dictionary(root).to_file_xml(settings.join("Root.plist"))?;
@@ -638,7 +668,7 @@ mod tests {
             .collect();
         assert_eq!(values, ["off", "auto", "bc7", "astc"]);
         // The 3D Tiles, the lighting and the sea: each a switch, off by default.
-        for key in [SHOW_TILESETS_KEY, LIGHTING_KEY, SEA_KEY] {
+        for key in [SHOW_TILESETS_KEY, LIGHTING_KEY, SEA_KEY, SURVEY_TERRAIN_KEY] {
             let switch = fields
                 .iter()
                 .filter_map(plist::Value::as_dictionary)
@@ -663,6 +693,7 @@ mod tests {
             ("Rendering", "come back to Tuile"),
             ("Lighting", "come back to Tuile"),
             ("Sea", "come back to Tuile"),
+            ("Survey Terrain", "next launch"),
             ("3D Tiles", "next launch"),
         ] {
             let footer = fields
@@ -677,6 +708,7 @@ mod tests {
         let read = include_str!("../../tuile-viewer/src/host.rs");
         assert!(read.contains("pub(crate) const LIGHTING_KEY: &str = \"lighting\";"));
         assert!(read.contains("pub(crate) const SEA_KEY: &str = \"procedural_sea\";"));
+        assert!(read.contains("pub(crate) const SURVEY_TERRAIN_KEY: &str = \"survey_terrain\";"));
         let info = plist::Value::from_file(dir.path().join("Info.plist")).expect("a plist");
         let key = bundled_key("SOME_TOKEN");
         assert!(info.as_dictionary().is_some_and(|d| !d.contains_key(&key)));

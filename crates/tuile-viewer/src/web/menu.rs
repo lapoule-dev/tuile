@@ -76,6 +76,7 @@ impl Installed {
     pub(crate) fn install(
         layers: &'static [ImageryChoice],
         tilesets: &[crate::embed::TilesetChoice],
+        surveys: &[crate::embed::SurveyChoice],
     ) -> Option<Self> {
         let host = super::screen::host()?;
         let button = element(
@@ -109,7 +110,7 @@ impl Installed {
         let mut handlers = Vec::new();
         let mut marks = Vec::new();
 
-        let mut sections = layout(layers, tilesets);
+        let mut sections = layout(layers, tilesets, surveys);
         // What the desktop's Help menu holds, and its application menu's
         // About, after the application's own.
         sections.push((

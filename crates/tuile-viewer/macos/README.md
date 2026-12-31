@@ -66,6 +66,7 @@ something the other does not.
 | View | Lighting ✓ (off by default: the imagery as sampled; on, lit by the sun and seen through the air — kept for the next session), Procedural Sea ✓ (off by default: the imagery's own water; on, waves where the terrain says water — kept for the next session), Wireframe (W) ✓, Freeze Selection (F) ✓, Diagnostic View: Normal / Unlit / Coverage / Geometry ✓, Next Diagnostic View (D), Save Snapshot (S), Record Session (O) ✓ |
 | Go | North Up (N), Centre on Current Location (L), Copy Link to This View (C), Go to Copied Link (V) |
 | Imagery | one item per layer ✓, Next Layer (I) |
+| LiDAR | one item per survey terrain the catalogue names ✓ — **every one off by default**, several on at once, by publisher, saying what it is and where it reaches, one that waits for a credential listed greyed; while one is off that national LiDAR model is not laid, not resolved and not asked for at all, and a switch is laid from the next time the viewer opens. No menu where the catalogue names none |
 | Window | Minimize, Zoom, Enter Full Screen, Bring All to Front |
 | Help | Keys and Flags |
 

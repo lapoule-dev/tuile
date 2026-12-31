@@ -46,8 +46,9 @@ impl Installed {
     pub(crate) fn install(
         layers: &'static [ImageryChoice],
         tilesets: &[TilesetChoice],
+        surveys: &[crate::embed::SurveyChoice],
     ) -> Option<Self> {
-        let table = Table::new(layers, tilesets, Shell::HERE);
+        let table = Table::new(layers, tilesets, surveys, Shell::HERE);
         Some(Self {
             table: Rc::new(RefCell::new(table)),
             button: None,

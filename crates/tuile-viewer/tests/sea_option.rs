@@ -175,6 +175,8 @@ fn viewer(ground: Ground, store: &std::path::Path) -> Option<OffscreenViewer> {
         tilesets: Vec::new(),
         tilesets_on: Vec::new(),
         tileset_fit: Vec::new(),
+        // No survey terrain: this host offers none.
+        surveys: Vec::new(),
     });
     match started {
         Ok(mut viewer) => {

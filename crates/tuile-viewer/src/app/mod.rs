@@ -51,6 +51,7 @@ pub(crate) use compression::compression_name;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use setup::backend_named;
 mod stall;
+mod surveys;
 mod tape;
 mod tile_labels;
 mod tilesets;
@@ -148,6 +149,16 @@ pub struct ViewerConfig {
     /// (`--sea`, a page's option, the phone's settings page, the
     /// menu's last choice) — see `crate::sea`. None in a headless run.
     pub(crate) sea: crate::sea::Sea,
+    /// Which of a catalogue's survey terrains — the national LiDAR models —
+    /// were laid over the globe: the person's choice, none unless they
+    /// asked (the LiDAR menu's last choice, the phone's settings page) — see
+    /// `crate::survey_terrain`. The globe was composed with this already;
+    /// the menu shows it and switches it for the next session.
+    pub(crate) survey_terrain: crate::survey_terrain::SurveyTerrain,
+    /// Every survey the host offers — each a switch in the LiDAR menu, off
+    /// unless `survey_terrain` names it. None where the host offers none,
+    /// and then there is no LiDAR menu.
+    pub(crate) surveys: Vec<crate::embed::SurveyChoice>,
     /// Where the session is recorded (`--record`): the camera and, frame by
     /// frame, what the picture was drawn under — see `tuile_tape::session`.
     /// `TUILE_RECORD` says the same where there is no command line.
@@ -413,6 +424,8 @@ pub struct App {
     credits: credits::Credits,
     /// Which of them are switched on: see `tilesets`.
     tilesets: tilesets::Tilesets,
+    /// The host's survey terrains and which are switched on: see `surveys`.
+    surveys: surveys::Surveys,
     /// See [`ViewerConfig::tileset_filter`].
     tileset_filter: tuile_atmosphere::baked::BakedFilter,
     /// See [`ViewerConfig::steep_faces`].
@@ -686,6 +699,11 @@ impl App {
                 &config.tilesets,
                 &config.tilesets_on,
                 &config.tileset_fit,
+                config.keeps_choices,
+            ),
+            surveys: surveys::Surveys::new(
+                &config.surveys,
+                &config.survey_terrain,
                 config.keeps_choices,
             ),
             tileset_filter: config.tileset_filter,

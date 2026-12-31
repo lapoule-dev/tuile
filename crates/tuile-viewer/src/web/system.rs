@@ -503,6 +503,34 @@ pub(crate) fn sea_kept(name: &str) -> Option<crate::sea::Sea> {
         .and_then(|text| crate::sea::Sea::named(&text).ok())
 }
 
+/// Where the survey terrain a person chose is kept for the next session of
+/// the viewer named `name`.
+fn survey_terrain_key(name: &str) -> String {
+    format!("tuile-viewer/survey-terrain/{name}")
+}
+
+/// Keeps `chosen` for the next session; the default, off, forgets it.
+pub(crate) fn keep_survey_terrain(chosen: &crate::survey_terrain::SurveyTerrain) {
+    let Some(storage) = storage() else {
+        return;
+    };
+    let key = survey_terrain_key(&name());
+    let _ = if chosen.is_on() {
+        storage.set_item(&key, &chosen.name())
+    } else {
+        storage.remove_item(&key)
+    };
+}
+
+/// The survey terrain the last session of the viewer named `name` left, if
+/// it left one that reads as one.
+#[allow(dead_code)]
+pub(crate) fn survey_terrain_kept(name: &str) -> Option<crate::survey_terrain::SurveyTerrain> {
+    storage()
+        .and_then(|s| s.get_item(&survey_terrain_key(name)).ok().flatten())
+        .and_then(|text| crate::survey_terrain::SurveyTerrain::named(&text).ok())
+}
+
 /// Keeps `link` as the view the next session of this viewer opens on, or —
 /// with `None` — forgets the last one.
 pub(crate) fn keep_the_view(link: Option<&str>) {

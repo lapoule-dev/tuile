@@ -1549,7 +1549,7 @@ mod tests {
     fn a_menu() -> Vec<offscreen::MenuSection> {
         use tuile_viewer::offscreen::{default_menu, ImageryChoice, TilesetChoice};
         let layers = [ImageryChoice::new("one", "One", 1, "")];
-        default_menu(&layers, &[TilesetChoice::new("Mesh", 7)])
+        default_menu(&layers, &[TilesetChoice::new("Mesh", 7)], &[])
     }
 
     /// **Every entry of the menu is reached with the arrows and Enter**, and

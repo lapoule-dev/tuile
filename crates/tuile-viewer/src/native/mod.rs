@@ -154,6 +154,34 @@ pub(crate) fn sea_kept() -> Option<crate::sea::Sea> {
     sea_kept_in(&host::sea_file(&host::Machine)?)
 }
 
+/// Keeps `chosen`, whether the person asked for a catalogue's survey
+/// terrains to be laid over the globe, for the next session: a file in the
+/// application's support directory, removed for the default (off) — and, on
+/// a phone, the switch of its settings page, which the next launch reads
+/// first. See [`crate::survey_terrain`].
+pub(crate) fn keep_survey_terrain(chosen: &crate::survey_terrain::SurveyTerrain) {
+    host::keep_switch(host::SURVEY_TERRAIN_KEY, chosen.is_on());
+    let Some(file) = host::survey_terrain_file(&host::Machine) else {
+        return;
+    };
+    if !chosen.is_on() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&file, format!("{}\n", chosen.name()));
+}
+
+/// The survey terrain the last session left, if it left one: a file that
+/// does not read as one is no choice at all.
+pub(crate) fn survey_terrain_kept() -> Option<crate::survey_terrain::SurveyTerrain> {
+    host::survey_terrain_file(&host::Machine)
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| crate::survey_terrain::SurveyTerrain::named(&text).ok())
+}
+
 fn sea_kept_in(file: &std::path::Path) -> Option<crate::sea::Sea> {
     let text = std::fs::read_to_string(file).ok()?;
     crate::sea::Sea::named(&text).ok()
@@ -242,10 +270,15 @@ pub fn main(embedder: impl ViewerHost) -> ! {
         _ => start::Addresses::default(),
     };
     let built_in = configured.built_in_sources;
+    // Which of the catalogue's survey terrains are laid over the globe.
+    // None — as it comes — the globe is composed without them: none is
+    // resolved, none is selected, none is asked for (`crate::survey_terrain`).
+    let survey_terrain = settings::survey_terrain(&host::Machine, survey_terrain_kept);
     let embedder = configured::Configured::wrap(Arc::new(embedder), configured);
     let catalogue = addresses.catalogue.clone();
     let embedder = open::Addressed::wrap(embedder, addresses);
-    let embedder = catalogued::Catalogued::wrap(embedder, catalogue.as_deref(), built_in);
+    let embedder =
+        catalogued::Catalogued::wrap(embedder, catalogue.as_deref(), built_in, survey_terrain);
     embed::adopt(embedder.identity(), embedder.imagery());
     journal::open();
     if let Err(error) = session(embedder, invocation, taken) {
@@ -629,7 +662,12 @@ fn session(
         imagery_encode_level: encode_level,
         lighting,
         sea: scene.sea,
-        // A desktop has it in the menu.
+        // What the host was wrapped with in `main`, read the same way: the
+        // globe was composed with it, the menu marks it, and switching it
+        // is for the next session.
+        survey_terrain: settings::survey_terrain(&host::Machine, survey_terrain_kept),
+        // Every one the host offers, a switch each in the LiDAR menu.
+        surveys: embedder.survey_listing(),
         record,
         tilesets: offered,
         tilesets_on: on.clone(),
