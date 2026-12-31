@@ -7,7 +7,8 @@
 //! decides anything: the reading, the refusal, the canonical form and the
 //! digest are the model's.
 
-use crate::{from_json, from_yaml};
+use crate::document::Document;
+use crate::{from_json, from_yaml, host};
 
 /// A document accepted: its canonical form, digest and YAML.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,27 @@ pub struct Refusal {
 /// digests it. A notation that is neither is refused at the root as
 /// `unknown-notation`.
 pub fn check(text: &str, notation: &str) -> Result<Checked, Refusal> {
+    Ok(checked(&read(text, notation)?))
+}
+
+/// Reads one document as [`check`] does, and refuses besides what the
+/// engine does not draw of its sky, its air and its look
+/// ([`crate::host`]): the Sun set by hand, the Moon switched off, an air
+/// or a look that changes with time. What every host of the engine
+/// refuses, whether it makes a window, a page or a film — so that an
+/// author sees it where the scene is written, and not when a render is
+/// launched. A host's own refusals are the host's: a film's camera, its
+/// one imagery layer, its one tileset.
+pub fn drawn(text: &str, notation: &str) -> Result<Checked, Refusal> {
+    let document = read(text, notation)?;
+    let scene = document.compile();
+    host::sky(&scene).map_err(not_drawn)?;
+    host::air(&document, &scene).map_err(not_drawn)?;
+    Ok(checked(&document))
+}
+
+/// One document in `notation`, read and validated by the model.
+fn read(text: &str, notation: &str) -> Result<Document, Refusal> {
     let read = match notation {
         "json" => from_json(text),
         "yaml" => from_yaml(text),
@@ -43,16 +65,34 @@ pub fn check(text: &str, notation: &str) -> Result<Checked, Refusal> {
             })
         }
     };
-    let document = read.map_err(|error| Refusal {
+    read.map_err(|error| Refusal {
         message: error.to_string(),
         path: error.path.pointer(),
         code: error.kind.code(),
-    })?;
-    Ok(Checked {
+    })
+}
+
+/// The canonical form, the digest and the YAML of a document read.
+fn checked(document: &Document) -> Checked {
+    Checked {
         canonical: document.to_canonical_json(),
         digest: document.digest().to_string(),
         yaml: document.to_yaml(),
-    })
+    }
+}
+
+/// A host's refusal, flattened as a binding takes it. Its sentence starts
+/// with the node, as every other refusal's does.
+fn not_drawn(refusal: host::Refusal) -> Refusal {
+    Refusal {
+        message: if refusal.path.is_empty() {
+            refusal.why.clone()
+        } else {
+            format!("{}: {}", refusal.path, refusal.why)
+        },
+        path: refusal.path,
+        code: "not-drawn",
+    }
 }
 
 #[cfg(test)]
@@ -85,7 +125,8 @@ mod tests {
 
     #[test]
     fn an_air_that_changes_with_time_is_refused_at_its_node() {
-        let text = "scene: 0\natmosphere: { use: clear, clarity: { keys: [[0, 0.7], [10, 0.85]] } }\n";
+        let text =
+            "scene: 0\natmosphere: { use: clear, clarity: { keys: [[0, 0.7], [10, 0.85]] } }\n";
         let refusal = drawn(text, "yaml").unwrap_err();
         assert_eq!(refusal.path, "/atmosphere");
         assert_eq!(refusal.code, "not-drawn");

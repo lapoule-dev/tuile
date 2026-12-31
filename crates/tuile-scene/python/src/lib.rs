@@ -86,8 +86,13 @@ mod refusal_stub {
     }
 }
 
-fn read(py: Python<'_>, text: &str, notation: &str) -> PyResult<Checked> {
-    match tuile_scene::surface::check(text, notation) {
+/// One reading of the model's surface: `check` (the language alone) or
+/// `drawn` (the language, and what the engine draws of it).
+type Reading =
+    fn(&str, &str) -> Result<tuile_scene::surface::Checked, tuile_scene::surface::Refusal>;
+
+fn read(py: Python<'_>, text: &str, notation: &str, reading: Reading) -> PyResult<Checked> {
+    match reading(text, notation) {
         Ok(checked) => Ok(Checked {
             canonical: checked.canonical,
             digest: checked.digest,
@@ -130,13 +135,49 @@ fn read(py: Python<'_>, text: &str, notation: &str) -> PyResult<Checked> {
 )]
 #[pyfunction]
 fn check(py: Python<'_>, document: &Bound<'_, PyAny>) -> PyResult<Checked> {
+    let text = written(py, document)?;
+    read(py, &text, "json", tuile_scene::surface::check)
+}
+
+/// Reads and digests a document as ``check`` does, and refuses besides what
+/// the engine does not draw of its sky, its air and its look: the Sun set by
+/// hand, the Moon switched off, an air or a look that changes with time. The
+/// refusal's ``code`` is then ``not-drawn``. What every host of the engine
+/// refuses, whether it makes a window, a page or a film — seen here rather
+/// than when a render is launched; a host's own refusals stay the host's.
+#[cfg_attr(
+    feature = "stubs",
+    gen_stub_pyfunction(
+        module = "tuile_scene._native",
+        python = r#"
+    import tuile_scene.types
+
+    def drawn(document: types.Document) -> Checked:
+        """
+        Reads and digests a document as ``check`` does, and refuses besides what
+        the engine does not draw of its sky, its air and its look: the Sun set by
+        hand, the Moon switched off, an air or a look that changes with time. The
+        refusal's ``code`` is then ``not-drawn``. What every host of the engine
+        refuses, whether it makes a window, a page or a film — seen here rather
+        than when a render is launched; a host's own refusals stay the host's.
+        """
+"#
+    )
+)]
+#[pyfunction]
+fn drawn(py: Python<'_>, document: &Bound<'_, PyAny>) -> PyResult<Checked> {
+    let text = written(py, document)?;
+    read(py, &text, "json", tuile_scene::surface::drawn)
+}
+
+/// A document given as data, written as JSON by Python's own `json`: a
+/// value JSON cannot hold is refused there, before the model.
+fn written(py: Python<'_>, document: &Bound<'_, PyAny>) -> PyResult<String> {
     let json = py.import("json")?;
     let kwargs = pyo3::types::PyDict::new(py);
     kwargs.set_item("allow_nan", false)?;
-    let text: String = json
-        .call_method("dumps", (document,), Some(&kwargs))?
-        .extract()?;
-    read(py, &text, "json")
+    json.call_method("dumps", (document,), Some(&kwargs))?
+        .extract()
 }
 
 /// Reads, validates and digests a document written in JSON. Raises
@@ -144,7 +185,7 @@ fn check(py: Python<'_>, document: &Bound<'_, PyAny>) -> PyResult<Checked> {
 #[cfg_attr(feature = "stubs", gen_stub_pyfunction(module = "tuile_scene._native"))]
 #[pyfunction]
 fn from_json(py: Python<'_>, text: &str) -> PyResult<Checked> {
-    read(py, text, "json")
+    read(py, text, "json", tuile_scene::surface::check)
 }
 
 /// Reads, validates and digests a document written in the YAML profile.
@@ -152,7 +193,7 @@ fn from_json(py: Python<'_>, text: &str) -> PyResult<Checked> {
 #[cfg_attr(feature = "stubs", gen_stub_pyfunction(module = "tuile_scene._native"))]
 #[pyfunction]
 fn from_yaml(py: Python<'_>, text: &str) -> PyResult<Checked> {
-    read(py, text, "yaml")
+    read(py, text, "yaml", tuile_scene::surface::check)
 }
 
 /// The JSON Schema the model emits, as text.
@@ -175,6 +216,7 @@ fn tuile_scene_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Checked>()?;
     m.add("SceneRefusal", m.py().get_type::<SceneRefusal>())?;
     m.add_function(wrap_pyfunction!(check, m)?)?;
+    m.add_function(wrap_pyfunction!(drawn, m)?)?;
     m.add_function(wrap_pyfunction!(from_json, m)?)?;
     m.add_function(wrap_pyfunction!(from_yaml, m)?)?;
     m.add_function(wrap_pyfunction!(schema, m)?)?;
