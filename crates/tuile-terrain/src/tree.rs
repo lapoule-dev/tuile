@@ -319,8 +319,14 @@ impl TerrainTree {
     /// division's own bound ([`Self::children`]), which is where stopping
     /// belongs.
     fn tile_error(&self, c: TileCoord) -> f64 {
-        let _ = self.declared_data(c);
-        level_geometric_error(c.level, WGS84_A, self.scheme.root_tiles_x)
+        let data = self.declared_data(c);
+        let grid = self.grid.as_ref().and_then(|g| g.vertices_per_side(data));
+        let Some(vertices) = grid else {
+            return level_geometric_error(c.level, WGS84_A, self.scheme.root_tiles_x);
+        };
+        let at_data =
+            tuile_core::tile_steps::grid_geometric_error(data.level, vertices.max(2) as u32 - 1);
+        at_data / 2f64.powi((c.level - data.level).min(62) as i32)
     }
 
     /// Tile `c` over the heights `low..high`.
@@ -501,7 +507,7 @@ impl TileTree for TerrainTree {
         // there, so the division does: `REACH_PAST_DATA` levels past the data
         // the source declares, which is as far as a drape over a tile can
         // still gain. See `Self::deepest`.
-        if c.level >= self.max_level {
+        if c.level >= self.deepest() {
             return Vec::new();
         }
 
@@ -906,7 +912,8 @@ mod tests {
     /// beyond is smaller tiles with an identical picture.
     #[test]
     fn division_runs_past_the_data_and_stops_where_it_is_told() {
-        // The fixture declares data to level 4.
+        // The fixture declares data to level 4, so this one stops at 7 —
+        // three levels past it — rather than at the 9 it is given.
         let tree = TerrainTree::new(cwt_layer()).with_max_level(9);
         assert_eq!(
             tree.children(TileId::from_terrain(4, 20, 12)).len(),
@@ -914,14 +921,20 @@ mod tests {
             "the deepest tile with data divides"
         );
         assert_eq!(
-            tree.children(TileId::from_terrain(8, 320, 192)).len(),
+            tree.children(TileId::from_terrain(6, 80, 48)).len(),
             4,
-            "four levels past the data, still dividing"
+            "two levels past the data, still dividing"
         );
         assert!(
-            tree.children(TileId::from_terrain(9, 640, 384)).is_empty(),
-            "and it stops at the level it was given"
+            tree.children(TileId::from_terrain(7, 160, 96)).is_empty(),
+            "and stops three past it, a drape reaching no further"
         );
+        // Where the imagery stops first, that is the bound.
+        let shallow = TerrainTree::new(deep_layer()).with_max_level(9);
+        assert_eq!(shallow.children(TileId::from_terrain(8, 320, 192)).len(), 4);
+        assert!(shallow
+            .children(TileId::from_terrain(9, 640, 384))
+            .is_empty());
     }
 
     /// But a tile that straddles a coverage boundary still divides into **all
@@ -1379,9 +1392,9 @@ mod tests {
         use tuile_core::traversal::{PriorityGroup, ResidentSet};
         let h = Arc::new(TerrainHeights::new(GeographicTilingScheme::default()));
         let tree = if heights {
-            TerrainTree::new(cwt_layer()).with_heights(Arc::clone(&h))
+            TerrainTree::new(deep_layer()).with_heights(Arc::clone(&h))
         } else {
-            TerrainTree::new(cwt_layer())
+            TerrainTree::new(deep_layer())
         };
         let mut resident = ResidentSet::default();
         let mut loaded = Loaded::new();
@@ -1730,7 +1743,7 @@ mod tests {
     #[test]
     fn what_the_camera_can_reach_runs_past_what_has_landed() {
         let heights = Arc::new(TerrainHeights::new(GeographicTilingScheme::default()));
-        let tree = TerrainTree::new(cwt_layer()).with_heights(Arc::clone(&heights));
+        let tree = TerrainTree::new(deep_layer()).with_heights(Arc::clone(&heights));
         for root in tree.roots() {
             let (l, x, y) = root.terrain_coord();
             let (lo, hi) = landes_range(l);
