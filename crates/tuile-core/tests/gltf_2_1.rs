@@ -588,7 +588,7 @@ fn glb_v3(chunks: &[([u8; 4], u32, Vec<u8>)]) -> Vec<u8> {
 /// a type is. This is the case that catches that.
 #[test]
 fn a_version_3_container_decodes() {
-    let bin = triangle_bin();
+    let (bin, idx_offset) = triangle_bin();
     let json = serde_json::json!({
         "asset": asset_2_1(),
         "scene": 0,
@@ -600,8 +600,8 @@ fn a_version_3_container_decodes() {
         }]}],
         "buffers": [{ "byteLength": bin.len() }],
         "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
-            { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
         ],
         "accessors": [
             { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
@@ -648,7 +648,14 @@ fn a_chunk_longer_than_the_file_is_refused_not_cast() {
 /// which keeps it representable as a signed 64-bit integer everywhere.
 #[test]
 fn a_file_length_with_its_high_bit_set_is_refused() {
-    let json = serde_json::to_vec(&serde_json::json!({ "asset": asset_2_1() })).expect("json");
+    // A scene, so that the refusal can only be about the length: a glb with
+    // no scene is refused anyway, and the assertion could not tell which.
+    let json = serde_json::to_vec(&serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{}],
+    }))
+    .expect("json");
     let mut glb = Vec::new();
     glb.extend_from_slice(b"glTF");
     glb.extend_from_slice(&3u32.to_le_bytes());
@@ -669,7 +676,7 @@ fn a_file_length_with_its_high_bit_set_is_refused() {
 /// than merely untested.
 #[test]
 fn a_buffer_resolves_the_chunk_it_names() {
-    let wanted = triangle_bin();
+    let (wanted, idx_offset) = triangle_bin();
     // Same length, different positions: read the wrong chunk and the
     // assertion below fails rather than passing by luck.
     let mut decoy = Vec::new();
@@ -689,8 +696,8 @@ fn a_buffer_resolves_the_chunk_it_names() {
         }]}],
         "buffers": [{ "byteLength": wanted.len(), "chunk": 2 }],
         "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
-            { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
         ],
         "accessors": [
             { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
@@ -705,7 +712,7 @@ fn a_buffer_resolves_the_chunk_it_names() {
 
     let content = decode(&bytes, &hints()).expect("decodes");
     assert_eq!(content.meshes.len(), 1);
-    let xs: Vec<f64> = content.meshes[0].positions.iter().map(|p| p.x).collect();
+    let xs: Vec<f32> = content.meshes[0].positions.iter().map(|p| p[0]).collect();
     assert!(
         xs.iter().all(|x| *x < 5.0),
         "the buffer read chunk 2, not the decoy in chunk 1: {xs:?}"
