@@ -223,6 +223,119 @@ fn glb(json: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
 
 /// Two points as a glTF POINTS primitive: positions quantized to
 /// normalized int16 (`KHR_mesh_quantization`) in a node that scales them
+/// Two Gaussian splats as a glTF POINTS primitive carrying
+/// `KHR_gaussian_splatting`, written as the ratified extension describes it:
+/// positions and the splat semantics as float32, `COLOR_0` as the fallback
+/// colour the extension blesses, and the extension named in
+/// `extensionsRequired` as every published splat asset names it.
+///
+/// `required` lists what the asset demands of its reader, so a test can ask
+/// for a compression extension this crate does not read.
+fn splat_glb(required: &[&str]) -> Vec<u8> {
+    let mut bin = Vec::new();
+    // Means, (1, 0, 0) and (0, 1, −1) in the glTF's Y-up frame.
+    let positions = f32s(&mut bin, &[1.0, 0.0, 0.0, 0.0, 1.0, -1.0]);
+    // COLOR_0: red opaque, then half-green at half opacity.
+    let colours = bin.len();
+    bin.extend_from_slice(&[255, 0, 0, 255, 0, 128, 0, 128]);
+    // Rotations: the identity quaternion twice, in glTF order (xyzw).
+    let rotations = f32s(&mut bin, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    // Scales, metres along the local principal axes.
+    let scales = f32s(&mut bin, &[0.5, 0.5, 0.5, 2.0, 1.0, 0.25]);
+    // Opacity, already post-sigmoid as the extension guarantees.
+    let opacities = f32s(&mut bin, &[1.0, 0.5]);
+    // Degree 0 coefficients: the colour is `sh0 * 0.282095 + 0.5`.
+    let sh0 = f32s(&mut bin, &[1.0, -0.5, 0.0, 0.0, 0.25, -1.0]);
+    let json = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "extensionsUsed": ["KHR_gaussian_splatting"],
+        "extensionsRequired": required,
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "mode": 0,
+            "attributes": {
+                "POSITION": 0,
+                "COLOR_0": 1,
+                "KHR_gaussian_splatting:ROTATION": 2,
+                "KHR_gaussian_splatting:SCALE": 3,
+                "KHR_gaussian_splatting:OPACITY": 4,
+                "KHR_gaussian_splatting:SH_DEGREE_0_COEF_0": 5
+            },
+            "extensions": { "KHR_gaussian_splatting": {
+                "kernel": "ellipse",
+                "colorSpace": "srgb_rec709_display",
+                "projection": "perspective",
+                "sortingMethod": "cameraDistance"
+            } }
+        }] }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": positions, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": colours, "byteLength": 8 },
+            { "buffer": 0, "byteOffset": rotations, "byteLength": 32 },
+            { "buffer": 0, "byteOffset": scales, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": opacities, "byteLength": 8 },
+            { "buffer": 0, "byteOffset": sh0, "byteLength": 24 }
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 2, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5121, "normalized": true, "count": 2, "type": "VEC4" },
+            { "bufferView": 2, "componentType": 5126, "count": 2, "type": "VEC4" },
+            { "bufferView": 3, "componentType": 5126, "count": 2, "type": "VEC3" },
+            { "bufferView": 4, "componentType": 5126, "count": 2, "type": "SCALAR" },
+            { "bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3" }
+        ]
+    });
+    glb(&json, &bin)
+}
+
+/// `KHR_gaussian_splatting` is ratified, and every asset that carries it
+/// names it in `extensionsRequired`. This crate does not draw splats yet, and
+/// the extension says in as many words what a reader that does not draw them
+/// does instead: it draws the primitive as a point cloud, coloured by
+/// `COLOR_0`. So the tile comes back as points — never as a refusal, because
+/// a refused tile is a hole and a point cloud is not.
+#[test]
+fn a_splat_primitive_requiring_its_extension_is_drawn_as_points() {
+    let glb_bytes = splat_glb(&["KHR_gaussian_splatting"]);
+    let decoded =
+        decode(&glb_bytes, &hints(DMat4::IDENTITY, DVec3::ZERO, 0.0)).expect("drawn as points");
+    assert!(decoded.meshes.is_empty(), "a splat field is no mesh");
+    let [points] = &decoded.points[..] else {
+        panic!("one point cloud, got {}", decoded.points.len());
+    };
+    assert_eq!(points.len(), 2);
+    // Y-up to Z-up: (1, 0, 0) stays, (0, 1, −1) becomes (0, 1, 1).
+    assert_eq!(points.positions[0], [1.0, 0.0, 0.0]);
+    assert_eq!(points.positions[1], [0.0, 1.0, 1.0]);
+    let colours = points
+        .colours
+        .as_ref()
+        .expect("COLOR_0 is the splat colour");
+    assert_eq!(colours[0], [255, 0, 0, 255]);
+    assert!(points.translucent, "a splat's alpha is meant to be blended");
+}
+
+/// Accepting the splat extension does not open the gate to its compression
+/// extensions, which are drafts this crate does not read: a splat asset whose
+/// bytes we cannot decode is refused by the name of what we cannot read, so
+/// the reason reaches the caller instead of a field of splats at the origin.
+#[test]
+fn a_splat_primitive_requiring_a_compression_extension_is_refused_by_name() {
+    let glb_bytes = splat_glb(&[
+        "KHR_gaussian_splatting",
+        "KHR_gaussian_splatting_compression_spz_2",
+    ]);
+    match decode(&glb_bytes, &hints(DMat4::IDENTITY, DVec3::ZERO, 0.0)) {
+        Err(ContentError::RequiredExtension(name)) => {
+            assert_eq!(name, "KHR_gaussian_splatting_compression_spz_2");
+        }
+        other => panic!("refused by name, got {other:?}"),
+    }
+}
+
 /// back, colours as normalized uint8, a custom `_INTENSITY` attribute, and
 /// `primitive` merged over the primitive.
 fn points_glb(primitive: serde_json::Value, view_extensions: serde_json::Value) -> Vec<u8> {
