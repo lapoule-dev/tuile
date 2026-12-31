@@ -851,22 +851,6 @@ fn spz_field(
 ) -> Result<DecodedPoints, ContentError> {
     use crate::splats::{DecodedSplats, SphericalHarmonics, SplatColourSpace};
 
-    // Stubbed in this commit: the stream is left unread and the primitive
-    // comes back as the empty cloud, so the tests above are read failing at
-    // their own assertions before the next commit reads it.
-    let _ = (view, world, hints, buffers, doc);
-    if true {
-        return Ok(DecodedPoints {
-            positions: Vec::new(),
-            colours: None,
-            normals: None,
-            columns: Vec::new(),
-            spacing: 0.0,
-            translucent: true,
-            splats: None,
-        });
-    }
-
     const MISSING: ContentError =
         ContentError::Malformed("a splat primitive names no SPZ buffer view");
     let view = doc.views().nth(view).ok_or(MISSING)?;
