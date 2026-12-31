@@ -363,9 +363,13 @@ impl RawPoints {
     /// Read from `glb`'s JSON chunk, only if `doc` has a POINTS primitive
     /// or uses the compression extension.
     pub(crate) fn of(glb: &[u8], doc: &gltf::Document) -> Result<Self, ContentError> {
-        let has_points = doc
-            .meshes()
-            .any(|m| m.primitives().any(|p| p.mode() == gltf::mesh::Mode::Points));
+        // `try_mode`, not `mode`: glTF 2.1 allows a "Custom Topology Type",
+        // any integer, and this runs before anything else in the decode — a
+        // panic here takes the tile down before it is even looked at.
+        let has_points = doc.meshes().any(|m| {
+            m.primitives()
+                .any(|p| p.try_mode() == Some(gltf::mesh::Mode::Points))
+        });
         let compresses = doc.extensions_used().any(|e| e == COMPRESSION_EXTENSION);
         if !has_points && !compresses {
             return Ok(Self::default());
