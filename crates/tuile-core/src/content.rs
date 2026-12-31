@@ -743,6 +743,10 @@ fn decode_glb(
     let gltf::Gltf {
         document: doc,
         blob,
+        // Every chunk of the container, which glTF 2.1's `buffer.chunk`
+        // indexes. Resolving a buffer through them lands with the container
+        // version 3 that needs it.
+        chunks: _,
     } = gltf::Gltf::from_slice_without_validation(glb)?;
     // Before the buffers: a compressed point primitive's buffer may be a
     // fallback with no data, and is refused by name, not by a load error.
