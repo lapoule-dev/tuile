@@ -274,8 +274,10 @@ fn a_rotation_from_version_three_leaves_out_its_largest_component() {
 #[test]
 fn a_rotation_whose_dropped_component_is_x_is_put_back_in_its_place() {
     let mut runs = one_splat();
-    // Index 0 in the top two bits: y, z and w travelled, in that order.
-    runs.rotations = (0u32 | 277 << 20).to_le_bytes().to_vec();
+    // Index 0 in the top two bits — which is to say both bits clear, so the
+    // word is the three that travelled and nothing else: y, z and w, in that
+    // order, at bits 20, 10 and 0.
+    runs.rotations = (277u32 << 20).to_le_bytes().to_vec();
     let [x, y, z, w] = decode_plain(&stream(3, 1, 0, 12, 0, &runs))
         .expect("decode")
         .rotations[0];
