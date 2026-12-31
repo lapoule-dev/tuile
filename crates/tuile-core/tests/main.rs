@@ -15,6 +15,7 @@
 //! The test binaries of their own, declared in Cargo.toml: `budget_imagery`.
 
 mod gltf_2_1;
+mod gltf_2_1_conformance;
 mod gltf_textures;
 mod gltf_textures_demo;
 mod loop_instruments;
