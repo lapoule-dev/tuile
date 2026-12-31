@@ -1048,9 +1048,9 @@ fn a_sphere_bounding_volume_becomes_the_box_around_it() {
 
     let content = decode(&bytes, &hints()).expect("the asset decodes");
     let bound = content.meshes[0].bound.expect("the node declared a volume");
-    for axis in 0..3 {
+    for (low, high) in bound.min.into_iter().zip(bound.max) {
         assert!(
-            (bound.max[axis] - bound.min[axis] - 10.0).abs() < 1e-4,
+            (high - low - 10.0).abs() < 1e-4,
             "ten metres across on every axis: {bound:?}"
         );
     }

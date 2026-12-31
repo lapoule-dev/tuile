@@ -180,12 +180,14 @@ fn check_geometry(
             let Some(got) = decoded.positions.get(v) else {
                 return Err(format!("mesh {i} vertex {v} was not decoded"));
             };
-            for axis in 0..3 {
-                if (got[axis] - wanted[axis]).abs() > tolerance {
-                    return Err(format!(
-                        "mesh {i} vertex {v}: {wanted:?} expected, {got:?} decoded"
-                    ));
-                }
+            if got
+                .iter()
+                .zip(wanted)
+                .any(|(got, wanted)| (got - wanted).abs() > tolerance)
+            {
+                return Err(format!(
+                    "mesh {i} vertex {v}: {wanted:?} expected, {got:?} decoded"
+                ));
             }
         }
     }
