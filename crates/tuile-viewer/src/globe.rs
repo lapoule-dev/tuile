@@ -438,6 +438,40 @@ mod tests {
         assert!(laid.available.len() > world_layer.available.len());
     }
 
+    /// **A session nobody asked for surveys composes without them, and asks
+    /// nothing of a survey's service.**
+    ///
+    /// The sources the viewer ships with carry national survey terrain — a
+    /// metre a sample, from services that answer one box at a time and
+    /// refuse a flood. With the settings as they come, none of it reaches
+    /// the globe: nothing is resolved (no capabilities, no footprint, no
+    /// grid asked for), the world's `layer.json` is the one composed, so the
+    /// quadtree is not deepened anywhere and no survey tile is ever
+    /// selected, let alone fetched.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn with_the_settings_as_they_come_no_survey_is_asked_for() {
+        let built_in = crate::built_in_sources::catalogue().expect("the built-in catalogue");
+        let laid = crate::catalogue::surveys(&built_in, &crate::catalogue::Provided::everything());
+        let asked = Arc::new(Asked::default());
+        let sources = Arc::clone(&asked) as Arc<dyn Sources>;
+        let world_layer = tuile_terrain::Ellipsoid::layer();
+        let ground = (
+            world_layer.clone(),
+            Arc::new(tuile_terrain::Ellipsoid) as Arc<dyn TerrainSource>,
+        );
+        let (layer, _) = futures_executor::block_on(surveyed(&sources, ground, &laid, None));
+        assert_eq!(
+            *asked.0.lock().expect("asked"),
+            Vec::<String>::new(),
+            "a survey nobody turned on is not even resolved"
+        );
+        assert_eq!(
+            layer, world_layer,
+            "the globe is composed from the world's relief alone"
+        );
+    }
+
     /// The host's numbers are the numbers its sources are asked for, and a
     /// refusal reaches the person in the host's own words, with what it was
     /// about.

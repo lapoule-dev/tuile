@@ -984,6 +984,25 @@ credential = { name = "EXAMPLE_TOKEN" }
         );
     }
 
+    /// **The survey terrain the viewer ships with is off until a person
+    /// turns it on.** The built-in catalogue names national surveys — a
+    /// metre a sample, read one box at a time from services that refuse a
+    /// flood — and a session nobody asked lays none of them over the
+    /// terrain, so none is resolved and none is asked for a tile.
+    #[test]
+    fn the_built_in_surveys_are_laid_only_once_they_are_turned_on() {
+        let built_in = crate::built_in_sources::catalogue().expect("the built-in catalogue");
+        assert!(
+            built_in.sources().iter().any(is_survey),
+            "the built-in catalogue names survey terrain"
+        );
+        let laid = surveys(&built_in, &Provided::everything());
+        assert!(
+            laid.is_empty(),
+            "no survey is laid over the terrain until a person turns surveys on: {laid:?}"
+        );
+    }
+
     #[test]
     fn an_entry_is_asked_for_by_a_number_of_its_own() {
         let a = asset_of("example.open");
