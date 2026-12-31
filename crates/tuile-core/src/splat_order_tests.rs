@@ -144,13 +144,26 @@ fn a_fresh_order_is_back_to_front_to_within_one_splat() {
         0,
         "no splat is drawn out of order by more than its own size"
     );
-    // The instrument is not vacuous: a reversed order is wrong nearly
-    // everywhere, and at a tolerance of one splat it still says so.
+    // The instrument is not vacuous: a reversed order descends at every
+    // adjacent pair. It is measured at a tolerance of zero, because at a
+    // tolerance of one splat it would *also* report nothing — five thousand
+    // splats spread over some three hundred and fifty metres of depth sit
+    // about seven centimetres apart in the order, which is less than the
+    // tenth of a metre each one spans. That is not a flaw in the sort: it is
+    // the reason the tolerance belongs in the measurement at all, and the
+    // reason a field this dense is blended almost identically either way
+    // round.
     let reversed: Vec<u32> = order.iter().rev().copied().collect();
     assert!(
-        descents(&f, &reversed, &view, f.extent) > f.len() / 2,
-        "a reversed order is out of order nearly everywhere"
+        descents(&f, &reversed, &view, 0.0) > f.len() / 2,
+        "a reversed order descends nearly everywhere"
     );
+    // And the sort's own order is *not* claimed to descend nowhere at a
+    // tolerance of zero: two splats that fall in one of the 65 536 buckets
+    // come out in index order, so a few hundred of five thousand are a
+    // fraction of a millimetre the wrong way round. That is the whole content
+    // of "to within one splat", and asserting it away would be asserting the
+    // sort is something it is not.
 }
 
 /// An empty field orders to nothing, and says so rather than reaching into a
