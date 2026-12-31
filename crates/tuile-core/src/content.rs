@@ -664,6 +664,122 @@ pub fn decode(bytes: &[u8], hints: &ContentHints) -> Result<DecodedTileContent, 
     decode_with_report(bytes, hints).map(|(content, _)| content)
 }
 
+/// The bytes of the external files a glTF 2.1 asset refers to, keyed by the
+/// absolute URL each reference resolves to.
+///
+/// Keyed by the resolved URL and not by the reference as written, because a
+/// reference is relative to the asset that wrote it: two assets in two
+/// directories may both say `shared.bin` and mean two different files.
+///
+/// The decode does no I/O. Fetching is the traversal's, which owns the
+/// fetcher and the budget; this is how it hands over what it fetched.
+pub type ExternalFiles = std::collections::BTreeMap<String, Vec<u8>>;
+
+/// What a decode has in hand for the external files an asset refers to, and
+/// the URL its own references are relative to.
+#[derive(Clone, Copy)]
+pub struct Externals<'a> {
+    /// The asset's own URL. `None` where there is no base -- a payload decoded
+    /// from bytes alone -- and then a reference is its own key.
+    pub base: Option<&'a url::Url>,
+    pub files: &'a ExternalFiles,
+}
+
+impl Externals<'_> {
+    /// Nothing fetched and nowhere to resolve from: every glTF 2.0 tile, and
+    /// every caller that decodes bytes without a URL.
+    pub fn none() -> Externals<'static> {
+        static EMPTY: std::sync::OnceLock<ExternalFiles> = std::sync::OnceLock::new();
+        Externals {
+            base: None,
+            files: EMPTY.get_or_init(ExternalFiles::new),
+        }
+    }
+
+    /// The key a reference written by this asset is held under.
+    pub fn key(&self, uri: &str) -> String {
+        match self.base {
+            Some(base) => base
+                .join(uri)
+                .map_or_else(|_| uri.to_owned(), |url| url.to_string()),
+            None => uri.to_owned(),
+        }
+    }
+}
+
+/// The external files `bytes` refers to, as the asset wrote them.
+///
+/// Only the files some `externalAssets` entry names: a `files` entry nothing
+/// refers to is a declaration, not a dependency, and fetching it would spend
+/// a request on bytes no node can draw.
+///
+/// Reads the JSON chunk alone -- not the buffers, not the images -- because
+/// this runs on every tile before anything is known about it, and a tile is
+/// megabytes of geometry around a few hundred bytes of answer.
+pub fn external_refs(bytes: &[u8]) -> Result<Vec<String>, ContentError> {
+    #[derive(serde::Deserialize)]
+    struct Refs {
+        #[serde(default)]
+        files: Vec<RefFile>,
+        #[serde(default, rename = "externalAssets")]
+        external_assets: Vec<RefExternal>,
+    }
+    #[derive(serde::Deserialize)]
+    struct RefFile {
+        #[serde(default)]
+        uri: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct RefExternal {
+        file: usize,
+    }
+
+    let glb = match sniff(bytes)? {
+        ContentFormat::Glb => bytes,
+        ContentFormat::B3dm => tuile_b3dm::parse(bytes)?.glb,
+        // A pnts tile has no glTF JSON at all.
+        ContentFormat::Pnts => return Ok(Vec::new()),
+    };
+    let container = gltf::Glb::from_slice(glb)?;
+    let refs: Refs = match serde_json::from_slice(&container.json) {
+        Ok(refs) => refs,
+        // Malformed JSON is the decode's to report, with its own error and
+        // its own message. Saying "no external files" here lets it get there.
+        Err(_) => return Ok(Vec::new()),
+    };
+
+    let mut out = Vec::new();
+    for external in &refs.external_assets {
+        let Some(file) = refs.files.get(external.file) else {
+            continue;
+        };
+        // A file held in a buffer view needs no fetch: its bytes are already
+        // inside this asset.
+        let Some(uri) = file.uri.as_deref() else {
+            continue;
+        };
+        if !out.iter().any(|seen| seen == uri) {
+            out.push(uri.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+/// [`decode_with_report`], with the external files the asset refers to
+/// already fetched.
+///
+/// A node that names an external asset is drawn by walking that asset's own
+/// scene underneath the node's transform. An asset that refers to a file not
+/// in `files` draws what it can: a missing external asset is a piece of the
+/// scene that did not arrive, not a reason to lose the pieces that did.
+pub fn decode_with_externals(
+    bytes: &[u8],
+    hints: &ContentHints,
+    externals: Externals<'_>,
+) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
+    decode_inner(bytes, hints, externals)
+}
+
 /// What a decode refused without failing the tile: the textures it drew as
 /// the stand-in, each by name.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -677,6 +793,14 @@ pub fn decode_with_report(
     bytes: &[u8],
     hints: &ContentHints,
 ) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
+    decode_inner(bytes, hints, Externals::none())
+}
+
+fn decode_inner(
+    bytes: &[u8],
+    hints: &ContentHints,
+    externals: Externals<'_>,
+) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
     match sniff(bytes)? {
         ContentFormat::Pnts => Ok((
             DecodedTileContent::of_points(
@@ -685,14 +809,14 @@ pub fn decode_with_report(
             ),
             DecodeReport::default(),
         )),
-        ContentFormat::Glb => decode_glb(bytes, hints, DVec3::ZERO),
+        ContentFormat::Glb => decode_glb(bytes, hints, DVec3::ZERO, externals, 0),
         ContentFormat::B3dm => {
             let b3dm = tuile_b3dm::parse(bytes)?;
             let rtc = b3dm
                 .rtc_center()?
                 .map(|[x, y, z]| DVec3::new(x, y, z))
                 .unwrap_or(DVec3::ZERO);
-            decode_glb(b3dm.glb, hints, rtc)
+            decode_glb(b3dm.glb, hints, rtc, externals, 0)
         }
     }
 }
@@ -727,14 +851,34 @@ struct Walk<'a> {
     /// Whether `node.visible` is honoured, which is so only once the asset
     /// declares it needs glTF 2.1 -- see `walk_node`.
     visibility_binds: bool,
+    /// The external files the traversal fetched, and this asset's own URL.
+    /// Empty for every glTF 2.0 tile, which refers to none.
+    externals: Externals<'a>,
+    /// How many external assets deep this walk already is.
+    depth: usize,
     meshes: Vec<DecodedMesh>,
     points: Vec<crate::points::DecodedPoints>,
+    /// Textures an external asset brought with it, appended after this
+    /// asset's own, with the merged materials' slots already offset.
+    extra_textures: Vec<DecodedTexture>,
+    /// What the external assets refused, folded into this tile's report.
+    extra_refusals: Vec<crate::gltf_textures::TextureRefusal>,
 }
+
+/// How deep a chain of external assets is followed.
+///
+/// The specification forbids a cycle, and a stranger's file is not bound by
+/// it. The reference set is also a graph rather than a tree, so a diamond is
+/// legal and must still terminate: a depth bound does both, and costs nothing
+/// to check.
+pub const MAX_EXTERNAL_DEPTH: usize = 8;
 
 fn decode_glb(
     glb: &[u8],
     hints: &ContentHints,
     rtc_center: DVec3,
+    externals: Externals<'_>,
+    depth: usize,
 ) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
     // Skip glTF semantic validation: 3D Tiles content routinely carries
     // custom vertex attributes (`_BATCHID`, `_FEATURE_ID_0`, …) that the
@@ -786,13 +930,27 @@ fn decode_glb(
         // Read once: it parses a version string, and a tile may hold
         // thousands of nodes.
         visibility_binds: doc.targets_2_1(),
+        externals,
+        depth,
         meshes: Vec::new(),
         points: Vec::new(),
+        extra_textures: Vec::new(),
+        extra_refusals: Vec::new(),
     };
     for node in scene.nodes() {
         walk_node(&node, content_world, &mut walk)?;
     }
-    let Walk { meshes, points, .. } = walk;
+    let Walk {
+        meshes,
+        points,
+        extra_textures,
+        extra_refusals,
+        ..
+    } = walk;
+    let mut textures = textures;
+    textures.extend(extra_textures);
+    let mut refused = refused;
+    refused.extend(extra_refusals);
 
     let copyright: Option<std::sync::Arc<str>> = doc
         .as_json()
@@ -825,6 +983,73 @@ fn decode_glb(
     ))
 }
 
+/// Draws the glTF asset a node stands in for, underneath that node.
+///
+/// Nothing here fails the tile. A missing file, a chain too deep, a payload
+/// that will not parse: each is a piece of the scene that did not arrive, and
+/// the pieces that did are still worth drawing. A hole is better than a black
+/// frame, and refusing the whole tile is how one piece takes the rest with it.
+fn graft_external(
+    external: &gltf::json::file::ExternalAsset,
+    world: DMat4,
+    walk: &mut Walk<'_>,
+) -> Result<(), ContentError> {
+    if walk.depth >= MAX_EXTERNAL_DEPTH {
+        return Ok(());
+    }
+    let Some(file) = walk.doc.files().nth(external.file.value()) else {
+        return Ok(());
+    };
+    let Some(uri) = file.uri.as_deref() else {
+        // Held in a buffer view rather than a file of its own. Reading it
+        // needs the buffer, which is resolved above this walk; not yet done,
+        // and a node that draws nothing is better than one that panics.
+        return Ok(());
+    };
+    // Against this asset's own URL, which is what the reference is relative
+    // to -- the asset two directories down writes its own `shared.bin`.
+    let key = walk.externals.key(uri);
+    let Some(bytes) = walk.externals.files.get(&key) else {
+        return Ok(());
+    };
+
+    // The external asset's own hints: the same world and origin, because its
+    // geometry is rebased onto this tile's origin exactly as this asset's is.
+    // Its node transforms compose underneath `world`, which already carries
+    // the grafting node's.
+    let hints = ContentHints {
+        world_transform: world,
+        ..*walk.hints
+    };
+    // The external asset resolves its own references against its own URL, not
+    // against ours: a file it names sits beside it, not beside us.
+    let base = url::Url::parse(&key).ok();
+    let externals = Externals {
+        base: base.as_ref(),
+        files: walk.externals.files,
+    };
+    let Ok((content, report)) = decode_glb(bytes, &hints, DVec3::ZERO, externals, walk.depth + 1)
+    else {
+        return Ok(());
+    };
+
+    // The sub-asset indexed its textures from zero. They are appended after
+    // this asset's own and after whatever an earlier graft already added, so
+    // every merged material's slot moves by exactly that many.
+    let offset = walk.extra_textures.len();
+    walk.extra_textures.extend(content.textures);
+    walk.extra_refusals.extend(report.refused_textures);
+    walk.meshes
+        .extend(content.meshes.into_iter().map(|mut mesh| {
+            if let Some(slot) = mesh.material.base_color_texture.as_mut() {
+                *slot += offset;
+            }
+            mesh
+        }));
+    walk.points.extend(content.points);
+    Ok(())
+}
+
 fn walk_node(
     node: &gltf::Node<'_>,
     parent_world: DMat4,
@@ -850,6 +1075,22 @@ fn walk_node(
     // skinning, no animation and no joint hierarchy in a tile's content -- so
     // there is nothing left for the walk to collect below.
     if walk.visibility_binds && !node.visible() {
+        return Ok(());
+    }
+
+    // A node may stand in for a whole glTF asset held in another file, which
+    // glTF 2.1 adds. Its scene is walked underneath this node's transform, so
+    // the external asset is placed exactly where the node puts it.
+    //
+    // The bytes are already in hand: fetching them is the traversal's, which
+    // owns the fetcher and the budget. The decode stays synchronous and does
+    // no I/O, which is what keeps it callable from a worker, from wasm, and
+    // from inside a render that cannot await.
+    if let Some(external) = node.external_asset() {
+        graft_external(external, world, walk)?;
+        // The node's own mesh is not drawn beside it: the specification
+        // forbids a node from having both, and drawing both would place two
+        // surfaces in the same spot -- the z-fighting that is never allowed.
         return Ok(());
     }
 
