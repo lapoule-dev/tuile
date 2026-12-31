@@ -955,8 +955,15 @@ mod tests {
             "camera:\n  pose:\n    eye: { lon: 0, lat: 0, height_m: 1000 }\n    heading_deg: 0\n";
         for (body, at) in [
             ("sky:\n  sun: off\n", "/sky/sun"),
+            // An undated sky with its stars still on is refused by the
+            // engine, before this viewer is asked.
             (
                 "sky:\n  sun: { azimuth_deg: 10, elevation_deg: 20 }\n",
+                "/sky/stars",
+            ),
+            // One the engine draws, which this viewer does not place.
+            (
+                "sky:\n  sun: { azimuth_deg: 10, elevation_deg: 20 }\n  stars: off\n",
                 "/sky/sun",
             ),
             ("sky:\n  moon: off\n", "/sky/moon"),

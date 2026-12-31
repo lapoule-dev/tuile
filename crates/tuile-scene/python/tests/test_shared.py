@@ -176,13 +176,18 @@ class Drawn(unittest.TestCase):
         # this Sun and the film is lit by it throughout.
         placed: Document = {
             "scene": 0,
-            "sky": {"sun": {"azimuth_deg": 145, "elevation_deg": 22.5}},
+            # An undated sky: the Moon goes off with the dated Sun by the
+            # language's own default, the stars are said off beside it.
+            "sky": {"sun": {"azimuth_deg": 145, "elevation_deg": 22.5}, "stars": "off"},
         }
         self.assertEqual(drawn(placed).digest, check(placed).digest)
         # One Sun for a whole shot: one that moves by hand is refused.
         moving: Document = {
             "scene": 0,
-            "sky": {"sun": {"azimuth_deg": {"keys": [(0, 120), (10, 150)]}, "elevation_deg": 20}},
+            "sky": {
+                "sun": {"azimuth_deg": {"keys": [(0, 120), (10, 150)]}, "elevation_deg": 20},
+                "stars": "off",
+            },
         }
         with self.assertRaises(SceneRefusal) as caught:
             drawn(moving)

@@ -120,7 +120,8 @@ mod tests {
     /// host that cannot place one refuses it itself.
     #[test]
     fn a_sun_set_by_hand_is_drawn() {
-        let text = "scene: 0\nsky: { sun: { azimuth_deg: 145, elevation_deg: 22.5 } }\n";
+        let text =
+            "scene: 0\nsky: { sun: { azimuth_deg: 145, elevation_deg: 22.5 }, stars: off }\n";
         assert_eq!(drawn(text, "yaml").unwrap(), check(text, "yaml").unwrap());
     }
 

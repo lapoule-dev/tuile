@@ -514,7 +514,7 @@ mod extension_shapes {
 fn a_scene_that_sets_its_sun_places_the_films_sun() {
     let then = r##""camera":{"then":[{"pose":{"eye":{"lon":0,"lat":0,"height_m":900},"heading_deg":0,"pitch_deg":5},"until":4}]}"##;
     let placed = read(&format!(
-        r##"{{"scene":0,{then},"sky":{{"sun":{{"azimuth_deg":145,"elevation_deg":22.5}}}}}}"##
+        r##"{{"scene":0,{then},"sky":{{"sun":{{"azimuth_deg":145,"elevation_deg":22.5}},"stars":"off"}}}}"##
     ))
     .expect("a film");
     assert_eq!(placed.sun(), Some((145.0, 22.5)));
