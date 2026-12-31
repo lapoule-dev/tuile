@@ -63,6 +63,17 @@ pub const SUPPORTED_REQUIRED: &[&str] = &[
     // attributes are not read yet: the glTF reader gives no positions for
     // them and the primitive is skipped, as it was before this list existed.
     "KHR_mesh_quantization",
+    // Not drawn as splats yet, and the extension says what to draw instead:
+    // "If this extension is not supported, implementations are expected to
+    // follow the base glTF specification and thus render the splat primitive
+    // as a point cloud", coloured by `COLOR_0`. That is what `points` already
+    // does with the primitive, so the absence of splat support costs the tile
+    // its ellipses and never its existence. Its compression extensions are
+    // **not** here: they are drafts whose bytes this crate cannot read, and in
+    // a compressed asset every accessor but the compressed blob's carries no
+    // buffer view — accepting one would draw a field of black splats at the
+    // origin instead of saying what could not be read.
+    "KHR_gaussian_splatting",
 ];
 
 /// Why one texture could not be read.
