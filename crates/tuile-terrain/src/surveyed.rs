@@ -96,14 +96,27 @@ impl Surveyed {
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl TerrainSource for Surveyed {
     async fn fetch_tile(&self, coord: TileCoord) -> Result<Fetched<Vec<u8>>, TerrainSourceError> {
+        // Which source answered, by level: the one thing a tile's own level
+        // does not say, and the whole question when a survey's tiles are
+        // four times the geometry of the world's
+        // (`tuile_core::metrics::Metrics::survey_tiles_by_level`). Counted
+        // where the choice is made, not guessed from the level afterwards.
+        let m = tuile_core::metrics::metrics();
         for survey in self.surveys.iter().filter(|s| s.has(coord)) {
             match survey.source.fetch_tile(coord).await {
-                Ok(tile) => return Ok(tile),
+                Ok(tile) => {
+                    m.survey_tiles_by_level.inc(coord.level);
+                    return Ok(tile);
+                }
                 Err(none) if none.is_absence() => continue,
                 Err(failed) => return Err(failed),
             }
         }
-        self.world.fetch_tile(coord).await
+        let tile = self.world.fetch_tile(coord).await;
+        if tile.is_ok() {
+            m.world_tiles_by_level.inc(coord.level);
+        }
+        tile
     }
 }
 
