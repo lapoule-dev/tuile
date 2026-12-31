@@ -506,3 +506,28 @@ mod extension_shapes {
         assert!(why.contains("example.marker"), "{why}");
     }
 }
+
+/// A scene that sets its Sun by hand places the film's one Sun, and its
+/// frames are no longer dated for their light: the shot is lit by that Sun
+/// from the first picture to the last.
+#[test]
+fn a_scene_that_sets_its_sun_places_the_films_sun() {
+    let then = r##""camera":{"then":[{"pose":{"eye":{"lon":0,"lat":0,"height_m":900},"heading_deg":0,"pitch_deg":5},"until":4}]}"##;
+    let placed = read(&format!(
+        r##"{{"scene":0,{then},"sky":{{"sun":{{"azimuth_deg":145,"elevation_deg":22.5}}}}}}"##
+    ))
+    .expect("a film");
+    assert_eq!(placed.sun(), Some((145.0, 22.5)));
+    // The light of such a film is its one Sun, not the instant's: the
+    // overlay places none of its own.
+    let mut overlays = placed.overlays(Look::default());
+    assert!(overlays.light(1).is_none());
+
+    // A scene that says nothing of its Sun follows the date, as before.
+    let dated = read(&format!(
+        r##"{{"scene":0,"time":{{"at":"2026-06-21T09:20:00+02:00"}},{then}}}"##
+    ))
+    .expect("a film");
+    assert_eq!(dated.sun(), None);
+    assert!(dated.overlays(Look::default()).light(1).is_some());
+}

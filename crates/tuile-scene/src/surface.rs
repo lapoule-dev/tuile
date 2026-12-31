@@ -113,6 +113,14 @@ mod tests {
         assert_eq!(drawn(text, "yaml").unwrap(), check(text, "yaml").unwrap());
     }
 
+    /// A Sun set by hand is one the engine draws: `drawn` takes it, and a
+    /// host that cannot place one refuses it itself.
+    #[test]
+    fn a_sun_set_by_hand_is_drawn() {
+        let text = "scene: 0\nsky: { sun: { azimuth_deg: 145, elevation_deg: 22.5 } }\n";
+        assert_eq!(drawn(text, "yaml").unwrap(), check(text, "yaml").unwrap());
+    }
+
     #[test]
     fn a_sky_the_engine_does_not_draw_is_refused_at_its_node() {
         let refusal = drawn("scene: 0\nsky: { moon: off }\n", "yaml").unwrap_err();

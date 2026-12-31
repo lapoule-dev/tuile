@@ -171,6 +171,23 @@ class Drawn(unittest.TestCase):
                 self.assertEqual(caught.exception.path, node)
                 self.assertEqual(caught.exception.code, "not-drawn")
 
+    def test_a_sun_set_by_hand_is_a_scene_the_engine_draws(self) -> None:
+        # The light of a shot, stated rather than dated: the engine places
+        # this Sun and the film is lit by it throughout.
+        placed: Document = {
+            "scene": 0,
+            "sky": {"sun": {"azimuth_deg": 145, "elevation_deg": 22.5}},
+        }
+        self.assertEqual(drawn(placed).digest, check(placed).digest)
+        # One Sun for a whole shot: one that moves by hand is refused.
+        moving: Document = {
+            "scene": 0,
+            "sky": {"sun": {"azimuth_deg": {"keys": [(0, 120), (10, 150)]}, "elevation_deg": 20}},
+        }
+        with self.assertRaises(SceneRefusal) as caught:
+            drawn(moving)
+        self.assertEqual(caught.exception.path, "/sky/sun/azimuth_deg")
+
     def test_the_example_flight_is_a_scene_the_engine_draws(self) -> None:
         flight = EXAMPLES / "chamonix_flight.py"
         loaded = importlib.util.spec_from_file_location("chamonix_flight", flight)
