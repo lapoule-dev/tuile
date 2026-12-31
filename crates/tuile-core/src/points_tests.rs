@@ -318,21 +318,180 @@ fn a_splat_primitive_requiring_its_extension_is_drawn_as_points() {
     assert!(points.translucent, "a splat's alpha is meant to be blended");
 }
 
-/// Accepting the splat extension does not open the gate to its compression
-/// extensions, which are drafts this crate does not read: a splat asset whose
-/// bytes we cannot decode is refused by the name of what we cannot read, so
-/// the reason reaches the caller instead of a field of splats at the origin.
+/// Accepting the splat extension does not open the gate to *every* draft
+/// compression beneath it. The ones whose bytes this crate cannot read are
+/// refused by the name of what cannot be read, so the reason reaches the
+/// caller instead of a field of splats at the origin — which is what an
+/// accepted-and-unread compression would draw, every accessor of a
+/// compressed asset carrying no buffer view at all.
 #[test]
-fn a_splat_primitive_requiring_a_compression_extension_is_refused_by_name() {
+fn a_splat_primitive_requiring_an_unread_compression_is_refused_by_name() {
     let glb_bytes = splat_glb(&[
         "KHR_gaussian_splatting",
-        "KHR_gaussian_splatting_compression_spz_2",
+        "KHR_gaussian_splatting_compression_lgsc",
     ]);
     match decode(&glb_bytes, &hints(DMat4::IDENTITY, DVec3::ZERO, 0.0)) {
         Err(ContentError::RequiredExtension(name)) => {
-            assert_eq!(name, "KHR_gaussian_splatting_compression_spz_2");
+            assert_eq!(name, "KHR_gaussian_splatting_compression_lgsc");
         }
         other => panic!("refused by name, got {other:?}"),
+    }
+}
+
+/// A field held as one SPZ stream, the way every real splat asset holds one:
+/// the extension nested inside `KHR_gaussian_splatting`, one buffer view for
+/// the whole field, and placeholder accessors with no buffer view at all.
+///
+/// Two splats, version 3, degree 0, twelve fractional bits. Means (1, 0, 0)
+/// and (0, 2, −1) in the glTF's Y-up frame; the first opaque, unit-scaled
+/// and very nearly white, the second half-transparent, mid-grey, and
+/// stretched by e along one axis and shrunk by e along another.
+fn spz_splat_glb(required: &[&str]) -> Vec<u8> {
+    let mut spz = Vec::new();
+    spz.extend_from_slice(&0x5053_474eu32.to_le_bytes());
+    spz.extend_from_slice(&3u32.to_le_bytes());
+    spz.extend_from_slice(&2u32.to_le_bytes());
+    spz.extend_from_slice(&[0, 12, 0, 0]);
+    // Positions: 4096 is one metre at twelve fractional bits.
+    spz.extend_from_slice(&[0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    spz.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0xf0, 0xff]);
+    spz.extend_from_slice(&[255, 128]);
+    spz.extend_from_slice(&[195, 128, 60, 128, 128, 128]);
+    // 160 → e⁰, 176 → e¹, 144 → e⁻¹.
+    spz.extend_from_slice(&[160, 160, 160, 176, 160, 144]);
+    // The identity, twice: the largest component is w, and the three that
+    // travel are zero.
+    for _ in 0..2 {
+        spz.extend_from_slice(&0xc000_0000u32.to_le_bytes());
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, &spz).expect("deflate");
+    let bin = encoder.finish().expect("finish");
+
+    let json = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "extensionsUsed": ["KHR_gaussian_splatting", "KHR_gaussian_splatting_compression_spz_2"],
+        "extensionsRequired": required,
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "mode": 0,
+            "attributes": {
+                "POSITION": 0,
+                "COLOR_0": 1,
+                "KHR_gaussian_splatting:SCALE": 2,
+                "KHR_gaussian_splatting:ROTATION": 3
+            },
+            "extensions": { "KHR_gaussian_splatting": {
+                "kernel": "ellipse",
+                "projection": "perspective",
+                "extensions": {
+                    "KHR_gaussian_splatting_compression_spz_2": { "bufferView": 0 }
+                }
+            } }
+        }] }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin.len() }],
+        // Placeholders, as a compressed asset writes them: a count, a type,
+        // and no buffer view. Read on their own they are zeros.
+        "accessors": [
+            { "componentType": 5126, "count": 2, "type": "VEC3",
+              "min": [-1, -1, -1], "max": [1, 1, 1] },
+            { "componentType": 5121, "normalized": true, "count": 2, "type": "VEC4" },
+            { "componentType": 5126, "count": 2, "type": "VEC3" },
+            { "componentType": 5126, "count": 2, "type": "VEC4" }
+        ]
+    });
+    glb(&json, &bin)
+}
+
+/// The field comes out of the stream and not out of the placeholders. Every
+/// accessor of this asset would read as zeros, so a position that is not
+/// zero is proof the stream was the thing read.
+#[test]
+fn a_splat_field_compressed_into_one_spz_stream_is_read_from_the_stream() {
+    let glb_bytes = spz_splat_glb(&[
+        "KHR_gaussian_splatting",
+        "KHR_gaussian_splatting_compression_spz_2",
+    ]);
+    let points = cloud_of(&glb_bytes);
+    assert_eq!(points.len(), 2);
+    // Y-up to Z-up, as the uncompressed twin is placed: (1, 0, 0) stays and
+    // (0, 2, −1) becomes (0, 1, 2).
+    assert_eq!(points.positions[0], [1.0, 0.0, 0.0]);
+    assert_eq!(points.positions[1], [0.0, 1.0, 2.0]);
+
+    let field = points.splats.as_ref().expect("a field hangs off the cloud");
+    assert_eq!(field.len(), 2);
+    assert_eq!(
+        field.means, points.positions,
+        "the cloud is the field's means"
+    );
+    // 195 is as near white as the direct term gets, 128 is the mid grey the
+    // training's bias sits at, 60 is as near black.
+    let [r, g, b] = field.diffuse_colour(0);
+    assert!((r - 0.9978).abs() < 1e-3, "{r}");
+    assert!((g - 0.5037).abs() < 1e-3, "{g}");
+    assert!((b - 0.0022).abs() < 1e-3, "{b}");
+    // The opacity is the byte over 255, with no sigmoid applied twice.
+    assert_eq!(field.opacities[0], 1.0);
+    assert!((field.opacities[1] - 128.0 / 255.0).abs() < 1e-6);
+    // The scales are linear metres: the byte holds their logarithm.
+    assert!((field.scales[0][0] - 1.0).abs() < 1e-5);
+    assert!((field.scales[1][0] - std::f32::consts::E).abs() < 1e-4);
+    assert!((field.scales[1][2] - 1.0 / std::f32::consts::E).abs() < 1e-5);
+    assert!(field.sh_rest.is_none(), "degree 0 carries no band above it");
+    // Both splats were written as the identity, so the tile's own turn is
+    // all that is left in them — the same turn for both, and a unit one.
+    assert_eq!(field.rotations[0], field.rotations[1]);
+    let length: f32 = field.rotations[0].iter().map(|c| c * c).sum::<f32>().sqrt();
+    assert!((length - 1.0).abs() < 1e-5, "{length}");
+}
+
+/// The cloud a compressed field hangs off is a cloud a renderer that knows
+/// nothing of splats can draw: positions, colours, and an alpha that says it
+/// is meant to be blended. That is what the extension asks of such a reader,
+/// and here the colours have to be *derived* — the asset's own `COLOR_0`
+/// accessor has no buffer view and would read as black.
+#[test]
+fn a_compressed_field_still_degrades_to_a_cloud_anything_can_draw() {
+    let points = cloud_of(&spz_splat_glb(&["KHR_gaussian_splatting"]));
+    assert!(points.translucent);
+    let colours = points.colours.as_ref().expect("coloured");
+    assert_eq!(colours[0], [254, 128, 1, 255]);
+    assert_eq!(colours[1][3], 128, "half opacity");
+    assert!(
+        colours.iter().any(|c| c[0] > 0),
+        "a derived colour, not the placeholder's black"
+    );
+}
+
+/// A field charges what it holds on top of the cloud that carries it, once.
+#[test]
+fn a_compressed_field_is_charged_on_top_of_its_cloud() {
+    let points = cloud_of(&spz_splat_glb(&["KHR_gaussian_splatting"]));
+    let field = points.splats.as_ref().expect("a field");
+    // Two splats: 56 bytes of field each, on top of 16 bytes of cloud each.
+    assert_eq!(field.byte_size(), 2 * 56);
+    assert_eq!(points.byte_size(), 2 * (56 + 16));
+}
+
+/// A stream that is not SPZ at all is refused with what it opens on, and the
+/// tile is refused with it: a splat primitive whose bytes cannot be read is
+/// not quietly drawn as two black points at the origin.
+#[test]
+fn a_splat_primitive_whose_stream_is_not_spz_is_refused() {
+    let mut glb_bytes = spz_splat_glb(&["KHR_gaussian_splatting"]);
+    // The gzip member's magic, wherever it sits in the binary chunk.
+    let at = glb_bytes
+        .windows(2)
+        .rposition(|w| w == [0x1f, 0x8b])
+        .expect("a gzip member");
+    glb_bytes[at] = 0x1e;
+    match decode(&glb_bytes, &hints(DMat4::IDENTITY, DVec3::ZERO, 0.0)) {
+        Err(ContentError::Spz(_)) => {}
+        other => panic!("refused as an SPZ stream, got {other:?}"),
     }
 }
 
@@ -723,6 +882,7 @@ fn cloud() -> DecodedPoints {
         }],
         spacing: 1.0,
         translucent: false,
+        splats: None,
     }
 }
 

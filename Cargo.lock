@@ -10953,6 +10953,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "draco-core",
+ "flate2",
  "futures-channel",
  "futures-core",
  "futures-executor",
@@ -10976,6 +10977,7 @@ dependencies = [
  "tuile-budget",
  "tuile-overlay",
  "tuile-pnts",
+ "tuile-spz",
  "url",
 ]
 
@@ -11708,6 +11710,15 @@ name = "tuile-simplify"
 version = "0.22.0"
 
 [[package]]
+name = "tuile-spz"
+version = "0.22.0"
+dependencies = [
+ "flate2",
+ "half",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "tuile-star-catalogue"
 version = "0.22.0"
 dependencies = [
@@ -11718,15 +11729,6 @@ dependencies = [
  "parquet",
  "sha2 0.11.0",
  "tuile-atmosphere",
-]
-
-[[package]]
-name = "tuile-spz"
-version = "0.22.0"
-dependencies = [
- "flate2",
- "half",
- "thiserror 2.0.18",
 ]
 
 [[package]]

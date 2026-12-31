@@ -27,6 +27,8 @@ pub enum ContentError {
     Pnts(#[from] tuile_pnts::PntsError),
     #[error("compressed glTF primitive: {0}")]
     Compressed(#[from] tuile_pnts::compressed::CompressedError),
+    #[error("compressed gaussian splat field: {0}")]
+    Spz(#[from] tuile_spz::SpzError),
     #[error("unsupported texture format {0:?}")]
     Texture(String),
     /// The glTF lists an extension in `extensionsRequired` that this crate
@@ -1114,6 +1116,7 @@ fn walk_node(
                 let raw = (
                     walk.raw.custom(mesh.index(), prim.index()),
                     walk.raw.compressed(mesh.index(), prim.index()),
+                    walk.raw.splats(mesh.index(), prim.index()),
                 );
                 if let Some(points) =
                     crate::points::gltf_points(&prim, world, walk.hints, buffers, raw, walk.doc)?
