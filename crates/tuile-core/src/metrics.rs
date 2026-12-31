@@ -729,7 +729,7 @@ pub struct Metrics {
     /// Terrain tiles a survey answered, by level, over the life of the
     /// process: a survey laid over the world's relief serves the tiles its
     /// own `layer.json` holds and hands the rest on
-    /// (`tuile_terrain::surveyed`). Against [`Self::world_tiles_served`],
+    /// (`tuile_terrain::surveyed`). Against [`Self::world_tiles_by_level`],
     /// which source a level's geometry came from.
     pub survey_tiles_by_level: ByLevel,
     /// Terrain tiles the world's relief answered, by level: the rest.
