@@ -4444,11 +4444,12 @@ dependencies = [
 [[package]]
 name = "gltf"
 version = "1.4.1"
-source = "git+https://github.com/lapoule-dev/gltf?rev=6537fe492ce3a035c0e16488bd12b687be6ad046#6537fe492ce3a035c0e16488bd12b687be6ad046"
+source = "git+https://github.com/lapoule-dev/gltf?rev=cda845be2e856d8b3bbd8fdb26ce5a579f7cf2d4#cda845be2e856d8b3bbd8fdb26ce5a579f7cf2d4"
 dependencies = [
  "base64 0.13.1",
  "byteorder",
  "gltf-json",
+ "half",
  "image",
  "serde_json",
  "urlencoding",
@@ -4457,7 +4458,7 @@ dependencies = [
 [[package]]
 name = "gltf-derive"
 version = "1.4.1"
-source = "git+https://github.com/lapoule-dev/gltf?rev=6537fe492ce3a035c0e16488bd12b687be6ad046#6537fe492ce3a035c0e16488bd12b687be6ad046"
+source = "git+https://github.com/lapoule-dev/gltf?rev=cda845be2e856d8b3bbd8fdb26ce5a579f7cf2d4#cda845be2e856d8b3bbd8fdb26ce5a579f7cf2d4"
 dependencies = [
  "inflections",
  "proc-macro2",
@@ -4468,7 +4469,7 @@ dependencies = [
 [[package]]
 name = "gltf-json"
 version = "1.4.1"
-source = "git+https://github.com/lapoule-dev/gltf?rev=6537fe492ce3a035c0e16488bd12b687be6ad046#6537fe492ce3a035c0e16488bd12b687be6ad046"
+source = "git+https://github.com/lapoule-dev/gltf?rev=cda845be2e856d8b3bbd8fdb26ce5a579f7cf2d4#cda845be2e856d8b3bbd8fdb26ce5a579f7cf2d4"
 dependencies = [
  "gltf-derive",
  "serde",
@@ -10958,6 +10959,7 @@ dependencies = [
  "futures-util",
  "glam 0.33.2",
  "gltf",
+ "half",
  "image",
  "libm",
  "png 0.18.1",

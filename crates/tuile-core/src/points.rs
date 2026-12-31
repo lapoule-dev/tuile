@@ -504,8 +504,8 @@ impl Compressed {
         let points = accessors.iter().map(|(_, a)| a.count()).max().unwrap_or(0);
         let components = accessors
             .iter()
-            .map(|(_, a)| a.dimensions().multiplicity() as u64)
-            .sum();
+            .map(|(_, a)| component_count(a).map(|n| n as u64))
+            .sum::<Result<u64, ContentError>>()?;
         let stream = view_bytes(doc.views().nth(self.view).ok_or(MISSING)?, buffers)?;
         let limits = tuile_pnts::compressed::Limits::of(points as u64, faces, components);
         let decoded = tuile_pnts::compressed::decode(stream, limits)?;
@@ -545,29 +545,62 @@ fn accessor_bytes(
     a: &gltf::Accessor<'_>,
 ) -> Result<Vec<u8>, ContentError> {
     use gltf::accessor::DataType;
-    let components = a.dimensions().multiplicity();
+    let components = component_count(a)?;
     if usize::from(attribute.components) != components {
         return Err(ContentError::Malformed(
             "glTF accessor of another width than its compressed attribute",
         ));
     }
-    let mut out = Vec::with_capacity(a.size() * a.count());
+    let data_type = component_type(a)?;
+    let mut out = Vec::with_capacity(element_size(a)? * a.count());
     for i in 0..a.count() * components {
         let v = attribute
             .get(i / components, i % components)
             .ok_or(ContentError::Malformed(
                 "glTF compressed attribute holds fewer values than its accessor",
             ))?;
-        match a.data_type() {
+        match data_type {
             DataType::I8 => out.extend_from_slice(&(v as i8).to_le_bytes()),
             DataType::U8 => out.extend_from_slice(&(v as u8).to_le_bytes()),
             DataType::I16 => out.extend_from_slice(&(v as i16).to_le_bytes()),
             DataType::U16 => out.extend_from_slice(&(v as u16).to_le_bytes()),
             DataType::U32 => out.extend_from_slice(&(v as u32).to_le_bytes()),
             DataType::F32 => out.extend_from_slice(&(v as f32).to_le_bytes()),
+            // The types glTF 2.1 added. A compressed primitive's attributes
+            // come from the compression extension, which defines none of
+            // them, so an accessor that claims one is describing bytes the
+            // decoder never produced.
+            DataType::I32 | DataType::F64 | DataType::F16 | DataType::I64 | DataType::U64 => {
+                return Err(ContentError::Malformed(
+                    "glTF compressed attribute of a component type the compression \
+                     extension does not define",
+                ))
+            }
         }
     }
     Ok(out)
+}
+
+/// `a`'s component type, or a typed error for one this crate cannot read.
+///
+/// glTF 2.1 allows a "Custom Component Type": any integer. Asking the glTF
+/// reader for `data_type()` would panic on one.
+fn component_type(a: &gltf::Accessor<'_>) -> Result<gltf::accessor::DataType, ContentError> {
+    a.component_type()
+        .ok_or(ContentError::Malformed("glTF accessor component type"))
+}
+
+/// How many components one of `a`'s elements holds.
+fn component_count(a: &gltf::Accessor<'_>) -> Result<usize, ContentError> {
+    Ok(a.try_dimensions()
+        .ok_or(ContentError::Malformed("glTF accessor element type"))?
+        .multiplicity())
+}
+
+/// How many bytes one of `a`'s elements takes.
+fn element_size(a: &gltf::Accessor<'_>) -> Result<usize, ContentError> {
+    a.try_size()
+        .ok_or(ContentError::Malformed("glTF accessor element size"))
 }
 
 /// Where a point primitive's attributes are read: the glTF's buffers, and
@@ -735,7 +768,7 @@ fn element_bytes(a: &gltf::Accessor<'_>, src: &Source<'_>) -> Result<Vec<u8>, Co
             "a sparse accessor on a point attribute".into(),
         ));
     }
-    let size = a.size();
+    let size = element_size(a)?;
     let total = size.checked_mul(a.count()).ok_or(OVERRUN)?;
     let Some(view) = a.view() else {
         if src.is_compressed() {
@@ -761,19 +794,33 @@ fn element_bytes(a: &gltf::Accessor<'_>, src: &Source<'_>) -> Result<Vec<u8>, Co
     Ok(out)
 }
 
-/// `bytes` as values of a glTF component type.
-fn typed(data_type: gltf::accessor::DataType, bytes: &[u8]) -> Values {
+/// `bytes` as values of a glTF component type, or `None` for one that cannot
+/// be held as a point attribute.
+fn typed(data_type: gltf::accessor::DataType, bytes: &[u8]) -> Option<Values> {
     use gltf::accessor::DataType;
     let words = || bytes.as_chunks::<2>().0.iter().copied();
     let dwords = || bytes.as_chunks::<4>().0.iter().copied();
-    match data_type {
+    let qwords = || bytes.as_chunks::<8>().0.iter().copied();
+    Some(match data_type {
         DataType::I8 => Values::I8(bytes.iter().map(|b| i8::from_le_bytes([*b])).collect()),
         DataType::U8 => Values::U8(bytes.to_vec()),
         DataType::I16 => Values::I16(words().map(i16::from_le_bytes).collect()),
         DataType::U16 => Values::U16(words().map(u16::from_le_bytes).collect()),
+        DataType::I32 => Values::I32(dwords().map(i32::from_le_bytes).collect()),
         DataType::U32 => Values::U32(dwords().map(u32::from_le_bytes).collect()),
         DataType::F32 => Values::F32(dwords().map(f32::from_le_bytes).collect()),
-    }
+        DataType::F64 => Values::F64(qwords().map(f64::from_le_bytes).collect()),
+        // Half precision widens to f32 without losing anything.
+        DataType::F16 => Values::F32(
+            words()
+                .map(|w| half::f16::from_le_bytes(w).to_f32())
+                .collect(),
+        ),
+        // A point attribute is read as f64 in the end, which cannot hold every
+        // 64-bit integer exactly. Rather than hand back a number that is
+        // quietly not the one in the file, say we cannot read it.
+        DataType::I64 | DataType::U64 => return None,
+    })
 }
 
 /// An accessor's values as numbers: a normalized integer brought to
@@ -781,14 +828,23 @@ fn typed(data_type: gltf::accessor::DataType, bytes: &[u8]) -> Values {
 /// the integers of `KHR_mesh_quantization` among them.
 fn numbers(a: &gltf::Accessor<'_>, src: &Source<'_>) -> Result<Vec<f64>, ContentError> {
     use gltf::accessor::DataType;
-    let values = typed(a.data_type(), &element_bytes(a, src)?);
-    let scale = match (a.normalized(), a.data_type()) {
-        (false, _) | (true, DataType::F32) => None,
+    let data_type = component_type(a)?;
+    let values = typed(data_type, &element_bytes(a, src)?).ok_or(ContentError::Malformed(
+        "glTF accessor of a component type a point attribute cannot hold",
+    ))?;
+    // `is_normalized`, not the raw flag: glTF 2.1 forbids `normalized` on the
+    // wider types, and the glTF reader already answers `false` for them, so a
+    // file that sets it anyway is read as the specification says rather than
+    // scaled by a bound that means nothing.
+    let scale = match (a.is_normalized(), data_type) {
+        (false, _) => None,
         (true, DataType::I8) => Some(f64::from(i8::MAX)),
         (true, DataType::U8) => Some(f64::from(u8::MAX)),
         (true, DataType::I16) => Some(f64::from(i16::MAX)),
         (true, DataType::U16) => Some(f64::from(u16::MAX)),
-        (true, DataType::U32) => Some(f64::from(u32::MAX)),
+        // `normalized` cannot be set on any other type, and `is_normalized`
+        // has already said so.
+        (true, _) => None,
     };
     Ok((0..values.len())
         .filter_map(|i| values.get(i))
@@ -797,7 +853,7 @@ fn numbers(a: &gltf::Accessor<'_>, src: &Source<'_>) -> Result<Vec<f64>, Content
 }
 
 fn vec3s(a: &gltf::Accessor<'_>, src: &Source<'_>) -> Result<Vec<DVec3>, ContentError> {
-    if a.dimensions() != gltf::accessor::Dimensions::Vec3 {
+    if a.try_dimensions() != Some(gltf::accessor::Dimensions::Vec3) {
         return Err(ContentError::Malformed(
             "a point position or normal that is not VEC3",
         ));
@@ -816,9 +872,9 @@ fn gltf_colours(
     a: &gltf::Accessor<'_>,
     src: &Source<'_>,
 ) -> Result<(Vec<[u8; 4]>, bool), ContentError> {
-    let components = match a.dimensions() {
-        gltf::accessor::Dimensions::Vec3 => 3,
-        gltf::accessor::Dimensions::Vec4 => 4,
+    let components = match a.try_dimensions() {
+        Some(gltf::accessor::Dimensions::Vec3) => 3,
+        Some(gltf::accessor::Dimensions::Vec4) => 4,
         _ => {
             return Err(ContentError::Malformed(
                 "a point COLOR_0 that is neither VEC3 nor VEC4",
@@ -855,12 +911,16 @@ fn gltf_column(
     a: &gltf::Accessor<'_>,
     src: &Source<'_>,
 ) -> Result<PointColumn, ContentError> {
-    let components = u8::try_from(a.dimensions().multiplicity())
+    let components = u8::try_from(component_count(a)?)
         .map_err(|_| ContentError::Malformed("a point attribute too wide"))?;
     Ok(PointColumn {
         name: Arc::clone(name),
         components,
-        values: typed(a.data_type(), &element_bytes(a, src)?),
+        values: typed(component_type(a)?, &element_bytes(a, src)?).ok_or(
+            ContentError::Malformed(
+                "glTF accessor of a component type a point attribute cannot hold",
+            ),
+        )?,
     })
 }
 
