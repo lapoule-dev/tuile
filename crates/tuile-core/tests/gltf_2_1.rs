@@ -925,6 +925,24 @@ fn textured_triangle(image: &[u8], graft: Option<&str>) -> Vec<u8> {
         }}],
         "textures": [{ "source": 0 }],
         "images": [{ "bufferView": 2, "mimeType": "image/png" }],
+/// One triangle whose node declares `volume` as its bounding volume, over
+/// `shapes`.
+fn triangle_bounded_by(
+    asset: serde_json::Value,
+    shapes: serde_json::Value,
+    volume: serde_json::Value,
+) -> Vec<u8> {
+    let (bin, idx_offset) = triangle_bin();
+    let json = serde_json::json!({
+        "asset": asset,
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0, "boundingVolume": volume }],
+        "shapes": shapes,
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
         "buffers": [{ "byteLength": bin.len() }],
         "bufferViews": [
             { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
@@ -982,4 +1000,120 @@ fn a_grafted_material_points_at_its_own_texture() {
         vec![Some(0), Some(1)],
         "the host wears slot 0 and the graft wears slot 1, not both slot 0"
     );
+}
+    glb(&json, &bin)
+}
+
+/// A box bounding volume reaches the decoded mesh, in the frame its positions
+/// are in.
+///
+/// The box is declared in the node's local space; the decode rotates glTF's
+/// Y-up to the tileset's Z-up and rebases onto the tile's origin, and the
+/// bound travels the same way or it bounds the wrong place.
+#[test]
+fn a_box_bounding_volume_reaches_the_mesh() {
+    let bytes = triangle_bounded_by(
+        asset_2_1(),
+        serde_json::json!([{ "type": "box", "box": { "size": [4.0, 6.0, 8.0] } }]),
+        serde_json::json!({ "shape": 0 }),
+    );
+
+    let content = decode(&bytes, &hints()).expect("the asset decodes");
+    let bound = content.meshes[0].bound.expect("the node declared a volume");
+    // Half of 4, 6, 8 — and glTF's Y and Z swap on the way to Z-up, so the
+    // extents arrive as 2, 4, 3 along the tileset's axes.
+    let extents: Vec<f32> = (0..3).map(|a| bound.max[a] - bound.min[a]).collect();
+    let mut sorted = extents.clone();
+    sorted.sort_by(f32::total_cmp);
+    assert!(
+        (sorted[0] - 4.0).abs() < 1e-4
+            && (sorted[1] - 6.0).abs() < 1e-4
+            && (sorted[2] - 8.0).abs() < 1e-4,
+        "the box keeps its size through the frame change: {extents:?}"
+    );
+}
+
+/// A sphere is bounded by the box around it.
+#[test]
+fn a_sphere_bounding_volume_becomes_the_box_around_it() {
+    let bytes = triangle_bounded_by(
+        asset_2_1(),
+        serde_json::json!([{ "type": "sphere", "sphere": { "radius": 5.0 } }]),
+        serde_json::json!({ "shape": 0 }),
+    );
+
+    let content = decode(&bytes, &hints()).expect("the asset decodes");
+    let bound = content.meshes[0].bound.expect("the node declared a volume");
+    for axis in 0..3 {
+        assert!(
+            (bound.max[axis] - bound.min[axis] - 10.0).abs() < 1e-4,
+            "ten metres across on every axis: {bound:?}"
+        );
+    }
+}
+
+/// A bounding volume binds only once the asset asks for glTF 2.1.
+///
+/// It is a producer's claim, and a claim that under-covers is geometry culled
+/// while it is on screen. The same rule `node.visible` follows: a feature that
+/// can *remove* coverage binds on `minVersion`, not on `version`.
+#[test]
+fn a_bounding_volume_binds_on_min_version() {
+    let shapes = serde_json::json!([{ "type": "box", "box": { "size": [4.0, 6.0, 8.0] } }]);
+    let volume = serde_json::json!({ "shape": 0 });
+
+    for (asset, bound_expected, what) in [
+        (
+            serde_json::json!({ "version": "2.0" }),
+            false,
+            "a 2.0 asset",
+        ),
+        (
+            serde_json::json!({ "version": "2.1" }),
+            false,
+            "a 2.1 asset that does not require 2.1",
+        ),
+        (asset_2_1(), true, "an asset that requires 2.1"),
+    ] {
+        let bytes = triangle_bounded_by(asset, shapes.clone(), volume.clone());
+        let content = decode(&bytes, &hints()).expect("the asset decodes");
+        assert_eq!(
+            content.meshes[0].bound.is_some(),
+            bound_expected,
+            "{what}: the declared volume is {}",
+            if bound_expected { "read" } else { "not read" }
+        );
+    }
+}
+
+/// A shape this crate cannot bound is no bound at all.
+///
+/// A capsule's axis-aligned box is computable, but nothing reads these yet
+/// that could check one, and a bound that is wrong is worse than none.
+#[test]
+fn a_shape_that_is_neither_a_box_nor_a_sphere_is_no_bound() {
+    let bytes = triangle_bounded_by(
+        asset_2_1(),
+        serde_json::json!([{ "type": "capsule", "capsule": { "height": 2.0, "radiusTop": 1.0 } }]),
+        serde_json::json!({ "shape": 0 }),
+    );
+
+    let content = decode(&bytes, &hints()).expect("a shape we cannot bound is not a refusal");
+    assert_eq!(content.meshes.len(), 1, "the triangle is still drawn");
+    assert!(content.meshes[0].bound.is_none());
+}
+
+/// A bounding volume naming a shape that is not there is no bound, and no
+/// refusal either.
+#[test]
+fn a_bounding_volume_without_its_shape_is_no_bound() {
+    let bytes = triangle_bounded_by(
+        asset_2_1(),
+        serde_json::json!([]),
+        serde_json::json!({ "shape": 7 }),
+    );
+
+    let content = decode(&bytes, &hints()).expect("a dangling shape index is not a refusal");
+    assert_eq!(content.meshes.len(), 1);
+    assert!(content.meshes[0].bound.is_none());
 }
