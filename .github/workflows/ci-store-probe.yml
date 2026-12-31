@@ -86,6 +86,26 @@ jobs:
       # curl, which shares no code with ours, times every phase of one plain
       # write, big and small. Instant means the fault is in our multipart
       # path; 120 s means it is the connection itself.
+      # curl's plain signed PUT answers in 0.03 s (6 bytes) and 0.12 s
+      # (12 MiB), framed `Content-Length: 0` with an ETag, while ours takes
+      # 120.3 s for the same bytes. The store is not at fault and the answer
+      # is not unframed: the wait is in our own multipart path. This dumps
+      # every thread's stack while it waits, which names the line.
+      - name: Where our own client waits, named by its stacks
+        shell: bash
+        env:
+          TUILE_CI_STORE_IO_TIMEOUT: '600'
+          TUILE_CI_STORE_PART_BYTES: '5242880'
+        run: |
+          eval "$CI_STORE_MASK"
+          head -c 12582912 /dev/urandom > /tmp/stacks
+          python3 -c "
+          import faulthandler, sys, runpy
+          faulthandler.dump_traceback_later(25, repeat=True, exit=False)
+          sys.argv = ['ci-store.py', 'put', '/tmp/stacks',
+                      '$GITHUB_REPOSITORY/$GITHUB_RUN_ID/stacks-$GITHUB_RUN_ATTEMPT']
+          runpy.run_path('scripts/ci-store.py', run_name='__main__')
+          " || echo "put exit $?"
       - name: A signed PUT by curl, every phase timed
         shell: bash
         run: |
