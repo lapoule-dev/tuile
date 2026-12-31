@@ -124,14 +124,6 @@ fn what_a_film_cannot_show_is_refused_by_name() {
         ),
         (format!(r##"{then},"sky":{{"sun":"off"}}"##), "/sky/sun"),
         (
-            format!(r##"{then},"look":{{"contrast":{{"keys":[[0,1],[3,1.2]]}}}}"##),
-            "/look/contrast",
-        ),
-        (
-            format!(r##"{then},"look":{{"compensation_ev":{{"keys":[[0,0],[3,1]]}}}}"##),
-            "/look/compensation_ev",
-        ),
-        (
             format!(r##"{then},"look":{{"photo_shade":{{}}}}"##),
             "/look/photo_shade",
         ),
@@ -530,4 +522,79 @@ fn a_scene_that_sets_its_sun_places_the_films_sun() {
     .expect("a film");
     assert_eq!(dated.sun(), None);
     assert!(dated.overlays(Look::default()).light(1).is_some());
+}
+
+/// A film follows the air and the grade its scene states, frame by frame:
+/// the haze lifts, the exposure opens, and the light of a frame carries
+/// the values of its own second rather than the first's.
+#[test]
+fn a_films_light_follows_the_air_and_the_grade_of_its_second() {
+    let then = r##""camera":{"then":[{"pose":{"eye":{"lon":0,"lat":0,"height_m":900},"heading_deg":0,"pitch_deg":5},"until":4}]}"##;
+    let film = read(&format!(
+        r##"{{"scene":0,"time":{{"at":"2026-06-21T09:20:00+02:00"}},{then},
+            "atmosphere":{{"use":"clear","clarity":{{"keys":[[0,0.2],[4,0.95]]}}}},
+            "look":{{"exposure_ev":{{"keys":[[0,0],[4,2]]}},
+                     "contrast":{{"keys":[[0,1],[4,1.4]]}},
+                     "saturation":{{"keys":[[0,1],[4,0.5]]}}}}}}"##
+    ))
+    .expect("a film");
+    let mut overlays = film.overlays(Look::default());
+    let first = overlays.light(1).expect("the first frame's light");
+    let last = overlays.light(film.frames()).expect("the last frame's light");
+
+    // The air: clarity rises, so the aerosols thin out.
+    let (a, b) = (
+        first.air.turbidity.expect("the first frame's air"),
+        last.air.turbidity.expect("the last frame's air"),
+    );
+    assert!(b < a, "the haze lifts: {a} then {b}");
+
+    // The grade: the shot opens up, hardens and desaturates.
+    assert!(last.grade.exposure_ev.expect("exposure") > first.grade.exposure_ev.expect("exposure"));
+    assert!(last.grade.contrast.expect("contrast") > first.grade.contrast.expect("contrast"));
+    assert!(last.grade.saturation.expect("saturation") < first.grade.saturation.expect("saturation"));
+
+    // A scene that states one air and one grade states them once: nothing
+    // of the frame's own overrides the film's look.
+    let steady = read(&format!(
+        r##"{{"scene":0,"time":{{"at":"2026-06-21T09:20:00+02:00"}},{then},
+            "atmosphere":{{"use":"clear","clarity":0.8}},"look":{{"contrast":1.1}}}}"##
+    ))
+    .expect("a film");
+    let light = steady
+        .overlays(Look::default())
+        .light(1)
+        .expect("a light");
+    assert_eq!(light.grade.contrast, None);
+}
+
+/// The look a frame is drawn with is the ordered one under the frame's
+/// own: a stated exposure replaces the film's, a stated contrast and
+/// saturation replace the film's, and what the frame leaves unsaid stays
+/// as ordered.
+#[test]
+fn a_frames_grade_replaces_the_looks_where_it_states_one() {
+    let look = Look {
+        exposure_ev: 1.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        ..Look::default()
+    };
+    let mut light = FrameLight::new(Default::default(), Default::default());
+    light.grade = crate::FrameGrade {
+        exposure_ev: Some(3.0),
+        contrast: Some(1.5),
+        saturation: Some(0.25),
+    };
+    let lit = look.clone().lit_by(light);
+    assert_eq!(lit.contrast, 1.5);
+    assert_eq!(lit.saturation, 0.25);
+    // The camera's own offset is added to the stated exposure, not to the
+    // film's.
+    assert!((lit.exposure_ev - 3.0).abs() < 1e-6);
+
+    // Nothing stated: the look as ordered.
+    let plain = look.clone().lit_by(FrameLight::new(Default::default(), Default::default()));
+    assert_eq!(plain.contrast, 1.0);
+    assert_eq!(plain.saturation, 1.0);
 }

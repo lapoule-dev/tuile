@@ -402,6 +402,77 @@ mod tests {
         }
     }
 
+    /// An air and a look that change as the shot goes are carried to the
+    /// host, which follows them frame by frame, rather than refused.
+    #[test]
+    fn an_air_and_a_look_that_change_are_given_to_the_host() {
+        let (document, compiled) = scene(
+            r#"{"scene":0,
+                "atmosphere":{"use":"clear","clarity":{"keys":[[0,0.7],[10,0.9]]}},
+                "look":{"exposure_ev":{"keys":[[0,0],[10,1.5]]},
+                        "compensation_ev":{"keys":[[0,0],[10,0.5]]},
+                        "contrast":{"keys":[[0,1],[10,1.2]]},
+                        "saturation":{"keys":[[0,1],[10,0.8]]}}}"#,
+        );
+        let air = air(&document, &compiled).expect("an air the engine draws");
+        let over = &air.over_time;
+        assert!(
+            over.turbidity.is_some(),
+            "the aerosols follow the scene's clock"
+        );
+        assert!(over.exposure_ev.is_some());
+        assert!(over.compensation_ev.is_some());
+        assert!(over.contrast.is_some());
+        assert!(over.saturation.is_some());
+        // The turbidity is read on the scene's clock, the grade on the
+        // shown one; both at the instants the scene states.
+        let turbidity = over.turbidity.as_ref().expect("the aerosols");
+        assert!(turbidity.at(0.0) != turbidity.at(10.0));
+    }
+
+    /// A host that draws one air and one grade for a whole shot refuses
+    /// what changes itself, at the node that changes.
+    #[test]
+    fn a_host_that_follows_nothing_refuses_what_changes() {
+        let (document, compiled) = scene(
+            r#"{"scene":0,"atmosphere":{"use":"clear","clarity":{"keys":[[0,0.7],[10,0.9]]}}}"#,
+        );
+        let air = air(&document, &compiled).expect("an air");
+        assert_eq!(
+            air.steady_only().expect_err("an air that changes").path,
+            "/atmosphere"
+        );
+
+        let (document, compiled) =
+            scene(r#"{"scene":0,"look":{"contrast":{"keys":[[0,1],[10,1.2]]}}}"#);
+        let air = air(&document, &compiled).expect("an air");
+        assert_eq!(
+            air.steady_only().expect_err("a grade that changes").path,
+            "/look/contrast"
+        );
+
+        // One that states a steady air and grade passes.
+        let (document, compiled) = scene(r#"{"scene":0,"look":{"contrast":1.1}}"#);
+        assert!(air(&document, &compiled)
+            .expect("an air")
+            .steady_only()
+            .is_ok());
+    }
+
+    /// What the engine has no input for, frame by frame or at all, is
+    /// still refused where it is written.
+    #[test]
+    fn what_no_host_follows_is_still_refused() {
+        // A white balance other than daylight: the look has none to set.
+        let (document, compiled) = scene(r#"{"scene":0,"look":{"white_balance":[1,0.95,0.9]}}"#);
+        assert_eq!(
+            air(&document, &compiled)
+                .expect_err("no white balance")
+                .path,
+            "/look/white_balance"
+        );
+    }
+
     /// The Sun switched off is still refused: the engine places the Sun.
     #[test]
     fn the_sun_switched_off_is_still_refused() {

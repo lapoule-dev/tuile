@@ -135,12 +135,22 @@ mod tests {
         assert!(check("scene: 0\nsky: { moon: off }\n", "yaml").is_ok());
     }
 
+    /// An air that changes as the shot goes is one the engine draws: a
+    /// host follows it frame by frame. A host that draws one air for a
+    /// whole shot refuses it itself.
     #[test]
-    fn an_air_that_changes_with_time_is_refused_at_its_node() {
+    fn an_air_that_changes_with_time_is_drawn() {
         let text =
             "scene: 0\natmosphere: { use: clear, clarity: { keys: [[0, 0.7], [10, 0.85]] } }\n";
+        assert_eq!(drawn(text, "yaml").unwrap(), check(text, "yaml").unwrap());
+    }
+
+    /// What no host follows is still refused where it is written.
+    #[test]
+    fn a_white_balance_no_host_sets_is_refused_at_its_node() {
+        let text = "scene: 0\nlook: { white_balance: [1, 0.95, 0.9] }\n";
         let refusal = drawn(text, "yaml").unwrap_err();
-        assert_eq!(refusal.path, "/atmosphere");
+        assert_eq!(refusal.path, "/look/white_balance");
         assert_eq!(refusal.code, "not-drawn");
         assert!(check(text, "yaml").is_ok());
     }
