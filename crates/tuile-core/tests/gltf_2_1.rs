@@ -523,6 +523,13 @@ fn the_uv_set_read_is_the_one_the_material_asks_for() {
             "indices": 1,
             "material": 0,
         }]}],
+        // The texture has to be there. A material naming one the document
+        // does not hold names no texture at all -- the crate answers `None`
+        // rather than panicking, since the fork's dangling-index fix -- and
+        // then there is no `texCoord` to read, which is not what this test is
+        // about.
+        "images": [{ "uri": "colour.png" }],
+        "textures": [{ "source": 0 }],
         "materials": [{
             "pbrMetallicRoughness": {
                 "baseColorTexture": { "index": 0, "texCoord": 1 },
