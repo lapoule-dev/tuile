@@ -277,8 +277,9 @@ impl TerrainTree {
         }
     }
 
-    /// The deepest level the source declares it serves (`layer.maxzoom`),
-    /// and the ancestor of `c` there — `c` itself above it.
+    /// The deepest level the source declares it serves
+    /// ([`LayerJson::deepest_data`]), and the ancestor of `c` there — `c`
+    /// itself above it.
     ///
     /// The *declaration*, deliberately, and never the availability. A
     /// reveal grows the availability between two passes and must leave the
@@ -287,7 +288,7 @@ impl TerrainTree {
     /// tile happened to land would depend on the order tiles arrived in.
     /// The declaration does not move.
     fn declared_data(&self, c: TileCoord) -> TileCoord {
-        let level = c.level.min(self.layer.maxzoom);
+        let level = c.level.min(self.layer.deepest_data());
         let up = c.level - level;
         TileCoord::new(level, c.x >> up, c.y >> up)
     }
@@ -366,8 +367,11 @@ impl TerrainTree {
     /// imagery can still be sharp on ([`Self::with_max_level`]) and
     /// [`REACH_PAST_DATA`] levels past the data the source declares.
     fn deepest(&self) -> u32 {
-        self.max_level
-            .min(self.layer.maxzoom.saturating_add(self.reach_past_data))
+        self.max_level.min(
+            self.layer
+                .deepest_data()
+                .saturating_add(self.reach_past_data),
+        )
     }
 
     /// How far the quadtree may divide past the data. See `TerrainTree`'s
@@ -593,6 +597,54 @@ impl TileTree for TerrainTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A layer that states no `maxzoom` still divides to its data.**
+    ///
+    /// `maxzoom` is optional in a `layer.json` and deserialises to nought
+    /// when it is left out, while the levels a source serves are listed in
+    /// `available`. Reading the bound on division off `maxzoom` alone
+    /// therefore stopped such a layer at [`REACH_PAST_DATA`] — level three,
+    /// a globe of six enormous tiles — and the only thing that said so was
+    /// a film's tile count.
+    #[test]
+    fn a_layer_without_a_stated_maxzoom_divides_to_the_levels_it_lists() {
+        let available: Vec<String> = (0..=12)
+            .map(|level: u32| {
+                format!(
+                    r#"[{{"startX":0,"startY":0,"endX":{},"endY":{}}}]"#,
+                    (2u64 << level) - 1,
+                    (1u64 << level) - 1
+                )
+            })
+            .collect();
+        let layer = LayerJson::from_slice(
+            format!(
+                r#"{{"format":"quantized-mesh-1.0","tiles":["{{z}}/{{x}}/{{y}}.terrain"],
+                    "available":[{}]}}"#,
+                available.join(",")
+            )
+            .as_bytes(),
+        )
+        .expect("layer");
+        assert_eq!(layer.maxzoom, 0, "the field is absent, as in the wild");
+        let tree = TerrainTree::new(layer).with_max_level(19);
+        assert_eq!(
+            tree.deepest(),
+            12 + REACH_PAST_DATA,
+            "division stops at the listed data, not at an unstated maxzoom"
+        );
+        // And the tree really hands out children that deep.
+        let mut id = TileId::from_terrain(0, 0, 0);
+        for level in 1..=12 + REACH_PAST_DATA {
+            let children = tree.children(id);
+            assert!(
+                !children.is_empty(),
+                "level {level} has no children to divide into"
+            );
+            id = children[0];
+        }
+        assert!(tree.children(id).is_empty(), "and stops there");
+    }
 
     /// The occluder has to survive the trip through `dyn TileTree`.
     ///
