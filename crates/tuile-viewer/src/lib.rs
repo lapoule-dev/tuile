@@ -48,6 +48,7 @@ mod snapshot;
 mod start;
 mod steer;
 mod surface;
+mod survey_terrain;
 mod telemetry;
 
 #[cfg(feature = "control")]

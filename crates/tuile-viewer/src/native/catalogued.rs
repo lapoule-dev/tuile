@@ -11,6 +11,13 @@
 //! is named in the log and left out; the rest loads. Credentials are read by
 //! the names the entries give, from the environment — never from the
 //! catalogue, never logged.
+//!
+//! The catalogue's **survey terrains** are the one kind of entry a session
+//! does not take up on its own: they are laid over the globe only when the
+//! person has turned them on ([`crate::survey_terrain`]). Off, none is
+//! named here, so none is resolved and no request goes to its service. The
+//! rest of the catalogue — imagery, maps, overlays, 3D Tiles, the world's
+//! own terrains — is listed as it always was.
 
 use std::sync::Arc;
 
@@ -21,10 +28,15 @@ use tuile_native_fetchers::NativeHttp;
 use crate::built_in_sources::{with_built_in, BuiltIn};
 use crate::catalogue::{CatalogueSources, Fetchers, HostToken, Provided};
 use crate::embed::{Identity, ImageryChoice, Sources, TerrainChoice, ViewerHost};
+use crate::survey_terrain::SurveyTerrain;
 
 pub(crate) struct Catalogued {
     inner: Arc<dyn ViewerHost>,
     catalogue: Catalogue,
+    /// Whether the catalogue's survey terrains are laid over the globe at
+    /// all ([`crate::survey_terrain`]): off, none is named, so none is
+    /// resolved and none is ever asked for.
+    survey_terrain: SurveyTerrain,
 }
 
 impl Catalogued {
@@ -38,6 +50,7 @@ impl Catalogued {
         inner: Arc<dyn ViewerHost>,
         at: Option<&str>,
         built_in: BuiltIn,
+        survey_terrain: SurveyTerrain,
     ) -> Arc<dyn ViewerHost> {
         let given = at.and_then(|at| {
             read(at)
@@ -53,7 +66,11 @@ impl Catalogued {
             (written, listed) => written.or(listed),
         };
         match catalogue {
-            Some(catalogue) => Arc::new(Self { inner, catalogue }),
+            Some(catalogue) => Arc::new(Self {
+                inner,
+                catalogue,
+                survey_terrain,
+            }),
             None => inner,
         }
     }
@@ -192,6 +209,7 @@ impl ViewerHost for Catalogued {
                 named: &|name| provided(name, &self.inner.identity()).is_some(),
                 host: host_token(&self.inner.identity()),
             },
+            self.survey_terrain,
         ));
         surveys
     }

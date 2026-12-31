@@ -452,7 +452,11 @@ mod tests {
     #[test]
     fn with_the_settings_as_they_come_no_survey_is_asked_for() {
         let built_in = crate::built_in_sources::catalogue().expect("the built-in catalogue");
-        let laid = crate::catalogue::surveys(&built_in, &crate::catalogue::Provided::everything());
+        let laid = crate::catalogue::surveys(
+            &built_in,
+            &crate::catalogue::Provided::everything(),
+            crate::survey_terrain::SurveyTerrain::default(),
+        );
         let asked = Arc::new(Asked::default());
         let sources = Arc::clone(&asked) as Arc<dyn Sources>;
         let world_layer = tuile_terrain::Ellipsoid::layer();

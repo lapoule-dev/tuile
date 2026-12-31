@@ -26,7 +26,7 @@
 //! | `tuile://goto?…&time=&timeOffset=&timeRate=` | also sets the scene's clock, as `--time`, `--time-offset` and `--time-rate` do: see below |
 //! | `tuile://north` | north up, about the point at the centre of the view |
 //! | `tuile://here` | centres on the current location (the system still asks the person) |
-//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`) |
+//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=on\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` lays a catalogue's national LiDAR terrain models over the relief where they reach — **off by default**, and off nothing of them is resolved, selected or asked for; kept for the next session, which is the one composed with them (`crate::survey_terrain`) |
 //! | `tuile://tileset?asset=<n>&show=on\|off` | one of the host's 3D Tiles tilesets drawn over the globe, or not |
 //! | `tuile://imagery?name=<key>` | drapes another of the host's imagery layers; `name=next` takes the one after the present |
 //! | `tuile://compression?mode=off\|auto\|bc7\|astc` | how the imagery is held on the GPU, from now on and for the next session: `off` RGBA8, `auto` the best block format the device holds; every drape is prepared again in the new form, the old one drawn until its replacement is up |
@@ -306,6 +306,11 @@ pub(crate) enum Command {
     /// Draw the procedural sea, or the imagery's water: the viewer's setting
     /// (`crate::sea`), kept for the next session.
     Sea(crate::sea::Sea),
+    /// Lay a catalogue's survey terrains — the national LiDAR models — over
+    /// the globe's relief, or ask nothing of them at all: the viewer's
+    /// setting (`crate::survey_terrain`), kept for the next session, which
+    /// is the one composed with them.
+    SurveyTerrain(crate::survey_terrain::SurveyTerrain),
     /// How finely the ground is chosen, against the profile's own rule: 2 is
     /// each tile as from half as far. Only a page asks it
     /// (`WebViewer::detail`).
@@ -832,6 +837,10 @@ pub(crate) fn parse_url_among(
                     }
                     if *key == "sea" {
                         return crate::sea::Sea::named(text).map(Command::Sea);
+                    }
+                    if *key == "survey-terrain" {
+                        return crate::survey_terrain::SurveyTerrain::named(text)
+                            .map(Command::SurveyTerrain);
                     }
                     let on = match *text {
                         "on" => true,
@@ -1940,6 +1949,16 @@ mod tests {
             })])
         );
         assert!(parse_url(&url("view?sea=rough")).is_err());
+        use crate::survey_terrain::SurveyTerrain;
+        assert_eq!(
+            parse_url(&url("view?survey-terrain=on")),
+            Ok(vec![Command::SurveyTerrain(SurveyTerrain::On)])
+        );
+        assert_eq!(
+            parse_url(&url("view?survey-terrain=off")),
+            Ok(vec![Command::SurveyTerrain(SurveyTerrain::Off)])
+        );
+        assert!(parse_url(&url("view?survey-terrain=lidar")).is_err());
         for wrong in [
             "tileset",
             "tileset?asset=7",

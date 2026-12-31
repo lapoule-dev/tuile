@@ -176,6 +176,11 @@ The log is logcat, under the tag `tuile`: `adb logcat -s tuile`.
   would land in the application's private directory, which nobody can open).
 - **Procedural sea**: *View › Procedural Sea* in that menu, off by default;
   the choice is kept.
+- **Survey terrain (LiDAR)**: *View › Survey Terrain (LiDAR)* in that menu,
+  **off by default**; while it is off the national LiDAR terrain models a
+  catalogue names are not laid over the relief, not resolved and not asked
+  for at all. The choice is kept, and the globe is composed with them the
+  next time the application opens.
 - **Attribution and notices**: a caption over the bottom of the view, drawn
   by the activity in a popup window that takes no touch. **Alerts** ("cannot
   start yet", "no GPU") are the system's dialogs.

@@ -121,6 +121,11 @@ pub(crate) const LIGHTING_KEY: &str = "lighting";
 /// boolean, off by default (`crate::sea`).
 pub(crate) const SEA_KEY: &str = "procedural_sea";
 
+/// The key of the phone's settings switch that lays a catalogue's survey
+/// terrains — the national LiDAR models — over the globe: a boolean, off by
+/// default (`crate::survey_terrain`).
+pub(crate) const SURVEY_TERRAIN_KEY: &str = "survey_terrain";
+
 /// The real one.
 pub(crate) struct Machine;
 
@@ -340,6 +345,14 @@ pub(crate) fn lighting_file(host: &dyn Host) -> Option<PathBuf> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn sea_file(host: &dyn Host) -> Option<PathBuf> {
     Some(support_dir(host)?.join("sea"))
+}
+
+/// Where the survey terrain a person chose is kept for the next session: its
+/// name (`on`); none when it is the default, off
+/// ([`crate::survey_terrain`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn survey_terrain_file(host: &dyn Host) -> Option<PathBuf> {
+    Some(support_dir(host)?.join("survey-terrain"))
 }
 
 /// The file a token is read from, and the one a person is told to create.

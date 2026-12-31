@@ -92,6 +92,10 @@ pub(crate) struct Snapshot {
     pub lighting: crate::lighting::Lighting,
     /// The person's sea in force (`crate::sea`).
     pub sea: crate::sea::Sea,
+    /// Whether a catalogue's survey terrains are laid over the globe
+    /// (`crate::survey_terrain`): what the globe in front of the person was
+    /// composed with, which is what the menu marks.
+    pub survey_terrain: crate::survey_terrain::SurveyTerrain,
 }
 
 impl Snapshot {
@@ -142,6 +146,7 @@ impl Snapshot {
             compression: tuile_wgpu::ImageryCompression::Off,
             lighting: crate::lighting::Lighting::Off,
             sea: crate::sea::Sea::default(),
+            survey_terrain: crate::survey_terrain::SurveyTerrain::default(),
         }
     }
 }

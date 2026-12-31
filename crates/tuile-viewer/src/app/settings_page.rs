@@ -15,6 +15,7 @@ use crate::host::{Host, Machine};
 use crate::lighting::Lighting;
 use crate::sea::Sea;
 use crate::steer::Command;
+use crate::survey_terrain::SurveyTerrain;
 
 /// The page's switches, as last read; `None` for one never touched.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -23,6 +24,8 @@ pub(super) struct Page {
     compression: Option<tuile_wgpu::ImageryCompression>,
     /// The procedural sea, on or off: the page has no word on its state.
     sea: Option<bool>,
+    /// The survey terrain (the national LiDAR models), on or off.
+    survey_terrain: Option<SurveyTerrain>,
 }
 
 impl Page {
@@ -39,6 +42,8 @@ impl Page {
             sea: said(crate::host::SEA_KEY)
                 .and_then(|v| Sea::named(&v).ok())
                 .map(Sea::is_on),
+            survey_terrain: said(crate::host::SURVEY_TERRAIN_KEY)
+                .and_then(|v| SurveyTerrain::named(&v).ok()),
         }
     }
 
@@ -57,7 +62,19 @@ impl Page {
             .sea
             .filter(|_| self.sea != before.sea)
             .map(|on| Command::Sea(sea.turned(on)));
-        lighting.into_iter().chain(compression).chain(sea).collect()
+        // Switched on the page, the survey terrain is kept and takes hold
+        // when the viewer next opens: the globe in front of the person was
+        // composed without it (`crate::survey_terrain`).
+        let survey_terrain = self
+            .survey_terrain
+            .filter(|_| self.survey_terrain != before.survey_terrain)
+            .map(Command::SurveyTerrain);
+        lighting
+            .into_iter()
+            .chain(compression)
+            .chain(sea)
+            .chain(survey_terrain)
+            .collect()
     }
 }
 
@@ -127,6 +144,28 @@ mod tests {
         let auto = Command::Compression(tuile_wgpu::ImageryCompression::Auto);
         assert_eq!(both.changes(&lit, Sea::default()), [auto]);
         assert_eq!(page(&[("lighting", "dim")]), untouched, "unreadable");
+    }
+
+    /// **The survey terrain switched on the page is carried out**, and an
+    /// untouched page asks for nothing: the national LiDAR models are off
+    /// until a person turns them on, and nothing of them is asked for
+    /// while they are (`crate::survey_terrain`).
+    #[test]
+    fn the_survey_terrains_switch_is_carried_out() {
+        let (off, on) = (
+            page(&[("survey_terrain", "0")]),
+            page(&[("survey_terrain", "1")]),
+        );
+        assert_eq!(
+            on.changes(&off, Sea::default()),
+            [Command::SurveyTerrain(SurveyTerrain::On)]
+        );
+        assert_eq!(
+            off.changes(&on, Sea::default()),
+            [Command::SurveyTerrain(SurveyTerrain::Off)]
+        );
+        assert_eq!(on.changes(&on, Sea::default()), []);
+        assert_eq!(page(&[]).changes(&on, Sea::default()), []);
     }
 
     /// The sea switched on the page is switched in the session, and so in

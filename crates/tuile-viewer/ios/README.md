@@ -111,6 +111,20 @@ there is water, and the screen is redrawn for them only while one can be seen:
 from high up, or with no water in view, the application rests as it does
 without.
 
+## Survey terrain (LiDAR)
+
+**Off by default**, and while it is off nothing of it is asked for: the
+national LiDAR terrain models the built-in catalogue names — a metre a
+sample, each read one box at a time from a map or a coverage service of its
+own — are not laid over the relief, not resolved and never requested. On,
+each is laid where it reaches and the globe refines into it.
+
+**View › Survey Terrain (LiDAR)** in the menu turns it on and keeps the
+choice, as a `tuile://view?survey-terrain=on` link does; **Settings › Tuile ›
+Survey Terrain** is the same switch. Either way the globe is composed with it
+the next time the application opens — which surveys are laid, and how deep
+the quadtree goes where they reach, are settled as a session starts.
+
 ## What it does differently on a phone
 
 - **Launch**: the window opens at once on the globe's shell — the launch

@@ -105,6 +105,11 @@ pub(crate) enum Ask {
     /// The procedural sea drawn where the terrain says water, or the
     /// imagery there as it is (`crate::sea`).
     ToggleSea,
+    /// The survey terrains a catalogue names — the national LiDAR models —
+    /// laid over the globe's relief, or not asked for at all
+    /// (`crate::survey_terrain`). The globe is composed once, so the choice
+    /// is kept and the next session is the one composed with them.
+    ToggleSurveyTerrain,
 }
 
 /// The rates the clock steps through, scene seconds a second: backwards an
@@ -163,6 +168,10 @@ pub(crate) struct State {
     pub lit: bool,
     /// The procedural sea (`crate::sea`): off by default.
     pub sea: crate::sea::Sea,
+    /// Whether a catalogue's survey terrains are laid over the globe
+    /// (`crate::survey_terrain`): off by default, and nothing of a survey is
+    /// asked for while it is.
+    pub survey_terrain: crate::survey_terrain::SurveyTerrain,
 }
 
 impl State {
@@ -188,6 +197,7 @@ impl State {
             compressed: snapshot.compression != tuile_wgpu::ImageryCompression::Off,
             lit: snapshot.lighting.is_on(),
             sea: snapshot.sea,
+            survey_terrain: snapshot.survey_terrain,
         }
     }
 
@@ -253,6 +263,9 @@ impl Ask {
                 tuile_wgpu::ImageryCompression::Auto
             }),
             Self::ToggleSea => Command::Sea(now.sea.turned(!now.sea.is_on())),
+            Self::ToggleSurveyTerrain => Command::SurveyTerrain(
+                crate::survey_terrain::SurveyTerrain::turned(!now.survey_terrain.is_on()),
+            ),
             Self::ToggleLighting => Command::Lighting(if now.lit {
                 crate::lighting::Lighting::Off
             } else {
@@ -324,6 +337,7 @@ impl Ask {
             Self::ToggleCompression => Some(now.compressed),
             Self::ToggleLighting => Some(now.lit),
             Self::ToggleSea => Some(now.sea.is_on()),
+            Self::ToggleSurveyTerrain => Some(now.survey_terrain.is_on()),
             Self::Do(_)
             | Self::NextDiagnostic
             | Self::NextImagery
@@ -427,11 +441,20 @@ pub(crate) fn layout(
         item("Lighting", Ask::ToggleLighting),
         // Waves where the terrain's mask says water: off by default.
         item("Procedural Sea", Ask::ToggleSea),
+    ];
+    // The national LiDAR terrain models a catalogue names, laid over the
+    // relief where they reach: off by default, and while it is off nothing
+    // of them is resolved, selected or asked for
+    // (`crate::survey_terrain`). On every viewer that has a menu, as every
+    // entry of this table is — a page lists no catalogue yet, so there it
+    // is a choice kept with nothing yet to lay.
+    view.push(item("Survey Terrain (LiDAR)", Ask::ToggleSurveyTerrain));
+    view.extend([
         Entry::Separator,
         item("Wireframe", Ask::ToggleWireframe),
         item("Freeze Selection", Ask::ToggleFreeze),
         Entry::Separator,
-    ];
+    ]);
     view.extend(
         DIAGNOSTICS
             .iter()
@@ -891,6 +914,7 @@ impl Default for State {
             compressed: false,
             lit: false,
             sea: crate::sea::Sea::default(),
+            survey_terrain: crate::survey_terrain::SurveyTerrain::default(),
         }
     }
 }
@@ -1097,6 +1121,10 @@ mod tests {
         wanted.push(Command::Lighting(crate::lighting::Lighting::On));
         // The sea, from the state it is in: off by default.
         wanted.push(Command::Sea(crate::sea::Sea::default().turned(true)));
+        // The survey terrain, from the state it is in: off by default.
+        wanted.push(Command::SurveyTerrain(
+            crate::survey_terrain::SurveyTerrain::On,
+        ));
         for command in wanted {
             assert!(reachable.contains(&command), "{command:?} is on no menu");
         }
@@ -1131,6 +1159,7 @@ mod tests {
             compressed: true,
             lit: true,
             sea: crate::sea::Sea::default().turned(true),
+            survey_terrain: crate::survey_terrain::SurveyTerrain::On,
         };
         let marked: Vec<String> = items(&layers)
             .into_iter()
@@ -1142,6 +1171,7 @@ mod tests {
             [
                 "Lighting",
                 "Procedural Sea",
+                "Survey Terrain (LiDAR)",
                 "Wireframe",
                 "Diagnostic View: Coverage",
                 "Aerial with labels",
@@ -1240,6 +1270,7 @@ mod tests {
             compressed: true,
             lit: true,
             sea: crate::sea::Sea::default().turned(true),
+            survey_terrain: crate::survey_terrain::SurveyTerrain::On,
         };
         for (ask, command) in [
             (Ask::ToggleWireframe, Command::Wireframe(true)),
@@ -1267,6 +1298,10 @@ mod tests {
                 Command::Lighting(crate::lighting::Lighting::Off),
             ),
             (Ask::ToggleSea, Command::Sea(crate::sea::Sea::default())),
+            (
+                Ask::ToggleSurveyTerrain,
+                Command::SurveyTerrain(crate::survey_terrain::SurveyTerrain::Off),
+            ),
         ] {
             assert_eq!(ask.command(&now), command);
             assert_eq!(ask.command(&now), ask.command(&now));

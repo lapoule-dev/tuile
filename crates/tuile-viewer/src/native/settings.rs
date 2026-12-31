@@ -182,6 +182,31 @@ pub(crate) fn sea(
     Ok(crate::sea::chosen(flag.or(page), || kept))
 }
 
+/// Whether a catalogue's survey terrains — the national LiDAR models — are
+/// laid over the globe: the phone's settings switch, else what the person
+/// last chose in the menu (`kept`), else **off**, which is what this costs
+/// nothing to leave alone. See [`crate::survey_terrain`].
+///
+/// A value nobody can read is said in the log and taken as nothing said: a
+/// setting that cannot be read must not keep a viewer from opening, and
+/// what it falls back to asks nothing of anyone.
+pub(crate) fn survey_terrain(
+    host: &dyn crate::host::Host,
+    kept: impl FnOnce() -> Option<crate::survey_terrain::SurveyTerrain>,
+) -> crate::survey_terrain::SurveyTerrain {
+    let page = host
+        .setting(crate::host::SURVEY_TERRAIN_KEY)
+        .filter(|v| !v.trim().is_empty())
+        .and_then(|v| match crate::survey_terrain::SurveyTerrain::named(&v) {
+            Ok(chosen) => Some(chosen),
+            Err(why) => {
+                tracing::warn!("the setting {:?}: {why}", crate::host::SURVEY_TERRAIN_KEY);
+                None
+            }
+        });
+    crate::survey_terrain::chosen(page, kept)
+}
+
 /// What a session says before it starts about how the picture looks: the
 /// lighting, the clock, the air's tuning and how the imagery is held on the
 /// GPU. **One construction**, for the window and for a shell without one (the

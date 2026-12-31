@@ -148,6 +148,12 @@ pub struct ViewerConfig {
     /// (`--sea`, a page's option, the phone's settings page, the
     /// menu's last choice) — see `crate::sea`. None in a headless run.
     pub(crate) sea: crate::sea::Sea,
+    /// Whether a catalogue's survey terrains — the national LiDAR models —
+    /// were laid over the globe: the person's choice, off unless they asked
+    /// (the menu's last choice, the phone's settings page) — see
+    /// `crate::survey_terrain`. The globe was composed with this already;
+    /// the menu shows it and switches it for the next session.
+    pub(crate) survey_terrain: crate::survey_terrain::SurveyTerrain,
     /// Where the session is recorded (`--record`): the camera and, frame by
     /// frame, what the picture was drawn under — see `tuile_tape::session`.
     /// `TUILE_RECORD` says the same where there is no command line.
@@ -722,6 +728,7 @@ impl App {
             views: input::Views {
                 lighting: config.lighting,
                 sea: config.sea,
+                survey_terrain: config.survey_terrain,
                 ..input::Views::default()
             },
             budget_ask: crate::steer::BudgetAsk::default(),

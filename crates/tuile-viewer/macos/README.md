@@ -63,7 +63,7 @@ something the other does not.
 | menu | items (key) |
 |---|---|
 | *application* | About, Services, Hide, Hide Others, Show All, Quit (⌘Q) |
-| View | Lighting ✓ (off by default: the imagery as sampled; on, lit by the sun and seen through the air — kept for the next session), Procedural Sea ✓ (off by default: the imagery's own water; on, waves where the terrain says water — kept for the next session), Wireframe (W) ✓, Freeze Selection (F) ✓, Diagnostic View: Normal / Unlit / Coverage / Geometry ✓, Next Diagnostic View (D), Save Snapshot (S), Record Session (O) ✓ |
+| View | Lighting ✓ (off by default: the imagery as sampled; on, lit by the sun and seen through the air — kept for the next session), Procedural Sea ✓ (off by default: the imagery's own water; on, waves where the terrain says water — kept for the next session), Survey Terrain (LiDAR) ✓ (off by default: the national LiDAR terrain models a catalogue names are not laid, not resolved and not asked for at all; on, laid over the relief where they reach — kept, and drawn from the next time the viewer opens), Wireframe (W) ✓, Freeze Selection (F) ✓, Diagnostic View: Normal / Unlit / Coverage / Geometry ✓, Next Diagnostic View (D), Save Snapshot (S), Record Session (O) ✓ |
 | Go | North Up (N), Centre on Current Location (L), Copy Link to This View (C), Go to Copied Link (V) |
 | Imagery | one item per layer ✓, Next Layer (I) |
 | Window | Minimize, Zoom, Enter Full Screen, Bring All to Front |

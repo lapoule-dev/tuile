@@ -252,6 +252,9 @@ fn start_viewer_with(
         imagery_encode_level: options.imagery_encode_level,
         lighting,
         sea,
+        // A page reads no catalogue yet, so it has no survey terrain to lay
+        // and no menu item for one (`crate::survey_terrain`).
+        survey_terrain: crate::survey_terrain::SurveyTerrain::Off,
         // The page's menu has it, on a phone too.
         // A page has no file to record into from the start: a recording is
         // asked for ([`WebViewer::record`]), made in memory, and handed back

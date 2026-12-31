@@ -58,5 +58,5 @@ pub mod worker;
 pub(crate) use session::{Budget, Gate, Started};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use system::{
-    keep_compression, keep_lighting, keep_sea, keep_the_view, keep_tilesets_on,
+    keep_compression, keep_lighting, keep_sea, keep_survey_terrain, keep_the_view, keep_tilesets_on,
 };

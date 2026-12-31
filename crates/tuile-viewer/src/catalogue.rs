@@ -58,6 +58,7 @@ use tuile_terrain::{
 };
 
 use crate::embed::{ImageryChoice, TerrainChoice, TilesetChoice};
+use crate::survey_terrain::SurveyTerrain;
 
 /// The connectors this application has: an entry naming one of them is
 /// read by it.
@@ -189,7 +190,20 @@ fn is_survey(source: &Source) -> bool {
 /// The catalogue's surveys that can be drawn with what is provided, in its
 /// order: each laid over the globe's terrain where it reaches, its tiles
 /// stored under a namespace of its own.
-pub(crate) fn surveys(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<TerrainChoice> {
+///
+/// **None at all unless the person turned the survey terrain on**
+/// ([`crate::survey_terrain`]): a survey nobody asked for is not named
+/// here, so nothing downstream resolves it, lays it, selects a tile of it
+/// or sends a request to its service. That is the whole of the guarantee —
+/// this is the one place a catalogue entry becomes a survey of the globe.
+pub(crate) fn surveys(
+    catalogue: &Catalogue,
+    provided: &Provided<'_>,
+    survey_terrain: SurveyTerrain,
+) -> Vec<TerrainChoice> {
+    if !survey_terrain.is_on() {
+        return Vec::new();
+    }
     catalogue
         .sources()
         .iter()
@@ -951,9 +965,10 @@ credential = { name = "EXAMPLE_TOKEN" }
 
     /// Every entry has a number of its own, the same in every revision,
     /// below every number a command line or a page gives.
-    /// **Every survey the catalogue names is laid over the terrain**: one
-    /// whose datum has a model (the world geoid here) is drawable, one whose
-    /// datum has no grid is not, nor is a terrain that is no survey.
+    /// **Every survey the catalogue names is laid over the terrain once the
+    /// surveys are on**: one whose datum has a model (the world geoid here)
+    /// is drawable, one whose datum has no grid is not, nor is a terrain
+    /// that is no survey.
     #[test]
     fn every_drawable_survey_is_laid_over_the_terrain() {
         let survey = |id: &str, datum: &str| {
@@ -974,13 +989,26 @@ credential = { name = "EXAMPLE_TOKEN" }
         );
         let loaded = Catalogue::read(text.as_bytes()).expect("a document");
         assert!(loaded.refusals.is_empty(), "{:?}", loaded.refusals);
-        let laid = surveys(&loaded.catalogue, &Provided::everything());
+        let laid = surveys(
+            &loaded.catalogue,
+            &Provided::everything(),
+            SurveyTerrain::On,
+        );
         assert_eq!(
             laid,
             [TerrainChoice {
                 asset: asset_of("example.geoid"),
                 cache: "survey-example.geoid".into(),
             }]
+        );
+        assert!(
+            surveys(
+                &loaded.catalogue,
+                &Provided::everything(),
+                SurveyTerrain::Off
+            )
+            .is_empty(),
+            "and none at all while the surveys are off"
         );
     }
 
@@ -996,10 +1024,14 @@ credential = { name = "EXAMPLE_TOKEN" }
             built_in.sources().iter().any(is_survey),
             "the built-in catalogue names survey terrain"
         );
-        let laid = surveys(&built_in, &Provided::everything());
+        let laid = surveys(&built_in, &Provided::everything(), SurveyTerrain::default());
         assert!(
             laid.is_empty(),
             "no survey is laid over the terrain until a person turns surveys on: {laid:?}"
+        );
+        assert!(
+            !surveys(&built_in, &Provided::everything(), SurveyTerrain::On).is_empty(),
+            "and on, the catalogue's surveys are laid"
         );
     }
 

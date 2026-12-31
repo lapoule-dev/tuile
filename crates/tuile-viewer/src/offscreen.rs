@@ -440,6 +440,12 @@ pub fn from_command_line(
         host,
         catalogue.as_deref(),
         settings.built_in_sources,
+        // As the window reads it: off unless the person turned the survey
+        // terrain on, and then the same choice the window was left on.
+        crate::native::settings::survey_terrain(
+            &crate::host::Machine,
+            crate::native::survey_terrain_kept,
+        ),
     );
     let store = tuile_storage_foyer::default_cache_dir()
         .join(format!("{}-offscreen", host.identity().store));
@@ -598,6 +604,13 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         imagery_encode_level: start.imagery_encode_level,
         lighting: start.lighting,
         sea: start.sea,
+        // Read where the host was wrapped with it (`from_command_line`), and
+        // read the same way: off unless the person turned it on. Only the
+        // menu's mark is at stake here — the globe was composed already.
+        survey_terrain: crate::native::settings::survey_terrain(
+            &crate::host::Machine,
+            crate::native::survey_terrain_kept,
+        ),
         record: Default::default(),
         // The run's, and a switch never kept: a run leaves the person's
         // choice alone.
