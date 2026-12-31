@@ -157,6 +157,20 @@ impl LayerJson {
         Ok(serde_json::from_slice(bytes)?)
     }
 
+    /// The deepest level this layer serves data for: `maxzoom`, or the
+    /// deepest level `available` lists where `maxzoom` is left out.
+    ///
+    /// **`maxzoom` is optional, and absent it deserialises to nought** — a
+    /// layer that lists availability for thirteen levels and states no
+    /// `maxzoom` would answer nought to anything that read the field alone.
+    /// Anything bounding what the quadtree does by the source's data has to
+    /// ask this instead; reading `maxzoom` straight capped such a layer's
+    /// division three levels below its root.
+    pub fn deepest_data(&self) -> u32 {
+        let listed = u32::try_from(self.available.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        self.maxzoom.max(listed)
+    }
+
     /// The `layer.json` of a terrain whose tiles are those covering `rect`
     /// (radians) at every level from 0 to `max_level`: quantized mesh, TMS,
     /// geographic, its tiles at `{z}/{x}/{y}.terrain` beside it, offering
