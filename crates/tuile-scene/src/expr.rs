@@ -869,6 +869,112 @@ mod tests {
         assert_eq!(step.at(10.0), 10.0);
     }
 
+    fn number(text: &str) -> Expr<f64> {
+        serde_json::from_str(text).expect("an expression of numbers")
+    }
+
+    fn angle(text: &str) -> Expr<Degrees> {
+        serde_json::from_str(text).expect("an expression of angles")
+    }
+
+    /// `add`: its arguments summed, number by number, at every instant.
+    #[test]
+    fn add_sums_its_arguments() {
+        let e = number(r#"{"add":[2,{"keys":[[0,0],[10,10]]},0.5]}"#);
+        assert_eq!(e.at(0.0), 2.5);
+        assert_eq!(e.at(5.0), 7.5);
+        assert_eq!(e.at(10.0), 12.5);
+        assert!(e.depends_on_time());
+
+        // A sum of constants is constant, and says so.
+        let flat = number(r#"{"add":[2,0.5]}"#);
+        assert_eq!(flat.at(3.0), 2.5);
+        assert!(!flat.depends_on_time());
+
+        // Angles add as they are written: no short way round, which is for
+        // moving between two angles, not for summing them.
+        let turned = angle(r#"{"add":[350,20]}"#);
+        assert_eq!(turned.at(0.0), Degrees(370.0));
+
+        // A triple adds channel by channel.
+        let rgb: Expr<[f64; 3]> =
+            serde_json::from_str(r#"{"add":[[1,2,3],[0.5,0,-1]]}"#).expect("a triple");
+        assert_eq!(rgb.at(0.0), [1.5, 2.0, 2.0]);
+    }
+
+    /// `mul`: a value times a number, which may itself move.
+    #[test]
+    fn mul_scales_its_value_by_a_number() {
+        let e = number(r#"{"mul":{"of":{"keys":[[0,0],[10,10]]},"by":3}}"#);
+        assert_eq!(e.at(5.0), 15.0);
+        assert!(e.depends_on_time());
+
+        // The factor moves on the same clock.
+        let fading = number(r#"{"mul":{"of":4,"by":{"keys":[[0,1],[10,0]]}}}"#);
+        assert_eq!(fading.at(0.0), 4.0);
+        assert_eq!(fading.at(10.0), 0.0);
+
+        // An angle and a triple scale, number by number.
+        assert_eq!(angle(r#"{"mul":{"of":30,"by":2}}"#).at(0.0), Degrees(60.0));
+        let rgb: Expr<[f64; 3]> =
+            serde_json::from_str(r#"{"mul":{"of":[1,2,3],"by":0.5}}"#).expect("a triple");
+        assert_eq!(rgb.at(0.0), [0.5, 1.0, 1.5]);
+    }
+
+    /// `lerp`: from one value to another by a share, which the value's own
+    /// reading of "between" gives — an angle the short way round.
+    #[test]
+    fn lerp_goes_from_one_value_to_another() {
+        let e = number(r#"{"lerp":{"from":10,"to":20,"by":{"keys":[[0,0],[10,1]]}}}"#);
+        assert_eq!(e.at(0.0), 10.0);
+        assert_eq!(e.at(5.0), 15.0);
+        assert_eq!(e.at(10.0), 20.0);
+
+        // An angle takes the short way, as it does between two keys.
+        let short = angle(r#"{"lerp":{"from":350,"to":10,"by":0.5}}"#);
+        assert_eq!(short.at(0.0), Degrees(360.0));
+
+        // Nothing moves when nothing in it does.
+        assert!(!number(r#"{"lerp":{"from":1,"to":2,"by":0.25}}"#).depends_on_time());
+    }
+
+    /// The operators nest: an argument is an expression, whatever it is.
+    #[test]
+    fn the_operators_nest() {
+        let e = number(
+            r#"{"add":[{"mul":{"of":{"keys":[[0,1],[4,5]]},"by":2}},
+                       {"lerp":{"from":0,"to":10,"by":0.5}}]}"#,
+        );
+        // At 2 s the keys are 3, doubled 6, plus 5 of the lerp.
+        assert_eq!(e.at(2.0), 11.0);
+        // Its times are its arguments', in order.
+        assert_eq!(e.times(), vec![0.0, 4.0]);
+    }
+
+    /// Mapping the numbers is exact for a linear map: it maps every
+    /// argument of a sum, the value of a product and the ends of a lerp.
+    #[test]
+    fn the_operators_commute_with_a_linear_map() {
+        let f = |x: f64| -2.7 * x;
+        for text in [
+            r#"{"add":[2,{"keys":[[0,0],[10,10]]},0.5]}"#,
+            r#"{"mul":{"of":{"keys":[[0,1],[4,5]]},"by":2}}"#,
+            r#"{"lerp":{"from":10,"to":20,"by":{"keys":[[0,0],[10,1]]}}}"#,
+        ] {
+            let e = number(text);
+            let image = e.map_numbers(&f);
+            for n in 0..=100 {
+                let t = f64::from(n) / 10.0;
+                assert!(
+                    (image.at(t) - f(e.at(t))).abs() < 1e-12,
+                    "{text} at {t}: {} against {}",
+                    image.at(t),
+                    f(e.at(t))
+                );
+            }
+        }
+    }
+
     /// The monotone cubic is a function of its keys' numbers: an affine
     /// image of the keys gives the affine image of the curve.
     #[test]

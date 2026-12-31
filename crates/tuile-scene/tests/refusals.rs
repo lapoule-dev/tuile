@@ -756,3 +756,50 @@ fn a_picture_whose_counts_make_no_picture() {
     let e = json(r#"{"scene":0,"picture":{"bitrate":12}}"#);
     assert_eq!(e.path.pointer(), "/picture/bitrate");
 }
+
+/// The algebra's operators, each refused where it makes no sense.
+#[test]
+fn the_algebra_refused_where_it_cannot_stand() {
+    // A sum of one is not a sum.
+    let e = json(r#"{"scene":0,"look":{"contrast":{"add":[1]}}}"#);
+    assert_eq!(e.path.pointer(), "/look/contrast/add");
+
+    // A share of the way is a share: outside nought to one it is not one.
+    let e = json(r#"{"scene":0,"look":{"contrast":{"lerp":{"from":1,"to":2,"by":1.5}}}}"#);
+    assert_eq!(e.path.pointer(), "/look/contrast/lerp/by");
+
+    // Where the language bounds a value it must be able to say what range
+    // an expression takes, and of a sum or a product it cannot.
+    for (body, at) in [
+        (
+            r#""atmosphere":{"use":"clear","clarity":{"add":[0.5,0.6]}}"#,
+            "/atmosphere/clarity/add",
+        ),
+        (
+            r#""atmosphere":{"use":"clear","clarity":{"mul":{"of":0.5,"by":4}}}"#,
+            "/atmosphere/clarity/mul",
+        ),
+    ] {
+        let e = json(&format!(r#"{{"scene":0,{body}}}"#));
+        assert_eq!(e.path.pointer(), at, "{body}");
+    }
+    // A lerp is between its ends, so a bounded value takes one: each end
+    // is held to the bound instead.
+    assert!(
+        from_json(r#"{"scene":0,"atmosphere":{"use":"clear","clarity":{"lerp":{"from":0.2,"to":0.9,"by":0.5}}}}"#)
+            .is_ok()
+    );
+    let e = json(
+        r#"{"scene":0,"atmosphere":{"use":"clear","clarity":{"lerp":{"from":0.2,"to":4,"by":0.5}}}}"#,
+    );
+    assert_eq!(e.path.pointer(), "/atmosphere/clarity/lerp/to");
+
+    // Where a place is read, the algebra is still a later version's.
+    let e = json(
+        r#"{"scene":0,"camera":{"pose":{"eye":{"lerp":{"from":{"lon":0,"lat":0,"height_m":1},"to":{"lon":1,"lat":0,"height_m":1},"by":0.5}},"heading_deg":0}}}"#,
+    );
+    assert!(
+        matches!(e.kind, ErrorKind::OperatorNotInThisVersion { ref name } if name == "lerp"),
+        "{e}"
+    );
+}
