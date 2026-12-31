@@ -87,3 +87,13 @@ unchanged under the Apache License, Version 2.0 (LICENSE-APACHE):
   Source: https://github.com/CesiumGS/cesium/tree/main/Specs/Data/Cesium3DTiles/PointCloud
   Fetched 2026-12-20; the files and their SHA-256 are listed in that
   directory's README.md.
+
+The glTF 2.1 test assets in fixtures/gltf-2-1 are a git submodule, pinned by
+commit, of a third-party repository. Nothing of it is redistributed here: the
+repository holds only a pointer to the upstream commit, and a checkout fetches
+it from its own origin under its own licence.
+
+  gltf-interactivity, MIT License, Copyright (c) 2026 rudybear.
+  Source: https://github.com/rudybear/gltf-interactivity
+  Pinned at commit 019cd691; the assets used are those under
+  fixtures/gltf-2.1/ and conformance/gltf21/.
