@@ -115,8 +115,14 @@ pub(crate) fn name(simplify: &Simplification) -> String {
     };
     match simplify.tolerance {
         Tolerance::Off => "off".to_owned(),
-        Tolerance::TimesOwnError(times) if times == 1.0 => pass.to_owned(),
-        Tolerance::TimesOwnError(times) => format!("{pass}:{times}"),
+        // The multiple is left out where it is one: "exact", not "exact:1".
+        Tolerance::TimesOwnError(times) => {
+            if times == 1.0 {
+                pass.to_owned()
+            } else {
+                format!("{pass}:{times}")
+            }
+        }
     }
 }
 
