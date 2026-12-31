@@ -1043,6 +1043,48 @@ mod tests {
         Args::command().debug_assert();
     }
 
+    /// A scene says what is to be made of it; a flag on the command line
+    /// says it louder. What neither says is the command's own.
+    #[test]
+    fn the_scene_states_the_picture_and_a_flag_overrides_it() {
+        let stated = tuile_scene::host::Picture {
+            width_px: Some(1280),
+            height_px: Some(720),
+            fps: Some(24.0),
+            samples: Some(2),
+            error_px: Some(3.0),
+            codec: Some("mezzanine".to_owned()),
+            mbps: Some(12.0),
+        };
+
+        // Nothing on the command line but the scene: the scene's picture.
+        let args = parsed("tuile-film-produce flight.yaml").expect("parse");
+        let made = Picture::of(&args, &stated);
+        assert_eq!((made.width, made.height), (1280, 720));
+        assert_eq!((made.fps, made.supersample), (24, 2));
+        assert_eq!(made.sse, Some(3.0));
+        assert_eq!(made.codec, "mezzanine");
+        assert_eq!(made.mbps, Some(12.0));
+
+        // A flag wins over the scene, value by value.
+        let args = parsed(
+            "tuile-film-produce flight.yaml --resolution 3840x2160 --fps 60 --codec h264",
+        )
+        .expect("parse");
+        let made = Picture::of(&args, &stated);
+        assert_eq!((made.width, made.height, made.fps), (3840, 2160, 60));
+        assert_eq!(made.codec, "h264");
+        // What the flag leaves alone is still the scene's.
+        assert_eq!((made.supersample, made.sse), (2, Some(3.0)));
+
+        // A scene that states no picture leaves the command's own.
+        let args = parsed("tuile-film-produce flight.mcap").expect("parse");
+        let made = Picture::of(&args, &tuile_scene::host::Picture::default());
+        assert_eq!((made.width, made.height, made.fps), (1920, 1080, 30));
+        assert_eq!((made.supersample, made.sse, made.mbps), (2, None, None));
+        assert_eq!(made.codec, "h264");
+    }
+
     #[test]
     fn a_tape_alone_is_a_film_with_every_default() {
         let args = parsed("tuile-film-produce flight.mcap").expect("parse");

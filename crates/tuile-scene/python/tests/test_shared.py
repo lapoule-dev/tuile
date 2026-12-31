@@ -203,6 +203,21 @@ class Drawn(unittest.TestCase):
         }
         self.assertEqual(drawn(shot).digest, check(shot).digest)
 
+    def test_a_picture_the_scene_states_is_drawn(self) -> None:
+        # What is to be made of the scene, said in the scene: a film reads
+        # it, and `tuile-film-produce scene.yaml` needs no flag.
+        shot: Document = {
+            "scene": 0,
+            "picture": {
+                "width_px": 1280,
+                "height_px": 720,
+                "fps": 24,
+                "samples": 2,
+                "encode": {"codec": "h264", "mbps": 12},
+            },
+        }
+        self.assertEqual(drawn(shot).digest, check(shot).digest)
+
     def test_the_example_flight_is_a_scene_the_engine_draws(self) -> None:
         flight = EXAMPLES / "chamonix_flight.py"
         loaded = importlib.util.spec_from_file_location("chamonix_flight", flight)

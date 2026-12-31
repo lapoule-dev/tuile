@@ -552,6 +552,56 @@ mod tests {
         );
     }
 
+    /// `picture` says what is to be made of the scene; a host takes what
+    /// it can set and says what it cannot.
+    #[test]
+    fn a_picture_the_scene_states_is_given_to_the_host() {
+        let (document, _) = scene(
+            r#"{"scene":0,"picture":{"width_px":1280,"height_px":720,"fps":24,
+                "samples":2,"error_px":3,"encode":{"codec":"h264","mbps":12}}}"#,
+        );
+        let made = picture(&document).expect("a picture the engine makes");
+        assert_eq!((made.width_px, made.height_px), (Some(1280), Some(720)));
+        assert_eq!((made.fps, made.samples), (Some(24.0), Some(2)));
+        assert_eq!(made.error_px, Some(3.0));
+        assert_eq!(made.codec.as_deref(), Some("h264"));
+        assert_eq!(made.mbps, Some(12.0));
+
+        // A scene that states no picture states none of it: a host's own
+        // values stand, and nothing is refused.
+        let (plain, _) = scene(r#"{"scene":0}"#);
+        let none = picture(&plain).expect("no picture stated");
+        assert_eq!(none, Picture::default());
+        assert!(none.drawn_into_a_window().is_ok());
+    }
+
+    /// A host that draws into a window at the display's rate and encodes
+    /// nothing says so, at each node it cannot set.
+    #[test]
+    fn a_host_that_draws_into_a_window_refuses_what_it_cannot_set() {
+        for (body, node) in [
+            (r#""width_px":1280"#, "/picture/width_px"),
+            (r#""height_px":720"#, "/picture/height_px"),
+            (r#""fps":24"#, "/picture/fps"),
+            (r#""encode":{"codec":"h264"}"#, "/picture/encode"),
+        ] {
+            let (document, _) = scene(&format!(r#"{{"scene":0,"picture":{{{body}}}}}"#));
+            let made = picture(&document).expect("a picture");
+            assert_eq!(
+                made.drawn_into_a_window()
+                    .expect_err("a window sets none of it")
+                    .path,
+                node,
+                "{body}"
+            );
+        }
+        // What such a host does set, it takes.
+        let (document, _) = scene(r#"{"scene":0,"picture":{"samples":4,"error_px":2}}"#);
+        let made = picture(&document).expect("a picture");
+        assert!(made.drawn_into_a_window().is_ok());
+        assert_eq!((made.samples, made.error_px), (Some(4), Some(2.0)));
+    }
+
     /// The Sun switched off is still refused: the engine places the Sun.
     #[test]
     fn the_sun_switched_off_is_still_refused() {
