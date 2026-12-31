@@ -78,3 +78,33 @@ jobs:
             "$GITHUB_REPOSITORY/$GITHUB_RUN_ID/parts-$GITHUB_RUN_ATTEMPT" /tmp/parts.back \
             || echo "get exit $?"
           cmp /tmp/parts /tmp/parts.back && echo "same bytes"
+      # The store's own log, read at V(4), handles the whole write in 120 ms
+      # and then logs nothing for 120.07 s, until the request that completes
+      # the upload arrives and is served in 6 ms. So the wait is on this side
+      # of the wire, between the last part's answer and that request. These
+      # two writes say whether it is ours or the wire's: a signed PUT made by
+      # curl, which shares no code with ours, times every phase of one plain
+      # write, big and small. Instant means the fault is in our multipart
+      # path; 120 s means it is the connection itself.
+      - name: A signed PUT by curl, every phase timed
+        shell: bash
+        run: |
+          eval "$CI_STORE_MASK"
+          umask 077
+          # The credential goes in a file, never in a command line.
+          { echo "user = \"$TUILE_CI_STORE_KEY_ID:$TUILE_CI_STORE_SECRET\""
+            echo "aws-sigv4 = \"aws:amz:${TUILE_CI_STORE_REGION:-us-east-1}:s3\""
+          } > /tmp/curlrc
+          phases='http=%{http_code} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} sent=%{time_pretransfer} first_byte=%{time_starttransfer} total=%{time_total}\n'
+          head -c 6 /dev/urandom > /tmp/tiny
+          head -c 12582912 /dev/urandom > /tmp/big
+          for f in tiny big; do
+            echo "--- $f ($(stat -c %s /tmp/$f) bytes)"
+            curl -sS --config /tmp/curlrc --http1.1 --max-time 400 \
+              -o /tmp/$f.body -D /tmp/$f.head -w "$phases" \
+              -X PUT --data-binary "@/tmp/$f" \
+              "$TUILE_CI_STORE_ENDPOINT/$TUILE_CI_STORE_BUCKET/probe/curl-$f-$GITHUB_RUN_ID" \
+              || echo "curl exit $?"
+            echo '--- answer headers'; cat /tmp/$f.head || true
+          done
+          rm -f /tmp/curlrc
