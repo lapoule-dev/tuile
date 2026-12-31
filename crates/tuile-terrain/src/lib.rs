@@ -39,7 +39,7 @@ pub use mesh::{
 };
 pub use relief::heights_at;
 pub use rgb::{RgbEncoding, RgbTerrainSource};
-pub use source::{CachedTerrain, TerrainSource, TerrainSourceError};
+pub use source::{CachedTerrain, SourceGrid, TerrainSource, TerrainSourceError, TileGrid};
 pub use survey::{SurveyTerrainSource, FLOAT_GRID_FORMAT};
 pub use surveyed::{Survey, Surveyed};
 pub use tiling::{level_geometric_error, GeoRect, GeographicTilingScheme, TileCoord};
