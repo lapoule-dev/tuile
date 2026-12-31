@@ -55,12 +55,79 @@ pub struct Air {
     /// `auto` is the engine's own, whatever the host was tuned with.
     pub stated: LookStated,
     /// The look's compensation, stops over what the camera meters, when it
-    /// changes as the film goes: a host follows it on the shown clock at
-    /// every frame, or refuses it.
+    /// changes as the shot goes: a host follows it on the shown clock at
+    /// every frame, or refuses it. Both hosts follow it.
     pub compensation_ev: Option<Expr<f64>>,
+    /// What else the scene states that changes as the shot goes: a host
+    /// reads it at every frame, or refuses it ([`Air::steady_only`]).
+    pub over_time: OverTime,
     /// Whether the document states an atmosphere or a look: the ground is
     /// then drawn lit, the air over it, as the scene asks.
     pub lit: bool,
+}
+
+/// What a scene states that does not hold still: the air and the grade at
+/// every instant of the shot, for a host that follows them frame by frame.
+/// Each is `None` when the scene states one value, which [`Air::params`]
+/// and [`Air::look`] already carry.
+///
+/// Two clocks, as the language has: the air's expressions are read in
+/// **scene** seconds after `time.at`, the grade's in **shown** seconds of
+/// picture. The compensation is not here: every host follows it, and it is
+/// [`Air::compensation_ev`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OverTime {
+    /// The aerosols' amount, the engine's unit for how clear the air is
+    /// (`atmosphere.clarity` and the preset behind it), on the scene's
+    /// clock.
+    pub turbidity: Option<Expr<f64>>,
+    /// Stops the picture is opened by (`look.exposure_ev`), on the shown
+    /// clock. An exposure stated `auto` is the engine's and never here.
+    pub exposure_ev: Option<Expr<f64>>,
+    /// The picture's contrast, on the shown clock.
+    pub contrast: Option<Expr<f64>>,
+    /// The picture's saturation, on the shown clock.
+    pub saturation: Option<Expr<f64>>,
+}
+
+impl OverTime {
+    /// Whether the scene holds still: nothing of the air or the grade
+    /// changes as the shot goes.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The first value that changes, and the node it is written at.
+    fn first(&self) -> Option<&'static str> {
+        [
+            (self.turbidity.is_some(), "/atmosphere"),
+            (self.exposure_ev.is_some(), "/look/exposure_ev"),
+            (self.contrast.is_some(), "/look/contrast"),
+            (self.saturation.is_some(), "/look/saturation"),
+        ]
+        .into_iter()
+        .find_map(|(changes, at)| changes.then_some(at))
+    }
+}
+
+impl Air {
+    /// Refuses an air or a grade that changes as the shot goes, for a host
+    /// that draws one of each throughout: the refusal is the host's, said
+    /// at the node that changes rather than dropped. A host that follows
+    /// them frame by frame calls this not at all.
+    pub fn steady_only(&self) -> Result<(), Refusal> {
+        match self.over_time.first() {
+            Some(at @ "/atmosphere") => refuse(
+                at,
+                "an atmosphere that changes with time: this host draws the air of the scene's first instant",
+            ),
+            Some(at) => refuse(
+                at,
+                "a look that changes with time: this host grades with the scene's first values",
+            ),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Which of the look's values a document states.
@@ -220,12 +287,15 @@ fn placed(direction: &crate::sky::Direction) -> Result<PlacedSun, Refusal> {
     })
 }
 
-/// The air and the look, at the scene's first instant — refused when they
-/// change with time, which no host follows yet, the compensation apart
-/// ([`Air::compensation_ev`]) — and everything the engine does not take,
-/// refused by its node.
+/// The air and the look at the scene's first instant, what of them changes
+/// as the shot goes ([`Air::over_time`]), and everything the engine does
+/// not take, refused by its node.
+///
+/// A host that follows the air and the grade frame by frame reads
+/// `over_time`; one that draws a single air and a single grade refuses
+/// what changes itself ([`Air::steady_only`]).
 pub fn air(document: &Document, scene: &ResolvedScene) -> Result<Air, Refusal> {
-    steady(document, scene)?;
+    let over_time = over_time(document, scene)?;
     let engine = crate::engine::air_at(scene, 0.0, 0.0);
     if let Some(first) = engine.not_taken.first() {
         return refuse(first.path.pointer(), first.why);
@@ -240,12 +310,27 @@ pub fn air(document: &Document, scene: &ResolvedScene) -> Result<Air, Refusal> {
             .as_ref()
             .and_then(|look| look.compensation_ev.clone())
             .filter(|stops| stops.depends_on_time()),
+        over_time,
         lit: document.atmosphere.is_some() || document.look.is_some(),
     })
 }
 
-/// An air, and the same from the first instant to the last.
-fn steady(document: &Document, scene: &ResolvedScene) -> Result<(), Refusal> {
+/// What the scene states that changes as the shot goes. The engine follows
+/// the aerosols and the grade; a medium whose thickness or ground albedo
+/// changes it cannot follow, and that is refused where it is written.
+fn over_time(document: &Document, scene: &ResolvedScene) -> Result<OverTime, Refusal> {
+    let mut over = OverTime::default();
+    // Only what the document states: a default is a constant, and the
+    // host's own air is not the scene's to move.
+    if document.look.is_some() {
+        let look = &scene.look;
+        let moving = |expr: &Expr<f64>| expr.depends_on_time().then(|| expr.clone());
+        if let ResolvedExposure::Stops(stops) = &look.exposure {
+            over.exposure_ev = moving(stops);
+        }
+        over.contrast = moving(&look.contrast);
+        over.saturation = moving(&look.saturation);
+    }
     let ResolvedAtmosphere::Air(air) = &scene.atmosphere else {
         return refuse(
             "/atmosphere",
@@ -253,18 +338,20 @@ fn steady(document: &Document, scene: &ResolvedScene) -> Result<(), Refusal> {
         );
     };
     let Composition::Shipped(medium) = &air.composition else {
-        return Ok(());
+        return Ok(over);
     };
-    let varies = medium.aerosol_turbidity.depends_on_time()
-        || air.thickness_m.depends_on_time()
-        || air.ground_albedo.depends_on_time();
-    if varies && document.atmosphere.is_some() {
-        return refuse(
-            "/atmosphere",
-            "an atmosphere that changes with time: only the air of the scene's first instant is drawn",
-        );
+    if document.atmosphere.is_some() {
+        if air.thickness_m.depends_on_time() || air.ground_albedo.depends_on_time() {
+            return refuse(
+                "/atmosphere",
+                "an air whose thickness or ground changes with time: the engine follows the aerosols alone",
+            );
+        }
+        if medium.aerosol_turbidity.depends_on_time() {
+            over.turbidity = Some(medium.aerosol_turbidity.clone());
+        }
     }
-    Ok(())
+    Ok(over)
 }
 
 fn look(
@@ -283,20 +370,10 @@ fn look(
             "a white balance other than daylight: the look has none to set",
         );
     }
-    let constant = |varies: bool, key: &str| {
-        if varies {
-            refuse(
-                format!("/look/{key}"),
-                "a look that changes with time: only the scene's first values are graded with",
-            )
-        } else {
-            Ok(())
-        }
-    };
+    // Each value the document states, read at the first picture. One that
+    // changes as the shot goes is carried besides, in [`Air::over_time`],
+    // and this is where it starts.
     if stated.exposure_ev.is_some() {
-        if let ResolvedExposure::Stops(stops) = &scene.look.exposure {
-            constant(stops.depends_on_time(), "exposure_ev")?;
-        }
         look.exposure_ev = engine.exposure_ev;
         said.exposure_ev = true;
     }
@@ -309,12 +386,10 @@ fn look(
         said.photo_shade = true;
     }
     if stated.contrast.is_some() {
-        constant(scene.look.contrast.depends_on_time(), "contrast")?;
         look.contrast = engine.contrast;
         said.contrast = true;
     }
     if stated.saturation.is_some() {
-        constant(scene.look.saturation.depends_on_time(), "saturation")?;
         look.saturation = engine.saturation;
         said.saturation = true;
     }
@@ -414,15 +489,16 @@ mod tests {
                         "contrast":{"keys":[[0,1],[10,1.2]]},
                         "saturation":{"keys":[[0,1],[10,0.8]]}}}"#,
         );
-        let air = air(&document, &compiled).expect("an air the engine draws");
-        let over = &air.over_time;
+        let drawn = air(&document, &compiled).expect("an air the engine draws");
+        let over = &drawn.over_time;
         assert!(
             over.turbidity.is_some(),
             "the aerosols follow the scene's clock"
         );
         assert!(over.exposure_ev.is_some());
-        assert!(over.compensation_ev.is_some());
         assert!(over.contrast.is_some());
+        // Every host follows the compensation: it is its own field.
+        assert!(drawn.compensation_ev.is_some());
         assert!(over.saturation.is_some());
         // The turbidity is read on the scene's clock, the grade on the
         // shown one; both at the instants the scene states.
@@ -437,17 +513,20 @@ mod tests {
         let (document, compiled) = scene(
             r#"{"scene":0,"atmosphere":{"use":"clear","clarity":{"keys":[[0,0.7],[10,0.9]]}}}"#,
         );
-        let air = air(&document, &compiled).expect("an air");
+        let lifting = air(&document, &compiled).expect("an air");
         assert_eq!(
-            air.steady_only().expect_err("an air that changes").path,
+            lifting.steady_only().expect_err("an air that changes").path,
             "/atmosphere"
         );
 
         let (document, compiled) =
             scene(r#"{"scene":0,"look":{"contrast":{"keys":[[0,1],[10,1.2]]}}}"#);
-        let air = air(&document, &compiled).expect("an air");
+        let hardening = air(&document, &compiled).expect("an air");
         assert_eq!(
-            air.steady_only().expect_err("a grade that changes").path,
+            hardening
+                .steady_only()
+                .expect_err("a grade that changes")
+                .path,
             "/look/contrast"
         );
 

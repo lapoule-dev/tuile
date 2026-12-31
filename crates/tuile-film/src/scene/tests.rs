@@ -540,7 +540,9 @@ fn a_films_light_follows_the_air_and_the_grade_of_its_second() {
     .expect("a film");
     let mut overlays = film.overlays(Look::default());
     let first = overlays.light(1).expect("the first frame's light");
-    let last = overlays.light(film.frames()).expect("the last frame's light");
+    let last = overlays
+        .light(film.frames())
+        .expect("the last frame's light");
 
     // The air: clarity rises, so the aerosols thin out.
     let (a, b) = (
@@ -552,7 +554,9 @@ fn a_films_light_follows_the_air_and_the_grade_of_its_second() {
     // The grade: the shot opens up, hardens and desaturates.
     assert!(last.grade.exposure_ev.expect("exposure") > first.grade.exposure_ev.expect("exposure"));
     assert!(last.grade.contrast.expect("contrast") > first.grade.contrast.expect("contrast"));
-    assert!(last.grade.saturation.expect("saturation") < first.grade.saturation.expect("saturation"));
+    assert!(
+        last.grade.saturation.expect("saturation") < first.grade.saturation.expect("saturation")
+    );
 
     // A scene that states one air and one grade states them once: nothing
     // of the frame's own overrides the film's look.
@@ -561,10 +565,7 @@ fn a_films_light_follows_the_air_and_the_grade_of_its_second() {
             "atmosphere":{{"use":"clear","clarity":0.8}},"look":{{"contrast":1.1}}}}"##
     ))
     .expect("a film");
-    let light = steady
-        .overlays(Look::default())
-        .light(1)
-        .expect("a light");
+    let light = steady.overlays(Look::default()).light(1).expect("a light");
     assert_eq!(light.grade.contrast, None);
 }
 
@@ -580,13 +581,13 @@ fn a_frames_grade_replaces_the_looks_where_it_states_one() {
         saturation: 1.0,
         ..Look::default()
     };
-    let mut light = FrameLight::new(Default::default(), Default::default());
+    let mut light = FrameLight::of(&look);
     light.grade = crate::FrameGrade {
         exposure_ev: Some(3.0),
         contrast: Some(1.5),
         saturation: Some(0.25),
     };
-    let lit = look.clone().lit_by(light);
+    let lit = look.lit_by(light);
     assert_eq!(lit.contrast, 1.5);
     assert_eq!(lit.saturation, 0.25);
     // The camera's own offset is added to the stated exposure, not to the
@@ -594,7 +595,7 @@ fn a_frames_grade_replaces_the_looks_where_it_states_one() {
     assert!((lit.exposure_ev - 3.0).abs() < 1e-6);
 
     // Nothing stated: the look as ordered.
-    let plain = look.clone().lit_by(FrameLight::new(Default::default(), Default::default()));
+    let plain = look.lit_by(FrameLight::of(&look));
     assert_eq!(plain.contrast, 1.0);
     assert_eq!(plain.saturation, 1.0);
 }

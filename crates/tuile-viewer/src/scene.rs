@@ -262,7 +262,14 @@ pub fn opened_with(document: &Document, signals: &Signals) -> Result<Opened, Ref
         digest: document.digest().to_string(),
         view,
         clock: clock(document, &scene)?,
-        air: host::air(document, &scene)?,
+        // This viewer draws one air and one grade for a whole scene: what
+        // changes as it plays is refused here, at the node that changes,
+        // rather than dropped. A film follows them frame by frame.
+        air: {
+            let air = host::air(document, &scene)?;
+            air.steady_only()?;
+            air
+        },
         ground: ground(document)?,
         imagery: imagery(document)?,
         tilesets: tilesets(document)?,

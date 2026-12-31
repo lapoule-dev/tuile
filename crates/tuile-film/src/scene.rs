@@ -486,13 +486,43 @@ impl Overlays for SceneOverlays {
         // A Sun the scene set by hand is one Sun for the whole film, placed
         // once where the first camera stands (`tuile_film_native::setup`):
         // the film's look carries it, and no frame is lit by its instant.
-        if self.film.sun.is_some() {
+        let dated = self.film.sun.is_none();
+        let over = &self.film.air.over_time;
+        let moving = !over.is_empty() || self.film.air.compensation_ev.is_some();
+        if dated && !moving {
+            // Nothing moves and the date lights the frame: as before.
+            return Some(FrameLight::at_instant(
+                self.film.instant(frame)?,
+                &self.look,
+            ));
+        }
+        if !dated && !moving {
             return None;
         }
-        Some(FrameLight::at_instant(
-            self.film.instant(frame)?,
-            &self.look,
-        ))
+        // The air on the scene's clock, the grade on the shown one — the
+        // two clocks the language reads them in.
+        // The grade is read authored, as `engine::air_at` reads it: an
+        // ending that comes to rest slows the shown clock, and the grade
+        // comes to rest with it.
+        let shown_s = self.film.scene.authored_s(self.film.shown_s(frame));
+        let scene_s = self.film.scene.scene_s(self.film.shown_s(frame));
+        let mut light = match dated.then(|| self.film.instant(frame)).flatten() {
+            Some(instant) => FrameLight::at_instant(instant, &self.look),
+            None => FrameLight::of(&self.look),
+        };
+        let at = |expr: &Option<tuile_scene::Expr<f64>>, t: f64| {
+            expr.as_ref().map(|expr| expr.at(t) as f32)
+        };
+        light.air.turbidity = at(&over.turbidity, scene_s).or(light.air.turbidity);
+        light.grade = crate::FrameGrade {
+            exposure_ev: at(&over.exposure_ev, shown_s),
+            contrast: at(&over.contrast, shown_s),
+            saturation: at(&over.saturation, shown_s),
+        };
+        if let Some(stops) = at(&self.film.air.compensation_ev, shown_s) {
+            light.illumination.compensation_ev = stops;
+        }
+        Some(light)
     }
 
     fn picture_passes(&mut self) -> Option<Registry> {
@@ -565,12 +595,6 @@ fn passes(
 /// draw of them.
 fn drawn_air(document: &Document, scene: &ResolvedScene) -> Result<host::Air, Refusal> {
     let air = host::air(document, scene)?;
-    if air.compensation_ev.is_some() {
-        return refuse(
-            "/look/compensation_ev",
-            "a compensation that changes with time: a film is opened by one value throughout",
-        );
-    }
     if air.stated.photo_shade {
         return refuse(
             "/look/photo_shade",
