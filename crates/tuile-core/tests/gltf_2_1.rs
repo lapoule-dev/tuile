@@ -21,6 +21,7 @@
 //! attribute is *decoded* is a separate question, asserted where that lands.
 
 use glam::{DMat4, DVec3};
+use image::ImageEncoder;
 use tuile_core::content::{decode, ContentHints, ExternalFiles};
 use tuile_core::texels::StoredPlan;
 
@@ -889,4 +890,96 @@ fn the_files_nothing_refers_to_are_not_fetched() {
 fn json_of(glb: &[u8]) -> Vec<u8> {
     let len = u32::from_le_bytes(glb[12..16].try_into().expect("chunk length")) as usize;
     glb[20..20 + len].to_vec()
+}
+
+/// A one-pixel PNG of `colour`.
+fn png(colour: [u8; 4]) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(&colour, 1, 1, image::ExtendedColorType::Rgba8)
+        .expect("one pixel encodes as a png");
+    out
+}
+
+/// One triangle wearing `image`, with `uri` grafted beside it when given.
+fn textured_triangle(image: &[u8], graft: Option<&str>) -> Vec<u8> {
+    let (mut bin, idx_offset) = triangle_bin();
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let image_offset = bin.len();
+    bin.extend_from_slice(image);
+
+    let mut nodes = vec![serde_json::json!({ "mesh": 0 })];
+    let mut scene_nodes = vec![0];
+    let mut json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+            "material": 0,
+        }]}],
+        "materials": [{ "pbrMetallicRoughness": {
+            "baseColorTexture": { "index": 0 }
+        }}],
+        "textures": [{ "source": 0 }],
+        "images": [{ "bufferView": 2, "mimeType": "image/png" }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": image_offset, "byteLength": image.len() },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
+    if let Some(uri) = graft {
+        nodes.push(serde_json::json!({
+            "externalAsset": 0, "translation": [10.0, 0.0, 0.0]
+        }));
+        scene_nodes.push(1);
+        json["files"] = serde_json::json!([{ "uri": uri, "mimeType": "model/gltf-binary" }]);
+        json["externalAssets"] = serde_json::json!([{ "file": 0 }]);
+    }
+    json["nodes"] = serde_json::json!(nodes);
+    json["scenes"] = serde_json::json!([{ "nodes": scene_nodes }]);
+    glb(&json, &bin)
+}
+
+/// A grafted asset's material points at the grafted asset's texture.
+///
+/// Both assets index their textures from zero. The grafted ones land after
+/// the host's, so a merged material's slot moves by the host's count *and* by
+/// whatever an earlier graft already added. Counting only the grafts is how a
+/// grafted surface came out wearing one of the host's textures -- which is a
+/// wrong picture, and the kind a frame counter cannot see.
+#[test]
+fn a_grafted_material_points_at_its_own_texture() {
+    let host_red = png([255, 0, 0, 255]);
+    let graft_blue = png([0, 0, 255, 255]);
+    let files = externals(&[(
+        "https://tiles.test/t/0/sub.glb",
+        textured_triangle(&graft_blue, None),
+    )]);
+    let content = decode_at(&textured_triangle(&host_red, Some("sub.glb")), BASE, &files);
+
+    assert_eq!(
+        content.meshes.len(),
+        2,
+        "the host's triangle and the graft's"
+    );
+    assert_eq!(content.textures.len(), 2, "one texture each");
+    let slots: Vec<Option<usize>> = content
+        .meshes
+        .iter()
+        .map(|m| m.material.base_color_texture)
+        .collect();
+    assert_eq!(
+        slots,
+        vec![Some(0), Some(1)],
+        "the host wears slot 0 and the graft wears slot 1, not both slot 0"
+    );
 }
