@@ -46,7 +46,7 @@
 
 use std::sync::Arc;
 
-use tuile_catalogue::entry::{Carried, ElevationEncoding, Level, Permission, Reader};
+use tuile_catalogue::entry::{Bbox, Carried, ElevationEncoding, Level, Permission, Reader};
 use tuile_catalogue::{Catalogue, Kind, Source};
 use tuile_core::fetch::{Credential, QueryCredential, TileFetcher};
 use tuile_core::raster::{GeoRect, ImageryProvider, TemplateProvider};
@@ -57,7 +57,7 @@ use tuile_terrain::{
     HttpTerrainSource, LayerJson, RgbEncoding, RgbTerrainSource, SurveyTerrainSource, TerrainSource,
 };
 
-use crate::embed::{ImageryChoice, TerrainChoice, TilesetChoice};
+use crate::embed::{ImageryChoice, SurveyChoice, TerrainChoice, TilesetChoice};
 use crate::survey_terrain::SurveyTerrain;
 
 /// The connectors this application has: an entry naming one of them is
@@ -187,32 +187,112 @@ fn is_survey(source: &Source) -> bool {
         )
 }
 
-/// The catalogue's surveys that can be drawn with what is provided, in its
-/// order: each laid over the globe's terrain where it reaches, its tiles
-/// stored under a namespace of its own.
+/// The terrain a chosen survey is laid as.
+fn survey_terrain_of(source: &Source) -> TerrainChoice {
+    TerrainChoice {
+        asset: asset_of(&source.id),
+        cache: format!("survey-{}", source.id),
+    }
+}
+
+/// The surveys `chosen` names, of the catalogue's that can be drawn with
+/// what is provided, in its order: each laid over the globe's terrain where
+/// it reaches, its tiles stored under a namespace of its own.
 ///
-/// **None at all unless the person turned the survey terrain on**
-/// ([`crate::survey_terrain`]): a survey nobody asked for is not named
+/// **None at all where the LiDAR menu is off** ([`crate::survey_terrain`]),
+/// which is how a session comes: a survey nobody asked for is not named
 /// here, so nothing downstream resolves it, lays it, selects a tile of it
 /// or sends a request to its service. That is the whole of the guarantee —
 /// this is the one place a catalogue entry becomes a survey of the globe.
 pub(crate) fn surveys(
     catalogue: &Catalogue,
     provided: &Provided<'_>,
-    survey_terrain: SurveyTerrain,
+    chosen: &SurveyTerrain,
 ) -> Vec<TerrainChoice> {
-    if !survey_terrain.is_on() {
+    if !chosen.is_on() {
         return Vec::new();
     }
     catalogue
         .sources()
         .iter()
-        .filter(|s| is_survey(s) && listing(s, provided) == Listing::Drawable)
-        .map(|s| TerrainChoice {
-            asset: asset_of(&s.id),
-            cache: format!("survey-{}", s.id),
+        .filter(|s| {
+            is_survey(s) && chosen.includes(&s.id) && listing(s, provided) == Listing::Drawable
+        })
+        .map(survey_terrain_of)
+        .collect()
+}
+
+/// Every survey the catalogue holds, chosen or not, as the LiDAR menu lists
+/// them: what each is, where it reaches, and — greyed — why one cannot be
+/// chosen. In the catalogue's order; the menu puts them in its own
+/// (`crate::embed::survey_menu_order`), as it does the imagery.
+pub(crate) fn survey_listing(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<SurveyChoice> {
+    catalogue
+        .sources()
+        .iter()
+        .filter(|s| is_survey(s))
+        .map(|s| SurveyChoice {
+            id: s.id.clone(),
+            name: listed_name(s),
+            terrain: survey_terrain_of(s),
+            attribution: s.attribution.clone(),
+            provider: s.provider.clone(),
+            depicts: survey_depicts(s),
+            covers: s.coverage.bbox.as_ref().map(covered_box),
+            note: listing(s, provided).note(),
         })
         .collect()
+}
+
+/// What a survey is, in the words a menu says beside its name: the relief it
+/// draws and how far apart its samples are, where its entry says.
+fn survey_depicts(source: &Source) -> Option<String> {
+    let surface = match source.accuracy.as_ref().and_then(|a| a.surface.as_deref()) {
+        Some("dsm") => "surface model",
+        // A survey of this kind is a bare-ground model unless it says
+        // otherwise: that is what a national LiDAR survey publishes.
+        _ => "terrain",
+    };
+    match source
+        .tile_steps
+        .as_ref()
+        .and_then(|steps| steps.sample_spacing_m())
+        .or_else(|| source.accuracy.as_ref().and_then(|a| a.gsd_m))
+    {
+        Some(spacing) if spacing > 0.0 => Some(format!("LiDAR {surface}, {}", metres(spacing))),
+        _ => Some(format!("LiDAR {surface}")),
+    }
+}
+
+/// `metres` as a person reads it: "0.5 m", "1 m", "2.5 m".
+fn metres(m: f64) -> String {
+    if (m - m.round()).abs() < 0.05 {
+        format!("{} m", m.round() as i64)
+    } else {
+        format!("{m:.1} m")
+    }
+}
+
+/// Where a survey reaches, in the words a menu says beside its name: the
+/// box it declares, in whole degrees — "41–51°N 5°W–10°E".
+fn covered_box(bbox: &Bbox) -> String {
+    format!(
+        "{} {}",
+        degrees(bbox.south, bbox.north, 'S', 'N'),
+        degrees(bbox.west, bbox.east, 'W', 'E'),
+    )
+}
+
+/// One side of a box: "41–51°N" where both edges are of a hemisphere,
+/// "5°W–10°E" where they straddle it.
+fn degrees(from: f64, to: f64, below: char, above: char) -> String {
+    let side = |d: f64| if d < 0.0 { below } else { above };
+    let whole = |d: f64| d.abs().round() as i64;
+    if side(from) == side(to) {
+        format!("{}–{}°{}", whole(from), whole(to), side(to))
+    } else {
+        format!("{}°{}–{}°{}", whole(from), side(from), whole(to), side(to))
+    }
 }
 
 /// The levels a survey whose entry gives none serves: from where its tiles

@@ -641,6 +641,9 @@ impl Headless {
                 tilesets: start.tilesets_offered.clone(),
                 tilesets_on: start.tilesets.clone(),
                 tileset_fit: start.tileset_fit.clone(),
+                // A run lays the surveys the host itself lists, and offers
+                // no menu of its own.
+                surveys: Vec::new(),
             },
             rig: start.eyes.rig(),
             profile: start.device.profile(),

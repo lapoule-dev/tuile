@@ -66,10 +66,6 @@ pub(super) struct Views {
     pub(super) lighting: crate::lighting::Lighting,
     /// The person's sea (`Command::Sea`, `crate::sea`).
     pub(super) sea: crate::sea::Sea,
-    /// Whether a catalogue's survey terrains are laid over the globe
-    /// (`Command::SurveyTerrain`, `crate::survey_terrain`): what this
-    /// session's globe was composed with.
-    pub(super) survey_terrain: crate::survey_terrain::SurveyTerrain,
     /// How finely the ground is chosen (`Command::Detail`); `None`, as the
     /// profile says.
     pub(super) detail: Option<f64>,

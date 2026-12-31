@@ -99,8 +99,13 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    pub(crate) fn new(layers: &[ImageryChoice], tilesets: &[TilesetChoice], shell: Shell) -> Self {
-        let sections = layout(layers, tilesets)
+    pub(crate) fn new(
+        layers: &[ImageryChoice],
+        tilesets: &[TilesetChoice],
+        surveys: &[crate::embed::SurveyChoice],
+        shell: Shell,
+    ) -> Self {
+        let sections = layout(layers, tilesets, surveys)
             .into_iter()
             .map(|(title, entries)| (title, kept(entries, shell)))
             .filter(|(_, entries)| !entries.is_empty())

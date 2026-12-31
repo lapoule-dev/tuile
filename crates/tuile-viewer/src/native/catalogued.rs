@@ -27,15 +27,15 @@ use tuile_native_fetchers::NativeHttp;
 
 use crate::built_in_sources::{with_built_in, BuiltIn};
 use crate::catalogue::{CatalogueSources, Fetchers, HostToken, Provided};
-use crate::embed::{Identity, ImageryChoice, Sources, TerrainChoice, ViewerHost};
+use crate::embed::{Identity, ImageryChoice, Sources, SurveyChoice, TerrainChoice, ViewerHost};
 use crate::survey_terrain::SurveyTerrain;
 
 pub(crate) struct Catalogued {
     inner: Arc<dyn ViewerHost>,
     catalogue: Catalogue,
-    /// Whether the catalogue's survey terrains are laid over the globe at
-    /// all ([`crate::survey_terrain`]): off, none is named, so none is
-    /// resolved and none is ever asked for.
+    /// Which of the catalogue's survey terrains are laid over the globe
+    /// ([`crate::survey_terrain`]): off — as a session comes — none is
+    /// named, so none is resolved and none is ever asked for.
     survey_terrain: SurveyTerrain,
 }
 
@@ -191,6 +191,20 @@ impl Fetchers for NativeFetchers {
     }
 }
 
+impl Catalogued {
+    /// Calls `read` with what the host provides, for an entry to be drawn
+    /// or to be listed greyed: the one answer the LiDAR menu, the imagery
+    /// and the tilesets all read.
+    fn with_provided<T>(&self, read: impl FnOnce(&Provided<'_>) -> T) -> T {
+        let identity = self.inner.identity();
+        let named = |name: &str| provided(name, &identity).is_some();
+        read(&Provided {
+            named: &named,
+            host: host_token(&identity),
+        })
+    }
+}
+
 #[async_trait::async_trait]
 impl ViewerHost for Catalogued {
     fn identity(&self) -> Identity {
@@ -203,15 +217,20 @@ impl ViewerHost for Catalogued {
 
     fn surveys(&self) -> Vec<TerrainChoice> {
         let mut surveys = self.inner.surveys();
-        surveys.extend(crate::catalogue::surveys(
-            &self.catalogue,
-            &Provided {
-                named: &|name| provided(name, &self.inner.identity()).is_some(),
-                host: host_token(&self.inner.identity()),
-            },
-            self.survey_terrain,
-        ));
+        surveys.extend(self.with_provided(|provided| {
+            crate::catalogue::surveys(&self.catalogue, provided, &self.survey_terrain)
+        }));
         surveys
+    }
+
+    fn survey_listing(&self) -> Vec<SurveyChoice> {
+        let mut listed = self.inner.survey_listing();
+        listed.extend(
+            self.with_provided(|provided| {
+                crate::catalogue::survey_listing(&self.catalogue, provided)
+            }),
+        );
+        listed
     }
 
     fn imagery(&self) -> Vec<ImageryChoice> {

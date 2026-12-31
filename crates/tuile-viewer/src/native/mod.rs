@@ -159,7 +159,7 @@ pub(crate) fn sea_kept() -> Option<crate::sea::Sea> {
 /// application's support directory, removed for the default (off) — and, on
 /// a phone, the switch of its settings page, which the next launch reads
 /// first. See [`crate::survey_terrain`].
-pub(crate) fn keep_survey_terrain(chosen: crate::survey_terrain::SurveyTerrain) {
+pub(crate) fn keep_survey_terrain(chosen: &crate::survey_terrain::SurveyTerrain) {
     host::keep_switch(host::SURVEY_TERRAIN_KEY, chosen.is_on());
     let Some(file) = host::survey_terrain_file(&host::Machine) else {
         return;
@@ -270,8 +270,8 @@ pub fn main(embedder: impl ViewerHost) -> ! {
         _ => start::Addresses::default(),
     };
     let built_in = configured.built_in_sources;
-    // Whether the catalogue's survey terrains are laid over the globe at
-    // all. Off — as it comes — the globe is composed without them: none is
+    // Which of the catalogue's survey terrains are laid over the globe.
+    // None — as it comes — the globe is composed without them: none is
     // resolved, none is selected, none is asked for (`crate::survey_terrain`).
     let survey_terrain = settings::survey_terrain(&host::Machine, survey_terrain_kept);
     let embedder = configured::Configured::wrap(Arc::new(embedder), configured);
@@ -666,7 +666,8 @@ fn session(
         // globe was composed with it, the menu marks it, and switching it
         // is for the next session.
         survey_terrain: settings::survey_terrain(&host::Machine, survey_terrain_kept),
-        // A desktop has it in the menu.
+        // Every one the host offers, a switch each in the LiDAR menu.
+        surveys: embedder.survey_listing(),
         record,
         tilesets: offered,
         tilesets_on: on.clone(),

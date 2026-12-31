@@ -177,6 +177,10 @@ pub struct OffscreenStart {
     /// How each joins the scene, by asset: a scene's `detail` and
     /// `ground`; the default for the rest.
     pub tileset_fit: Vec<(i64, crate::scene::TilesetFit)>,
+    /// The survey terrains the host offers, each a switch in the LiDAR menu
+    /// — off unless the person's kept choice names it
+    /// (`crate::survey_terrain`). None by default.
+    pub surveys: Vec<SurveyChoice>,
 }
 
 impl std::fmt::Debug for OffscreenStart {
@@ -227,7 +231,7 @@ impl BudgetSample {
 /// The legend of every budget view, for the help.
 pub const BUDGET_LEGEND: [&str; 4] = tuile_ui::budget_text::LEGEND;
 
-pub use crate::embed::{ImageryChoice, TilesetChoice};
+pub use crate::embed::{ImageryChoice, SurveyChoice, TilesetChoice};
 
 /// The entries of the viewers' shared menu over these layers and tilesets,
 /// by section: what macOS, a page and the phones draw their menus from. For
@@ -235,8 +239,9 @@ pub use crate::embed::{ImageryChoice, TilesetChoice};
 pub fn shared_menu(
     layers: &[ImageryChoice],
     tilesets: &[TilesetChoice],
+    surveys: &[SurveyChoice],
 ) -> Vec<(&'static str, Vec<String>)> {
-    crate::menu::titles(layers, tilesets)
+    crate::menu::titles(layers, tilesets, surveys)
 }
 
 /// A section of the viewers' shared menu, as a front end without the
@@ -300,8 +305,12 @@ fn clock_text(instant: f64, rate: f64) -> String {
     format!("{} UTC{pace}", minute.replace('T', " "))
 }
 
-fn menu_table(layers: &[ImageryChoice], tilesets: &[TilesetChoice]) -> Table {
-    Table::new(layers, tilesets, Shell::Terminal)
+fn menu_table(
+    layers: &[ImageryChoice],
+    tilesets: &[TilesetChoice],
+    surveys: &[SurveyChoice],
+) -> Table {
+    Table::new(layers, tilesets, surveys, Shell::Terminal)
 }
 
 /// The sections as a front end takes them: a separator is a drawing's.
@@ -329,8 +338,12 @@ fn as_sections(sections: Vec<Section>) -> Vec<MenuSection> {
 /// The menu [`OffscreenViewer::menu`] gives over these layers and tilesets,
 /// with everything at its default: for a front end to check itself against
 /// [`shared_menu`].
-pub fn default_menu(layers: &[ImageryChoice], tilesets: &[TilesetChoice]) -> Vec<MenuSection> {
-    as_sections(menu_table(layers, tilesets).sections(&crate::menu::State::default()))
+pub fn default_menu(
+    layers: &[ImageryChoice],
+    tilesets: &[TilesetChoice],
+    surveys: &[SurveyChoice],
+) -> Vec<MenuSection> {
+    as_sections(menu_table(layers, tilesets, surveys).sections(&crate::menu::State::default()))
 }
 
 /// The folder the window's snapshots go into by default (`Pictures/Tuile`
@@ -468,6 +481,9 @@ pub fn from_command_line(
         tilesets: taken.offered(Vec::new()),
         tilesets_on: taken.on.clone().unwrap_or_default(),
         tileset_fit: taken.fit,
+        // Every survey the host offers, a switch each in the LiDAR menu of
+        // the terminal's panel.
+        surveys: host.survey_listing(),
     })))
 }
 
@@ -617,6 +633,7 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         tilesets: start.tilesets,
         tilesets_on: start.tilesets_on,
         tileset_fit: start.tileset_fit,
+        surveys: start.surveys.clone(),
         tileset_filter: Default::default(),
         steep_faces: Default::default(),
         keeps_choices: false,
@@ -1130,7 +1147,11 @@ impl OffscreenViewer {
             .into_iter()
             .map(|(asset, name, _)| TilesetChoice::new(&name, asset))
             .collect();
-        menu_table(crate::embed::layers(), &tilesets)
+        menu_table(
+            crate::embed::layers(),
+            &tilesets,
+            &self.app.survey_choices(),
+        )
     }
 
     /// Goes where `text` says, as *Go to Copied Link* does with what the

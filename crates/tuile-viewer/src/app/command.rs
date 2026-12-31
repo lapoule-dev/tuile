@@ -208,7 +208,7 @@ impl App {
                 }
             }
             Command::Sea(sea) => self.switch_the_sea(sea),
-            Command::SurveyTerrain(chosen) => self.switch_the_survey_terrain(chosen),
+            Command::Surveys(ask) => self.ask_the_surveys(ask),
             #[cfg(target_arch = "wasm32")]
             Command::Detail(times) => self.views.detail = super::input::detail_asked(times),
             #[cfg(target_arch = "wasm32")]
@@ -348,34 +348,6 @@ impl App {
         }
     }
 
-    /// Turns the survey terrain on or off for the **next** session, and
-    /// says so.
-    ///
-    /// The globe is composed once, when the session opens
-    /// (`crate::globe::assemble`): which surveys are laid over the relief,
-    /// and how deep the quadtree goes where they reach, are settled there.
-    /// So this records the choice and tells the person when it takes hold —
-    /// it never half-lays a survey into a globe already composed, and it
-    /// never starts asking a survey's service under a running session.
-    fn switch_the_survey_terrain(&mut self, chosen: crate::survey_terrain::SurveyTerrain) {
-        let changed = self.views.survey_terrain != chosen;
-        self.views.survey_terrain = chosen;
-        // Kept even when unchanged, as the lighting and the sea are: a link
-        // that says what the person already has is still their choice.
-        if self.keeps_choices {
-            crate::shell::keep_survey_terrain(chosen);
-        }
-        if changed {
-            tracing::info!(
-                survey_terrain = chosen.name(),
-                "survey terrain switched for the next session"
-            );
-            if chosen.is_on() {
-                self.say(crate::survey_terrain::TAKES_EFFECT_NEXT_SESSION);
-            }
-        }
-    }
-
     /// The state a key or a menu item is read against: the one last
     /// published, so that one press delivered twice asks for the same thing
     /// twice — see `crate::menu`.
@@ -409,7 +381,7 @@ impl App {
                 compressed: self.imagery_compression != tuile_wgpu::ImageryCompression::Off,
                 lit: self.views.lighting.is_on(),
                 sea: self.views.sea,
-                survey_terrain: self.views.survey_terrain,
+                surveys: self.surveys.bits(),
             },
             |snapshot| crate::menu::State::of(&snapshot, layers),
         )
@@ -454,7 +426,7 @@ impl App {
             compression: self.imagery_compression,
             lighting: self.views.lighting,
             sea: self.views.sea,
-            survey_terrain: self.views.survey_terrain,
+            surveys: self.surveys.bits(),
             ..Snapshot::of(&self.controller, size)
         };
         crate::snapshot::publish(snapshot);

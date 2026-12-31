@@ -21,9 +21,10 @@ impl Installed {
     pub(crate) fn install(
         layers: &'static [ImageryChoice],
         tilesets: &[TilesetChoice],
+        surveys: &[crate::embed::SurveyChoice],
     ) -> Option<Self> {
         Some(Self {
-            table: Table::new(layers, tilesets, Shell::HERE),
+            table: Table::new(layers, tilesets, surveys, Shell::HERE),
         })
     }
 

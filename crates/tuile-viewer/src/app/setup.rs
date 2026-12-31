@@ -328,7 +328,11 @@ impl App {
                 .iter()
                 .map(|s| crate::embed::TilesetChoice::new(&s.name, s.asset))
                 .collect();
-            self.menu = crate::menu::Installed::install(self.imagery.layers, &tilesets);
+            self.menu = crate::menu::Installed::install(
+                self.imagery.layers,
+                &tilesets,
+                &self.surveys.offered(),
+            );
         }
         if self.statusbar.is_none() {
             tracing::info!("no status-bar item on this platform; the readout is off");

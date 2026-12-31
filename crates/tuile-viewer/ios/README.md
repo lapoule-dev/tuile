@@ -119,11 +119,14 @@ sample, each read one box at a time from a map or a coverage service of its
 own — are not laid over the relief, not resolved and never requested. On,
 each is laid where it reaches and the globe refines into it.
 
-**View › Survey Terrain (LiDAR)** in the menu turns it on and keeps the
-choice, as a `tuile://view?survey-terrain=on` link does; **Settings › Tuile ›
-Survey Terrain** is the same switch. Either way the globe is composed with it
-the next time the application opens — which surveys are laid, and how deep
-the quadtree goes where they reach, are settled as a session starts.
+The **LiDAR** menu is a section of its own, built like *3D Tiles*: one switch
+a survey, several on at once, each saying what it is and where it reaches,
+listed by publisher — and one that waits for a credential listed greyed with
+what it waits for. **Settings › Tuile › Survey Terrain** is a single switch
+for all of them, and `tuile://view?survey-terrain=automatic|off` the same.
+Either way the globe is composed with the choice the next time the
+application opens — which surveys are laid, and how deep the quadtree goes
+where they reach, are settled as a session starts.
 
 ## What it does differently on a phone
 

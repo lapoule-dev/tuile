@@ -26,7 +26,7 @@
 //! | `tuile://goto?…&time=&timeOffset=&timeRate=` | also sets the scene's clock, as `--time`, `--time-offset` and `--time-rate` do: see below |
 //! | `tuile://north` | north up, about the point at the centre of the view |
 //! | `tuile://here` | centres on the current location (the system still asks the person) |
-//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=on\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` lays a catalogue's national LiDAR terrain models over the relief where they reach — **off by default**, and off nothing of them is resolved, selected or asked for; kept for the next session, which is the one composed with them (`crate::survey_terrain`) |
+//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=automatic\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` is `automatic` or `off`: `automatic` lays every national LiDAR terrain model a catalogue names over the relief where it reaches, `off` — the default — asks nothing of any of them, and nothing of them is resolved or selected either; kept for the next session, which is the one composed with them, and the LiDAR menu switches them one at a time (`crate::survey_terrain`) |
 //! | `tuile://tileset?asset=<n>&show=on\|off` | one of the host's 3D Tiles tilesets drawn over the globe, or not |
 //! | `tuile://imagery?name=<key>` | drapes another of the host's imagery layers; `name=next` takes the one after the present |
 //! | `tuile://compression?mode=off\|auto\|bc7\|astc` | how the imagery is held on the GPU, from now on and for the next session: `off` RGBA8, `auto` the best block format the device holds; every drape is prepared again in the new form, the old one drawn until its replacement is up |
@@ -269,6 +269,23 @@ pub(crate) enum WindowAsk {
     ReservoirLevel(Option<u32>),
 }
 
+/// What is asked of the survey terrain, the national LiDAR models a
+/// catalogue names (`crate::survey_terrain`).
+///
+/// One survey at a time is how the menu asks — a switch each, as the 3D
+/// Tiles section has — and the whole of it is how a link, a flag or a
+/// phone's switch asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SurveyAsk {
+    /// None at all: nothing of a survey is resolved, selected or asked for.
+    Off,
+    /// Every survey the catalogue lists that can be drawn.
+    Automatic,
+    /// This one, of those the session lists, laid or not; the rest as they
+    /// are.
+    One { asset: i64, on: bool },
+}
+
 /// One thing the view can be told to do, whoever is telling it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Command {
@@ -306,11 +323,11 @@ pub(crate) enum Command {
     /// Draw the procedural sea, or the imagery's water: the viewer's setting
     /// (`crate::sea`), kept for the next session.
     Sea(crate::sea::Sea),
-    /// Lay a catalogue's survey terrains — the national LiDAR models — over
-    /// the globe's relief, or ask nothing of them at all: the viewer's
-    /// setting (`crate::survey_terrain`), kept for the next session, which
-    /// is the one composed with them.
-    SurveyTerrain(crate::survey_terrain::SurveyTerrain),
+    /// The survey terrains a catalogue names — the national LiDAR models —
+    /// laid over the globe's relief, or not asked for at all: the viewer's
+    /// LiDAR menu (`crate::survey_terrain`), kept for the next session,
+    /// which is the one composed with them.
+    Surveys(SurveyAsk),
     /// How finely the ground is chosen, against the profile's own rule: 2 is
     /// each tile as from half as far. Only a page asks it
     /// (`WebViewer::detail`).
@@ -839,8 +856,23 @@ pub(crate) fn parse_url_among(
                         return crate::sea::Sea::named(text).map(Command::Sea);
                     }
                     if *key == "survey-terrain" {
-                        return crate::survey_terrain::SurveyTerrain::named(text)
-                            .map(Command::SurveyTerrain);
+                        // A link names the whole of it, not one survey: the
+                        // ids a chosen set holds are the LiDAR menu's, which
+                        // switches them one at a time.
+                        return match crate::survey_terrain::SurveyTerrain::named(text)? {
+                            crate::survey_terrain::SurveyTerrain::Off => {
+                                Ok(Command::Surveys(SurveyAsk::Off))
+                            }
+                            crate::survey_terrain::SurveyTerrain::Automatic => {
+                                Ok(Command::Surveys(SurveyAsk::Automatic))
+                            }
+                            crate::survey_terrain::SurveyTerrain::Chosen(_) => {
+                                Err("a link lays every survey that covers, or none: \
+                                 survey-terrain is automatic or off, and the LiDAR \
+                                 menu chooses them one at a time"
+                                    .to_owned())
+                            }
+                        };
                     }
                     let on = match *text {
                         "on" => true,

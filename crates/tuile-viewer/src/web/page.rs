@@ -252,9 +252,11 @@ fn start_viewer_with(
         imagery_encode_level: options.imagery_encode_level,
         lighting,
         sea,
-        // A page reads no catalogue yet, so it has no survey terrain to lay
-        // and no menu item for one (`crate::survey_terrain`).
+        // A page reads no catalogue yet, so it lists no survey terrain to
+        // lay and shows no LiDAR menu (`crate::survey_terrain`). The host's
+        // own list is read all the same, so a page given one has the menu.
         survey_terrain: crate::survey_terrain::SurveyTerrain::Off,
+        surveys: Vec::new(),
         // The page's menu has it, on a phone too.
         // A page has no file to record into from the start: a recording is
         // asked for ([`WebViewer::record`]), made in memory, and handed back

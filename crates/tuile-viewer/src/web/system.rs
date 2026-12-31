@@ -510,13 +510,13 @@ fn survey_terrain_key(name: &str) -> String {
 }
 
 /// Keeps `chosen` for the next session; the default, off, forgets it.
-pub(crate) fn keep_survey_terrain(chosen: crate::survey_terrain::SurveyTerrain) {
+pub(crate) fn keep_survey_terrain(chosen: &crate::survey_terrain::SurveyTerrain) {
     let Some(storage) = storage() else {
         return;
     };
     let key = survey_terrain_key(&name());
     let _ = if chosen.is_on() {
-        storage.set_item(&key, chosen.name())
+        storage.set_item(&key, &chosen.name())
     } else {
         storage.remove_item(&key)
     };

@@ -36,7 +36,7 @@
 //!
 //! An entry added to [`layout`] is thereby on every viewer that has a menu.
 
-use crate::embed::{ImageryChoice, TilesetChoice};
+use crate::embed::{ImageryChoice, SurveyChoice, TilesetChoice};
 use crate::snapshot::Snapshot;
 use crate::steer::Command;
 
@@ -105,11 +105,15 @@ pub(crate) enum Ask {
     /// The procedural sea drawn where the terrain says water, or the
     /// imagery there as it is (`crate::sea`).
     ToggleSea,
-    /// The survey terrains a catalogue names — the national LiDAR models —
-    /// laid over the globe's relief, or not asked for at all
-    /// (`crate::survey_terrain`). The globe is composed once, so the choice
-    /// is kept and the next session is the one composed with them.
-    ToggleSurveyTerrain,
+    /// One survey terrain the host lists — a national LiDAR model — the
+    /// `index`th of the session's, laid over the globe's relief or not. Off
+    /// until the person switches it on, as a tileset is; the globe is
+    /// composed once, so the choice is kept and the next session is the one
+    /// composed with it (`crate::survey_terrain`).
+    ToggleSurvey {
+        index: usize,
+        asset: i64,
+    },
 }
 
 /// The rates the clock steps through, scene seconds a second: backwards an
@@ -168,10 +172,10 @@ pub(crate) struct State {
     pub lit: bool,
     /// The procedural sea (`crate::sea`): off by default.
     pub sea: crate::sea::Sea,
-    /// Whether a catalogue's survey terrains are laid over the globe
-    /// (`crate::survey_terrain`): off by default, and nothing of a survey is
-    /// asked for while it is.
-    pub survey_terrain: crate::survey_terrain::SurveyTerrain,
+    /// Which of the session's survey terrains are laid over the globe, a
+    /// bit each by their order: bit 0 the first. None by default, and while
+    /// one is off nothing of it is asked for (`crate::survey_terrain`).
+    pub surveys: u32,
 }
 
 impl State {
@@ -197,13 +201,18 @@ impl State {
             compressed: snapshot.compression != tuile_wgpu::ImageryCompression::Off,
             lit: snapshot.lighting.is_on(),
             sea: snapshot.sea,
-            survey_terrain: snapshot.survey_terrain,
+            surveys: snapshot.surveys,
         }
     }
 
     /// Whether the `index`th tileset is drawn.
     pub(crate) fn tileset_on(&self, index: usize) -> bool {
         index < 32 && self.tilesets & (1 << index) != 0
+    }
+
+    /// Whether the `index`th survey terrain the session lists is laid.
+    pub(crate) fn survey_on(&self, index: usize) -> bool {
+        index < 32 && self.surveys & (1 << index) != 0
     }
 
     /// What the check marks show: the state without its clock, which moves
@@ -263,9 +272,10 @@ impl Ask {
                 tuile_wgpu::ImageryCompression::Auto
             }),
             Self::ToggleSea => Command::Sea(now.sea.turned(!now.sea.is_on())),
-            Self::ToggleSurveyTerrain => Command::SurveyTerrain(
-                crate::survey_terrain::SurveyTerrain::turned(!now.survey_terrain.is_on()),
-            ),
+            Self::ToggleSurvey { index, asset } => Command::Surveys(crate::steer::SurveyAsk::One {
+                asset,
+                on: !now.survey_on(index),
+            }),
             Self::ToggleLighting => Command::Lighting(if now.lit {
                 crate::lighting::Lighting::Off
             } else {
@@ -337,7 +347,7 @@ impl Ask {
             Self::ToggleCompression => Some(now.compressed),
             Self::ToggleLighting => Some(now.lit),
             Self::ToggleSea => Some(now.sea.is_on()),
-            Self::ToggleSurveyTerrain => Some(now.survey_terrain.is_on()),
+            Self::ToggleSurvey { index, .. } => Some(now.survey_on(index)),
             Self::Do(_)
             | Self::NextDiagnostic
             | Self::NextImagery
@@ -415,6 +425,56 @@ pub(crate) enum Entry {
     },
 }
 
+/// The LiDAR menu: every survey terrain the host lists, a switch each, in
+/// the imagery menu's order — by provider, then by what it is, then by
+/// name. `None` where the host offers none, as the 3D Tiles section is
+/// absent where it offers no tileset.
+///
+/// Built like that section: several can be on at once, each switched on its
+/// own, and **every one of them off until the person switches it on**. The
+/// national survey models a catalogue names are the finest relief there is
+/// and the dearest to ask for — one request a tile, from services that
+/// refuse a flood — so nothing of a survey nobody asked for is resolved,
+/// selected or asked for at all. One that cannot be chosen is listed greyed
+/// with what it waits for, as a layer is in the Imagery menu. See
+/// `crate::survey_terrain`, which also says why a switch here takes hold
+/// when the viewer next opens.
+#[cfg_attr(
+    not(any(
+        all(any(target_os = "macos", target_os = "ios"), feature = "application"),
+        target_os = "android",
+        target_arch = "wasm32"
+    )),
+    allow(dead_code)
+)]
+fn lidar_section(surveys: &[SurveyChoice]) -> Option<Vec<Entry>> {
+    if surveys.is_empty() {
+        return None;
+    }
+    let mut lidar: Vec<Entry> = crate::embed::survey_menu_order(surveys)
+        .into_iter()
+        .map(|index| (index, &surveys[index]))
+        .map(|(index, survey)| match &survey.note {
+            None => Entry::Item {
+                title: survey.listed_title(),
+                ask: Box::new(Ask::ToggleSurvey {
+                    index,
+                    asset: survey.terrain.asset,
+                }),
+                key: None,
+            },
+            Some(note) => Entry::Note {
+                title: format!("{} — {note}", survey.listed_title()),
+            },
+        })
+        .collect();
+    lidar.push(Entry::Separator);
+    lidar.push(Entry::Note {
+        title: "Laid from the next time this viewer opens".to_owned(),
+    });
+    Some(lidar)
+}
+
 /// The application's own menus, in the order they sit in the bar. The
 /// application menu, Window and Help are the platform's and are added where
 /// the platform's menu is built.
@@ -429,6 +489,7 @@ pub(crate) enum Entry {
 pub(crate) fn layout(
     layers: &[ImageryChoice],
     tilesets: &[TilesetChoice],
+    surveys: &[SurveyChoice],
 ) -> Vec<(&'static str, Vec<Entry>)> {
     let item = |title: &str, ask: Ask| Entry::Item {
         title: title.to_owned(),
@@ -441,20 +502,11 @@ pub(crate) fn layout(
         item("Lighting", Ask::ToggleLighting),
         // Waves where the terrain's mask says water: off by default.
         item("Procedural Sea", Ask::ToggleSea),
-    ];
-    // The national LiDAR terrain models a catalogue names, laid over the
-    // relief where they reach: off by default, and while it is off nothing
-    // of them is resolved, selected or asked for
-    // (`crate::survey_terrain`). On every viewer that has a menu, as every
-    // entry of this table is — a page lists no catalogue yet, so there it
-    // is a choice kept with nothing yet to lay.
-    view.push(item("Survey Terrain (LiDAR)", Ask::ToggleSurveyTerrain));
-    view.extend([
         Entry::Separator,
         item("Wireframe", Ask::ToggleWireframe),
         item("Freeze Selection", Ask::ToggleFreeze),
         Entry::Separator,
-    ]);
+    ];
     view.extend(
         DIAGNOSTICS
             .iter()
@@ -546,13 +598,13 @@ pub(crate) fn layout(
             )
         }),
     );
-    let mut sections = vec![
-        ("View", view),
-        ("Go", go),
-        ("Imagery", imagery),
-        ("Time", time),
-        ("Budget", budget),
-    ];
+    let mut sections = vec![("View", view), ("Go", go), ("Imagery", imagery)];
+    // The survey terrain, beside the imagery: the two menus of what the
+    // ground is made of, built the same way.
+    if let Some(lidar) = lidar_section(surveys) {
+        sections.push(("LiDAR", lidar));
+    }
+    sections.extend([("Time", time), ("Budget", budget)]);
     // The host's 3D Tiles, each a switch, when it offers any.
     if !tilesets.is_empty() {
         let items = tilesets
@@ -580,12 +632,13 @@ pub(crate) fn layout(
 pub(crate) fn titles(
     layers: &[ImageryChoice],
     tilesets: &[TilesetChoice],
+    surveys: &[SurveyChoice],
 ) -> Vec<(&'static str, Vec<String>)> {
     let title = |entry| match entry {
         Entry::Item { title, .. } => Some(title),
         Entry::Separator | Entry::Note { .. } => None,
     };
-    layout(layers, tilesets)
+    layout(layers, tilesets, surveys)
         .into_iter()
         .map(|(section, entries)| (section, entries.into_iter().filter_map(title).collect()))
         .collect()
@@ -633,7 +686,7 @@ mod platform {
     };
 
     use super::{layout, Ask, Entry, State};
-    use crate::embed::{ImageryChoice, TilesetChoice};
+    use crate::embed::{ImageryChoice, SurveyChoice, TilesetChoice};
     use crate::steer::{Command, Request};
 
     /// Set by a click: the platform has just flipped the clicked item's check
@@ -663,8 +716,9 @@ mod platform {
         pub(crate) fn install(
             layers: &'static [ImageryChoice],
             tilesets: &[TilesetChoice],
+            surveys: &[SurveyChoice],
         ) -> Option<Self> {
-            match Self::build(layers, tilesets) {
+            match Self::build(layers, tilesets, surveys) {
                 Ok(installed) => Some(installed),
                 Err(why) => {
                     tracing::error!("no menu bar: {why}");
@@ -676,6 +730,7 @@ mod platform {
         fn build(
             layers: &'static [ImageryChoice],
             tilesets: &[TilesetChoice],
+            surveys: &[SurveyChoice],
         ) -> muda::Result<Self> {
             let identity = crate::embed::identity();
             let menu = Menu::new();
@@ -720,7 +775,7 @@ mod platform {
 
             // The application's own: every item is found again by its place
             // in the layout, which is its id.
-            let sections = layout(layers, tilesets);
+            let sections = layout(layers, tilesets, surveys);
             let mut marks = Vec::new();
             for (title, entries) in &sections {
                 let submenu = Submenu::new(title, true);

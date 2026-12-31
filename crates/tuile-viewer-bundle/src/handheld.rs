@@ -400,8 +400,9 @@ fn settings_bundle(credential: &Credential, out: &Path) -> anyhow::Result<()> {
         "FooterText".into(),
         text(
             "National LiDAR terrain, a metre a sample, laid over the relief \
-             where it is published. Off, it is not asked for at all. Drawn \
-             from the next launch.",
+             where it is published: every one the catalogue names. Off, none \
+             is asked for at all. The LiDAR menu switches them one at a \
+             time. Laid from the next launch.",
         ),
     );
     let mut survey = plist::Dictionary::new();

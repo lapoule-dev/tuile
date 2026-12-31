@@ -252,15 +252,7 @@ impl ImageryChoice {
     pub fn listed_provider(&self) -> String {
         match &self.provider {
             Some(provider) => provider.clone(),
-            None => {
-                let a = self.attribution.trim();
-                let a = a
-                    .strip_prefix('©')
-                    .or_else(|| a.strip_prefix("(c)"))
-                    .or_else(|| a.strip_prefix("(C)"))
-                    .unwrap_or(a);
-                a.trim().to_owned()
-            }
+            None => without_copyright(&self.attribution),
         }
     }
 
@@ -274,23 +266,115 @@ impl ImageryChoice {
     }
 }
 
-/// The order a menu lists `layers` in, as their indices: by provider, then
-/// by what the map shows, then by name, each alphabetically and in any case.
-/// One order for every menu — desktop, handheld, web, terminal.
+/// How a menu orders one entry against another: by provider, then by what
+/// it shows — an entry that says nothing coming after those that do, under
+/// its provider — then by name, each alphabetically and in any case. One
+/// rule for every list a menu holds, and for every menu — desktop,
+/// handheld, web, terminal.
+fn listed_order(
+    provider: String,
+    shows: Option<&str>,
+    name: &str,
+) -> (String, bool, String, String) {
+    (
+        provider.to_lowercase(),
+        shows.is_none(),
+        shows.unwrap_or_default().to_lowercase(),
+        name.to_lowercase(),
+    )
+}
+
+/// The order a menu lists `layers` in, as their indices ([`listed_order`]).
 pub(crate) fn menu_order(layers: &[ImageryChoice]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..layers.len()).collect();
-    // What it shows: a layer that says nothing comes after those that do,
-    // under its provider.
-    let key = |l: &ImageryChoice| {
-        (
-            l.listed_provider().to_lowercase(),
-            l.depicts.is_none(),
-            l.depicts.as_deref().unwrap_or_default().to_lowercase(),
-            l.name.to_lowercase(),
-        )
-    };
-    order.sort_by_cached_key(|&i| key(&layers[i]));
+    order.sort_by_cached_key(|&i| {
+        let l = &layers[i];
+        listed_order(l.listed_provider(), l.depicts.as_deref(), &l.name)
+    });
     order
+}
+
+/// The order a menu lists `surveys` in, as their indices: the same rule as
+/// the imagery's ([`listed_order`]), so that one list reads like the other.
+pub(crate) fn survey_menu_order(surveys: &[SurveyChoice]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..surveys.len()).collect();
+    order.sort_by_cached_key(|&i| {
+        let s = &surveys[i];
+        listed_order(s.listed_provider(), s.depicts.as_deref(), &s.name)
+    });
+    order
+}
+
+/// One survey terrain a session can lay over the globe, as the host's LiDAR
+/// menu lists it.
+///
+/// Data, not code: what the menu shows, what the setting names and what a
+/// session lays are the one list, and the host is the only one who knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurveyChoice {
+    /// What the setting names it: the id of the catalogue entry it is.
+    pub id: String,
+    /// What a person reads.
+    pub name: String,
+    /// The terrain to lay when it is chosen.
+    pub terrain: TerrainChoice,
+    /// Whose relief it is, kept on screen while it is laid.
+    pub attribution: String,
+    /// Who publishes it, as a person reads it — what a menu orders its
+    /// entries by first. `None`, the default, reads it from the attribution.
+    pub provider: Option<String>,
+    /// What it is, in words — "LiDAR terrain, 0.5 m" — said beside its name
+    /// in the menu; `None` says nothing.
+    pub depicts: Option<String>,
+    /// Where it reaches, in words — "44–51°N 5°W–10°E" — said beside its
+    /// name in the menu; `None` for one that declares no box, which reaches
+    /// wherever it answers.
+    pub covers: Option<String>,
+    /// Why it is listed and cannot be chosen — a credential not provided, a
+    /// source not yet drawable — shown beside its name, greyed. `None` for
+    /// one that can be chosen.
+    pub note: Option<String>,
+}
+
+impl SurveyChoice {
+    /// Whether it can be chosen.
+    pub fn can_be_chosen(&self) -> bool {
+        self.note.is_none()
+    }
+
+    /// Who publishes it, as the menu orders it: the provider said, or the
+    /// attribution without its copyright sign.
+    pub fn listed_provider(&self) -> String {
+        match &self.provider {
+            Some(provider) => provider.clone(),
+            None => without_copyright(&self.attribution),
+        }
+    }
+
+    /// What the menu lists it as: its name, what it is, and where it
+    /// reaches.
+    pub fn listed_title(&self) -> String {
+        let mut title = self.name.clone();
+        for said in [self.depicts.as_deref(), self.covers.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            title.push_str(" · ");
+            title.push_str(said);
+        }
+        title
+    }
+}
+
+/// `attribution` without the copyright sign it opens with.
+fn without_copyright(attribution: &str) -> String {
+    let a = attribution.trim();
+    let a = a
+        .strip_prefix('©')
+        .or_else(|| a.strip_prefix("(c)"))
+        .or_else(|| a.strip_prefix("(C)"))
+        .unwrap_or(a);
+    a.trim().to_owned()
 }
 
 /// A layer's substitute, as the host names it: an asset of its sources,
@@ -444,7 +528,18 @@ pub trait ViewerHost: Send + Sync + 'static {
     /// The surveys laid over [`Self::terrain`] where they reach: a region's
     /// finer relief, a national LiDAR survey's, each served in the tiles it
     /// holds and the terrain everywhere else. None by default.
+    ///
+    /// These are the ones a session **lays**. A host whose surveys are a
+    /// menu of their own answers with those the person chose, and lists
+    /// every one it offers in [`Self::survey_listing`].
     fn surveys(&self) -> Vec<TerrainChoice> {
+        Vec::new()
+    }
+
+    /// Every survey the host offers, chosen or not, as its LiDAR menu lists
+    /// them. None by default: a host whose surveys are fixed
+    /// ([`Self::surveys`]) offers no choice and shows no menu.
+    fn survey_listing(&self) -> Vec<SurveyChoice> {
         Vec::new()
     }
 

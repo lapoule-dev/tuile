@@ -24,8 +24,10 @@ pub(super) struct Page {
     compression: Option<tuile_wgpu::ImageryCompression>,
     /// The procedural sea, on or off: the page has no word on its state.
     sea: Option<bool>,
-    /// The survey terrain (the national LiDAR models), on or off.
-    survey_terrain: Option<SurveyTerrain>,
+    /// The survey terrain (the national LiDAR models): on is every survey
+    /// of the catalogue that covers, off is none — a phone's page is one
+    /// switch, and the LiDAR menu is where they are chosen one at a time.
+    survey_terrain: Option<bool>,
 }
 
 impl Page {
@@ -43,7 +45,8 @@ impl Page {
                 .and_then(|v| Sea::named(&v).ok())
                 .map(Sea::is_on),
             survey_terrain: said(crate::host::SURVEY_TERRAIN_KEY)
-                .and_then(|v| SurveyTerrain::named(&v).ok()),
+                .and_then(|v| SurveyTerrain::named(&v).ok())
+                .map(|chosen| chosen.is_on()),
         }
     }
 
@@ -68,7 +71,13 @@ impl Page {
         let survey_terrain = self
             .survey_terrain
             .filter(|_| self.survey_terrain != before.survey_terrain)
-            .map(Command::SurveyTerrain);
+            .map(|on| {
+                Command::Surveys(if on {
+                    crate::steer::SurveyAsk::Automatic
+                } else {
+                    crate::steer::SurveyAsk::Off
+                })
+            });
         lighting
             .into_iter()
             .chain(compression)
