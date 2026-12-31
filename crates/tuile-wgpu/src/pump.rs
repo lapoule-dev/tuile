@@ -2071,8 +2071,19 @@ impl ContentPump {
                 .filter(|t| self.prepared.contains_key(t)),
         );
         m.drawn_by_level.clear();
+        m.drawn_triangles_by_level.clear();
+        m.drawn_draws_by_level.clear();
         for t in &self.drawn_tiles {
-            m.drawn_by_level.inc(level_of(t));
+            let level = level_of(t);
+            m.drawn_by_level.inc(level);
+            // The geometry behind the tile, not only the tile: a source may
+            // declare four times the steps along a side and then one tile is
+            // four times the triangles (`PreparedTile::geometry_drawn`).
+            if let Some(tile) = self.prepared.get(t) {
+                let (triangles, draws) = tile.geometry_drawn();
+                m.drawn_triangles_by_level.add(level, triangles);
+                m.drawn_draws_by_level.add(level, draws);
+            }
         }
         let surfaces = |ids: &[TileId]| -> Vec<&PreparedTile> {
             ids.iter().filter_map(|id| self.prepared.get(id)).collect()
@@ -2333,6 +2344,8 @@ impl Drop for ContentPump {
         m.textures_by_level.clear();
         m.texture_bytes_by_level.clear();
         m.drawn_by_level.clear();
+        m.drawn_triangles_by_level.clear();
+        m.drawn_draws_by_level.clear();
         m.prepared_tiles.set(0);
         m.pending_uploads.set(0);
     }
