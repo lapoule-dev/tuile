@@ -11703,6 +11703,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-simplify"
+version = "0.22.0"
+
+[[package]]
 name = "tuile-star-catalogue"
 version = "0.22.0"
 dependencies = [

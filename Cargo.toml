@@ -33,6 +33,7 @@ members = [
     "crates/tuile-scene/web",
     "crates/tuile-sea",
     "crates/tuile-server",
+    "crates/tuile-simplify",
     "crates/tuile-camera",
     "crates/tuile-catalogue",
     "crates/tuile-datasets",
