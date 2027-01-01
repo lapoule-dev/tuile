@@ -47,3 +47,18 @@ seconds = 6
 [[segment]]
 kind = "hold"
 seconds = 2
+
+# The shaped network every run of this scenario sees: one link shared by every
+# answer, a bound on what is in flight, a latency drawn per request from the
+# seed (docs/23-flight-bench.md section 6). Without this table the run has no
+# profile to apply.
+[network]
+profile = "fibre-35ms"
+seed = 1
+bandwidth_mbps = 100.0
+concurrency = 8
+loss = 0.0
+
+[network.latency_ms]
+median = 35.0
+p95 = 120.0
