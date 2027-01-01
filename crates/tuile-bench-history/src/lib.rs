@@ -53,6 +53,8 @@ pub mod cache;
 pub mod compare;
 pub mod key;
 #[cfg(feature = "store")]
+pub mod latest;
+#[cfg(feature = "store")]
 pub mod runs;
 #[cfg(feature = "store")]
 pub mod serve;
