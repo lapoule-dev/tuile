@@ -238,3 +238,51 @@ fn a_header_spans_the_ground_beneath_and_moves_no_vertex() {
         assert!((height(&a, k) - height(&b, k)).abs() <= quantum, "{k}");
     }
 }
+
+/// **A tile of relief stands no higher than the ground it was read from.**
+/// A needle of relief was seen standing over the top of a mount laid with
+/// a survey's heights, far above anything in the served data — which was
+/// checked and holds no outlier and no no-data value. So a tile is built
+/// here over a made-up town, whose 5 to 18 m buildings give the same
+/// abrupt steps a rock face does, and every vertex of it is put against
+/// the grid it came from.
+///
+/// Both halves are checked, because they fail differently: the header's
+/// stated range, which a decoder stretches every height over, and the
+/// heights themselves. A header that overstates its range lifts nothing —
+/// but a vertex over the grid's own greatest height is a needle.
+#[test]
+fn no_vertex_of_a_tile_stands_over_the_ground_it_was_read_from() {
+    let source = source(reliefs::town, 39);
+    let mut worst: Option<(TileCoord, f64, f64)> = None;
+    for c in tiles(17).take(8) {
+        let tile = source.relief(c, None).expect("a tile of the town");
+        let mesh = decode(&tile.bytes).expect("decodes");
+        let (low, high) = (
+            f64::from(mesh.header.min_height),
+            f64::from(mesh.header.max_height),
+        );
+        let top = mesh
+            .height
+            .iter()
+            .fold(f64::NEG_INFINITY, |a, &h| a.max(low + h * (high - low)));
+        // The town's buildings reach 18 m over ground that rises by 2 %
+        // across the footprint; nothing in it passes 200 m.
+        let over = top - f64::from(tile.range.1);
+        if worst.is_none_or(|(_, w, _)| over > w) {
+            worst = Some((c, over, top));
+        }
+    }
+    let (c, over, top) = worst.expect("a tile");
+    println!(
+        "the highest vertex of a tile of the town stands {over:+.3} m over the \
+         range that tile states, at {top:.2} m ({c:?})"
+    );
+    // A tenth of a millimetre: the height is stored in sixteen bits over
+    // the tile's range, so a vertex lands on the range's top, never over it.
+    assert!(
+        over < 1.0e-4,
+        "a vertex of {c:?} stands {over} m over the {:.2} m its tile states: a needle",
+        top - over
+    );
+}
