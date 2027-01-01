@@ -30,6 +30,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tuile_bench::corridor::{Corridor, StageOptions};
 use tuile_bench::network::Profile;
 use tuile_bench::scenario::Scenario;
@@ -61,7 +62,8 @@ const REQUESTS_JSON_SCHEMA: &str = r#"{
     "unknown_route": {"type": "boolean"}, "arrived_us": {"type": "integer"},
     "first_byte_us": {"type": ["integer", "null"]}, "last_byte_us": {"type": ["integer", "null"]},
     "bytes": {"type": "integer"}, "bytes_sent": {"type": "integer"}, "latency_us": {"type": "integer"},
-    "queue_wait_us": {"type": "integer"}, "link_wait_us": {"type": "integer"}
+    "queue_wait_us": {"type": "integer"}, "link_wait_us": {"type": "integer"},
+    "identity": {"type": ["string", "null"], "description": "what the source says this tile is: a service's version, or the digest of the bytes answered; null for a tile of an archive and for a miss"}
   },
   "required": ["route", "status", "arrived_us", "bytes", "latency_us"]
 }"#;
@@ -289,8 +291,13 @@ pub fn run(options: &RunOptions) -> Result<Stored, String> {
                 "source": layer.source,
                 "licence": layer.licence,
                 "attribution": layer.attribution,
-                "archive": layer.archive,
-                "sha256": layer.sha256,
+                // What the layer is read from: an archive the corridor holds,
+                // by its digest, or a service, by the address it answers on.
+                // A service's tiles are kept nowhere, so what a run read is
+                // proved tile by tile instead, below (§3.1).
+                "archive": layer.tiles.archive(),
+                "sha256": layer.tiles.sha256(),
+                "read_through": layer.tiles.archive().is_none(),
             })
         })
         .collect();
@@ -467,6 +474,56 @@ pub fn run(options: &RunOptions) -> Result<Stored, String> {
     })
 }
 
+/// What a run read, from its own request log: how many tiles the sources
+/// answered, and one digest over every tile's identity — the version the
+/// service stated, or the digest of its bytes (§3.1).
+///
+/// Two runs whose `digest` agrees read the same bytes, whatever the service
+/// did between them. Where it differs, a comparison of their figures is a
+/// comparison of two worlds and says so (§6); `tiles` and `without_identity`
+/// say how much of the run that covers, and a run served wholly from archives
+/// has no identity to record (they are checked when they are staged).
+pub fn what_was_read(requests: &[ServerRequest]) -> Value {
+    let mut read: Vec<String> = requests
+        .iter()
+        .filter(|r| r.status == 200)
+        .filter_map(|r| {
+            let identity = r.identity.as_deref()?;
+            Some(format!(
+                "{} {} {} {} {identity}",
+                r.route,
+                r.level.unwrap_or_default(),
+                r.x.unwrap_or_default(),
+                r.y.unwrap_or_default()
+            ))
+        })
+        .collect();
+    read.sort();
+    read.dedup();
+    let without_identity = requests
+        .iter()
+        .filter(|r| r.status == 200 && r.identity.is_none() && r.route != "layer.json")
+        .count();
+    let mut hash = Sha256::new();
+    for line in &read {
+        hash.update(line.as_bytes());
+        hash.update(*b"\n");
+    }
+    let digest: String = hash
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
+        .chars()
+        .take(16)
+        .collect();
+    json!({
+        "tiles": read.len(),
+        "digest": digest,
+        "without_identity": without_identity,
+    })
+}
+
 /// `/server/requests`: one message a request, stamped with when it arrived
 /// on the run's wall clock.
 pub fn requests_topic(requests: &[ServerRequest]) -> Result<Topic, String> {
@@ -501,7 +558,6 @@ pub fn manifest_record(manifest: &Value) -> Result<Record, String> {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -594,6 +650,9 @@ pub fn manifest(f: &ManifestFacts<'_>) -> Value {
             "seed": f.profile.seed,
         },
         "sources": f.sources,
+        // What this run actually read, tile by tile: the floor of
+        // comparability now that the bench keeps no copy (§3.1, §6).
+        "read": what_was_read(f.requests),
         "counts": {
             "frames_drawn": v.frames_drawn,
             "frames_captured": v.frames_captured,
@@ -805,6 +864,7 @@ mod tests {
             latency_us: 200,
             queue_wait_us: 0,
             link_wait_us: 0,
+            identity: Some("a-version-the-service-stated".to_owned()),
         };
         let topic = requests_topic(&[request]).expect("topic");
         assert_eq!(topic.topic, REQUESTS_TOPIC);
@@ -813,5 +873,52 @@ mod tests {
         let back: Value = serde_json::from_slice(&topic.messages[0].1).expect("json");
         assert_eq!(back["route"], "terrain");
         assert_eq!(back["arrived_us"], 1500);
+        assert_eq!(back["identity"], "a-version-the-service-stated");
+    }
+
+    /// A tile answered from a service is named in what the run read; one from
+    /// an archive is counted apart, and nothing else is in the digest.
+    #[test]
+    fn a_run_proves_which_bytes_it_read() {
+        let tile = |x: u64, identity: Option<&str>, status: u16| ServerRequest {
+            route: "terrain".to_owned(),
+            layer: Some("world".to_owned()),
+            level: Some(3),
+            x: Some(x),
+            y: Some(2),
+            status,
+            outside: false,
+            incomplete: false,
+            unknown_route: false,
+            arrived_us: 0,
+            first_byte_us: None,
+            last_byte_us: None,
+            bytes: 0,
+            bytes_sent: 0,
+            latency_us: 0,
+            queue_wait_us: 0,
+            link_wait_us: 0,
+            identity: identity.map(str::to_owned),
+        };
+        let read = what_was_read(&[
+            tile(1, Some("v1"), 200),
+            // Asked twice, answered the same: one tile was read.
+            tile(1, Some("v1"), 200),
+            tile(2, Some("v2"), 200),
+            // From an archive: counted, not in the digest.
+            tile(3, None, 200),
+            // A miss is not something the run read.
+            tile(4, Some("v9"), 404),
+        ]);
+        assert_eq!(read["tiles"], 2);
+        assert_eq!(read["without_identity"], 1);
+        let digest = read["digest"].as_str().expect("a digest").to_owned();
+        assert_eq!(digest.len(), 16);
+        // The same tiles, in another order, are the same world.
+        let again = what_was_read(&[tile(2, Some("v2"), 200), tile(1, Some("v1"), 200)]);
+        assert_eq!(again["digest"], digest);
+        // A tile the service re-cut between two runs is another world.
+        let moved = what_was_read(&[tile(1, Some("v1"), 200), tile(2, Some("v3"), 200)]);
+        assert_ne!(moved["digest"], digest);
     }
 }

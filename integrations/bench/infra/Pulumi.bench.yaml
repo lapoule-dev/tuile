@@ -1,6 +1,0 @@
-encryptionsalt: v1:ntHpRyTZ+0w=:v1:CvnUFY1EUgvqCb0T:azm6KV027/68wN6SY52GzRnKrhggmg==
-config:
-  gcp:project: first-parser-498510-a4
-  tuile-bench-jobs:image: europe-west1-docker.pkg.dev/first-parser-498510-a4/tuile/bench:7a331841
-  tuile-bench-jobs:serviceAccount: tuile-render@first-parser-498510-a4.iam.gserviceaccount.com
-  tuile-bench-jobs:storeBucket: gs://first-parser-498510-a4-tuile-bench

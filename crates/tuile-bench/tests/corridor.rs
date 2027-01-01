@@ -6,6 +6,8 @@
 
 use crate::common;
 
+use std::path::{Path, PathBuf};
+
 use common::{build, standard, Built, Plan, BOUNDS, GLOBE, TERRAIN_MAX};
 use tuile_bench::corridor::{Corridor, Lookup, StageOptions};
 use tuile_bench::scenario::Scenario;
@@ -31,7 +33,7 @@ async fn a_corridor_opens_and_its_digest_and_size_are_reported() {
         .layers
         .iter()
         .map(|l| {
-            std::fs::metadata(built.dir.join(&l.archive))
+            std::fs::metadata(built.dir.join(l.tiles.archive().unwrap_or_default()))
                 .expect("meta")
                 .len()
         })
@@ -115,6 +117,204 @@ async fn staging_beyond_the_limit_is_refused_before_reading() {
     .err()
     .expect("refused");
     assert!(e.contains("allowed to stage"), "{e}");
+}
+
+/// A corridor whose terrain is read from a tile service: the bench keeps no
+/// tiles of it (`docs/23-flight-bench.md` §3.1), so the layer states an
+/// address and no archive, and nothing of it is staged.
+const SERVICE_TERRAIN: &str = r#"
+name = "read-through"
+bounds = { west = 0.0, south = 43.0, east = 2.0, north = 45.0 }
+
+[[layer]]
+role = "terrain"
+name = "world-terrain"
+source = "a tile service"
+licence = "the service's own"
+attribution = "the service's own"
+min_level = 0
+max_level = 13
+address = "http://127.0.0.1:1/terrain/{z}/{x}/{y}.terrain"
+
+[[layer]]
+role = "imagery"
+name = "world-imagery"
+source = "a tile service"
+licence = "the service's own"
+attribution = "the service's own"
+min_level = 0
+max_level = 17
+address = "http://127.0.0.1:1/imagery/{z}/{x}/{y}.jpg"
+"#;
+
+#[test]
+fn a_layer_read_from_a_service_states_an_address_and_keeps_nothing() {
+    let spec = Spec::parse(SERVICE_TERRAIN).expect("a corridor read through to a service");
+    let terrain: Vec<_> = spec.of(Role::Terrain).collect();
+    assert_eq!(terrain.len(), 1);
+    assert_eq!(terrain[0].name, "world-terrain");
+    // Nothing is kept: no archive, no checksum of one.
+    assert_eq!(terrain[0].tiles.archive(), None);
+    assert_eq!(terrain[0].tiles.sha256(), None);
+}
+
+#[test]
+fn what_cannot_be_a_service_layer_is_refused() {
+    let refused = [
+        // An address states where each tile is.
+        (
+            "address = \"http://127.0.0.1:1/terrain/{z}/{x}/{y}.terrain\"",
+            "address = \"http://127.0.0.1:1/terrain.terrain\"",
+        ),
+        // A layer read from a service keeps nothing, so it has no checksum.
+        (
+            "min_level = 0\nmax_level = 13",
+            "min_level = 0\nmax_level = 13\nsha256 = \"aa\"",
+        ),
+        // It takes its name from the file; without one it has none.
+        (
+            "name = \"world-terrain\"",
+            "archive = \"world-terrain.pmtiles\"",
+        ),
+    ];
+    for (from, to) in refused {
+        let text = SERVICE_TERRAIN.replacen(from, to, 1);
+        assert_ne!(text, SERVICE_TERRAIN, "{from} is in the file");
+        assert!(Spec::parse(&text).is_err(), "{from} -> {to} is refused");
+    }
+}
+
+/// A stub of a tile service: it answers every tile with the same small body
+/// and an entity tag, and counts what it was asked for.
+async fn stub_service(
+    tag: &'static str,
+) -> (
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    let app = axum::Router::new().route(
+        "/tiles/{z}/{x}/{y}",
+        axum::routing::get(move || {
+            let counted = Arc::clone(&counted);
+            async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                // Slow enough that a second asker arrives while the first is
+                // still waiting: a memo that serialised its reads, or fetched
+                // twice, would show here.
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                ([(axum::http::header::ETAG, tag)], "a tile".to_owned())
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let addr = listener.local_addr().expect("the address");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (addr, asked)
+}
+
+fn read_through_corridor(dir: &Path, addr: std::net::SocketAddr) -> PathBuf {
+    let text = format!(
+        "name = \"read-through\"\n\
+         bounds = {{ west = -180.0, south = -90.0, east = 180.0, north = 90.0 }}\n\
+         \n[[layer]]\nrole = \"terrain\"\nname = \"world-terrain\"\n\
+         source = \"a tile service\"\nlicence = \"the service's own\"\n\
+         attribution = \"the service's own\"\nmin_level = 0\nmax_level = 3\n\
+         address = \"http://{addr}/tiles/{{z}}/{{x}}/{{y}}\"\n\
+         \n[[layer]]\nrole = \"imagery\"\nname = \"world-imagery\"\n\
+         source = \"a tile service\"\nlicence = \"the service's own\"\n\
+         attribution = \"the service's own\"\nmin_level = 0\nmax_level = 3\n\
+         address = \"http://{addr}/tiles/{{z}}/{{x}}/{{y}}\"\n"
+    );
+    let digest = tuile_raster_bake::corridor::digest_of(text.as_bytes());
+    let at = dir.join("corridors").join("read-through").join(&digest);
+    std::fs::create_dir_all(&at).expect("corridor dir");
+    std::fs::write(at.join("corridor.toml"), text).expect("corridor.toml");
+    at
+}
+
+/// A corridor read through to a service: nothing is staged, the identity the
+/// service states is what the tile is answered with, and a tile asked for
+/// twice at once is read from the service once.
+#[tokio::test]
+async fn a_service_is_read_once_a_tile_and_states_what_it_answered() {
+    use std::sync::atomic::Ordering;
+    let (addr, asked) = stub_service("W/\"a-version\"").await;
+    let root = tempfile::tempdir().expect("dir");
+    let at = read_through_corridor(root.path(), addr);
+    let corridor = Corridor::open(&at, StageOptions::default())
+        .await
+        .expect("the corridor opens");
+    // Nothing of the service is kept, before a tile or after one.
+    assert_eq!(corridor.staged_bytes(), 0);
+
+    let both = tokio::join!(
+        corridor.lookup(Role::Terrain, 2, 1, 1),
+        corridor.lookup(Role::Terrain, 2, 1, 1),
+    );
+    for answer in [both.0, both.1] {
+        let Lookup::Held {
+            bytes, identity, ..
+        } = answer
+        else {
+            panic!("the service answered the tile");
+        };
+        assert_eq!(&bytes[..], b"a tile");
+        // Neither the weak form's `W/` nor its quotes are in the record.
+        assert_eq!(identity.as_deref(), Some("a-version"));
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "one read for one tile");
+    assert_eq!(corridor.staged_bytes(), 0);
+
+    // Another tile is another read, and a level the layers do not declare is
+    // not asked of the service at all.
+    let _ = corridor.lookup(Role::Terrain, 2, 1, 0).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        corridor.lookup(Role::Terrain, 9, 1, 1).await,
+        Lookup::Outside
+    ));
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "nothing outside is read");
+}
+
+/// The reads of one run are not serialised behind one another: twenty tiles
+/// of a service that answers each in 120 ms are read together.
+#[tokio::test]
+async fn the_reads_of_a_run_run_together() {
+    let (addr, _asked) = stub_service("\"v\"").await;
+    let root = tempfile::tempdir().expect("dir");
+    let at = read_through_corridor(root.path(), addr);
+    let corridor = Corridor::open(&at, StageOptions::default())
+        .await
+        .expect("the corridor opens");
+    let started = std::time::Instant::now();
+    let asks = (0..4)
+        .flat_map(|x| (0..4).map(move |y| (x, y)))
+        .map(|(x, y)| {
+            let corridor = &corridor;
+            async move { corridor.lookup(Role::Imagery, 3, x, y).await }
+        });
+    let answers = futures_util::future::join_all(asks).await;
+    let took = started.elapsed();
+    assert_eq!(answers.len(), 16);
+    assert!(
+        answers.iter().all(|a| matches!(a, Lookup::Held { .. })),
+        "every tile answered"
+    );
+    // One after another would be 1.9 s; together it is one answer's time and
+    // a little. Half of the serial time is a bound no parallel run approaches
+    // and no serial one meets.
+    assert!(
+        took < std::time::Duration::from_millis(960),
+        "sixteen reads of 120 ms took {took:?}"
+    );
 }
 
 fn spec_text(edit: impl Fn(String) -> String) -> String {
@@ -304,7 +504,7 @@ async fn a_tile_is_answered_by_the_first_layer_that_declares_and_holds_it() {
     let built = build(root.path(), "precedence", &plans);
     let corridor = open(&built).await;
     let (x, y) = mercator_tile(1.0, 44.0, 6);
-    let Lookup::Held { layer, bytes } = corridor.lookup(Role::Imagery, 6, x, y).await else {
+    let Lookup::Held { layer, bytes, .. } = corridor.lookup(Role::Imagery, 6, x, y).await else {
         panic!("held");
     };
     assert_eq!(corridor.layers()[layer].layer.name, "imagery-first");
@@ -314,7 +514,7 @@ async fn a_tile_is_answered_by_the_first_layer_that_declares_and_holds_it() {
     );
     // Level 8 is only the second layer's.
     let (x, y) = mercator_tile(1.0, 44.0, 8);
-    let Lookup::Held { layer, bytes } = corridor.lookup(Role::Imagery, 8, x, y).await else {
+    let Lookup::Held { layer, bytes, .. } = corridor.lookup(Role::Imagery, 8, x, y).await else {
         panic!("held");
     };
     assert_eq!(corridor.layers()[layer].layer.name, "imagery-second");

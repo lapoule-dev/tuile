@@ -46,3 +46,4 @@ film-bench.toml
 integrations/film/infra/venv/
 integrations/bench/infra/venv/
 integrations/film/infra/Pulumi.*.yaml
+integrations/bench/infra/Pulumi.*.yaml
