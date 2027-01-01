@@ -441,9 +441,25 @@ pub struct HeightfieldSource<H> {
 }
 
 /// The samples along a side of a tile at `level` that a source declaring
-/// `tile_steps` reads the relief at: the grid it declares, or — when
-/// `simplify` cuts — the nearest grid the halving closes, which is never
-/// narrower than the declared one until [`tuile_simplify::WIDEST_GRID`].
+/// `tile_steps` reads the relief at: the grid it declares, or — for a
+/// source that declares how finely its data is sampled, and when `simplify`
+/// cuts — the nearest grid the halving closes, which is never narrower than
+/// the declared one until [`tuile_simplify::WIDEST_GRID`] and never finer
+/// than the declared spacing allows.
+///
+/// **Reading a source denser than it declares needs its permission.** A
+/// relevé that declares 152 steps and 0.5 m samples is telling us its
+/// service holds thousands of samples across a tile it describes with 152:
+/// reading 257 costs that service nothing and states the ground better. A
+/// source that declares no spacing is telling us the declaration *is* the
+/// data, and reading it denser buys nothing for 2.8 times the bytes — which
+/// is not free at all. Asked for 129 samples where it declares 77, the
+/// world's own relief made a 320x200 view churn for two minutes without
+/// ever settling, where it settles in under two seconds.
+///
+/// A grid that does not close under halving is therefore left alone and
+/// never cut: [`tuile_simplify::Grid`] is a 2^k + 1 grid, so a declaration
+/// of 77 is laid as the 77 it is.
 ///
 /// One function, so that a reader asking a remote service for a box
 /// ([`crate::survey`]) and the mesh built from the answer agree on the
@@ -457,7 +473,18 @@ pub fn sampled_vertices_per_side(
     if !simplify.cuts() {
         return declared;
     }
-    tuile_simplify::grid_side_for(tile_steps.at(level))
+    let Some(held) = tile_steps.samples_held(level) else {
+        return declared;
+    };
+    let closes = tuile_simplify::grid_side_for(tile_steps.at(level));
+    // Only a whole closing grid the data actually holds: a declaration of
+    // 76 steps over 50 m samples has 97 across a tile at level 12, which is
+    // not the 129 the halving closes at, so that tile is read at the 77 it
+    // declares and laid whole. Half-way is no grid at all.
+    if closes as u64 <= u64::from(held) {
+        return closes.max(declared);
+    }
+    declared
 }
 
 /// A tile made from a relief ([`HeightfieldSource::relief`]).
@@ -492,13 +519,23 @@ impl<H: Heights> HeightfieldSource<H> {
     }
 
     /// The vertices along a side of tile `coord`'s mesh, when this source
-    /// makes that tile: [`Self::tile_steps`] at its level, plus one. `None`
-    /// for a tile it does not serve.
+    /// makes that tile: [`Self::sampled_per_side`] at its level. `None` for
+    /// a tile it does not serve.
+    ///
+    /// **The grid the tile is sampled at, not the one its steps declare.**
+    /// What this answers is what the budget prices a tile at before it
+    /// lands, and a price has to be an upper bound: a cut tile's border is
+    /// kept whole ([`tuile_simplify`]), so a side really does carry this
+    /// many vertices, and the mesh as a whole never carries more than the
+    /// square of it. Answering the declared grid under-counted a tile
+    /// sampled finer than it is priced at — the budget then admitted more
+    /// than it could hold, and a view that should settle in two seconds
+    /// churned for two minutes without ever resting.
     pub fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
         let made = coord.level <= self.max_level
             && (self.covers(coord)
                 || (self.outside == Outside::Ellipsoid && coord.level <= ELLIPSOID_LEVELS));
-        made.then(|| self.tile_steps.vertices_per_side(coord.level))
+        made.then(|| self.sampled_per_side(coord.level))
     }
 
     /// Whether tile `coord` is one of the relief's own: no deeper than
@@ -1605,7 +1642,14 @@ mod tests {
     /// [`Outside::NoSuchTile`], nothing anywhere outside.
     #[test]
     fn outside_the_footprint_is_the_ellipsoid_then_nothing() {
-        let source = source();
+        // Declaring its sampling, so its tiles are cut: a source that
+        // declares none is read at the grid it declares and laid whole,
+        // which the second half of this test holds.
+        let plain = source();
+        let source = HeightfieldSource {
+            tile_steps: TileSteps::new(76, Vec::new(), Some(0.5)).expect("steps"),
+            ..source()
+        };
         let far = TileCoord::new(5, 3, 7);
         assert!(!source.covers(far));
         let far_deep = TileCoord::new(ELLIPSOID_LEVELS, 100, 200);
@@ -1643,6 +1687,16 @@ mod tests {
                 let n = DVec3::new(f64::from(n[0]), f64::from(n[1]), f64::from(n[2]));
                 assert!(n.dot(up) > 0.999, "{c:?} vertex {k}: {n:?}");
             }
+        }
+        // The same ground from a source that says nothing of its sampling:
+        // read at the 77 it declares, and laid as the 77 it is. A grid that
+        // does not close under halving is no grid to cut, and reading it
+        // denser to make one is what churned a view for two minutes.
+        for c in [far, far_deep] {
+            let mesh = decode(&plain.tile(c).expect("ellipsoid")).expect("a mesh");
+            let n = plain.sampled_per_side(c.level);
+            assert_eq!(n, plain.tile_steps.vertices_per_side(c.level), "{c:?}");
+            assert_eq!(mesh.vertex_count(), n * n, "{c:?}");
         }
         let beyond = TileCoord::new(ELLIPSOID_LEVELS + 1, 100, 200);
         assert!(source.tile(beyond).expect_err("none").is_absence());
@@ -1783,7 +1837,9 @@ mod tests {
     #[test]
     fn neighbours_of_a_declared_grid_share_their_edge_bit_for_bit() {
         let source = HeightfieldSource {
-            tile_steps: TileSteps::uniform(152),
+            // A relevé's declaration: 152 steps over data sampled every
+            // half metre, which is what lets a tile be read at 257.
+            tile_steps: TileSteps::new(152, Vec::new(), Some(0.5)).expect("steps"),
             ..source()
         };
         for level in [6u32, 11, 15] {

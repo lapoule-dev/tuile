@@ -351,8 +351,15 @@ impl TerrainSource for RgbTerrainSource {
     }
 
     fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
-        self.image_level(coord.level)
-            .map(|_| self.tile_steps.vertices_per_side(coord.level))
+        // The grid a tile is sampled at, which is what it is priced at:
+        // see `HeightfieldSource::vertices_per_side`.
+        self.image_level(coord.level).map(|_| {
+            crate::heightfield::sampled_vertices_per_side(
+                &self.tile_steps,
+                coord.level,
+                &self.simplify,
+            )
+        })
     }
 }
 

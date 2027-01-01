@@ -662,8 +662,15 @@ impl TerrainSource for SurveyTerrainSource {
     }
 
     fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
-        self.serves(coord)
-            .then(|| self.tile_steps.vertices_per_side(coord.level))
+        // The grid a tile is sampled at, which is what it is priced at:
+        // see `HeightfieldSource::vertices_per_side`.
+        self.serves(coord).then(|| {
+            crate::heightfield::sampled_vertices_per_side(
+                &self.tile_steps,
+                coord.level,
+                &self.simplify,
+            )
+        })
     }
 }
 
@@ -1126,7 +1133,11 @@ mod tests {
         // is read at 129 and one of 25 at 33. **That is more of the
         // service than the declaration asks for** — 2.8 times the pixels
         // at level 12 — and it is the price of cutting a tile at all.
-        for (level, declared, sampled) in [(12u32, 77usize, 129usize), (14, 25, 33)] {
+        // 50 m samples: a tile at level 12 is 4.9 km across and holds 97
+        // of them, short of the 129 the halving closes at, so it is read at
+        // the 77 it declares. A relevé of half-metre samples holds
+        // thousands and is read at 129 — the second half of this test.
+        for (level, declared, sampled) in [(12u32, 77usize, 77usize), (14, 25, 25)] {
             let coord = tile_at(level, 1.44, 43.6);
             assert_eq!(source.vertices_per_side(coord), Some(declared));
             assert_eq!(source.sampled_per_side(level), sampled, "level {level}");
@@ -1149,6 +1160,22 @@ mod tests {
             );
         }
         assert_eq!(source.vertices_per_side(tile_at(9, 1.44, 43.6)), None);
+
+        // The relevé's own declaration: 152 steps over half-metre samples.
+        // A tile at level 12 holds nearly ten thousand of them, so it is
+        // read at 257 — 2.8 times the pixels of the 153 it declares, which
+        // costs the service nothing and states the ground better.
+        source.tile_steps = TileSteps::new(152, Vec::new(), Some(0.5)).expect("steps");
+        for (level, declared, sampled) in [(12u32, 153usize, 257usize), (14, 153, 257)] {
+            let coord = tile_at(level, 1.44, 43.6);
+            assert_eq!(source.vertices_per_side(coord), Some(sampled));
+            assert_eq!(
+                source.tile_steps.vertices_per_side(level),
+                declared,
+                "level {level}"
+            );
+            assert_eq!(source.sampled_per_side(level), sampled, "level {level}");
+        }
     }
 
     /// **Neighbours agree.** Two tiles side by side ask for the same places
