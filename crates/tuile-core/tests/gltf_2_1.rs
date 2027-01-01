@@ -383,3 +383,175 @@ fn a_quantized_uv_set_is_read() {
         }
     }
 }
+
+/// Two triangles under two nodes, one of which `visible` marks.
+fn two_nodes(asset: serde_json::Value, second_visible: bool) -> Vec<u8> {
+    let (bin, idx_offset) = triangle_bin();
+    let json = serde_json::json!({
+        "asset": asset,
+        "scene": 0,
+        "scenes": [{ "nodes": [0, 1] }],
+        "nodes": [
+            { "mesh": 0 },
+            { "mesh": 0, "visible": second_visible,
+              "translation": [10.0, 0.0, 0.0] },
+        ],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
+    glb(&json, &bin)
+}
+
+/// An invisible node is not drawn — but only once the asset asks for 2.1.
+///
+/// `visible` is the one promoted feature that can *remove* coverage, and a
+/// hole in the ground is indistinguishable from a rendering fault. So it is
+/// gated strictly on `asset.minVersion`, unlike the encodings (quantization,
+/// WebP, texture-coordinate gaps), which can only turn missing ground into
+/// drawn ground and are read whatever the asset declares.
+///
+/// A glTF 2.0 file that carries a stray `visible: false` — from a producer
+/// that wrote the `KHR_node_visibility` property into the wrong place, say —
+/// therefore still draws, exactly as it does today.
+#[test]
+fn an_invisible_node_is_not_drawn_once_the_asset_asks_for_2_1() {
+    let both = decode(&two_nodes(asset_2_1(), true), &hints()).expect("decodes");
+    assert_eq!(both.meshes.len(), 2, "two visible nodes draw two meshes");
+
+    let hidden = decode(&two_nodes(asset_2_1(), false), &hints()).expect("decodes");
+    assert_eq!(
+        hidden.meshes.len(),
+        1,
+        "the invisible node is not drawn, the other still is"
+    );
+
+    // The same file without `minVersion`: 2.1 is not asked for, so the
+    // promoted property means nothing and nothing disappears.
+    let ungated = decode(
+        &two_nodes(serde_json::json!({ "version": "2.0" }), false),
+        &hints(),
+    )
+    .expect("decodes");
+    assert_eq!(
+        ungated.meshes.len(),
+        2,
+        "without minVersion, a stray `visible` takes no ground away"
+    );
+
+    // `version` alone is not `minVersion`: the promoted features gate on the
+    // minimum, and an asset that only bumps `version` has not asked for them.
+    let version_only = decode(
+        &two_nodes(serde_json::json!({ "version": "2.1" }), false),
+        &hints(),
+    )
+    .expect("decodes");
+    assert_eq!(
+        version_only.meshes.len(),
+        2,
+        "`version` alone does not turn on a promoted feature"
+    );
+}
+
+/// Visibility is inherited: a child of an invisible node is not drawn either.
+#[test]
+fn visibility_is_inherited_by_the_subtree() {
+    let (bin, idx_offset) = triangle_bin();
+    let json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [
+            { "visible": false, "children": [1] },
+            { "mesh": 0 },
+        ],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0 },
+            "indices": 1,
+        }]}],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        ],
+    });
+    let content = decode(&glb(&json, &bin), &hints()).expect("decodes");
+    assert!(
+        content.meshes.is_empty(),
+        "a visible child of an invisible parent is not drawn"
+    );
+}
+
+/// The UV set read is the one the material asks for, not set 0.
+///
+/// glTF has always let a material name another set through `texCoord`, and
+/// glTF 2.1 lets the indices have gaps, so set 0 need not exist at all. The
+/// decode read set 0 regardless, which gave an untextured surface wherever a
+/// producer used `TEXCOORD_1` — and, with a gap, no UVs at all.
+#[test]
+fn the_uv_set_read_is_the_one_the_material_asks_for() {
+    // TEXCOORD_1 only: index 0 is absent, which 2.1 allows.
+    let uv: Vec<u8> = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let (mut bin, idx_offset) = triangle_bin();
+    let uv_offset = bin.len();
+    bin.extend_from_slice(&uv);
+
+    let json = serde_json::json!({
+        "asset": asset_2_1(),
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0, "TEXCOORD_1": 2 },
+            "indices": 1,
+            "material": 0,
+        }]}],
+        // The texture has to be there. A material naming one the document
+        // does not hold names no texture at all -- the crate answers `None`
+        // rather than panicking, since the fork's dangling-index fix -- and
+        // then there is no `texCoord` to read, which is not what this test is
+        // about.
+        "images": [{ "uri": "colour.png" }],
+        "textures": [{ "source": 0 }],
+        "materials": [{
+            "pbrMetallicRoughness": {
+                "baseColorTexture": { "index": 0, "texCoord": 1 },
+            },
+        }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": uv_offset, "byteLength": uv.len() },
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" },
+        ],
+    });
+
+    let content = decode(&glb(&json, &bin), &hints()).expect("decodes");
+    let uvs = content.meshes[0]
+        .uvs
+        .as_ref()
+        .expect("the set the material names is read, though it is not set 0");
+    assert_eq!(uvs, &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+}
