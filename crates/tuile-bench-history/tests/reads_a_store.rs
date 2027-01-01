@@ -199,6 +199,9 @@ struct Held {
     /// Reads that asked for no range at all: a download. The history makes
     /// none, and the test says so rather than leaving it to a byte count.
     unranged: AtomicU64,
+    /// Ranged reads made, whatever they asked for. What turned a strip from
+    /// two minutes into two seconds was this number, not the bytes.
+    ranged: AtomicU64,
 }
 
 /// A store that answers the three requests the history makes of it, and
@@ -214,6 +217,7 @@ async fn fake_store(objects: BTreeMap<String, Vec<u8>>, bucket_name: &str) -> Fa
         prefix: format!("/{bucket_name}/"),
         served: AtomicU64::new(0),
         unranged: AtomicU64::new(0),
+        ranged: AtomicU64::new(0),
     });
     let app = axum::Router::new()
         .fallback(axum::routing::any(answer))
@@ -302,6 +306,7 @@ async fn answer(
     };
     let to = to.min(bytes.len().saturating_sub(1));
     let slice = bytes.get(from..=to).unwrap_or_default().to_vec();
+    held.ranged.fetch_add(1, Ordering::Relaxed);
     held.served.fetch_add(slice.len() as u64, Ordering::Relaxed);
     (StatusCode::PARTIAL_CONTENT, slice).into_response()
 }
@@ -443,4 +448,47 @@ async fn a_session_without_its_manifest_is_not_a_run_yet() {
         .expect("the corner");
     assert_eq!(corner.runs(), 0);
     assert!(corner.versions.is_empty(), "no empty row is shown");
+}
+
+/// A session's summary section is read in windows, not one request per record.
+///
+/// This is the one measurement that decided whether any of this is usable.
+/// The sans-io summary reader asks for what it needs record by record — the
+/// footer, a channel, a schema, one chunk index, the next — and served a
+/// request apiece against a store a fifth of a second away, a real 161-frame
+/// run took **110 seconds** to answer one strip, and a second run took over
+/// six minutes. The bytes were never the cost: a few hundred kilobytes. The
+/// waiting was.
+///
+/// So the test is on the count of requests, not on a duration: a duration here
+/// would measure this machine's network and tell nobody anything. A session
+/// whose summary is read in a handful of reads is fast everywhere; one read
+/// per record is slow everywhere.
+#[tokio::test]
+async fn the_summary_section_is_read_in_windows_not_record_by_record() {
+    let key = format!("runs/viewer/ground/{SCENARIO}/{DIGEST}/{BEFORE}/r1/session.mcap");
+    let session = session("r1", "an L4", "aa11bb22", 1.0, true);
+    let bytes = session.len() as u64;
+    let objects = BTreeMap::from([(key.clone(), session)]);
+    let fake = fake_store(objects, "bench").await;
+    let store = store_of(&fake);
+
+    let summary = tuile_bench_history::session::summary(&store, &key, bytes)
+        .await
+        .expect("the summary");
+    assert!(
+        summary.stats.is_some(),
+        "the whole summary section was read, not a piece of it"
+    );
+
+    // Four: the reader seeks to the tail for the footer, then to the section
+    // itself, and a window swallows the rest. The number is generous on
+    // purpose — what it rules out is one request per record, which for this
+    // session is over a hundred and for a real one is hundreds.
+    let reads = fake.held.ranged.load(Ordering::Relaxed);
+    assert!(
+        reads <= 4,
+        "the summary section took {reads} ranged reads: it is being read record by record"
+    );
+    assert_eq!(fake.held.unranged.load(Ordering::Relaxed), 0);
 }
