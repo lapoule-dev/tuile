@@ -21,6 +21,7 @@ mod disc_seen;
 mod earth_from_far_measure;
 mod frame_light;
 mod moon_seen;
+mod night_ground_printed;
 mod night_lights;
 mod refraction_field;
 mod sky_view_passes;
