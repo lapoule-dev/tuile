@@ -41,7 +41,7 @@ pub(crate) fn init_tracing(quiet: bool) {
         .init();
 }
 
-pub(crate) use crate::host::{IMAGERY_COMPRESSION_KEY, LIGHTING_KEY, SEA_KEY};
+pub(crate) use crate::host::{IMAGERY_COMPRESSION_KEY, LENS_KEY, LIGHTING_KEY, SEA_KEY};
 
 /// How the imagery is held on the GPU: what `--imagery-compression` said,
 /// else what the person chose in the system's settings page for the
@@ -182,6 +182,24 @@ pub(crate) fn sea(
     Ok(crate::sea::chosen(flag.or(page), || kept))
 }
 
+/// The camera's lens: what the flag said (`--lens`), else the phone's
+/// settings page, else what the person last racked to (`kept`), else the
+/// globe's own field of view — which is what every session framed before
+/// lenses existed (L-4 of `docs/24-camera-lens.md`).
+pub(crate) fn lens(
+    flag: Option<crate::lens::Lens>,
+    host: &dyn crate::host::Host,
+    kept: impl FnOnce() -> Option<crate::lens::Lens>,
+) -> Result<crate::lens::Lens, String> {
+    let page = host
+        .setting(LENS_KEY)
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| crate::lens::Lens::named(&v))
+        .transpose()
+        .map_err(|why| format!("the setting {LENS_KEY:?}: {why}"))?;
+    Ok(crate::lens::chosen(flag.or(page), kept()))
+}
+
 /// Whether a catalogue's survey terrains — the national LiDAR models — are
 /// laid over the globe: the phone's settings switch, else what the person
 /// last chose in the menu (`kept`), else **off**, which is what this costs
@@ -217,6 +235,9 @@ pub(crate) struct Scene {
     pub encode_level: u32,
     pub lighting: crate::lighting::Lighting,
     pub sea: crate::sea::Sea,
+    /// The camera's lens: its focal length is the field of view the session
+    /// opens at (`crate::lens`).
+    pub lens: crate::lens::Lens,
     pub clock: tuile_atmosphere::ClockSettings,
     pub air: tuile_atmosphere::AirTuning,
     pub compensation_ev: Option<tuile_scene::Expr<f64>>,
@@ -231,6 +252,7 @@ pub(crate) struct SceneFlags {
     pub encode_level: Option<u32>,
     pub lighting: Option<crate::lighting::Lighting>,
     pub sea: Option<crate::sea::Sea>,
+    pub lens: Option<crate::lens::Lens>,
     pub clock: tuile_atmosphere::ClockSettings,
     /// The scene `--scene` opened: its air and look over the environment's
     /// tuning ([`crate::scene::Opened::air`]).
@@ -243,6 +265,7 @@ pub(crate) struct Kept {
     pub compression: Option<tuile_wgpu::ImageryCompression>,
     pub lighting: Option<crate::lighting::Lighting>,
     pub sea: Option<crate::sea::Sea>,
+    pub lens: Option<crate::lens::Lens>,
 }
 
 impl Kept {
@@ -252,6 +275,7 @@ impl Kept {
             compression: super::compression_kept(),
             lighting: super::lighting_kept(),
             sea: super::sea_kept(),
+            lens: super::lens_kept(),
         }
     }
 }
@@ -274,6 +298,7 @@ pub(crate) fn scene(
         encode_level: imagery_encode_level(flags.encode_level, host)?,
         lighting: lighting(flags.lighting, host, || kept.lighting)?,
         sea: sea(flags.sea, host, || kept.sea)?,
+        lens: lens(flags.lens, host, || kept.lens)?,
         clock: clock_in(flags.clock, env).map_err(|e| e.to_string())?,
         air,
         played: flags.scene.as_ref().and_then(|scene| scene.played.clone()),
@@ -365,6 +390,7 @@ mod tests {
             compression: Some(ImageryCompression::Auto),
             lighting: Some(crate::lighting::Lighting::On),
             sea: Some(crate::sea::Sea::default().turned(true)),
+            lens: Some(crate::lens::Lens::default().at_focal_mm(85.0)),
         };
         let none = |_: &str| None;
         let from = |flags: SceneFlags, kept: &Kept| scene(flags, &Page(None), kept, &none).unwrap();

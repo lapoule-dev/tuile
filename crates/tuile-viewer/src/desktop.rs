@@ -445,9 +445,9 @@ mod system {
         }
     }
 
-    /// Takes a script's `set wireframe to …` / `set frozen to …`: the selector
-    /// says which, the value is a number, and what comes of it is a command on
-    /// the queue like any other.
+    /// Takes a script's `set wireframe to …`, `set frozen to …`,
+    /// `set imagery to …` or `set focal length to …`: the selector says
+    /// which, and what comes of it is a command on the queue like any other.
     extern "C-unwind" fn set(_app: &AnyObject, setter: Sel, value: *mut AnyObject) {
         if value.is_null() {
             return;
@@ -462,8 +462,20 @@ mod system {
             send(Request::Imagery(name.to_string()));
             return;
         }
-        // SAFETY: the dictionary types both properties `boolean`, so the
-        // runtime hands over a number; `boolValue` is a plain read.
+        if setter.name().to_bytes() == b"setFocalLength:" {
+            // SAFETY: the dictionary types this property `real`, so the
+            // runtime hands over a number; `doubleValue` is a plain read.
+            let mm: f64 = unsafe { msg_send![value, doubleValue] };
+            // The range is the lens's own, not this glue's: a focal length
+            // outside it is held at the end (`tuile_camera::optics`).
+            send(Request::Do(Command::Lens(
+                crate::lens::Lens::default().at_focal_mm(mm),
+            )));
+            return;
+        }
+        // SAFETY: the dictionary types the rest of the settable properties
+        // `boolean`, so the runtime hands over a number; `boolValue` is a
+        // plain read.
         let on: bool = unsafe { msg_send![value, boolValue] };
         match setter.name().to_bytes() {
             b"setWireframe:" => send(Request::Do(Command::Wireframe(on))),

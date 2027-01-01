@@ -387,6 +387,23 @@ impl ViewState {
         &self.frustum
     }
 
+    /// **L-8** — whether this view holds any part of `volume`
+    /// (`docs/24-camera-lens.md`).
+    ///
+    /// The *view* decides what it sees, not its frustum, because a view's
+    /// field is not always a frustum: a radial projection's field is a cone,
+    /// and four planes through the eye cannot bound a field wider than 180°
+    /// at all. Asking the view is what lets the shape change in one place.
+    ///
+    /// For a rectilinear view this is exactly the
+    /// `volume.intersects_frustum(view.frustum())` it replaced — bit for
+    /// bit, by test. Conservative in every shape: `false` only when the
+    /// volume is certainly outside. It says nothing about the planet
+    /// standing in the way, which is the [`Occluder`]'s own question.
+    pub fn sees(&self, volume: &crate::math::BoundingVolume) -> bool {
+        volume.intersects_frustum(&self.frustum)
+    }
+
     /// The view's up, normalized.
     pub fn up(&self) -> DVec3 {
         self.up
@@ -1358,7 +1375,7 @@ fn sort_views(
         bits &= bits - 1;
         let v = &views[j];
         *tests += 1;
-        let seen = (!config.cull || props.bounding_volume.intersects_frustum(v.frustum()))
+        let seen = (!config.cull || v.sees(&props.bounding_volume))
             && !scene
                 .occluder
                 .is_some_and(|o| o.hides(&props.bounding_volume, v.position()));
@@ -1496,7 +1513,7 @@ impl Ahead<'_> {
             let k = bits.trailing_zeros() as usize;
             bits &= bits - 1;
             self.needs.tests += 1;
-            if scene.config.cull && !volume.intersects_frustum(self.envelopes[k].wide.frustum()) {
+            if scene.config.cull && !self.envelopes[k].wide.sees(volume) {
                 continue;
             }
             let hidden = scene.occluder.is_some_and(|o| {
@@ -2229,7 +2246,7 @@ fn visit(
     // passes through the planet and comes out the other side, so the far
     // hemisphere is *inside* it and passes the first test. See [`Occluder`].
     let sees = |v: &ViewState| {
-        props.bounding_volume.intersects_frustum(v.frustum())
+        v.sees(&props.bounding_volume)
             && !occluder.is_some_and(|o| o.hides(&props.bounding_volume, v.position()))
     };
     if config.cull && !views.iter().any(sees) {
@@ -5962,3 +5979,7 @@ mod widening_tests {
         assert!(!plain.contains("widened"), "{plain}");
     }
 }
+
+#[cfg(test)]
+#[path = "lens_tests.rs"]
+mod lens_tests;

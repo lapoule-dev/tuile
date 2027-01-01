@@ -503,6 +503,34 @@ pub(crate) fn sea_kept(name: &str) -> Option<crate::sea::Sea> {
         .and_then(|text| crate::sea::Sea::named(&text).ok())
 }
 
+/// Where the lens a person racked to is kept for the next session of the
+/// viewer named `name`.
+fn lens_key(name: &str) -> String {
+    format!("tuile-viewer/lens/{name}")
+}
+
+/// Keeps `lens` for the next session; the default — the globe's own field —
+/// forgets it.
+pub(crate) fn keep_lens(lens: crate::lens::Lens) {
+    let Some(storage) = storage() else {
+        return;
+    };
+    let key = lens_key(&name());
+    let _ = if lens.is_default() {
+        storage.remove_item(&key)
+    } else {
+        storage.set_item(&key, &lens.name())
+    };
+}
+
+/// The lens the last session of the viewer named `name` left, if it left one
+/// that reads as one.
+pub(crate) fn lens_kept(name: &str) -> Option<crate::lens::Lens> {
+    storage()
+        .and_then(|s| s.get_item(&lens_key(name)).ok().flatten())
+        .and_then(|text| crate::lens::Lens::named(&text).ok())
+}
+
 /// Where the survey terrain a person chose is kept for the next session of
 /// the viewer named `name`.
 fn survey_terrain_key(name: &str) -> String {

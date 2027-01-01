@@ -28,6 +28,9 @@ pub(super) struct Page {
     /// of the catalogue that covers, off is none — a phone's page is one
     /// switch, and the LiDAR menu is where they are chosen one at a time.
     survey_terrain: Option<bool>,
+    /// The camera's lens, as the page keeps it (`crate::lens`): a focal
+    /// length, which is the field of view in other units.
+    lens: Option<crate::lens::Lens>,
 }
 
 impl Page {
@@ -47,6 +50,7 @@ impl Page {
             survey_terrain: said(crate::host::SURVEY_TERRAIN_KEY)
                 .and_then(|v| SurveyTerrain::named(&v).ok())
                 .map(|chosen| chosen.is_on()),
+            lens: said(crate::host::LENS_KEY).and_then(|v| crate::lens::Lens::named(&v).ok()),
         }
     }
 
@@ -78,11 +82,18 @@ impl Page {
                     crate::steer::SurveyAsk::Off
                 })
             });
+        // The lens takes hold at once, unlike the survey terrain: a focal
+        // length is the field of view, and nothing was composed with it.
+        let lens = self
+            .lens
+            .filter(|_| self.lens != before.lens)
+            .map(Command::Lens);
         lighting
             .into_iter()
             .chain(compression)
             .chain(sea)
             .chain(survey_terrain)
+            .chain(lens)
             .collect()
     }
 }

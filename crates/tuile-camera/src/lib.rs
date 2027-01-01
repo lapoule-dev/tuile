@@ -5,6 +5,7 @@
 
 pub mod forecast;
 pub mod inertia;
+pub mod optics;
 pub mod path;
 pub mod predict;
 
@@ -79,9 +80,13 @@ fn wrap_angle(radians: f64) -> f64 {
 /// visibly at heights where the real horizon is nearly flat, and the globe reads
 /// as a small ball rather than as a planet.
 ///
-/// 35° is around a 60 mm lens — slightly long, which is what aerial and
+/// 35° vertical is a **38 mm** lens on the 35 mm still frame
+/// ([`optics::focal_mm`], and L-1 of `docs/24-camera-lens.md`: a focal
+/// length is read against the frame's *height*, because `fovy` is vertical).
+/// Its horizontal field is a 57 mm's, which is where this comment's earlier
+/// "around a 60 mm" came from — slightly long, which is what aerial and
 /// satellite imagery is shot at and therefore what the eye expects of this
-/// subject.
+/// subject. Nothing about the default moved; only its name is now exact.
 ///
 /// Not free: the imagery detail target goes as `tan(fovy / 2)`, so narrowing the
 /// lens asks for **sharper** imagery over a smaller area. Anything that changes
@@ -173,6 +178,30 @@ impl GlobeCamera {
         let straight_down = pitch > 0.0 && direction.cross(up).length_squared() < 1e-12;
         let hint = if straight_down { horizontal } else { up };
         Self::from_dir(position, direction, hint, fovy)
+    }
+
+    /// **L-1** — this camera's focal length, in millimetres on the 35 mm
+    /// still frame (`docs/24-camera-lens.md`).
+    ///
+    /// There is no focal length stored beside `fovy`: a focal length and a
+    /// field of view are one quantity in two units, and this is the
+    /// conversion. Read it on another frame with
+    /// [`crate::optics::focal_mm_of_fovy`].
+    pub fn focal_mm(&self) -> f64 {
+        crate::optics::focal_mm(self.fovy)
+    }
+
+    /// The same camera at `focal_mm` millimetres on the 35 mm still frame:
+    /// the pose is untouched, the field of view follows the focal length
+    /// (L-1), clamped to [`crate::optics::MIN_FOCAL_MM`] …
+    /// [`crate::optics::MAX_FOCAL_MM`].
+    ///
+    /// Everything downstream — the screen-space error, the frustum, the
+    /// projection a renderer draws with — follows from `fovy`, so a focal
+    /// change needs nothing else propagated (L-2).
+    pub fn with_focal_mm(mut self, focal_mm: f64) -> Self {
+        self.fovy = crate::optics::fovy_of_focal_mm(focal_mm, crate::optics::Frame::STILL_35MM);
+        self
     }
 
     pub fn right(&self) -> DVec3 {
@@ -1058,6 +1087,27 @@ impl CameraController {
         self.target = cam;
         self.camera = cam;
         self.lifted_from = None;
+    }
+
+    /// The lens racked to a vertical field of view, radians — a focal
+    /// length in other units (L-1 of `docs/24-camera-lens.md`).
+    ///
+    /// Takes effect on the frame it is called in, on the live camera and on
+    /// the target alike: a field of view is not a place and there is nothing
+    /// to ease toward, so a rack under a person's hand follows the hand.
+    /// `update` copies the target's field onto the live camera anyway; this
+    /// is what makes it true of a driven camera too, which `update` leaves
+    /// alone.
+    ///
+    /// Nothing else is propagated: the frustum, the screen-space error and
+    /// the projection a renderer draws with are all derived from `fovy`
+    /// (L-2).
+    pub fn set_fovy(&mut self, fovy: f64) {
+        if !(fovy.is_finite() && fovy > 0.0 && fovy < std::f64::consts::PI) {
+            return;
+        }
+        self.camera.fovy = fovy;
+        self.target.fovy = fovy;
     }
 
     /// Eases the live camera toward the gesture target — call once per frame

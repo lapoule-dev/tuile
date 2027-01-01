@@ -20,8 +20,8 @@ use tuile_extension::{
 };
 use tuile_terrain::{GeoRect, HeightfieldSource, Heights, LayerJson, TerrainSource};
 use tuile_viewer::offscreen::{
-    AdapterChoice, ClockSettings, ImageryCompression, Lighting, OffscreenStart, OffscreenViewer,
-    Sea, View,
+    AdapterChoice, ClockSettings, ImageryCompression, Lens, Lighting, OffscreenStart,
+    OffscreenViewer, Sea, View,
 };
 use tuile_viewer::{control::Refused, Identity, ImageryChoice, Sources, TerrainChoice, ViewerHost};
 
@@ -176,6 +176,9 @@ fn viewer(store: &std::path::Path, passes: bool) -> Option<OffscreenViewer> {
         adapter: AdapterChoice::Preferred,
         lighting: Lighting::On,
         sea: Sea::default(),
+        // The globe's own field: a render names what it frames, and a
+        // lens is the one thing these tests are not about.
+        lens: Lens::default(),
         clock: ClockSettings {
             // 2026-06-21T11:20:00Z, held.
             start: tuile_atmosphere::Start::At(1_782_040_800.0),

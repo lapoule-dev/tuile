@@ -23,7 +23,7 @@ use tuile_terrain::{
     GeoRect, HeightfieldSource, Heights, LayerJson, TerrainSource, TerrainSourceError, TileCoord,
 };
 use tuile_viewer::offscreen::{
-    AdapterChoice, Chosen, ClockSettings, ImageryCompression, Lighting, OffscreenStart,
+    AdapterChoice, Chosen, ClockSettings, ImageryCompression, Lens, Lighting, OffscreenStart,
     OffscreenViewer, Sea, SeaShown, View,
 };
 use tuile_viewer::{control::Refused, Identity, ImageryChoice, Sources, TerrainChoice, ViewerHost};
@@ -159,6 +159,9 @@ fn viewer(ground: Ground, store: &std::path::Path) -> Option<OffscreenViewer> {
         adapter: AdapterChoice::Preferred,
         lighting: Lighting::Off,
         sea: Sea::default(),
+        // The globe's own field: a render names what it frames, and a
+        // lens is the one thing these tests are not about.
+        lens: Lens::default(),
         // The scene's clock is stopped: the sky, turned by its own second or
         // two, is drawn again over a view at rest, and only the sea is asked
         // about here.

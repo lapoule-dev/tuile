@@ -1715,8 +1715,8 @@ impl State {
             // What only casts into the view is drawn in the sun's map, which
             // has no picture: it asks for none past the coarsest. So does
             // ground a casting view brought in, of the camera beside it.
-            let dressed = v.casts().is_none()
-                && !(beside_casters && !props.bounding_volume.intersects_frustum(v.frustum()));
+            let dressed =
+                v.casts().is_none() && !(beside_casters && !v.sees(&props.bounding_volume));
             if let Some(reach) = reach.as_ref().filter(|_| dressed) {
                 // A texel seen obliquely covers fewer pixels. The angle is
                 // the view ray's against the globe's up at the tile, eased by

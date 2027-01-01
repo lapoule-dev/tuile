@@ -192,7 +192,7 @@ pub(crate) enum Value {
     not(all(target_os = "macos", feature = "application")),
     allow(dead_code)
 )]
-pub(crate) const PROPERTIES: [(&str, Kind, bool); 20] = [
+pub(crate) const PROPERTIES: [(&str, Kind, bool); 21] = [
     ("longitude", Kind::Real, false),
     ("latitude", Kind::Real, false),
     ("altitude", Kind::Real, false),
@@ -203,6 +203,11 @@ pub(crate) const PROPERTIES: [(&str, Kind, bool); 20] = [
     ("targetHeight", Kind::Real, false),
     ("range", Kind::Real, false),
     ("fieldOfView", Kind::Real, false),
+    // The same quantity in the units a lens is named in (L-1 of
+    // `docs/24-camera-lens.md`): a focal length in millimetres on the 35 mm
+    // still frame. The one property of the camera a script may **set**, so
+    // that a framing can be reproduced — `set focal length to 85`.
+    ("focalLength", Kind::Real, true),
     ("viewWidth", Kind::Integer, false),
     ("viewHeight", Kind::Integer, false),
     ("wireframe", Kind::Flag, true),
@@ -247,6 +252,7 @@ pub(crate) fn property(s: &Snapshot, key: &str) -> Option<Value> {
         "targetHeight" => of_target(|t, _| t.height, false),
         "range" => of_target(|_, range| range, false),
         "fieldOfView" => Value::Real(s.field_of_view),
+        "focalLength" => Value::Real(tuile_camera::optics::focal_mm(s.field_of_view.to_radians())),
         "viewWidth" => Value::Integer(i64::from(s.size.0)),
         "viewHeight" => Value::Integer(i64::from(s.size.1)),
         "wireframe" => Value::Flag(s.wireframe),
