@@ -571,7 +571,7 @@ pub(super) fn probes() -> Vec<Probe> {
         followed("0", ""),
         course("{ ref: walk }", "500"),
     );
-    add("CourseArgs.of", "", course("{ ref: walk }", "500"), course(&format!("{{ timed: {{ of: {{ line: [[6.8, 45.8, 1000], [6.7, 45.7, 1000]] }}, stops: [[0, 0], [1, 10]] }} }}"), "500"));
+    add("CourseArgs.of", "", course("{ ref: walk }", "500"), course("{ timed: { of: { line: [[6.8, 45.8, 1000], [6.7, 45.7, 1000]] }, stops: [[0, 0], [1, 10]] } }", "500"));
     add(
         "CourseArgs.over_m",
         "",
