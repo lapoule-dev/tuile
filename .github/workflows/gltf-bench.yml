@@ -3,26 +3,30 @@
 #
 # What decoding a glTF tile costs, stage by stage.
 #
-# On demand, on a push to main that touched the decode, and on a pull request
-# that asks for it by carrying the `bench` label. Not on every pull request: a
-# benchmark is minutes of a runner, and a number from a runner under other load
-# compares to nothing.
+# On demand on a branch, and on every push to main that touched the decode.
+# Never on a pull request of its own accord, as `gpu-tests` and `budget-sim`
+# are never: a benchmark is minutes of a runner, and a job that triggers on
+# every pull request only to skip itself leaves an empty run in every pull
+# request's list, which teaches a reader nothing and hides the runs that did
+# measure something.
 #
-# The label is the ask. A pull request that changes what decoding costs adds
-# `bench`, and every push to it from then on is measured; one that does not,
-# is not. That is also why there is no separate switch: the label a pull
-# request already carries for navigation is the one that runs this.
+# A branch that changes what decoding costs asks for it:
 #
-# Reading it: on a pull request the job measures the base and the head in one
-# run, on one runner, and prints Criterion's own change figure per stage. Never
-# compare two runs: the hardware behind `ubuntu-latest` varies by more than
-# anything worth optimising. Never quote a figure from a laptop.
+#     gh workflow run gltf-bench.yml --ref <branch>
+#
+# and links the run in its pull request, which is what the repository already
+# asks for the GPU tests and the budget's simulation.
+#
+# Reading it: the job measures two revisions in one run, on one runner, and
+# prints Criterion's own change figure per stage -- the base being the pull
+# request's base on a pull request, and what the branch left main at
+# (`git merge-base`) when it was asked for by hand. Never compare two runs:
+# the hardware behind `ubuntu-latest` varies by more than anything worth
+# optimising. Never quote a figure from a laptop.
 name: gltf decode bench
 
 on:
   workflow_dispatch:
-  pull_request:
-    types: [labeled, synchronize, reopened]
   push:
     branches: [main]
     paths:
@@ -41,10 +45,6 @@ concurrency:
 
 jobs:
   bench:
-    # On a pull request, only one that asked.
-    if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'bench')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -68,12 +68,27 @@ jobs:
       # name, the head is measured against it, and it prints the change per
       # benchmark with a p-value. Same runner, same toolchain, same binary
       # layout.
+      # What this revision is measured against: the pull request's base where
+      # there is one, and otherwise what the branch left main at. A push to
+      # main has nothing to compare against and measures itself alone.
       - name: the base
-        if: github.event_name == 'pull_request'
+        if: github.ref != 'refs/heads/main'
         run: |
-          git fetch --no-tags --depth=2 origin \
-            '${{ github.event.pull_request.base.sha }}'
-          git checkout --detach '${{ github.event.pull_request.base.sha }}'
+          if [ -n '${{ github.event.pull_request.base.sha }}' ]; then
+            base='${{ github.event.pull_request.base.sha }}'
+            git fetch --no-tags --depth=2 origin "$base"
+          else
+            git fetch --no-tags origin main
+            base="$(git merge-base origin/main HEAD)"
+            echo "the branch left main at $base"
+          fi
+          echo "BASE_SHA=$base" >> "$GITHUB_ENV"
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then
+            echo "this revision is main's own: nothing to compare against"
+            echo "NO_BASE=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          git checkout --detach "$base"
           if ! cargo metadata --format-version 1 --no-deps \
               | grep -q '"name":"gltf_decode"'; then
             echo "the base has no gltf_decode bench: nothing to compare against"
@@ -85,8 +100,7 @@ jobs:
       - name: the head, against the base
         run: |
           git checkout --detach '${{ github.sha }}'
-          if [ "${{ github.event_name }}" = 'pull_request' ] \
-              && [ -z "${NO_BASE:-}" ]; then
+          if [ -n "${BASE_SHA:-}" ] && [ -z "${NO_BASE:-}" ]; then
             cargo bench -p tuile-core --bench gltf_decode -- \
               --noplot --baseline base > /tmp/gltf-bench.log 2>&1 || status=$?
           else
