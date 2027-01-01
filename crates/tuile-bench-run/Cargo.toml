@@ -15,11 +15,16 @@ autotests = false
 workspace = true
 
 [features]
-# rav1e's own assembly in the software encoder. On a machine whose card's
-# encoder is not bound yet (Linux, lot L10) the capture goes through rav1e,
-# and without this it is what fills the readback buffer and makes a run
-# invalid. Off by default: it is no longer Rust alone.
+# rav1e's own assembly in the software encoder, for `--encoder software` and
+# for a build with no hardware encoder: without it a capture at a run's size
+# fills the readback buffer and makes the run invalid. Off by default: it is
+# no longer Rust alone.
 asm = ["tuile-film-native/asm"]
+# An NVIDIA card's encoder: H.264 in hardware on Linux, and what `auto` then
+# picks there. Linking needs the driver's libraries.
+nvenc = ["tuile-film-native/nvenc"]
+# The same, for `cargo check` on a machine with no driver.
+nvenc-check = ["nvenc", "tuile-film-native/nvenc-check"]
 
 # A tool, never linked by a renderer and by nothing else: it joins the viewer
 # to the film's encoders, so that neither depends on the other, and keeps
@@ -39,6 +44,9 @@ tuile-wgpu = { version = "0.22.0", path = "../tuile-wgpu" }
 async-trait = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 mcap = { version = "0.25", default-features = false }
+# The session's protobuf: messages built from their descriptors, which the
+# file embeds.
+prost-reflect = { version = "0.16", features = ["serde"] }
 rand = "0.9"
 serde_json = { workspace = true }
 sha2 = "0.11"
@@ -48,6 +56,10 @@ url = { workspace = true }
 # The Mac's own encoder.
 [target.'cfg(target_os = "macos")'.dependencies]
 tuile-film-native = { version = "0.22.0", path = "../tuile-film-native", features = ["videotoolbox"] }
+
+[build-dependencies]
+# protoc, in Rust.
+protox = "0.9"
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -42,7 +42,8 @@ use tuile_terrain::{HttpTerrainSource, LayerJson, TerrainSource};
 use tuile_viewer::control::{CaptureVerdict, Headless, Pace, Pictures, Start, TopicsOptions};
 use tuile_viewer::embed::{Identity, ImageryChoice, Sources, TerrainChoice, ViewerHost};
 
-use crate::capture::{EncodeSettings, Encoder};
+use crate::capture::{agree, EncodeSettings, Encoder};
+use crate::proto;
 use crate::session::{self, Additions, Record, Topic};
 
 /// The manifest's metadata record (§3.3).
@@ -51,22 +52,6 @@ pub const MANIFEST: &str = "tuile.bench.manifest";
 pub const MANIFEST_SCHEMA: u32 = 1;
 /// The corridor server's requests (§3.4).
 pub const REQUESTS_TOPIC: &str = "/server/requests";
-const REQUESTS_SCHEMA: &str = "tuile.ServerRequest";
-const REQUESTS_JSON_SCHEMA: &str = r#"{
-  "type": "object",
-  "description": "one request the corridor server answered: see tuile_bench::server::ServerRequest; times in microseconds after the run's wall origin",
-  "properties": {
-    "route": {"type": "string"}, "layer": {"type": ["string", "null"]},
-    "level": {"type": ["integer", "null"]}, "x": {"type": ["integer", "null"]}, "y": {"type": ["integer", "null"]},
-    "status": {"type": "integer"}, "outside": {"type": "boolean"}, "incomplete": {"type": "boolean"},
-    "unknown_route": {"type": "boolean"}, "arrived_us": {"type": "integer"},
-    "first_byte_us": {"type": ["integer", "null"]}, "last_byte_us": {"type": ["integer", "null"]},
-    "bytes": {"type": "integer"}, "bytes_sent": {"type": "integer"}, "latency_us": {"type": "integer"},
-    "queue_wait_us": {"type": "integer"}, "link_wait_us": {"type": "integer"},
-    "identity": {"type": ["string", "null"], "description": "what the source says this tile is: a service's version, or the digest of the bytes answered; null for a tile of an archive and for a miss"}
-  },
-  "required": ["route", "status", "arrived_us", "bytes", "latency_us"]
-}"#;
 
 /// The viewport drawn when the scenario states none.
 pub const DEFAULT_VIEWPORT: [u32; 2] = [1280, 720];
@@ -404,6 +389,16 @@ pub fn run(options: &RunOptions) -> Result<Stored, String> {
             reasons.push(reason);
         }
     }
+    let encoder = flown.report.as_ref().map_or_else(
+        || vec!["the encoder gave no report".to_owned()],
+        |report| agree(report, &flown.verdict),
+    );
+    for why in &encoder {
+        eprintln!("{why}");
+    }
+    if !encoder.is_empty() {
+        reasons.push("encoder_failed");
+    }
     let mut unevaluated: Vec<&'static str> = flown.verdict.unevaluated.clone();
     // Read by the checker from `/budget/dropped` (L8).
     if !unevaluated.contains(&"topics_dropped") {
@@ -530,15 +525,13 @@ pub fn requests_topic(requests: &[ServerRequest]) -> Result<Topic, String> {
     let messages = requests
         .iter()
         .map(|r| {
-            serde_json::to_vec(r)
-                .map(|data| (r.arrived_us.saturating_mul(1000), data))
-                .map_err(|e| e.to_string())
+            let json = serde_json::to_vec(r).map_err(|e| e.to_string())?;
+            let data = proto::encode(proto::message_of(REQUESTS_TOPIC), &json)?;
+            Ok((r.arrived_us.saturating_mul(1000), data))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(Topic {
         topic: REQUESTS_TOPIC.to_owned(),
-        schema: REQUESTS_SCHEMA.to_owned(),
-        json_schema: REQUESTS_JSON_SCHEMA.to_owned(),
         messages,
     })
 }
@@ -870,7 +863,7 @@ mod tests {
         assert_eq!(topic.topic, REQUESTS_TOPIC);
         assert_eq!(topic.messages.len(), 1);
         assert_eq!(topic.messages[0].0, 1_500_000);
-        let back: Value = serde_json::from_slice(&topic.messages[0].1).expect("json");
+        let back = proto::decode("tuile.ServerRequest", &topic.messages[0].1).expect("decodes");
         assert_eq!(back["route"], "terrain");
         assert_eq!(back["arrived_us"], 1500);
         assert_eq!(back["identity"], "a-version-the-service-stated");

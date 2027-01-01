@@ -90,6 +90,7 @@ pmtiles = { version = "^0.24", default-features = false, features = ["iter-async
 pollster = { workspace = true }
 portable-pty = { version = "^0.9.0" }
 proptest = { workspace = true, default-features = false, features = ["std"] }
+prost-reflect = { version = "^0.16", features = ["serde"] }
 rand = { version = "^0.9" }
 ratatui = { version = "^0.30.2", default-features = false, features = ["crossterm", "unstable-backend-writer"] }
 ratatui-image = { version = "^11.1.0", default-features = false, features = ["crossterm"] }

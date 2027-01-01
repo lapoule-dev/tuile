@@ -99,6 +99,10 @@ pub enum Rate {
     Quality { quality: u8, max: u32 },
     /// A mean bitrate and its ceiling, bits a second.
     Vbr { average: u32, max: u32 },
+    /// A constant quantiser on the codec's own scale (H.264: 0 to 51), with
+    /// no bitrate held: what a recording that states its quantiser is made
+    /// with.
+    Qp(u8),
 }
 
 /// Everything an encode session is opened with.

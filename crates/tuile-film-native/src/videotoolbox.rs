@@ -485,6 +485,13 @@ fn open(spec: &Spec, tuning: &Tuning) -> Result<(Session, Receiver<Result<Unit, 
                 CFNumber::new_f64(quality(spec.out, q)),
                 None,
             ),
+            // The constant quantiser is set below; this is what stands if
+            // the session has no such property.
+            Rate::Qp(q) => (
+                kVTCompressionPropertyKey_Quality,
+                CFNumber::new_f64(quality(spec.out, q)),
+                None,
+            ),
             Rate::Vbr { average, max } => (
                 kVTCompressionPropertyKey_AverageBitRate,
                 CFNumber::new_i32(average.min(i32::MAX as u32) as i32),
@@ -492,7 +499,13 @@ fn open(spec: &Spec, tuning: &Tuning) -> Result<(Session, Receiver<Result<Unit, 
             ),
         }
     };
-    let constant = tuning.qp.map(|qp| CFNumber::new_i32(i32::from(qp)));
+    let constant = tuning
+        .qp
+        .or(match spec.rate {
+            Rate::Qp(qp) => Some(qp),
+            Rate::Quality { .. } | Rate::Vbr { .. } => None,
+        })
+        .map(|qp| CFNumber::new_i32(i32::from(qp)));
     let limits = ceiling.filter(|_| constant.is_none()).map(|ceiling| {
         CFArray::from_retained_objects(&[
             CFNumber::new_f64(f64::from(ceiling) / 8.0),

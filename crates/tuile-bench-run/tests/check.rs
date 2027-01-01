@@ -211,7 +211,16 @@ fn rows(bytes: &[u8]) -> Vec<(u64, Value)> {
         .expect("stream")
         .map(|m| m.expect("message"))
         .filter(|m| m.channel.topic == ANOMALIES_TOPIC)
-        .map(|m| (m.log_time, serde_json::from_slice(&m.data).expect("json")))
+        .map(|m| {
+            let options = prost_reflect::SerializeOptions::new()
+                .use_proto_field_name(true)
+                .stringify_64_bit_integers(false)
+                .skip_default_fields(true);
+            let row = decoded(&m)
+                .serialize_with_options(serde_json::value::Serializer, &options)
+                .expect("a row");
+            (m.log_time, row)
+        })
         .collect()
 }
 
@@ -236,7 +245,7 @@ fn a_known_hole_is_found_where_it_is_and_nothing_else() {
         if frame == HOLE_FRAME {
             assert_eq!(r["pixels"], 4, "{r}");
             assert_eq!(r["events"], 1, "{r}");
-            assert_eq!(r["magnitude"], 4, "{r}");
+            assert_eq!(r["magnitude"].as_f64(), Some(4.0), "{r}");
             assert!(close(r["fraction"].as_f64().expect("a share"), 4.0 / 48.0));
             assert!(r["worst_resource"].is_null());
         } else {
@@ -383,4 +392,117 @@ fn a_session_is_checked_once_and_only_when_finished() {
     let unfinished = session(0, false);
     let err = check::check(&unfinished, &mut out).expect_err("no manifest");
     assert!(err.contains("no manifest"), "{err}");
+}
+
+/// A message decoded with nothing but what its channel carries: the schema
+/// embedded in the file, named by the channel.
+fn decoded(message: &mcap::Message<'_>) -> prost_reflect::DynamicMessage {
+    let channel = &message.channel;
+    assert_eq!(
+        channel.message_encoding, "protobuf",
+        "{} is not protobuf",
+        channel.topic
+    );
+    let schema = channel.schema.as_ref().expect("a schema");
+    assert_eq!(schema.encoding, "protobuf", "{}", channel.topic);
+    let pool = prost_reflect::DescriptorPool::decode(schema.data.as_ref())
+        .expect("a FileDescriptorSet with its imports");
+    let descriptor = pool
+        .get_message_by_name(&schema.name)
+        .expect("the schema's own message among its descriptors");
+    prost_reflect::DynamicMessage::decode(descriptor, message.data.as_ref())
+        .expect("a message of that schema")
+}
+
+/// Every channel of a stored session is protobuf, and decodes from the
+/// schema the file itself embeds. The aux planes are raw bytes, as before.
+#[test]
+fn a_stored_session_is_protobuf_and_describes_itself() {
+    let (_, bytes) = checked(0);
+    let mut seen = std::collections::BTreeSet::new();
+    for message in mcap::MessageStream::new(&bytes).expect("stream") {
+        let message = message.expect("message");
+        if message.channel.topic == "/aux/ids" {
+            continue;
+        }
+        decoded(&message);
+        seen.insert(message.channel.topic.clone());
+    }
+    for topic in [ANOMALIES_TOPIC, "/camera", "/budget/need", "/viewer/pace"] {
+        assert!(seen.contains(topic), "{topic}: {seen:?}");
+    }
+}
+
+/// **The video is the published `foxglove.CompressedVideo`, its frame as
+/// bytes**: one message a frame, numbered by it, holding the access unit the
+/// film holds and no text encoding of it.
+#[test]
+fn the_video_carries_its_frames_as_bytes() {
+    use tuile_bench_run::video;
+    use tuile_film_native::live::{av1_default_quantiser, Av1Live, LiveEncoder, LiveSpec, Output};
+
+    let (size, frames) = ((64u32, 32u32), 7u64);
+    let dir = tempfile::tempdir().expect("dir");
+    let film = dir.path().join("frames.mp4");
+    let spec = LiveSpec {
+        size,
+        period: tuile_mp4::film::Period::new(1, 30).expect("a period"),
+        gop: 3,
+        quantiser: av1_default_quantiser(),
+        placeholder: [255, 0, 255],
+        threads: 1,
+    };
+    let backend = Av1Live::open(&spec).expect("opens");
+    let mut live = LiveEncoder::open(spec, Box::new(backend), Output::File(film.clone()));
+    for n in 0..frames {
+        let v = (n * 31) as u8 + 20;
+        let rgba: Vec<u8> = (0..size.0 * size.1).flat_map(|_| [v, v, v, 255]).collect();
+        live.picture(n, &rgba, size);
+    }
+    assert!(live.finish().whole());
+
+    let (topic, stream) = video::topic(&film).expect("a topic");
+    let empty = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        mcap::Writer::new(&mut out)
+            .expect("writer")
+            .finish()
+            .expect("finish");
+        out.into_inner()
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    let additions = session::Additions {
+        topics: vec![topic],
+        ..Default::default()
+    };
+    session::copy_with(&empty, &mut out, &additions).expect("copies");
+    let bytes = out.into_inner();
+
+    let mut file = std::fs::File::open(&film).expect("film");
+    let track = tuile_mp4::film::read_track(&mut file)
+        .expect("reads")
+        .expect("a track");
+    let messages: Vec<_> = mcap::MessageStream::new(&bytes)
+        .expect("stream")
+        .map(|m| m.expect("message"))
+        .collect();
+    assert_eq!(messages.len() as u64, frames);
+    for (n, (message, sample)) in messages.iter().zip(&track.samples).enumerate() {
+        use prost_reflect::ReflectMessage as _;
+        use std::io::{Read as _, Seek as _};
+        assert_eq!(message.sequence as usize, n);
+        let picture = decoded(message);
+        let mut raw = vec![0u8; sample.size as usize];
+        file.seek(std::io::SeekFrom::Start(sample.offset))
+            .expect("seek");
+        file.read_exact(&mut raw).expect("read");
+        let unit = stream.unit(&raw, sample.key).expect("a unit");
+        let data = picture.get_field_by_name("data").expect("data");
+        assert_eq!(
+            data.as_bytes().map(|b| b.as_ref()),
+            Some(&unit[..]),
+            "frame {n}"
+        );
+        assert_eq!(picture.descriptor().full_name(), "foxglove.CompressedVideo");
+    }
 }

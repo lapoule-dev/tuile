@@ -701,7 +701,7 @@ mod tests {
         assert_eq!((passes, written.bytes), (3, 950_000));
         let mean = |s: &Spec| match s.rate {
             Rate::Vbr { average, .. } => average,
-            Rate::Quality { .. } => panic!("a capped pass at a mean"),
+            Rate::Quality { .. } | Rate::Qp(_) => panic!("a capped pass at a mean"),
         };
         assert!(
             f64::from(mean(&specs[2])) < f64::from(mean(&specs[1])) * 0.92,

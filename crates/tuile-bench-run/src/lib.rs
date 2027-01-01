@@ -9,6 +9,7 @@
 //!   while it is drawn, sample `n` being drawn frame `n`.
 //! - [`check`]: the checker, which writes `/anomalies`, the summary and
 //!   the completed manifest into a run's session.
+//! - [`proto`]: the session's protobuf messages and their schemas.
 //! - [`runner`]: one run of a scenario over a corridor, left in a store as
 //!   one `session.mcap` (`tuile-bench-run run`).
 //! - [`session`]: a recorded session written again with records added.
@@ -16,6 +17,7 @@
 
 pub mod capture;
 pub mod check;
+pub mod proto;
 pub mod runner;
 pub mod session;
 pub mod video;

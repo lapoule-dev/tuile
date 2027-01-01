@@ -487,10 +487,27 @@ named by `session.sha256` in the manifest.
 
 **Conventions, as on every tape of tuile-tape** (exists today):
 
-- Messages are `json` with `jsonschema` schemas, schema names `tuile.*`.
-  The one exception carries bulk bytes: the aux planes are raw binary,
-  schema encoding `""` and message encoding `tuile.binary` (§3.5). The
-  video keeps the established video schema (below).
+- **A stored session is protobuf**: message encoding `protobuf`, schema
+  encoding `protobuf`, and each schema record holding the
+  `FileDescriptorSet` of its message with everything it imports, as MCAP
+  specifies it, so that a reader with none of this code decodes the file.
+  The messages are `crates/tuile-bench-run/proto/tuile/bench.proto`, named
+  `tuile.*`, their fields the keys of this section; every scalar is
+  `optional`, so a field left out is absent and never zero, and an empty
+  list or map reads as absent. `/state`, `/budget/step` and an observer's
+  topic, whose shape is their writer's own, are `google.protobuf.Struct`
+  (numbers as doubles). The video and `/frame` are the published
+  `foxglove.CompressedVideo` and `foxglove.CompressedImage`. The aux planes
+  are raw binary, schema encoding `""` and message encoding `tuile.binary`
+  (§3.5). Metadata records keep their `json` value.
+- The viewer and the composer write their own logs and tapes in JSON
+  (`tuile-tape`); the runner writes them as protobuf into the session. A
+  field a topic's message does not have fails the run: a topic grows in its
+  `.proto` too. A reader tells the two apart by the channel's
+  `message_encoding`, which is also how the sessions stored in JSON before
+  this are still told from these.
+- `Tape::replaying`, `tuile-record` and `lab/bench` read the JSON topics
+  only: they do not read a protobuf session yet.
 - Floats are in Rust's shortest round-trip form.
 - 64-bit digests and ids are 16-digit hex strings.
 - Log time is tuile-tape's frame stamp, `frame × 1/60 s`
@@ -584,7 +601,8 @@ asked for, keyed by **tape frame**, not by drawn frame: a reader joins them to
 the drawn frames through `/viewer/pace` `tape_s` (interpolating between two
 tape frames, or taking the tape frame at or before it, `tape_frame`).
 
-Encoding: `json`, schemas `jsonschema`, as every topic of the tape. In the
+Encoding: `json`, schemas `jsonschema`, in the tape; protobuf in the session,
+as every topic there. In the
 tape, a message's log time is its tape frame's stamp (`tape_frame ×
 NANOS_PER_FRAME`, as `/camera`'s), `/flight/segments` at 0. In the session,
 both are stamped at the step at which the tape began to be flown, like every
@@ -644,19 +662,23 @@ bench run `/video` **is** the picture: there is no other.
 
 - Topic `/video`, schema `foxglove.CompressedVideo`, the established MCAP
   schema for encoded video (its name is the one MCAP viewers already
-  decode), `json` with a `jsonschema` schema like every other topic of the
-  session, as `/frame`'s `foxglove.CompressedImage` already is.
+  decode), protobuf, its schema embedded, like every other topic of the
+  session.
 - Payload, the schema's four fields:
   - `timestamp`: {`sec`, `nsec`}, equal to the message's log time;
   - `frame_id`: `"globe"`, as `/frame`'s;
-  - `format`: `"h264"`, or `"av1"` from a machine with no H.264 encoder
-    (the software encoder; the manifest's `capture.codec` says which);
+  - `format`: `"h264"`, or `"av1"` from the software encoder, on a machine
+    with no card or when it is asked for (the manifest's `capture.codec`
+    says which);
   - `data`: one whole H.264 access unit, Annex B (start codes, no length
     prefixes), or one whole AV1 temporal unit (low-overhead OBUs, the
-    sequence header OBU first on every key frame), base64 as the JSON schema
-    states bytes.
+    sequence header OBU first on every key frame), as `bytes`.
 - The stream: H.264, **no B-frames** (decode order is drawn order), constant
   quantiser, **one message per captured drawn frame**, in drawn order.
+- **The encoder**: the machine's hardware one, H.264: VideoToolbox on a
+  Mac, NVENC on an NVIDIA card (`tuile-bench-run`'s `nvenc` feature). A card
+  that fails does not fall back to software: the run is invalid
+  (`encoder_failed`).
 - **Parameter sets in band**: every key frame's access unit carries the
   sequence and picture parameter sets (SPS, PPS) before its IDR slice, so
   every key frame is a decoder entry point and nothing is carried out of
@@ -883,8 +905,9 @@ for every detector, never a topic per detector. Written by the checker
 `download_delay` since L8a; a detector not yet evaluated has no rows, and
 the manifest's `checker.unevaluated` names it.
 
-- Topic `/anomalies`, schema `tuile.Anomaly`, `json` with a `jsonschema`
-  schema, as the session's other topics.
+- Topic `/anomalies`, schema `tuile.Anomaly`, protobuf, as the session's
+  other topics. A value the row does not have (`magnitude`, `level_from`…)
+  is absent.
 - For each drawn frame, its messages are written in the order of the
   `detector` list below; frames in drawn order.
 - The log time is the frame's step stamp (`step × NANOS_PER_FRAME`), so the
@@ -1139,6 +1162,7 @@ has its picture and its aux planes, and the render never waits on capture.*
 | `readback_full` | any frame refused for want of a slot with the buffer at `readback_bytes_max` (`frames_refused > 0`) |
 | `capture_slowed_render` | any frame's `capture_us` above `capture_bound_us`. The bound is a runner option, defaulting to the spread of `frame_us` over the run's hold frames (its 99th percentile minus its median): capture work smaller than the frame's own jitter cannot be what slowed it |
 | `corridor_incomplete` | any request for a tile inside a layer's declared coverage that no archive holds (§3.1) |
+| `encoder_failed` | the run's encoder failed, or its counts are not the capture's: `/video` is missing or does not hold every drawn frame at its index |
 | `source_outside_corridor` | any request to the loopback server for a route that is not the corridor's, or any request leaving the loopback |
 | `tape_unfinished` | the run ended before the tape's last pose |
 | `topics_dropped` | any count of `/budget/dropped` above zero: the lifecycle would be read from a log with gaps |
@@ -1279,14 +1303,14 @@ document holds it back.
 | L1b | `tuile-viewer`: `Pace::Wall` / `Pace::Frame` on the app and the headless entry; `/viewer/pace` | with a refresh slower than the tape, a wall-paced run ends at the tape's duration and draws the poses of the wall instants | 5 | L1a | on `main` (#503) |
 | L2 | Headless capture through the readback buffer; `/viewer/frame`, `/viewer/uploads` in the headless log; the invariant of §4 as part of the verdict | a sink made slow makes the run invalid with `readback_full`, and no frame waits | 8 | — | on `main` (#515 and its follow-ups) |
 | L3 | Waypoints at a height above the ground | `crates/tuile-tape/tests/agl.rs` | — | — | on `main` (#494) |
-| L4 | The capture encoded into the session's video topic: the film's hardware encoder (a software encoder where no card is present), H.264 with no B-frames, one `/video` message per captured drawn frame; messages, never an mp4 | `/video` messages equal captured frames, each at its drawn frame, key frames at the cadence of §3.4, and a decoded message is the frame drawn | 6 | L2 | written: #559 encodes every drawn frame while it is drawn; the runner writes the film into `session.mcap` as `/video` (`crates/tuile-bench-run/src/video.rs`), H.264 or, from the software encoder, AV1; the comparison page decodes H.264 only, and a card's H.264 encoder on Linux is still to be bound (L10) |
+| L4 | The capture encoded into the session's video topic: the film's hardware encoder (a software encoder where no card is present), H.264 with no B-frames, one `/video` message per captured drawn frame; messages, never an mp4 | `/video` messages equal captured frames, each at its drawn frame, key frames at the cadence of §3.4, and a decoded message is the frame drawn | 6 | L2 | written: #559 encodes every drawn frame while it is drawn; the runner writes the film into `session.mcap` as `/video` (`crates/tuile-bench-run/src/video.rs`), H.264 from the machine's hardware encoder (NVENC on Linux), or AV1 from the software one; the comparison page decodes H.264 only |
 | L5 | Aux targets in the real pass: ids, depth, luma; `/aux/draws`; written as topics of `session.mcap` | on a fixture, the centre pixel's id is the draw item drawn there | 14 | L2 | not written |
 | L6 | Corridor bake (GLO-30 → quantized-mesh, orthos → PMTiles) and the shaped loopback server | on loopback, the measured latency and bandwidth fall within the profile's spread | 12 | — | #517 (corridor format, shaped server), #558 (bake) |
 | L7 | `tuile-bench` crate; scenario composer, the flight as composed written into the tape (`/flight/*`) and copied into the session when it is flown | a synthetic ground: the path at `agl=300` stays at 300 m ± the follow tolerance; segments that do not join are refused | 6 | L3 | composer on `main` (#509, #514); flight topics #541 |
 | L8a–e | Checker, writing `/anomalies` and `tuile.bench.summary` into the session: lifecycle and `hole_missing`; `hole_coarse` and `hole_texture_late`; `flicker`; `texture_change`; `vertex_change` | each one: a synthetic session with one known hole, flicker or pop is found where it is, and a still one finds nothing | 5 × 5 | L0, L5 | L8a written: `tuile-bench-run check`, run by the runner before a run is stored (`crates/tuile-bench-run/src/check/`): `hole_missing` and `holes` from `/aux/ids` and `/camera`, `download_delay` from the waits, the summary, the completed manifest, `topics_dropped` judged; until L5 writes `/aux/ids`, a real run's hole rows are left unevaluated. L8b–e not written |
 | L9 | Runner beside the headless runner; `/server/requests` into the session; manifest; validity | a local directory store receives the layout of §3.2: one `session.mcap`, complete, carrying `tuile.bench.manifest` as its data section's last record; a session without it is listed as unfinished | 8 | L1b, L2, L4, L6 | written: `tuile-bench-run run` (`crates/tuile-bench-run/src/runner.rs`) stores one finished `session.mcap` with `/server/requests` and the manifest; `topics_dropped` is left in `validity.unevaluated` for the checker (L8); the pictures are `/video` (L4) |
 | L10 | Launch from CI: image built per commit, job run by federated identity | the launcher's assembled request for a commit; the batch API's dry run | 8 | L9 | launching is written: `tuile-launch-job bench` assembles the execution's environment (`crates/tuile-farm/src/launch/bench.rs`) and the image states the engine it was built from, so no launcher can claim another. Federated identity and the workflow that launches from CI are not written: a run is started by hand, by the farm's own identity |
-| L11 | `integrations/bench/`: bucket, job, access policy, image build | an apply previews with no change on a second run | 6 | L9 | job and image written: `integrations/bench/Dockerfile` (the runner and `tuile-bench-job` on Vulkan, the software encoder with rav1e's assembly), `integrations/bench/cloudbuild.yaml` (one image a commit, built in the cloud), and the job declared outside this repository (one L4 task in `europe-west1`, no retry, an hour at most). The store is a Google bucket named at deploy time, so the job needs no key of its own; the edge platform's bucket, its credentials and the access policy are still the owner's hand (§8) |
+| L11 | `integrations/bench/`: bucket, job, access policy, image build | an apply previews with no change on a second run | 6 | L9 | job and image written: `integrations/bench/Dockerfile` (the runner and `tuile-bench-job` on Vulkan, H.264 by the card's encoder), `integrations/bench/cloudbuild.yaml` (one image a commit, built in the cloud), and the job declared outside this repository (one L4 task in `europe-west1`, no retry, an hour at most). The store is a Google bucket named at deploy time, so the job needs no key of its own; the edge platform's bucket, its credentials and the access policy are still the owner's hand (§8) |
 | L12 | The history server and its page | the key a run is stored under, read back by the reader; the tape-instant alignment; one bad frame in a thousand surviving the strip | 18 | L8, L11 | written: one binary (`crates/tuile-bench-history`, `tuile-bench-history`) reading the store by ranges, and the page in Leptos compiled to wasm (`crates/tuile-bench-page`). It answers the flights in the store, each version's runs with the bench's own verdict on them, the five figures as medians and spreads, and a strip per detector over the shared tape axis. **Not in it**: the three-picture stack and its difference — `/video` is read by no route yet, so the page answers "did it, and where" and not "what it looked like" |
 | L13 | `lab/bench`: package and three notebooks, reading `session.mcap` only: the lifecycle waterfall per level across versions; deficit along the trajectory against speed and height above the ground; the anatomy of swaps (pop size against cause) | strict typing; a reader test on a small generated MCAP session | 8 | L8 | #614 (lab), #542 (reads `session.mcap`); waits on L8 for real anomalies |
 

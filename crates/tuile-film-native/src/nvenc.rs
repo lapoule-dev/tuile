@@ -23,12 +23,13 @@
 #![allow(unsafe_code)]
 
 use std::path::PathBuf;
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::encode::{node_spec, NodeCodec};
 pub use crate::encode::{Encoded, Frame, Input, Out, Package, Rate, Spec};
+use crate::live::{H264Samples, LiveBackend, LiveSpec, Packet};
 use crate::sink::Sink;
 use crate::Error;
 use cudarc::driver::CudaContext;
@@ -138,6 +139,16 @@ fn configure(config: &mut NV_ENC_CONFIG, spec: &Spec) -> Result<(), String> {
         Rate::Vbr { average, max } => {
             rc.averageBitRate = average;
             rc.maxBitRate = max.max(average);
+            rc.targetQuality = 0;
+        }
+        Rate::Qp(qp) => {
+            rc.rateControlMode = NV_ENC_PARAMS_RC_MODE::NV_ENC_PARAMS_RC_CONSTQP;
+            let qp = u32::from(qp.min(51));
+            rc.constQP.qpIntra = qp;
+            rc.constQP.qpInterP = qp;
+            rc.constQP.qpInterB = qp;
+            rc.averageBitRate = 0;
+            rc.maxBitRate = 0;
             rc.targetQuality = 0;
         }
     }
@@ -394,6 +405,118 @@ fn read(out: Out, output: &mut nvidia_video_codec_sdk::Bitstream<'_>) -> Result<
         shown: lock.timestamp(),
         data: lock.data().to_vec(),
     })
+}
+
+/// A live film's H.264 by NVENC ([`LiveBackend`]): [`encode`] on a thread
+/// of its own, fed a picture at a time. No B-frames, no lookahead, a constant
+/// quantiser, an IDR on each picture asked to be a key frame (and on the
+/// session's own period, which is the same `gop`).
+///
+/// The encoder holds the last few pictures it was handed, so a picture's
+/// packet comes a few pictures later, in the order they went in.
+pub struct NvencLive {
+    pictures: Option<SyncSender<Frame>>,
+    packets: Receiver<Packet>,
+    encoder: Option<JoinHandle<Result<f64, String>>>,
+}
+
+impl NvencLive {
+    /// Opens on the first card. A card that will not encode says so at the
+    /// first pictures, not here.
+    pub fn open(spec: &LiveSpec) -> Result<Self, String> {
+        let size = (spec.size.0 as usize, spec.size.1 as usize);
+        let mut samples = H264Samples::new(size)?;
+        let spec = live_h264_spec(spec);
+        let (pictures, waiting) = sync_channel::<Frame>(WAITING);
+        // Unbounded: the encoder never waits on the one that feeds it.
+        let (out, packets) = channel::<Packet>();
+        let encoder = std::thread::Builder::new()
+            .name("nvenc-live".into())
+            .spawn(move || {
+                let frames = waiting.into_iter().map(Ok);
+                encode(0, &spec, frames, |encoded| {
+                    out.send(samples.packet(encoded)?)
+                        .map_err(|_| "nobody takes the packets".to_owned())
+                })
+            })
+            .map_err(|e| format!("NVENC: no thread: {e}"))?;
+        Ok(Self {
+            pictures: Some(pictures),
+            packets,
+            encoder: Some(encoder),
+        })
+    }
+
+    /// Why the encoder stopped, once it has.
+    fn stopped(&mut self) -> Result<(), String> {
+        self.pictures = None;
+        match self.encoder.take().map(JoinHandle::join) {
+            Some(Ok(Ok(_))) | None => Ok(()),
+            Some(Ok(Err(why))) => Err(why),
+            Some(Err(_)) => Err("NVENC: the encoder panicked".into()),
+        }
+    }
+}
+
+/// The session a live H.264 film of `spec` opens.
+fn live_h264_spec(spec: &LiveSpec) -> Spec {
+    let period = spec.period;
+    Spec {
+        out: Out::H264,
+        bit_depth: 8,
+        input: Input::Iyuv,
+        size: (spec.size.0 as usize, spec.size.1 as usize),
+        // Rate control is a constant quantiser: the rate only informs.
+        fps: ((f64::from(period.den) / f64::from(period.num.max(1))).round() as u32).max(1),
+        preset: 4,
+        rate: Rate::Qp(spec.quantiser),
+        gop: spec.gop.max(1),
+        b_frames: 0,
+        lookahead: 0,
+        spatial_aq: false,
+        temporal_aq: false,
+        multipass: false,
+    }
+}
+
+impl LiveBackend for NvencLive {
+    fn codec(&self) -> &'static str {
+        "h264"
+    }
+
+    fn name(&self) -> &'static str {
+        "nvenc"
+    }
+
+    fn picture(&mut self, n: u64, i420: &[u8], key: bool) -> Result<(), String> {
+        let frame = Frame {
+            data: i420.to_vec(),
+            shown: n,
+            key,
+        };
+        let sent = match &self.pictures {
+            Some(pictures) => pictures.send(frame).is_ok(),
+            None => false,
+        };
+        if sent {
+            return Ok(());
+        }
+        self.stopped()?;
+        Err("NVENC: the encoder stopped".into())
+    }
+
+    fn ready(&mut self) -> Result<Vec<Packet>, String> {
+        // A thread gone while it is still being fed has failed.
+        if self.encoder.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.stopped()?;
+        }
+        Ok(self.packets.try_iter().collect())
+    }
+
+    fn finish(&mut self) -> Result<Vec<Packet>, String> {
+        self.stopped()?;
+        Ok(self.packets.try_iter().collect())
+    }
 }
 
 /// The film as an mp4, by NVENC.
@@ -833,6 +956,31 @@ mod tests {
             assert!(!is_sync(out, NV_ENC_PIC_TYPE_P));
         }
         assert!(is_sync(Out::Av1, NV_ENC_PIC_TYPE_I));
+    }
+
+    /// A live film's session: nothing reordered, nothing held to a bitrate,
+    /// the quantiser and the GOP the ones the run states.
+    #[test]
+    fn a_live_film_is_h264_at_a_constant_quantiser_with_no_b_frames() {
+        let spec = live_h264_spec(&LiveSpec {
+            size: (1280, 720),
+            period: tuile_mp4::film::Period::new(1, 60).expect("period"),
+            gop: 60,
+            quantiser: 20,
+            placeholder: [255, 0, 255],
+            threads: 1,
+        });
+        assert_eq!((spec.out, spec.fps, spec.gop), (Out::H264, 60, 60));
+        assert_eq!((spec.b_frames, spec.lookahead), (0, 0));
+        // SAFETY: a config of plain values; all zero is a valid one.
+        let mut config: NV_ENC_CONFIG = unsafe { std::mem::zeroed() };
+        configure(&mut config, &spec).expect("configures");
+        assert_eq!(config.frameIntervalP, 1);
+        assert_eq!(
+            config.rcParams.rateControlMode,
+            NV_ENC_PARAMS_RC_MODE::NV_ENC_PARAMS_RC_CONSTQP
+        );
+        assert_eq!(config.rcParams.constQP.qpInterP, 20);
     }
 
     /// A render node's codec gives the shared spec, handed eight bits; an
