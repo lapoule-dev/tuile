@@ -11722,6 +11722,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-spz"
+version = "0.22.0"
+dependencies = [
+ "flate2",
+ "half",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "tuile-storage-foyer"
 version = "0.22.0"
 dependencies = [

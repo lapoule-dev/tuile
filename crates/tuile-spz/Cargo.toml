@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+
+[package]
+name = "tuile-spz"
+description = "SPZ: a compressed gaussian splat cloud, read into plain numbers. No renderer, no runtime."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+# The container is one gzip member. `miniz_oxide` underneath: pure Rust, so
+# this crate compiles to wasm with nothing to link.
+flate2 = { workspace = true }
+# A version 1 stream holds its positions as half floats.
+half = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

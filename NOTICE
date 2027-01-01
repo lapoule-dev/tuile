@@ -9,6 +9,24 @@ Algorithmic inspiration from open-source Apache-2.0 implementations of the
 standard creates no attribution obligation; any literal porting, should it
 ever occur, will be recorded here.
 
+Third-party formats
+-------------------
+
+crates/tuile-spz reads the SPZ compressed gaussian splat container, the
+format a glTF primitive carries under
+KHR_gaussian_splatting_compression_spz_2. The code is this project's own,
+written from the format's layout. Its quantisation constants — 16 and 10 for
+the scales, 0.15 for the direct colour term, 128 for the harmonics, 511 and
+1/sqrt(2) for a version 3 rotation, 127.5 for an earlier one — are facts
+about the format rather than expression, and were read from its reference
+implementation, which does not publish them in prose:
+
+  SPZ, Niantic Spatial, MIT licence.
+  https://github.com/nianticlabs/spz
+  Read 2026-12-31: src/cc/load-spz.cc and src/cc/splat-utils.h.
+
+No line of it is reproduced here.
+
 Third-party data
 ----------------
 
