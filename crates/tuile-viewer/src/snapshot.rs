@@ -275,12 +275,17 @@ pub(crate) fn property(s: &Snapshot, key: &str) -> Option<Value> {
                 mapping.name().to_owned()
             }
         }),
-        // The fisheye's field, which is not `fieldOfView`: that one is the
-        // camera's rectilinear framing, and a fisheye does not move it.
-        "lensField" => s
-            .projection
-            .fov_rad()
-            .map_or(Value::Missing, |rad| Value::Real(rad.to_degrees())),
+        // The field of the lens in use, which is not always `fieldOfView`: a
+        // fisheye has a field of its own and does not move the camera's
+        // rectilinear framing. With no fisheye the two agree, because the
+        // rectilinear field *is* the camera's — so this answers a real
+        // whatever the mapping, and never `Missing`. A lens always has a
+        // field; only a layer can be absent.
+        "lensField" => Value::Real(
+            s.projection
+                .fov_rad()
+                .map_or(s.field_of_view, f64::to_degrees),
+        ),
         "viewWidth" => Value::Integer(i64::from(s.size.0)),
         "viewHeight" => Value::Integer(i64::from(s.size.1)),
         "wireframe" => Value::Flag(s.wireframe),
@@ -370,6 +375,33 @@ mod tests {
             Some(Value::Real(x)) => x,
             other => unreachable!("{key} should be a real, got {other:?}"),
         }
+    }
+
+    /// A lens always has a field, so `lensField` answers a real under every
+    /// mapping — never `Missing`, which is reserved for what can be absent.
+    /// Rectilinear it *is* the camera's field of view; a fisheye carries its
+    /// own, which may pass 180° and leaves `fieldOfView` where it was.
+    #[test]
+    fn the_lens_field_answers_under_every_mapping() {
+        let flat = snapshot();
+        assert!(flat.projection.is_rectilinear());
+        assert!((real(&flat, "lensField") - real(&flat, "fieldOfView")).abs() < 1e-9);
+
+        let wide = Snapshot {
+            projection: tuile_camera::optics::LensProjection::Fisheye {
+                mapping: tuile_camera::optics::Fisheye::Equisolid,
+                half_angle_rad: 110.0_f64.to_radians(),
+                circle: tuile_camera::optics::ImageCircle::Inscribed,
+            },
+            ..snapshot()
+        };
+        assert!((real(&wide, "lensField") - 220.0).abs() < 1e-9);
+        // The fisheye did not move the camera's rectilinear framing.
+        assert!((real(&wide, "fieldOfView") - real(&flat, "fieldOfView")).abs() < 1e-9);
+        assert_eq!(
+            property(&wide, "lensMapping"),
+            Some(Value::Text("equisolid".to_owned()))
+        );
     }
 
     /// The eye reads back as it was placed, and the target is where the
