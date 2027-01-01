@@ -122,6 +122,7 @@ site/
 │   │   ├── architecture.astro      /architecture    crates, seams, rules
 │   │   ├── 3d-tiles.astro          /3d-tiles        the standard, condensed
 │   │   ├── roadmap.astro           /roadmap         milestones and criteria
+│   │   ├── releases.astro          /releases        published releases, linked
 │   │   ├── getting-started.astro   /getting-started the real cargo commands
 │   │   ├── docs/index.astro        /docs            rustdoc entry point
 │   │   └── 404.astro
@@ -145,7 +146,10 @@ negotiable:
    lapoule.dev.
 
 The version, the crate list and the support matrix are read from the repository
-at build time (`src/lib/`): do not type them in a page.
+at build time, and the releases from GitHub (`src/lib/`): do not type them in a
+page. A build needs to reach the GitHub API and fails if it cannot
+(`GITHUB_TOKEN` raises its rate limit); drafts are left out. A release cut
+after the last publication appears at the next one.
 
 The content is written from `docs/00-vision.md`, `docs/01-architecture.md`,
 `docs/02-3d-tiles-primer.md`, `docs/03-roadmap.md` and the per-crate specs. When

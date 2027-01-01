@@ -60,6 +60,9 @@ jobs:
         working-directory: site
       - run: npm run build:all
         working-directory: site
+        env:
+          # The releases page is read from the API at build time.
+          GITHUB_TOKEN: ${{ github.token }}
       - run: npm run check:links
         working-directory: site
       - if: always()
