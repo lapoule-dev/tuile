@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+//! What the server answers and what the page reads, written once.
+//!
+//! The server and the page are both Rust and both build this module, so the
+//! two cannot drift: a field renamed here does not compile on one side until
+//! it compiles on the other. That is the whole reason the page is not in
+//! another language.
+//!
+//! ```text
+//! GET /api/v1/flights                    Flights: what the store holds runs of
+//! GET /api/v1/runs/{half}/{relief}/{scenario}/{digest}
+//!                                        FlightRuns: every finished run, by version
+//! GET /api/v1/compare?before=&next=      Comparison, or a Refusal with 409
+//! GET /api/v1/strips/{…six segments…}    Strips: one run's per-frame rows
+//! GET /healthz                           "ok"
+//! ```
+//!
+//! `before` and `next` are **version paths** —
+//! `{half}/{relief}/{scenario}/{digest}/{version}` — because a figure is read
+//! over a version's repetitions and never over one run (§6). They are two
+//! whole paths rather than one flight and two versions so that a reader can
+//! ask for a pair the server must refuse, and be told why instead of being
+//! unable to ask.
+//!
+//! Every answer of a **finished run** is immutable: a run is written once and
+//! never overwritten (§3.2), so its key is a sufficient cache key and nothing
+//! here carries a time or a version of its own.
+
+use serde::{Deserialize, Serialize};
+
+use crate::compare::Report;
+
+/// The prefix every route of the API sits under.
+pub const API_ROOT: &str = "/api/v1";
+
+/// An error, as every route reports one: a readable sentence, and nothing a
+/// caller has to decode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    pub error: String,
+}
+
+/// One flight the store holds runs of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlightEntry {
+    /// `viewer`; the only half that records a session (`crate::key`).
+    pub half: String,
+    pub relief: String,
+    /// How the relief is named to a reader.
+    pub relief_name: String,
+    pub scenario: String,
+    pub digest: String,
+    /// `{half}/{relief}/{scenario}/{digest}`, the path a route takes.
+    pub path: String,
+}
+
+/// What the store holds runs of, one prefix listing per level of the key.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Flights {
+    pub flights: Vec<FlightEntry>,
+}
+
+/// One finished run of one version, as a listing shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunEntry {
+    /// The run id, which sorts by start.
+    pub run: String,
+    /// The six segments a strips route takes.
+    pub path: String,
+    pub valid: bool,
+    /// Why the bench refused it (§4).
+    pub reasons: Vec<String>,
+    /// What the bench could not judge (§4): not measured, which is not
+    /// measured and right.
+    pub unevaluated: Vec<String>,
+    /// The adapter and the driver together (§6).
+    pub gpu_class: String,
+    /// The digest of the tile identities the run was answered with (§3.1).
+    pub read_digest: Option<String>,
+    /// Whether its session carries `/anomalies`: a run the checker has read.
+    pub checked: bool,
+    /// The run's five figures, in the order of [`crate::compare::FIGURES`].
+    pub figures: Vec<Option<f64>>,
+}
+
+/// One engine version's finished runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VersionRuns {
+    pub version: String,
+    /// `{half}/{relief}/{scenario}/{digest}/{version}`, what `compare` takes.
+    pub path: String,
+    pub runs: Vec<RunEntry>,
+}
+
+/// Every finished run of one flight, by engine version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlightRuns {
+    pub flight: FlightEntry,
+    /// Versions in key order, which is the order they were released in.
+    pub versions: Vec<VersionRuns>,
+}
+
+/// Why a pair is not served at all (`crate::key::NotComparable`).
+///
+/// This is the server's answer, with the reason written out: the page shows
+/// the statement and invents nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    /// A short name, for a caller that branches on it.
+    pub refused: String,
+    /// Why, in words, as a reader is shown it.
+    pub statement: String,
+}
+
+/// Two versions set against each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Comparison {
+    pub flight: FlightEntry,
+    pub report: Report,
+}
+
+/// One detector's per-frame rows, as columns of equal length.
+///
+/// Columns rather than a row per frame because the page draws a strip, which
+/// is a column read from end to end, and because a run of ten thousand frames
+/// costs a fifth as many bytes this way.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DetectorRows {
+    /// The detector's name, one of `crate::compare::FIGURES`.
+    pub id: String,
+    /// The share of the aux plane flagged at each drawn frame.
+    pub fraction: Vec<f64>,
+    /// The detector's own unit at the worst flagged pixel, `None` where
+    /// nothing is flagged (§3.7).
+    pub magnitude: Vec<Option<f64>>,
+    /// Separate flagged regions at that frame; on `download_delay`, how many
+    /// tiles the present view wants and has not been drawn.
+    pub events: Vec<u32>,
+}
+
+/// One segment of the scenario, on the tape axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    /// `hold`, `path`, `zoom`, `orbit`, or a kind this server does not know,
+    /// which it passes on by name and never refuses a run for (§3.4).
+    pub kind: String,
+    pub start_s: f64,
+    pub end_s: f64,
+}
+
+/// One run's per-frame rows: the "where" of the question.
+///
+/// The frames are in drawn order and every column has one entry per drawn
+/// frame. `tape_s` is the axis two runs share (§6) — never the frame number.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Strips {
+    /// The six segments of the run's key.
+    pub path: String,
+    /// The drawn frame's ordinal, from 0.
+    pub frame: Vec<u32>,
+    /// The tape instant each frame drew.
+    pub tape_s: Vec<f64>,
+    /// Seconds since the first drawn frame, on the run's wall clock.
+    pub wall_s: Vec<f64>,
+    /// Each frame's wall duration, until the next drawn frame.
+    pub frame_s: Vec<f64>,
+    /// The five strip detectors, in the order of `crate::compare::FIGURES`.
+    /// Empty when the session carries no `/anomalies`.
+    pub detectors: Vec<DetectorRows>,
+    /// The scenario's segments, when the session carries its flight. Empty
+    /// when it does not.
+    pub segments: Vec<Segment>,
+    /// What this run cannot show, and why, in words. A reader is told rather
+    /// than shown an empty strip that reads as "nothing wrong here".
+    pub notes: Vec<String>,
+}
+
+impl Strips {
+    /// How many drawn frames it covers.
+    #[must_use]
+    pub fn frames(&self) -> usize {
+        self.frame.len()
+    }
+
+    /// One detector's rows, by name.
+    #[must_use]
+    pub fn detector(&self, id: &str) -> Option<&DetectorRows> {
+        self.detectors.iter().find(|d| d.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page reads exactly what the server wrote: one module, one shape.
+    #[test]
+    fn an_answer_is_written_and_read_back_the_same() {
+        let strips = Strips {
+            path: "viewer/ground/s/d/v/r".to_owned(),
+            frame: vec![0, 1],
+            tape_s: vec![0.0, 1.0 / 60.0],
+            wall_s: vec![0.0, 0.017],
+            frame_s: vec![0.017, 0.017],
+            detectors: vec![DetectorRows {
+                id: "holes".to_owned(),
+                fraction: vec![0.0, 0.25],
+                magnitude: vec![None, Some(12.0)],
+                events: vec![0, 1],
+            }],
+            segments: vec![Segment {
+                kind: "hold".to_owned(),
+                start_s: 0.0,
+                end_s: 3.0,
+            }],
+            notes: vec![],
+        };
+        let json = serde_json::to_string(&strips).expect("it serialises");
+        let back: Strips = serde_json::from_str(&json).expect("it reads back");
+        assert_eq!(back, strips);
+        assert_eq!(back.frames(), 2);
+        assert_eq!(back.detector("holes").map(|d| d.fraction[1]), Some(0.25));
+        assert_eq!(back.detector("flicker"), None);
+    }
+
+    #[test]
+    fn a_refusal_carries_its_reason_and_not_only_its_name() {
+        let refusal = Refusal {
+            refused: "relief".to_owned(),
+            statement: "they flew over a different relief".to_owned(),
+        };
+        let json = serde_json::to_string(&refusal).expect("it serialises");
+        assert!(json.contains("different relief"), "{json}");
+    }
+}

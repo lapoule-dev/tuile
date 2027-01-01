@@ -14,25 +14,81 @@ authors.workspace = true
 [lints]
 workspace = true
 
-# The reading half: the store, the session's summary section, and the listing.
-# The page that shows them is rendered on the server and lands on top of this;
-# its web dependencies are declared when it does, not before.
+# Two halves, and the feature line between them is a browser.
+#
+# The **pure** half — the key, the alignment by tape instant, the five figures
+# and the shape of every answer — is built for wasm as well as for the server,
+# because the page (`crates/tuile-bench-page`) imports it rather than restating
+# the contract in another language, where it would drift from what the checker
+# writes.
+#
+# The **store** half reads an S3-compatible bucket by ranges and serves the
+# routes. It is behind the default `store` feature, which is what keeps an HTTP
+# client, a signature and an MCAP reader out of the page's bundle.
 #
 # Three signed requests — a listing with a prefix and a delimiter, an object's
 # size, a byte range — are written out in `sign.rs` and `store.rs` rather than
-# taken from a cloud SDK. Every crate below is already in the workspace's lock
-# file, so none of this adds a dependency tree to anybody else's build.
+# taken from a cloud SDK.
+[features]
+default = ["store"]
+store = [
+    "dep:axum",
+    "dep:chrono",
+    "dep:hex",
+    "dep:hmac",
+    "dep:reqwest",
+    "dep:roxmltree",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:mcap",
+    "dep:tracing-subscriber",
+]
+
 [dependencies]
-reqwest = { workspace = true }
-roxmltree = "0.20"
-hmac = "0.12"
-sha2 = "0.10"
-hex = "0.4"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-mcap = { version = "0.25", default-features = false }
+serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+# The store half, and only it.
+axum = { version = "0.8", default-features = false, features = [
+    "http1",
+    "json",
+    "query",
+    "tokio",
+], optional = true }
+chrono = { version = "0.4", default-features = false, features = [
+    "clock",
+    "std",
+], optional = true }
+hex = { version = "0.4", optional = true }
+hmac = { version = "0.12", optional = true }
+# The sans-io readers: they ask for byte ranges and are handed them, which is
+# how a session of several gigabytes is read without being downloaded. `zstd`
+# because that is the chunk compression the session's writer uses.
+mcap = { version = "0.25", default-features = false, features = [
+    "zstd",
+], optional = true }
+reqwest = { workspace = true, optional = true }
+roxmltree = { version = "0.20", optional = true }
+sha2 = { version = "0.10", optional = true }
+tokio = { workspace = true, features = [
+    "fs",
+    "net",
+    "rt-multi-thread",
+    "macros",
+], optional = true }
+# The binary's log; it requires `store` like the binary does.
+tracing-subscriber = { workspace = true, optional = true }
+
 [dev-dependencies]
+# A real MCAP file, written by the crate's own writer, is what the reading is
+# tested against — with the chunk compression a session is written with, so the
+# reader's own path through zstd is the one under test.
+mcap = { version = "0.25", default-features = false, features = ["zstd"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[[bin]]
+name = "tuile-bench-history"
+path = "src/bin/tuile-bench-history.rs"
+required-features = ["store"]

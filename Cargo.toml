@@ -7,6 +7,7 @@ members = [
     "crates/tuile-bench",
     "crates/tuile-bench-run",
     "crates/tuile-bench-history",
+    "crates/tuile-bench-page",
     "crates/tuile-b3dm",
     "crates/tuile-bevy",
     "crates/tuile-bing",

@@ -42,3 +42,7 @@ videos/*
 
 # tuile-pack-api's local configuration: it names a deployment's buckets.
 film-bench.toml
+# The comparison page's built bundle: the wasm, its bindings and the two files
+# copied beside them. A build artefact, and the history server is pointed at it
+# by `BENCH_PAGE_DIR` rather than it being committed.
+crates/tuile-bench-page/dist/

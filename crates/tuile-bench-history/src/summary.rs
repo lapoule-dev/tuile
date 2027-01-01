@@ -205,8 +205,11 @@ pub fn metadata(record: &[u8]) -> Result<(String, BTreeMap<String, String>), Mal
     Ok((name, out))
 }
 
-/// The manifest's JSON, from a metadata record's map (§3.3): the map has
-/// `schema`, a decimal string, and `json`, the manifest itself.
+/// The schema of the manifest and of the summary that this server reads.
+pub const SCHEMA: &str = "1";
+
+/// A record's JSON, from its metadata map (§3.3, §3.7): the map has `schema`,
+/// a decimal string, and `json`, the record itself.
 ///
 /// A schema this server does not know is refused rather than read as if it
 /// were the one it knows.
@@ -214,20 +217,30 @@ pub fn metadata(record: &[u8]) -> Result<(String, BTreeMap<String, String>), Mal
 /// # Errors
 /// A readable message when the schema is missing, unknown, or the JSON does
 /// not parse.
-pub fn manifest_json(map: &BTreeMap<String, String>) -> Result<serde_json::Value, String> {
+pub fn record_json(
+    name: &str,
+    map: &BTreeMap<String, String>,
+) -> Result<serde_json::Value, String> {
     let schema = map
         .get("schema")
-        .ok_or_else(|| format!("the {MANIFEST} record has no schema"))?;
-    if schema != "1" {
+        .ok_or_else(|| format!("the {name} record has no schema"))?;
+    if schema != SCHEMA {
         return Err(format!(
-            "the {MANIFEST} record is schema {schema}, which this server does not read"
+            "the {name} record is schema {schema}, which this server does not read"
         ));
     }
     let json = map
         .get("json")
-        .ok_or_else(|| format!("the {MANIFEST} record has no json"))?;
-    serde_json::from_str(json)
-        .map_err(|e| format!("the {MANIFEST} record's json does not parse: {e}"))
+        .ok_or_else(|| format!("the {name} record has no json"))?;
+    serde_json::from_str(json).map_err(|e| format!("the {name} record's json does not parse: {e}"))
+}
+
+/// The manifest's JSON: [`record_json`] for the [`MANIFEST`] record.
+///
+/// # Errors
+/// As [`record_json`].
+pub fn manifest_json(map: &BTreeMap<String, String>) -> Result<serde_json::Value, String> {
+    record_json(MANIFEST, map)
 }
 
 /// `n` bytes at `at`, as an array.
