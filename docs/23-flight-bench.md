@@ -1176,6 +1176,32 @@ Each line says what must exist and where the repository reads it.
 | CI's identity | A federated identity pool and provider for this repository, and a service identity that may build the image and start the job (L10) | the launch workflow | repository **variables**, not secrets: the identity provider, the service identity, the project |
 | A spending bound | A billing budget alert on the GPU platform's project | the owner | the platform's console |
 
+### 8.2 Use: the image, the job, a run
+
+Three commands, in this order. None of them creates a bucket, a credential or
+a policy (§8.1), and none of them reads a live tile service.
+
+```bash
+# 1. the image, one a commit, built in the cloud and never on a workstation
+gcloud builds submit --config integrations/bench/cloudbuild.yaml \
+  --ignore-file=integrations/bench/.gcloudignore \
+  --substitutions=_IMAGE=<registry>/bench:<short commit>,_COMMIT=<40 hex>,_ENGINE_VERSION=v<version>-<12 hex>
+
+# 2. the job definition, from the operator's environment
+TUILE_GCP_PROJECT=… TUILE_BENCH_IMAGE=<registry>/bench:<short commit> \
+TUILE_BENCH_SERVICE_ACCOUNT=… TUILE_BENCH_STORE=gs://<bucket> \
+PULUMI_CONFIG_PASSPHRASE=… integrations/bench/infra/up.sh      # preview; --yes to apply
+
+# 3. one run: the scenario and the corridor are already frozen in the store
+TUILE_GCP_PROJECT=… TUILE_STORE_BUCKET=gs://<bucket> \
+  tuile-launch-job bench --scenario <name>/<digest> --corridor <name>/<digest> \
+    --variant ground --repetition 1
+```
+
+`--dry-run` has the service validate the request and run nothing; `--no-watch`
+returns once started, and `--attach <execution>` follows one already running.
+The job's last line is the key the session was stored under.
+
 The deployment itself goes through the repository's continuous delivery once
 L10 and L11 are written; until then nothing is deployed. No piece above is
 needed to run the bench's tests: the worker's are run in node over a bucket in
