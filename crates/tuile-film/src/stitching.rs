@@ -164,6 +164,7 @@ fn f32s<const N: usize>(bytes: &[u8]) -> Vec<[f32; N]> {
 /// A film's mesh as the engine's functions read one.
 pub fn decoded(mesh: &Mesh) -> DecodedMesh {
     DecodedMesh {
+        bound: None,
         positions: f32s::<3>(&mesh.positions),
         normals: (!mesh.normals.is_empty()).then(|| f32s::<3>(&mesh.normals)),
         uvs: (!mesh.uvs.is_empty()).then(|| f32s::<2>(&mesh.uvs)),
@@ -516,6 +517,7 @@ mod tests {
         let origin = at(0.5, 0.5);
         let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
         let mesh = DecodedMesh {
+            bound: None,
             positions: corners
                 .iter()
                 .map(|(u, n)| (at(*u, *n) - origin).as_vec3().to_array())

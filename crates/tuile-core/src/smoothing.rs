@@ -325,6 +325,7 @@ mod tests {
             .map(|i| [(i % 3) as f32 / 2.0, 1.0 - (i / 3) as f32 / 2.0])
             .collect();
         DecodedMesh {
+            bound: None,
             positions,
             normals: None,
             uvs: Some(uvs),
@@ -379,6 +380,7 @@ mod tests {
                 at(pole - DVec3::Z * f64::from(north) * 1_000.0),
             ];
             let mesh = DecodedMesh {
+                bound: None,
                 positions,
                 normals: None,
                 uvs: Some(vec![

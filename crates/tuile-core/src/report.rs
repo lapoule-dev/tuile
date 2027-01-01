@@ -191,6 +191,7 @@ mod tests {
     fn report_counts_geometry_and_flags_degenerate_skirts() {
         // One real triangle + one collapsed (degenerate) triangle.
         let mesh = DecodedMesh {
+            bound: None,
             positions: vec![
                 [0.0, 0.0, 0.0],
                 [1.0, 0.0, 0.0],

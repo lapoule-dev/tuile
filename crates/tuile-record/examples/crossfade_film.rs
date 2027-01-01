@@ -132,6 +132,7 @@ fn quad(i: u64) -> ServerMessage {
         withheld_drape: None,
         copyright: None,
         meshes: vec![DecodedMesh {
+            bound: None,
             positions: vec![[x0, y1, 0.0], [x1, y1, 0.0], [x1, y0, 0.0], [x0, y0, 0.0]],
             normals: Some(vec![[0.0, 0.0, 1.0]; 4]),
             uvs: Some(vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]),

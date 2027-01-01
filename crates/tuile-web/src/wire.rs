@@ -986,6 +986,11 @@ impl Writer {
         self.len(meshes.len());
         for m in meshes {
             let DecodedMesh {
+                // Not on the wire. A bound is a claim a consumer checks or
+                // culls by, and the consumer on the other side of this wire
+                // reads the vertices it is being sent anyway. Adding it here
+                // would be a field to keep in step for no reader.
+                bound: _,
                 positions,
                 normals,
                 uvs,
@@ -1457,6 +1462,7 @@ impl<'a> Reader<'a> {
                 unlit: self.u8()? != 0,
             };
             meshes.push(DecodedMesh {
+                bound: None,
                 positions,
                 normals,
                 uvs,
@@ -1634,6 +1640,7 @@ mod tests {
                 },
             ],
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions: vec![[1.0, -2.5, 3.25], [f32::MIN_POSITIVE, 0.0, -0.0]],
                 normals: Some(vec![[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]),
                 uvs: None,

@@ -2788,6 +2788,7 @@ mod tests {
             withheld_drape: None,
             copyright: None,
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions: vec![p(0.009, 0.011), p(0.011, 0.011), p(0.009, 0.009)],
                 normals: None,
                 uvs: None,
@@ -4035,6 +4036,7 @@ mod tests {
             withheld_drape: None,
             copyright: None,
             meshes: vec![DecodedMesh {
+                bound: None,
                 positions,
                 normals: None,
                 uvs: Some(uvs),
