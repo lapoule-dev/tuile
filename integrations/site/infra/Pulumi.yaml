@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+name: tuile-site-names
+description: The names in front of the site, the documentation and the flight bench
+runtime:
+  name: python
+  options:
+    toolchain: pip
+    virtualenv: venv
