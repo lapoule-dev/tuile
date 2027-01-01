@@ -785,6 +785,8 @@ mod tests {
         let bytes = block(source.fetch_tile(coord)).expect("a tile").value;
         let asked = service.asked.lock().unwrap()[0].clone();
         let width = asked.query_pairs().find(|(k, _)| k == "WIDTH").unwrap().1;
+        // Nine declared vertices is already a 2^k + 1 grid, so the cut
+        // samples exactly those nine, and their ring makes eleven.
         assert_eq!(width, "11", "nine vertices and their ring");
         let mesh = crate::decode(&bytes).expect("a quantized mesh");
         let rect = GeographicTilingScheme::default().tile_rect(coord);
@@ -792,7 +794,12 @@ mod tests {
             f64::from(mesh.header.min_height),
             f64::from(mesh.header.max_height),
         );
-        assert_eq!(mesh.u.len(), 81, "nine by nine vertices");
+        // Cut to the tile's own error: a subset of the nine by nine the
+        // service answered, border whole, every one of them a sample of
+        // the service's — which is what the loop below reads.
+        assert!(mesh.u.len() <= 81, "more vertices than samples");
+        assert!(mesh.u.len() >= 4 * 8, "fewer than its border has");
+        assert!(mesh.edges.iter().all(|e| e.len() == 9));
         for i in 0..mesh.u.len() {
             let lon = rect.west.to_degrees() + mesh.u[i] * rect.width().to_degrees();
             let lat = rect.south.to_degrees() + mesh.v[i] * rect.height().to_degrees();
@@ -1114,9 +1121,15 @@ mod tests {
     fn the_grid_asked_follows_the_steps_of_the_level() {
         let (mut source, service) = source(-180.0);
         source.tile_steps = TileSteps::new(76, Vec::new(), Some(50.0)).expect("steps");
-        for (level, side) in [(12u32, 77usize), (14, 25)] {
+        // The declared count, and the grid the service is actually asked
+        // for: a cut needs a 2^k + 1 grid, so a declaration of 77 vertices
+        // is read at 129 and one of 25 at 33. **That is more of the
+        // service than the declaration asks for** — 2.8 times the pixels
+        // at level 12 — and it is the price of cutting a tile at all.
+        for (level, declared, sampled) in [(12u32, 77usize, 129usize), (14, 25, 33)] {
             let coord = tile_at(level, 1.44, 43.6);
-            assert_eq!(source.vertices_per_side(coord), Some(side));
+            assert_eq!(source.vertices_per_side(coord), Some(declared));
+            assert_eq!(source.sampled_per_side(level), sampled, "level {level}");
             let bytes = block(source.fetch_tile(coord)).expect("a tile").value;
             let asked = service
                 .asked
@@ -1126,9 +1139,14 @@ mod tests {
                 .cloned()
                 .expect("asked");
             let width = asked.query_pairs().find(|(k, _)| k == "WIDTH").unwrap().1;
-            assert_eq!(width, (side + 2).to_string(), "level {level}");
+            assert_eq!(width, (sampled + 2).to_string(), "level {level}");
             let mesh = crate::decode(&bytes).expect("a quantized mesh");
-            assert_eq!(mesh.u.len(), side * side, "level {level}");
+            assert!(mesh.u.len() <= sampled * sampled, "level {level}");
+            assert!(mesh.u.len() >= 4 * (sampled - 1), "level {level}");
+            assert!(
+                mesh.edges.iter().all(|e| e.len() == sampled),
+                "level {level}"
+            );
         }
         assert_eq!(source.vertices_per_side(tile_at(9, 1.44, 43.6)), None);
     }

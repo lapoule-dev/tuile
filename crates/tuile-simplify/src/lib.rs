@@ -450,11 +450,21 @@ const UNSEEN: u32 = u32::MAX;
 
 impl Built {
     fn over(side: usize) -> Self {
-        Self {
+        let mut built = Self {
             tin: Tin::default(),
             side,
             seen: vec![UNSEEN; side * side],
+        };
+        // The grid's four corners first, the south-west one at nought.
+        // A cut mesh is a mesh of its own order, but the corners are in
+        // every one of them — the border is never cut — and a reader that
+        // has always taken vertex nought for the tile's own corner goes on
+        // being right. Cheaper than making every such reader search.
+        let last = side as u32 - 1;
+        for corner in [(0, 0), (last, 0), (0, last), (last, last)] {
+            built.index(corner);
         }
+        built
     }
 
     fn index(&mut self, p: Point) -> u32 {
@@ -1040,6 +1050,25 @@ mod tests {
             assert!(
                 Grid::new(side, &vec![0.0; side * side]).is_ok(),
                 "{steps} steps asked for {side}"
+            );
+        }
+    }
+
+    /// **The south-west corner is vertex nought**, and the other three
+    /// corners follow it: a cut mesh has an order of its own, and this is
+    /// the one thing about it a reader may assume.
+    #[test]
+    fn the_corners_come_first_south_west_at_nought() {
+        let side = 33usize;
+        let heights = heights_of(side, |x, y| 3.0 * ((x * 5 + y * 3) % 7) as f32);
+        let grid = Grid::new(side, &heights).expect("a grid");
+        let last = side as u32 - 1;
+        for tolerance in [0.0, 2.0, 1.0e6] {
+            let tin = Errors::of(&grid).mesh(tolerance);
+            assert_eq!(
+                &tin.points[..4],
+                &[(0, 0), (last, 0), (0, last), (last, last)],
+                "tolerance {tolerance}"
             );
         }
     }
