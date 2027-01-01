@@ -24,6 +24,13 @@ const MAGIC: u32 = 0x5053_474e;
 /// different things, so a reader can always tell which it holds.
 const HEADER: usize = 16;
 
+/// The header of a version 4 file, which carries a stream count and the offset
+/// of the table of contents on top of what a legacy header says.
+pub(crate) const HEADER_V4: usize = 32;
+
+/// The newest version this reads.
+const LATEST_VERSION: u32 = 4;
+
 /// Set when the cloud was fitted with the antialiased formulation — the
 /// renderer's business, carried through untouched.
 const FLAG_ANTIALIASED: u8 = 0x1;
@@ -63,10 +70,8 @@ pub enum SpzError {
     /// The four bytes a stream opens with are not `NGSP`.
     #[error("not an SPZ stream: it opens on {0:#010x}, and an SPZ stream opens on NGSP")]
     NotSpz(u32),
-    /// A version this does not read. Version 4 keeps each attribute in its
-    /// own Zstd stream behind a table of contents — a different reader, not
-    /// a variation of this one.
-    #[error("SPZ version {0} is not read here; this reads 1, 2 and 3")]
+    /// A version this does not read.
+    #[error("SPZ version {0} is not read here; this reads 1 to {LATEST_VERSION}")]
     Version(u32),
     /// The header asks for more bytes than the stream holds.
     #[error(
@@ -92,6 +97,39 @@ pub enum SpzError {
     /// The gzip member inflates past the ceiling.
     #[error("the SPZ stream inflates past {MAX_INFLATED} bytes, which is as far as this reads")]
     TooBig,
+    /// A version 4 header puts its table of contents inside itself.
+    #[error("an SPZ table of contents at byte {0}, which is inside the {HEADER_V4}-byte header")]
+    TocInHeader(u32),
+    /// A version 4 header counts a different number of streams than the cloud
+    /// it describes has attributes to fill.
+    #[error("an SPZ file of {held} streams for a cloud whose attributes need {wanted}")]
+    StreamCount {
+        /// What the header said.
+        held: u8,
+        /// What the cloud's attributes, at its degree, come to.
+        wanted: u8,
+    },
+    /// A version 4 stream does not stand for the run its size claims.
+    #[error("SPZ stream {stream} inflates to {said} bytes where its attribute takes {wanted}")]
+    StreamSize {
+        /// Which stream, counting from the positions at zero.
+        stream: usize,
+        /// What its table entry said it inflates to.
+        said: u64,
+        /// What the attribute it stands for takes.
+        wanted: usize,
+    },
+    /// A version 4 file's streams do not end where the file does.
+    #[error("SPZ streams that end at byte {end} of a file of {held} bytes")]
+    StreamsDoNotFill {
+        /// Where the last stream ends, by the table's arithmetic.
+        end: u64,
+        /// How long the file is.
+        held: usize,
+    },
+    /// A version 4 stream would not decompress.
+    #[error("an SPZ stream did not decompress: {0}")]
+    Zstd(String),
 }
 
 /// A cloud of gaussian splats, as plain numbers in the frame the file was
