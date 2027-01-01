@@ -41,10 +41,49 @@ pub const FLIGHT_SEGMENTS: &str = "/flight/segments";
 /// The messages of one topic, in the order the file holds them.
 type Messages = Vec<serde_json::Value>;
 
+/// How many chunk reads are in flight at once.
+///
+/// Measured, not guessed. The sans-io reader asks for one chunk at a time, and
+/// served one at a time each is a round trip of its own: a 161-frame run
+/// 21 MB long took **110 seconds** to answer a strip that way, because its
+/// three topics are spread through the chunks that also hold the pictures.
+/// Nothing about that is the amount of data — it is the waiting.
+///
+/// So the chunks a read needs are worked out from the summary's own index
+/// before the reader is driven, and fetched together. The reads stay ranged:
+/// the same bytes leave the store, in the same pieces, at the same offsets.
+/// What changes is that the store is asked for them at once.
+///
+/// Sixteen rather than all of them: a session of a few gigabytes has thousands
+/// of chunks, and a reader that opens thousands of connections is a reader
+/// that gets refused. Sixteen is the same quota the engine's fetchers settle
+/// on for the same reason.
+pub const CHUNK_READS_IN_FLIGHT: usize = 16;
+
+/// How much of the object one read of the summary section brings back.
+///
+/// Measured, not guessed, and it is the whole of the difference between a
+/// strip that answers and one nobody waits for. The sans-io summary reader
+/// asks for what it needs *record by record* — a footer, a channel, a schema,
+/// one chunk index, the next — and a 161-frame session has hundreds of those.
+/// Served a request apiece against an object store two hundred milliseconds
+/// away, that is **two to seven minutes** to read a section a few hundred
+/// kilobytes long, and the bytes were never the cost: the waiting was.
+///
+/// So a read brings back a window and the reader is served out of it. The
+/// summary section is contiguous and sits at the end of the file, so the first
+/// window usually holds the whole of it and no second read happens at all.
+///
+/// A mebibyte because it is large enough to swallow that section whole for a
+/// session of any length this bench writes, and small enough that a run whose
+/// section is smaller has not paid for a film.
+const SUMMARY_WINDOW: u64 = 1 << 20;
+
 /// Read a session's summary section over ranged reads.
 ///
 /// The sans-io reader asks for seeks and reads; this hands it ranges of the
-/// object and nothing else.
+/// object and nothing else. Reads are served out of a window
+/// (`SUMMARY_WINDOW`) rather than one request per record.
 ///
 /// # Errors
 /// Whatever the store answers, and a file whose summary section does not read
@@ -52,6 +91,9 @@ type Messages = Vec<serde_json::Value>;
 pub async fn summary(store: &Store, key: &str, total: u64) -> Result<mcap::Summary, Error> {
     let mut reader = SummaryReader::new();
     let mut at: u64 = 0;
+    // The window in hand: where it starts, and its bytes.
+    let mut window: (u64, Vec<u8>) = (0, Vec::new());
+    let mut reads: u64 = 0;
     while let Some(event) = reader.next_event() {
         match event.map_err(|source| mcap_error(key, &source))? {
             SummaryReadEvent::SeekRequest(to) => {
@@ -63,11 +105,26 @@ pub async fn summary(store: &Store, key: &str, total: u64) -> Result<mcap::Summa
                 reader.notify_seeked(at);
             }
             SummaryReadEvent::ReadRequest(want) => {
-                let end = at.saturating_add(want as u64).min(total);
-                let bytes = store
-                    .range(key, at..end)
-                    .await?
-                    .ok_or_else(|| Error::Refused(format!("{key} is no longer in the store")))?;
+                let want_end = at.saturating_add(want as u64).min(total);
+                let held = at >= window.0
+                    && want_end <= window.0.saturating_add(window.1.len() as u64)
+                    && !window.1.is_empty();
+                if !held {
+                    // A window from here, never less than what was asked for:
+                    // a read larger than the window must still be answered.
+                    let end = at
+                        .saturating_add(SUMMARY_WINDOW.max(want as u64))
+                        .min(total);
+                    window = (
+                        at,
+                        store.range(key, at..end).await?.ok_or_else(|| {
+                            Error::Refused(format!("{key} is no longer in the store"))
+                        })?,
+                    );
+                    reads += 1;
+                }
+                let from = at.saturating_sub(window.0) as usize;
+                let bytes = window.1.get(from..).unwrap_or_default();
                 let into = reader.insert(want);
                 let got = bytes.len().min(into.len());
                 into[..got].copy_from_slice(&bytes[..got]);
@@ -79,6 +136,7 @@ pub async fn summary(store: &Store, key: &str, total: u64) -> Result<mcap::Summa
             }
         }
     }
+    tracing::debug!(key, reads, "summary section read");
     reader.finish().ok_or_else(|| {
         Error::Refused(format!(
             "{key} carries no summary section: it is still being written"
@@ -110,6 +168,10 @@ pub async fn topics(
     if present.is_empty() {
         return Ok(out);
     }
+    // The chunks these topics live in, fetched together before the reader is
+    // driven. Everything after this point is local work.
+    let held = chunks(store, key, summary, &present).await?;
+
     let options = IndexedReaderOptions::new().include_topics(present);
     let mut reader = IndexedReader::new_with_options(summary, options)
         .map_err(|source| mcap_error(key, &source))?;
@@ -130,17 +192,79 @@ pub async fn topics(
             }
         };
         if let Some((offset, length)) = fetch {
-            let end = offset.saturating_add(length as u64);
-            let bytes = store
-                .range(key, offset..end)
-                .await?
-                .ok_or_else(|| Error::Refused(format!("{key} is no longer in the store")))?;
+            // A chunk the index did not name: asked for on its own rather than
+            // failing, because the reader is the authority on what it needs and
+            // `chunks` is an optimisation, never a filter the answer depends on.
+            let bytes = match held.get(&offset) {
+                Some(bytes) => bytes.clone(),
+                None => {
+                    let end = offset.saturating_add(length as u64);
+                    store
+                        .range(key, offset..end)
+                        .await?
+                        .ok_or_else(|| Error::Refused(format!("{key} is no longer in the store")))?
+                }
+            };
             reader
                 .insert_chunk_record_data(offset, &bytes)
                 .map_err(|source| mcap_error(key, &source))?;
         }
     }
     Ok(out)
+}
+
+/// The chunk records that hold the named topics, fetched together.
+///
+/// Which chunks those are is in the summary already: every chunk index names
+/// the channels whose messages are in its chunk. So the set is known before a
+/// single byte is asked for, and the reads go out at once rather than one
+/// round trip after another (`CHUNK_READS_IN_FLIGHT`).
+///
+/// # Errors
+/// Whatever the store answers.
+async fn chunks(
+    store: &Store,
+    key: &str,
+    summary: &mcap::Summary,
+    topics: &[String],
+) -> Result<std::collections::HashMap<u64, Vec<u8>>, Error> {
+    use futures_util::StreamExt;
+
+    let channels: std::collections::HashSet<u16> = summary
+        .channels
+        .iter()
+        .filter(|(_, c)| topics.contains(&c.topic))
+        .map(|(id, _)| *id)
+        .collect();
+    let wanted: Vec<(u64, u64)> = summary
+        .chunk_indexes
+        .iter()
+        .filter(|index| {
+            index
+                .message_index_offsets
+                .keys()
+                .any(|id| channels.contains(id))
+        })
+        .map(|index| (index.chunk_start_offset, index.chunk_length))
+        .collect();
+
+    tracing::debug!(
+        key,
+        chunks = wanted.len(),
+        bytes = wanted.iter().map(|(_, n)| n).sum::<u64>(),
+        "fetching the chunks that hold the topics"
+    );
+    let reads = futures_util::stream::iter(wanted.into_iter().map(|(offset, length)| async move {
+        let end = offset.saturating_add(length);
+        let bytes = store
+            .range(key, offset..end)
+            .await?
+            .ok_or_else(|| Error::Refused(format!("{key} is no longer in the store")))?;
+        Ok::<_, Error>((offset, bytes))
+    }))
+    .buffer_unordered(CHUNK_READS_IN_FLIGHT);
+
+    reads.collect::<Vec<_>>().await.into_iter().collect()
 }
 
 fn mcap_error(key: &str, source: &mcap::McapError) -> Error {
