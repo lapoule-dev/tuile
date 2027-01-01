@@ -64,6 +64,17 @@
 //! smooths the change from level to level without ever reducing what a tile
 //! costs.
 //!
+//! # Ground laid on a body
+//!
+//! A grid's heights are heights *above something*, and a tile of the globe is
+//! laid on an ellipsoid. A triangle is flat and its ground is not: level
+//! ground, which has no error at all against a plane, sinks under the body
+//! along every span left uncut, by `s²/8R` for a span of `s` on a body of
+//! radius `R`. A grid that says what it is laid on ([`Grid::laid_on`]) has
+//! that departure added to each node's error, so a tolerance is kept against
+//! the ground drawn on the body. It only ever adds: nothing a flat grid
+//! keeps is dropped because the grid is laid on a body.
+//!
 //! # Edges between neighbours
 //!
 //! Two things, and between them nothing cracks.
@@ -87,6 +98,17 @@
 pub struct Grid<'a> {
     side: usize,
     heights: &'a [f32],
+    body: Option<&'a dyn LaidOn>,
+}
+
+/// What a [`Grid`] is laid on, as far as the simplification needs to know it:
+/// how far a straight line falls from it.
+pub trait LaidOn: std::fmt::Debug {
+    /// Metres between the body and the straight line joining its points at
+    /// `a` and `b`, at the middle of that line, measured vertically. `a` and
+    /// `b` are the ends of a hypotenuse, so the grid has a point halfway
+    /// between them.
+    fn chord_departure_m(&self, a: Point, b: Point) -> f32;
 }
 
 /// Why a grid was refused.
@@ -124,7 +146,34 @@ impl<'a> Grid<'a> {
         if heights.iter().any(|h| !h.is_finite()) {
             return Err(NotAGrid::HasAHole);
         }
-        Ok(Self { side, heights })
+        Ok(Self {
+            side,
+            heights,
+            body: None,
+        })
+    }
+
+    /// The same grid, its heights standing on `body` rather than on a plane.
+    #[must_use]
+    pub fn laid_on(self, body: &'a dyn LaidOn) -> Self {
+        Self {
+            body: Some(body),
+            ..self
+        }
+    }
+
+    /// How far the body departs from the line between `a` and `b`: nought for
+    /// a grid on a plane. A body that cannot say keeps the span cut, since a
+    /// `NaN` would be dropped by the maxima it goes into.
+    fn departure(&self, a: Point, b: Point) -> f32 {
+        self.body.map_or(0.0, |body| {
+            let metres = body.chord_departure_m(a, b);
+            if metres.is_nan() {
+                f32::INFINITY
+            } else {
+                metres.max(0.0)
+            }
+        })
     }
 
     /// Points along a side.
@@ -214,6 +263,9 @@ impl Errors {
     /// built on and which is no bound on anything: it is measured at one
     /// point, against a line, where what a tolerance promises is every
     /// sample, against a plane.
+    ///
+    /// On a grid laid on a body ([`Grid::laid_on`]) the triangle's own error
+    /// also carries how far that body departs from its hypotenuse.
     #[must_use]
     pub fn of(grid: &Grid<'_>) -> Self {
         let last = grid.steps() as u32;
@@ -229,7 +281,7 @@ impl Errors {
                     continue;
                 }
                 let m = middle(a, b);
-                let own = furthest_from_plane(grid, a, b, c);
+                let own = furthest_from_plane(grid, a, b, c) + grid.departure(a, b);
                 // A child that is a leaf has no midpoint of its own, and
                 // the point `middle` would name for it belongs to another
                 // triangle entirely — reading it would drag that triangle's
@@ -255,6 +307,10 @@ impl Errors {
     /// be too large, never too small: a tolerance is still kept, and what
     /// it costs is triangles that were not needed.
     ///
+    /// The departure of a body ([`Grid::laid_on`]) is added to a node's sum
+    /// of heights and not summed down the hierarchy: it is the distance from
+    /// the body itself, not from the child's plane.
+    ///
     /// Which to use is the caller's, and the trial prints both.
     #[must_use]
     pub fn bounded(grid: &Grid<'_>) -> Self {
@@ -263,6 +319,9 @@ impl Errors {
             side: grid.side,
             at: border_set_apart(grid.side),
         };
+        // The heights' own bound, kept apart: it accumulates down the
+        // hierarchy, and a body's departure must not.
+        let mut heights = errors.clone();
         for level in hierarchy(last).iter().rev() {
             for &(a, b, c) in level {
                 if is_leaf(a, b) {
@@ -271,8 +330,11 @@ impl Errors {
                 let m = middle(a, b);
                 let chord = 0.5 * (f64::from(grid.at(a)) + f64::from(grid.at(b)));
                 let own = (f64::from(grid.at(m)) - chord).abs() as f32;
-                let under = errors.under(c, a).max(errors.under(b, c));
-                errors.set_max(m, own + under);
+                let under = heights.under(c, a).max(heights.under(b, c));
+                heights.set_max(m, own + under);
+                let here = heights.at(m) + grid.departure(a, b);
+                let below = errors.under(c, a).max(errors.under(b, c));
+                errors.set_max(m, here.max(below));
             }
         }
         errors
@@ -1117,6 +1179,68 @@ mod tests {
             coarse.triangles.len()
         );
         assert!(coarse.triangles.len() < 2 * (side - 1) * (side - 1));
+    }
+
+    /// A dome of radius `radius` steps, a metre a step.
+    #[derive(Debug)]
+    struct Dome {
+        radius: f32,
+    }
+
+    impl LaidOn for Dome {
+        fn chord_departure_m(&self, a: Point, b: Point) -> f32 {
+            let (x, y) = (a.0.abs_diff(b.0) as f32, a.1.abs_diff(b.1) as f32);
+            (x * x + y * y) / (8.0 * self.radius)
+        }
+    }
+
+    /// **A body only ever refuses to coarsen**: no point's error is under
+    /// what the same heights give on a plane, so no vertex a flat grid keeps
+    /// is dropped — and level ground, which a plane reduces to its rim, is
+    /// cut until the dome is followed.
+    #[test]
+    fn a_body_only_ever_refuses_to_coarsen() {
+        let side = 65;
+        let dome = Dome { radius: 100.0 };
+        for heights in [ridge(side), vec![0.0; side * side]] {
+            let flat = Grid::new(side, &heights).expect("a grid");
+            let curved = flat.laid_on(&dome);
+            for pass in [Errors::of, Errors::bounded] {
+                let (on_a_plane, on_the_dome) = (pass(&flat), pass(&curved));
+                for y in 0..side as u32 {
+                    for x in 0..side as u32 {
+                        assert!(on_the_dome.at((x, y)) >= on_a_plane.at((x, y)));
+                    }
+                }
+                for tolerance in [0.1f32, 1.0, 5.0] {
+                    let kept = on_the_dome.mesh(tolerance).points;
+                    for p in on_a_plane.mesh(tolerance).points {
+                        assert!(kept.contains(&p), "{tolerance} m dropped {p:?}");
+                    }
+                }
+            }
+        }
+        let level = vec![0.0; side * side];
+        let flat = Grid::new(side, &level).expect("a grid");
+        assert!(
+            Errors::of(&flat.laid_on(&dome)).triangles_at(0.1)
+                > Errors::of(&flat).triangles_at(0.1)
+        );
+    }
+
+    /// **A body that cannot say keeps the span cut.**
+    #[test]
+    fn a_departure_that_is_no_number_coarsens_nothing() {
+        let side = 17;
+        let heights = vec![0.0; side * side];
+        let grid = Grid::new(side, &heights).expect("a grid");
+        let dome = Dome { radius: f32::NAN };
+        for pass in [Errors::of, Errors::bounded] {
+            assert_eq!(
+                pass(&grid.laid_on(&dome)).triangles_at(1.0e9),
+                2 * (side - 1) * (side - 1)
+            );
+        }
     }
 
     /// **The default states the tile at its own error, measured**, and off
