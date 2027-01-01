@@ -597,19 +597,29 @@ fn under_the_horizon(cam: &Camera, dir: DVec3) -> bool {
     dir.dot(cam.zenith) < -(dip + 1.0f64.to_radians()).sin()
 }
 
-/// The pixels of `pixels` under the horizon that no ground covers.
-fn open_pixels(pixels: &[u8], cam: &Camera) -> u64 {
+/// The pixels of `pixels` under the horizon that no ground covers, and the
+/// box they lie in — `(rows, cols)`, each first to last. A count alone
+/// cannot tell a line along a seam from a band at the horizon or a hole in
+/// the middle of a tile, and those want different fixes.
+fn open_pixels(pixels: &[u8], cam: &Camera) -> (u64, Option<((u32, u32), (u32, u32))>) {
     let mut open = 0;
+    let mut box_of: Option<((u32, u32), (u32, u32))> = None;
     for row in 0..HEIGHT {
         for col in 0..WIDTH {
             let i = ((row * WIDTH + col) * 4) as usize;
             let bare = pixels[i] < 8 && pixels[i + 1] < 8 && pixels[i + 2] < 8;
             if bare && under_the_horizon(cam, ray(cam, col, row)) {
                 open += 1;
+                box_of = Some(match box_of {
+                    None => ((row, row), (col, col)),
+                    Some(((r0, r1), (c0, c1))) => {
+                        ((r0.min(row), r1.max(row)), (c0.min(col), c1.max(col)))
+                    }
+                });
             }
         }
     }
-    open
+    (open, box_of)
 }
 
 /// What one frame drew, from the picture and from the pump.
@@ -674,7 +684,7 @@ fn frame(
         Micros(u64::from(k) * 1_000_000 / u64::from(HZ)),
     );
     let pixels = picture(gpu, renderer, &mut s.pump, look);
-    let open = open_pixels(&pixels, look);
+    let (open, where_open) = open_pixels(&pixels, look);
     let pump = &s.pump;
     let drawn = pump.drawn_tiles();
     let levels = drawn.iter().map(|t| pump.level(*t));
@@ -688,7 +698,7 @@ fn frame(
         .filter(|t| pump.band_morph(**t).is_some_and(|f| f < 1.0))
         .count();
     println!(
-        "census {label} frame {k:3}: open {open:6} px, drawn {:3} at levels {levels:?}, wanted exact {} coarser {} lost {}, unsettled {}, pinned {pinned:3}, sliding {sliding:3}, overflowed {}",
+        "census {label} frame {k:3}: open {open:6} px, drawn {:3} at levels {levels:?}, wanted exact {} coarser {} lost {}, unsettled {}, pinned {pinned:3}, sliding {sliding:3}, overflowed {}, open in rows/cols {where_open:?}",
         drawn.len(),
         m.frame_exact.get(),
         m.frame_coarser.get(),
@@ -871,7 +881,9 @@ fn census_of_a_glide_over_relief_cut_to_its_error() {
     let mut landed = false;
     for k in 0..FRAMES + SETTLE_FRAMES {
         let pose = along((f64::from(k) / f64::from(FRAMES - 1)).min(1.0));
-        let label = if k < FRAMES { "glide" } else { "still" };
+        // Its own labels: the whole-ground census runs in the same log,
+        // and two sets of lines under one name cannot be read apart.
+        let label = if k < FRAMES { "cut glide" } else { "cut still" };
         let cam = camera(pose);
         let n = frame(&gpu, &renderer, &mut s, k, (&cam, &cam), label, &elapsed);
         landed |= n.drawn > 0;
