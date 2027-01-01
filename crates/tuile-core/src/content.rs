@@ -1362,6 +1362,16 @@ fn triangles(
         .pbr_metallic_roughness()
         .base_color_texture()
         .map_or(0, |info| info.tex_coord());
+    // The reader would narrow a 64-bit integer into `f32` without saying so,
+    // which is the jitter the precision protocol exists to avoid: such a
+    // primitive is not drawn.
+    use gltf::accessor::DataType;
+    if prim
+        .get(&gltf::Semantic::Positions)
+        .is_some_and(|a| matches!(a.data_type(), DataType::I64 | DataType::U64))
+    {
+        return Ok(None);
+    }
     let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
     let Some(positions) = reader.read_positions() else {
         return Ok(None);
