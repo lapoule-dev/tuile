@@ -25,7 +25,7 @@ fn radii() -> DVec3 {
 /// grows with altitude — 0.018 rad at 1 km, 0.079 rad at 20 km — so any
 /// constant small enough to feel flat near the ground aims at empty sky from
 /// altitude. A margin below the dip keeps ground under the screen centre,
-/// which every orbiting gesture needs to have something to pivot about.
+/// which a zoom, a drag and north-up have to have something to hold.
 const PITCH_BELOW_HORIZON: f64 = 0.02;
 
 /// Steepest the view may get: straight down. Past nadir the camera rolls over
@@ -407,9 +407,8 @@ impl GlobeCamera {
     /// Angle below horizontal at which the horizon lies, for this altitude.
     ///
     /// Level is not the horizon: from 20 km the ground curves away and the
-    /// skyline sits a full 0.08 rad down. A view aimed flatter than this sees
-    /// only sky — and nothing for a gesture that pivots about the ground to
-    /// hold on to.
+    /// skyline sits a full 0.08 rad down. A view aimed flatter than this has
+    /// only sky at its centre — and nothing there for a gesture to hold on to.
     pub fn horizon_dip(&self) -> f64 {
         let altitude = self.altitude().max(0.0);
         (WGS84_A / (WGS84_A + altitude)).clamp(-1.0, 1.0).acos()
@@ -533,7 +532,7 @@ pub struct CameraController {
     /// floor comes down. At the start the relief known is a coarse tile's
     /// highest peak, kilometres over the plain the eye was put above.
     /// Forgotten once the eye is back there, and by a gesture that asks for
-    /// another height (a zoom, a tilt).
+    /// another height (a zoom).
     lifted_from: Option<f64>,
     /// A gesture's momentum: the coast after a hand lets go
     /// ([`inertia`]).
@@ -660,13 +659,8 @@ impl CameraController {
         self.target.position = held;
     }
 
-    /// The surface point the orbiting gestures pivot about: what the screen
+    /// The surface point [`Self::orbit_heading`] turns about: what the screen
     /// centre looks at, or the ground directly below when it looks at sky.
-    ///
-    /// Without the fallback a camera aimed above the horizon cannot be tilted
-    /// or turned at all — the gesture needs a pivot, finds none, and returns.
-    /// That is a trap, not a guard: the only way out would be the very gesture
-    /// that is refused.
     fn center_of_interest(&self, viewport: (f64, f64)) -> DVec3 {
         self.pick((viewport.0 * 0.5, viewport.1 * 0.5), viewport)
             .unwrap_or_else(|| self.target.position.normalize() * WGS84_A)
@@ -908,41 +902,32 @@ impl CameraController {
         from + vertical * climb + sideways * (allowed / travelled)
     }
 
-    /// Tilt the view (angle from nadir toward the horizon) about the surface
-    /// point under the screen centre. `delta` radians, + tilts up.
+    /// Tilt the view (angle from nadir toward the horizon) about the eye: the
+    /// eye stays, the look turns up or down. `delta` radians, + tilts up.
+    ///
+    /// The centre of the view stays within the usable band of pitch, from
+    /// just below the horizon to straight down ([`GlobeCamera::pitch_violation`]);
+    /// the sky shows above it only as far as the field of view reaches.
     pub fn tilt(&mut self, delta: f64, viewport: (f64, f64)) {
-        let center = self.center_of_interest(viewport);
         let q = DQuat::from_axis_angle(self.target.right(), delta);
         let mut tilted = self.target;
-        tilted.position = center + q * (tilted.position - center);
         tilted.direction = (q * tilted.direction).normalize();
         tilted.up = (q * tilted.up).normalize();
 
-        // Refuse anything outside the usable band. Tilting is unbounded
-        // rotation about the look-at point, so far enough in either direction
-        // takes the camera under the surface or hangs it upside down — states
-        // with no way back, since the gesture that got you there needs a
-        // surface point at the screen centre to work at all.
-        //
-        // Pitch alone does not catch it: the gesture *orbits*, so enough of it
-        // carries the eye round to the far side of the planet, where the same
-        // orientation reads as a perfectly ordinary pitch against a local
-        // vertical that now points the other way. Demanding that up still
-        // points away from the planet is what pins the horizon down.
+        // Past nadir the pitch reads as an ordinary one again, on a view hung
+        // upside down: demanding that up still points away from the planet is
+        // what pins the horizon down.
+        if tilted.up.dot(tilted.up_axis()) <= 0.0 {
+            return;
+        }
         // Never make it worse — but always allow making it better. Refusing
         // every step that does not already land inside the band would strand a
         // camera that starts outside it: small steps never reach the floor in
         // one go, and the gesture that would recover is the one being refused.
-        if tilted.up.dot(tilted.up_axis()) <= 0.0 {
-            return;
-        }
         let after = tilted.pitch_violation();
         if after > 0.0 && after >= self.target.pitch_violation() {
             return;
         }
-        // A tilt orbits the eye up or down: the height it leads to is the
-        // person's.
-        self.lifted_from = None;
         self.target = tilted;
         self.inertia.viewport = viewport;
         self.inertia.stroke(inertia::Rates {
@@ -951,14 +936,12 @@ impl CameraController {
         });
     }
 
-    /// Rotate heading about the surface point under the screen centre (spin the
-    /// view around the vertical there). `delta` radians.
+    /// Turn the heading about the eye: the eye stays, the look swings around
+    /// the vertical there. `delta` radians, + turns left (the compass bearing
+    /// decreases). Pitch and roll are unchanged.
     pub fn rotate_heading(&mut self, delta: f64, viewport: (f64, f64)) {
-        let center = self.center_of_interest(viewport);
-        let axis = enu_frame(ecef_to_geodetic(center)).col(2);
-        let q = DQuat::from_axis_angle(axis, delta);
+        let q = DQuat::from_axis_angle(self.target.up_axis(), delta);
         let c = &mut self.target;
-        c.position = center + q * (c.position - center);
         c.direction = (q * c.direction).normalize();
         c.up = (q * c.up).normalize();
         self.inertia.viewport = viewport;
@@ -966,6 +949,20 @@ impl CameraController {
             heading: delta,
             ..inertia::Rates::default()
         });
+    }
+
+    /// Turn the heading about the ground point at the screen centre: the
+    /// picture pivots around that point and the eye travels around it. What
+    /// north-up does; not a hand's gesture, so it leaves no momentum.
+    /// `delta` radians, in the sense of [`Self::rotate_heading`].
+    pub fn orbit_heading(&mut self, delta: f64, viewport: (f64, f64)) {
+        let center = self.center_of_interest(viewport);
+        let axis = enu_frame(ecef_to_geodetic(center)).col(2);
+        let q = DQuat::from_axis_angle(axis, delta);
+        let c = &mut self.target;
+        c.position = center + q * (c.position - center);
+        c.direction = (q * c.direction).normalize();
+        c.up = (q * c.up).normalize();
     }
 
     /// A hand is on the globe: any coast stops, and the gestures from now
@@ -1170,11 +1167,10 @@ impl CameraController {
             return;
         }
         let k = k.clamp(0.0, 1.0);
-        // One clamp for every gesture. Tilting and dragging move the eye
+        // One clamp for every gesture. Dragging and north-up move the eye
         // laterally, so a camera legally placed a moment ago can end up inside
         // a ridge without any zoom at all; and the ground itself rises under a
         // stationary camera as finer tiles stream in.
-        // And the ceiling: a tilt orbits the eye up as well as round.
         self.bound_the_target();
         let c = &mut self.camera;
         let t = &self.target;
@@ -2663,8 +2659,8 @@ mod tests {
         }
     }
 
-    /// A turn is about the vertical of the ground it turns over, so straight
-    /// down stays straight down and a zoom after it has nothing to turn to.
+    /// A turn is about the vertical at the eye, so straight down stays
+    /// straight down and a zoom after it has nothing to turn to.
     #[test]
     fn a_zoom_after_a_turn_does_not_turn_the_view() {
         for alt in [60_000.0, 600_000.0, 3_000_000.0] {

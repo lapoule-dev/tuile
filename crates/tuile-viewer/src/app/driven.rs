@@ -67,15 +67,14 @@ impl App {
         self.speaker = speaker;
     }
 
-    /// Tilts the view by `radians` about the ground under the centre (+
-    /// tilts up), as a right-drag does: through the controller, eased.
+    /// Tilts the view by `radians` about the eye (+ tilts up), as a right-drag does: through the controller, eased.
     pub(crate) fn tilt_by(&mut self, radians: f64) {
         self.flight = None;
         let vp = self.viewport();
         self.controller.tilt(radians, vp);
     }
 
-    /// Turns the heading by `radians` about the ground under the centre.
+    /// Turns the heading by `radians` about the eye.
     pub(crate) fn turn_by(&mut self, radians: f64) {
         self.flight = None;
         let vp = self.viewport();

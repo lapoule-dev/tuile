@@ -1037,9 +1037,9 @@ pub(crate) fn link_at(view: &StartView, clock: &crate::menu::Clock) -> String {
 /// Turns the view north-up about the ground point at the centre of the screen.
 ///
 /// That point, its distance from the eye and the tilt all stay as they are —
-/// the picture pivots, it does not travel. It is the same rotation as dragging
-/// the compass ring, by exactly the heading there is to lose, the short way
-/// round.
+/// the picture pivots, it does not travel. Unlike a drag of the compass ring,
+/// which turns the view about the eye, it turns about that point, by exactly
+/// the heading there is to lose, the short way round.
 ///
 /// Done in a few passes rather than one. The gesture turns about the vertical
 /// *at the centre of the screen*, the heading is read against north *at the
@@ -1066,7 +1066,7 @@ pub(crate) fn north_up(controller: &mut CameraController, viewport: (f64, f64)) 
         }
         // The gesture turns counter-clockwise for a positive angle and
         // headings count clockwise, so turning *by* the heading removes it.
-        controller.rotate_heading(remaining, viewport);
+        controller.orbit_heading(remaining, viewport);
     }
 }
 
@@ -1231,12 +1231,11 @@ mod tests {
     /// Tolerances. Heading: 1e-9°. Centre and range: a millimetre — they are
     /// exactly preserved by a rotation about an axis through the centre, so
     /// this is rounding. Pitch: half a degree, and that one is not rounding.
-    /// The controller's heading gesture turns about the *geocentric* vertical
+    /// [`CameraController::orbit_heading`] turns about the *geocentric* vertical
     /// of the pivot, pitch is read against the *geodetic* vertical at the eye,
     /// and at mid latitudes those differ by a fifth of a degree: a half turn
-    /// shows up to twice that as tilt (0.32° measured at 52° north). It is the
-    /// same drift as dragging the compass ring round by hand, since this is
-    /// that gesture; the bound is here so that it cannot quietly grow.
+    /// shows up to twice that as tilt (0.32° measured at 52° north); the bound
+    /// is here so that it cannot quietly grow.
     #[test]
     fn north_up_zeroes_the_heading_and_keeps_the_centre_the_range_and_the_tilt() {
         for (heading, pitch, altitude) in [
