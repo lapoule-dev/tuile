@@ -378,16 +378,16 @@ impl Store {
         Ok(Some(response.bytes().await?.to_vec()))
     }
 
-    /// Whether a run's session is finished, and its manifest if it is: the
-    /// three ranged reads of §3.2, never the file.
+    /// Whether a run's session is finished, and what its own records say if it
+    /// is: the ranged reads of §3.2, never the file.
     ///
     /// `None` means the run is still being written, or is not there at all —
-    /// either way every reader ignores it.
+    /// either way every reader ignores it (§3.2).
     ///
     /// # Errors
     /// Whatever the store answers, and a session that does not read as the
     /// contract says.
-    pub async fn manifest(&self, session_key: &str) -> Result<Option<serde_json::Value>, Error> {
+    pub async fn records(&self, session_key: &str) -> Result<Option<Records>, Error> {
         let malformed = |source| Error::Malformed {
             key: session_key.to_owned(),
             source,
@@ -418,7 +418,8 @@ impl Store {
             return Ok(None);
         };
         let indexes = summary::metadata_indexes(&section).map_err(malformed)?;
-        let Some(index) = indexes.into_iter().find(|i| i.name == summary::MANIFEST) else {
+        // No manifest record: the run has not finished, whatever else is there.
+        let Some(index) = indexes.iter().find(|i| i.name == summary::MANIFEST) else {
             return Ok(None);
         };
         let Some(record) = self
@@ -428,10 +429,52 @@ impl Store {
             return Ok(None);
         };
         let (_, map) = summary::metadata(&record).map_err(malformed)?;
-        summary::manifest_json(&map)
-            .map(Some)
-            .map_err(Error::Refused)
+        let manifest = summary::manifest_json(&map).map_err(Error::Refused)?;
+
+        // The figures, when the checker wrote them. A run whose checker left a
+        // figure out has no summary record for it, and that is not a refusal:
+        // the run is shown with the figures it has.
+        let mut figures = None;
+        if let Some(index) = indexes.iter().find(|i| i.name == summary::SUMMARY) {
+            if let Some(record) = self
+                .range(session_key, index.offset..index.offset + index.length)
+                .await?
+            {
+                let (_, map) = summary::metadata(&record).map_err(malformed)?;
+                match summary::record_json(summary::SUMMARY, &map) {
+                    Ok(json) => figures = Some(json),
+                    Err(why) => {
+                        tracing::warn!(key = %session_key, why, "a run's summary record is left out")
+                    }
+                }
+            }
+        }
+        Ok(Some(Records {
+            bytes: total,
+            manifest,
+            summary: figures,
+        }))
     }
+
+    /// A run's manifest alone, for a reader that wants only to know it
+    /// finished. See [`Store::records`].
+    ///
+    /// # Errors
+    /// As [`Store::records`].
+    pub async fn manifest(&self, session_key: &str) -> Result<Option<serde_json::Value>, Error> {
+        Ok(self.records(session_key).await?.map(|r| r.manifest))
+    }
+}
+
+/// What a finished run says about itself, read from its own metadata records.
+#[derive(Debug, Clone)]
+pub struct Records {
+    /// The session's size, which the topic reads need to seek from its end.
+    pub bytes: u64,
+    /// `tuile.bench.manifest` (§3.3).
+    pub manifest: serde_json::Value,
+    /// `tuile.bench.summary` (§3.7), when the checker wrote one.
+    pub summary: Option<serde_json::Value>,
 }
 
 #[cfg(test)]

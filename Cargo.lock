@@ -10759,17 +10759,20 @@ dependencies = [
 name = "tuile-bench-history"
 version = "0.22.0"
 dependencies = [
+ "axum",
  "chrono",
  "hex",
  "hmac",
  "mcap",
  "reqwest",
  "roxmltree",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
