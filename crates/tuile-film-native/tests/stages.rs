@@ -107,6 +107,12 @@ async fn a_time_lapse_is_baked_rendered_and_joined_lit_by_its_instants() {
         night: Default::default(),
         substitute: None,
         sources: None,
+        // This stage's bake names its relief by asset, as it always has:
+        // no catalogue to read entries from, and nothing surveyed laid
+        // over the ground. The fields are what #958 means by "the bake is
+        // the one it always was".
+        catalogue: None,
+        surveys: Vec::new(),
         addressed: Default::default(),
         detail: Vec::new(),
     };
