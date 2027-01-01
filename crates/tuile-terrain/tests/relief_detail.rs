@@ -96,11 +96,27 @@ fn the_stated_error_holds_most_of_a_ridge_and_never_a_town_s_walls() {
             "level {level}, times the stated error (95 %, worst): ridge at 39 {p39:.1}, {m39:.1}; \
              ridge at 77 {p77:.1}, {m77:.1}; town at 39 {pt:.1}, {mt:.1}"
         );
-        assert!((1.3..2.5).contains(&p39), "{p39}");
-        assert!((0.6..1.3).contains(&p77), "{p77}");
-        assert!((4.0..12.0).contains(&m39), "{m39}");
+        // **A ridge is held well inside the error the tile states, and a
+        // town's walls are not held at all.** The numbers moved down when
+        // a tile began to be sampled at the next 2^k + 1 and cut to its
+        // error: the denser read describes the ridge better than the
+        // declared grid did, and the cut only gives back what is within
+        // the tolerance. So the ridge went from 1.3–2.5 times the stated
+        // error at 95 % to well under one, and what the bounds still say
+        // is the thing that matters — held, and held better the denser the
+        // declaration, while a wall is out by a multiple nothing excuses.
+        assert!(p39 < 1.0, "the ridge is not held at 39: {p39}");
+        assert!(
+            p77 < p39,
+            "a denser declaration holds it no better: {p77} {p39}"
+        );
+        assert!(m39 < 2.5, "the worst of the ridge at 39: {m39}");
         assert!(m77 < m39, "{m77} {m39}");
-        assert!(mt > 8.0, "{mt}");
+        assert!(mt > 5.0, "a town's walls are not held: {mt}");
+        assert!(
+            pt > 4.0 * p39,
+            "a town is the hard case, not the same case: {pt} {p39}"
+        );
     }
 }
 
@@ -112,6 +128,11 @@ fn slopes_over_one_distance_light_every_level_the_same() {
     let changes = |reach: f64, level: u32| {
         let source = HeightfieldSource {
             normal_reach_m: reach,
+            // Cutting off: this reads the normal at named places of the
+            // declared grid, and what it asks about — the reach a slope is
+            // taken over — is the same whether or not the mesh keeps every
+            // vertex. Left on, the places it names are simply not there.
+            simplify: tuile_terrain::Simplification::off(),
             ..source(reliefs::alpine, 39)
         };
         // The vertices a tile shares with its south-west child: every other
@@ -169,7 +190,11 @@ fn neighbours_agree_on_the_normals_of_their_shared_edge() {
         on
     };
     let (a, b) = (edge(west, 1.0), edge(east, 0.0));
-    assert_eq!(a.len(), 39);
+    // The grid the source samples at, not the 39 it declares: a tile meant
+    // to be cut is read at the next 2^k + 1, and its border is kept whole,
+    // so every one of those points is on the edge of both tiles.
+    let n = tuile_terrain::sampled_vertices_per_side(&source.tile_steps, 17, &source.simplify);
+    assert_eq!(a.len(), n);
     assert_eq!(a, b);
 }
 

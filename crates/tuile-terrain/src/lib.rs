@@ -28,8 +28,8 @@ pub use availability::Availability;
 pub use decode::{decode, encode_with, DecodeError, Header, QuantizedMesh};
 pub use ellipsoid::{Ellipsoid, Nothing};
 pub use heightfield::{
-    Grid, HeightfieldSource, Heights, Outside, Pass, ReliefTile, Simplification, TileSteps,
-    Tolerance,
+    sampled_vertices_per_side, Grid, HeightfieldSource, Heights, Outside, Pass, ReliefTile,
+    Simplification, TileSteps, Tolerance,
 };
 pub use heights::TerrainHeights;
 pub use http::HttpTerrainSource;

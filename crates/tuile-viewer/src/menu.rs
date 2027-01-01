@@ -1303,6 +1303,9 @@ mod tests {
                 "Aerial with labels",
                 "Compress Imagery",
                 "IGN LiDAR HD terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E",
+                // The ground mesh the session is on, one of the six offered
+                // and exactly one marked.
+                "Tile's own error (exact)",
                 "Specification of the Context",
                 "3D Tiles 96188"
             ]
