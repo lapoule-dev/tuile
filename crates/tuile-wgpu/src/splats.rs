@@ -184,13 +184,13 @@ pub struct SplatsFrame {
     pub fovy_rad: f32,
     /// How far out a splat's quad reaches, in standard deviations.
     ///
-    /// [`CUT`] by default: the distance at which a gaussian falls under a
-    /// byte of alpha, and so the nearest place the quad can end without
-    /// ending on an edge. Three, the number usually quoted, is not that
-    /// place — at three standard deviations a gaussian is still at 1.1% of
-    /// its peak, three times a byte, and a quad cut there ends on a visible
-    /// rim. That is one of the ways a field of ellipses comes out looking
-    /// like a field of squares.
+    /// `sqrt(2 ln 255)`, about 3.33, by default: the distance at which a
+    /// gaussian falls under a byte of alpha, and so the nearest place the
+    /// quad can end without ending on an edge. Three, the number usually
+    /// quoted, is not that place — at three standard deviations a gaussian
+    /// is still at 1.1% of its peak, nearly three times a byte, and a quad
+    /// cut there ends on a visible rim. That is one of the ways a field of
+    /// ellipses comes out looking like a field of squares.
     pub reach: f32,
     /// Added to the projected covariance's diagonal, pixels squared, so
     /// that a splat narrower than a pixel is widened to one rather than
