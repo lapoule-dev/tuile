@@ -285,8 +285,10 @@ fn each_band_is_evaluated_at_the_constant_the_extension_tabulates() {
         // Degree 1, m = +1: x × −0.4886025119029199, along +x.
         (1, 2, [1.0, 0.0, 0.0], -0.488_602_51),
         // Degree 2, m = 0: (2z² − x² − y²) × 0.31539156, along +z, where the
-        // bracket is 2.
-        (2, 3, [0.0, 0.0, 1.0], 2.0 * 0.315_391_57),
+        // bracket is 2. A band's coefficients run m = −l to +l, so degree 2
+        // holds 3, 4, 5, 6, 7 for m = −2, −1, 0, +1, +2: the zonal term is 5.
+        // Index 3 is m = −2, whose basis is xy and so zero along +z.
+        (2, 5, [0.0, 0.0, 1.0], 2.0 * 0.315_391_57),
         // Degree 2, m = +2: (x² − y²) × 0.54627421, along +x, bracket 1.
         (2, 7, [1.0, 0.0, 0.0], 0.546_274_2),
         // Degree 3, m = 0: z(2z² − 3x² − 3y²) × 0.37317633, along +z,
