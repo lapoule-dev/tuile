@@ -132,6 +132,14 @@ impl Layer {
         }
     }
 
+    /// How long, from `now`, every tile this layer may be answering with is
+    /// still within its life: what bounds how long a cache may keep an answer
+    /// that does not say which epoch it came from. `None`: its tiles do not
+    /// expire.
+    pub fn shortest_life(&self, _now: SystemTime) -> Option<Duration> {
+        None
+    }
+
     /// The instant every tile of `epoch` has outlived the layer's expiry —
     /// the end of the epoch, plus the expiry. `None` for a layer whose tiles
     /// do not expire, or an epoch that is not a month.
@@ -198,6 +206,35 @@ mod tests {
             content_type: "image/png".into(),
             index: true,
         }
+    }
+
+    #[test]
+    fn the_shortest_life_is_the_oldest_live_epoch_s() {
+        let at = |text: &str| -> SystemTime {
+            DateTime::parse_from_rfc3339(text)
+                .expect("a date")
+                .with_timezone(&Utc)
+                .into()
+        };
+        let mut l = layer(Grid::WebMercator, 10);
+        assert_eq!(l.shortest_life(at("2027-01-15T00:00:00Z")), None);
+        // A day past a month's end: December's tiles have one more minute.
+        l.expiry = Some(Duration::from_secs(86_400));
+        assert_eq!(
+            l.shortest_life(at("2027-01-01T23:59:00Z")),
+            Some(Duration::from_secs(60))
+        );
+        // Once they are gone, the oldest that can be served is January's.
+        assert_eq!(
+            l.shortest_life(at("2027-01-02T00:01:00Z")),
+            Some(Duration::from_secs(31 * 86_400 - 60))
+        );
+        // Whatever it says, that epoch is not expired until it has passed.
+        let now = at("2027-03-10T12:00:00Z");
+        l.expiry = Some(Duration::from_secs(45 * 86_400));
+        let life = l.shortest_life(now).expect("it expires");
+        assert!(!l.is_expired("202701", now + life));
+        assert!(l.is_expired("202701", now + life + Duration::from_secs(1)));
     }
 
     #[test]

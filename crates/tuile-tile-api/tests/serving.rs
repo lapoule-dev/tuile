@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
@@ -22,7 +22,8 @@ use tower::ServiceExt;
 use tuile_tile_api::{router, Caching, Serving};
 use tuile_tile_server::catalog::absence_of;
 use tuile_tile_server::{
-    Compression, Grid, Layer, ServiceConfig, StoreConfig, TileService, TileStore, TileType,
+    document, Compression, Grid, Layer, ServiceConfig, StoreConfig, TileService, TileStore,
+    TileType,
 };
 
 const IMAGERY: &str = "imagery";
@@ -220,6 +221,178 @@ async fn bytes_of(response: Response) -> Bytes {
         .await
         .expect("body")
         .to_bytes()
+}
+
+const TERRAIN: &str = "terrain";
+
+/// A terrain as a bake keeps one: geographic, its tiles kept compressed.
+fn terrain() -> Layer {
+    Layer {
+        name: TERRAIN.into(),
+        grid: Grid::Geographic,
+        tile_type: TileType::Unknown,
+        tile_compression: Compression::Gzip,
+        zone_level: ZONE_LEVEL,
+        expiry: None,
+        content_type: "application/vnd.quantized-mesh".into(),
+        index: false,
+    }
+}
+
+const DOCUMENT: &str = r#"{"format":"quantized-mesh-1.0","tiles":["{z}/{x}/{y}.terrain"]}"#;
+
+/// A surface over `layers`, filled by `fill`, its clock stopped at `now`.
+async fn surface(layers: Vec<Layer>, now: SystemTime, fill: &[&str]) -> Router {
+    let objects: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let all: Vec<Layer> = layers
+        .iter()
+        .flat_map(|l| [absence_of(l), l.clone()])
+        .collect();
+    let open = |objects: Arc<dyn ObjectStore>| {
+        TileStore::with_clock(objects, all.clone(), config(), Arc::new(move || now))
+    };
+    let writer = open(objects.clone());
+    for layer in fill {
+        writer
+            .put_plain(layer, LEVEL, X, Y, body_of(X, Y))
+            .await
+            .expect("put");
+    }
+    writer.flush_all().await.expect("flush");
+    if layers.iter().any(|l| l.name == TERRAIN) {
+        document::write(
+            objects.as_ref(),
+            TERRAIN,
+            Bytes::from_static(DOCUMENT.as_bytes()),
+        )
+        .await
+        .expect("document");
+    }
+    let service = TileService::with_config(
+        Arc::new(open(objects)),
+        HashMap::new(),
+        ServiceConfig::default(),
+    );
+    router(Arc::new(Serving::new(
+        Arc::new(service),
+        Caching::default(),
+    )))
+}
+
+#[tokio::test]
+async fn a_terrain_s_document_is_served_beside_its_tiles() {
+    let app = surface(vec![terrain(), imagery()], SystemTime::now(), &[TERRAIN]).await;
+    let response = get(&app, &format!("/tiles/{TERRAIN}/layer.json"), &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        header_of(&response, header::CONTENT_TYPE),
+        "application/json"
+    );
+    // A document can be written again: it is kept only for a while.
+    assert_eq!(
+        header_of(&response, header::CACHE_CONTROL),
+        "public, max-age=300"
+    );
+    let etag = header_of(&response, header::ETAG);
+    assert_eq!(bytes_of(response).await, DOCUMENT.as_bytes());
+    let again = get(
+        &app,
+        &format!("/tiles/{TERRAIN}/layer.json"),
+        &[(header::IF_NONE_MATCH, &etag)],
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+
+    let none = get(&app, &format!("/tiles/{IMAGERY}/layer.json"), &[]).await;
+    assert_eq!(none.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        header_of(&none, header::CACHE_CONTROL),
+        "public, max-age=300"
+    );
+    let unknown = get(&app, "/tiles/nowhere/layer.json", &[]).await;
+    assert_eq!(header_of(&unknown, header::CACHE_CONTROL), "no-store");
+}
+
+/// The document names `{z}/{x}/{y}.terrain`, and the store keeps the tile
+/// compressed: the reader gets the tile, and is not told to unpack it again.
+#[tokio::test]
+async fn a_tile_kept_compressed_is_served_plain_at_the_address_its_document_names() {
+    let app = surface(vec![terrain()], SystemTime::now(), &[TERRAIN]).await;
+    let response = get(
+        &app,
+        &format!("/tiles/{TERRAIN}/{LEVEL}/{X}/{Y}.terrain?extensions=octvertexnormals"),
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(header_of(&response, header::CONTENT_ENCODING), "");
+    assert_eq!(bytes_of(response).await, body_of(X, Y));
+}
+
+#[tokio::test]
+async fn a_page_of_another_origin_may_read_a_tile_and_its_headers() {
+    let (app, _, _) = served().await;
+    let uri = format!("/tiles/{IMAGERY}/{LEVEL}/{X}/{Y}");
+    let response = get(&app, &uri, &[(header::ORIGIN, "https://a.page.example")]).await;
+    assert_eq!(
+        header_of(&response, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        "*"
+    );
+    let exposed = header_of(&response, header::ACCESS_CONTROL_EXPOSE_HEADERS);
+    for name in ["content-range", "accept-ranges", "content-length", "etag"] {
+        assert!(exposed.contains(name), "{name} is not exposed: {exposed}");
+    }
+    let preflight = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri(&uri)
+                .header(header::ORIGIN, "https://a.page.example")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "range")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(preflight.status(), StatusCode::OK);
+    assert_eq!(
+        header_of(&preflight, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        "*"
+    );
+}
+
+/// An expiring layer's tile is never kept past the life of the oldest epoch
+/// it may have come from.
+#[tokio::test]
+async fn a_tile_that_expires_is_not_cached_past_its_life() {
+    let mut expiring = imagery();
+    expiring.expiry = Some(Duration::from_secs(86_400));
+    // 2027-01-01T23:59:00Z: a minute before December's tiles are gone.
+    let now = UNIX_EPOCH + Duration::from_secs(1_798_847_940);
+    let app = surface(vec![expiring], now, &[IMAGERY]).await;
+    for (x, status) in [(X, StatusCode::OK), (X + 1, StatusCode::NOT_FOUND)] {
+        let response = get(&app, &format!("/tiles/{IMAGERY}/{LEVEL}/{x}/{Y}"), &[]).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            header_of(&response, header::CACHE_CONTROL),
+            "public, max-age=60"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_stores_absence_records_are_not_tiles_to_ask_for() {
+    let (app, _, _) = served().await;
+    let response = get(
+        &app,
+        &format!("/tiles/{IMAGERY}.absent/{LEVEL}/{X}/{Y}"),
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(header_of(&response, header::CACHE_CONTROL), "no-store");
 }
 
 #[tokio::test]
