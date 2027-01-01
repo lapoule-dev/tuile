@@ -235,3 +235,60 @@ mod tests {
         assert!(json.contains("different relief"), "{json}");
     }
 }
+
+/// One row of the landing list: a run, named by where it came from and by what
+/// it measured, without anybody having picked a flight first.
+///
+/// It carries the figures rather than a verdict about them, because the row's
+/// job is to be scanned: a number, a mark and a name. What it deliberately does
+/// **not** carry is the run's per-frame rows — those are a read of the
+/// session's chunks, and twenty of them would make the list cost what a run
+/// view costs. The row's picture is drawn from the figure it already has; the
+/// frames are one click away, where they are worth their read.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct LatestRun {
+    /// The run's id, which is also its instant and its order in the list.
+    pub run: String,
+    /// The six segments that name it.
+    pub path: String,
+    /// When it started, from its id, when the id carries an instant.
+    pub started: Option<String>,
+    /// Which flight it flew.
+    pub flight: FlightEntry,
+    /// Which engine version flew it.
+    pub version: String,
+    /// The bench's own verdict (§4).
+    pub valid: bool,
+    /// Why the bench refused it, when it did: the row says the reason, not
+    /// just "invalid".
+    pub reasons: Vec<String>,
+    /// What the bench could not judge at all. Not the same state as a check
+    /// that ran and failed, and the row keeps them apart.
+    pub unevaluated: Vec<String>,
+    /// Whether the checker has read the run. An unchecked run has no rows, and
+    /// saying so is not the same as saying it was clean.
+    pub checked: bool,
+    /// The adapter and driver it drew through.
+    pub gpu_class: String,
+    /// The digest of every tile it was answered with (§3.1).
+    pub read_digest: Option<String>,
+    /// The five figures, in the order of [`crate::compare::FIGURES`]. A figure
+    /// the run did not measure is `null`, which is not zero and is not drawn
+    /// as zero.
+    pub figures: Vec<Option<f64>>,
+    /// How many frames it drew, when the manifest says.
+    pub frames: Option<u64>,
+}
+
+/// A page of the landing list.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct LatestRuns {
+    /// The runs, newest first.
+    pub runs: Vec<LatestRun>,
+    /// The id to ask for the next, older page with, or nothing when this is
+    /// the last one. A key rather than a count, so a run written while
+    /// somebody is reading never shifts the page under them.
+    pub next: Option<String>,
+    /// How many rows this page was allowed.
+    pub bound: usize,
+}
