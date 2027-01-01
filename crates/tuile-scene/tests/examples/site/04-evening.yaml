@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The same air at the other end of the day, looking west.
+scene: 0
+time:
+  at: "2026-06-21T18:00:00Z"
+camera:
+  pose:
+    eye: { lon: 20.0, lat: 40.0, height_m: 900000 }
+    heading_deg: 280
+    pitch_deg: 30
+atmosphere:
+  use: clear

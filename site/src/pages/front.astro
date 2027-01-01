@@ -1,0 +1,183 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+// The front page, served as tuile.io (worker/router.js): it does not describe
+// the engine, it runs it.
+//
+// Three pictures, each laid over the one before, so that the page is never
+// empty: the poster inside this HTML, then the engine, shown only once it has
+// drawn the whole globe.
+
+import Globe from '../components/Globe.astro';
+import '../styles/tokens.css';
+
+const title = 'Tuile — the Earth, running in your browser';
+const description =
+  'Turn the globe with your hand and watch the ground sharpen as you come closer. An open-source engine for globes and 3D maps, running on your device.';
+const docs = 'https://docs.tuile.io/';
+---
+
+<html lang="en" class="theme-dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="dark" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <link rel="canonical" href="https://tuile.io/" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M9 6h18l-4 20H5z' fill='%23a8451f'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <header>
+      <a class="wordmark" href="/">tuile</a>
+      <h1>The Earth, running in your browser.</h1>
+      <p class="lede">
+        Turn it with your hand. Come closer and the ground sharpens. This is not a video: the
+        engine is drawing the planet on your device.
+      </p>
+      <p class="what">
+        One open-source foundation for globes and 3D maps: the browser, the desktop, the
+        phone, the terminal, film.
+      </p>
+      <nav aria-label="Elsewhere">
+        <a class="solid" href={docs}>Documentation</a>
+        <a href="https://github.com/lapoule-dev/tuile" rel="noopener">Source</a>
+      </nav>
+    </header>
+
+    <main>
+      <Globe id="stage" />
+      <div id="controls" hidden>
+        <button type="button" data-go="whole">Whole Earth</button>
+        <button type="button" data-go="closer">Come closer</button>
+        <button type="button" data-tiles aria-pressed="false">Show the tiles</button>
+      </div>
+    </main>
+
+    <footer>
+      <p>Imagery: NASA Blue Marble. MIT OR Apache-2.0, lapoule.dev.</p>
+    </footer>
+
+    <script>
+      import { runGlobe, wholeEarth } from '../lib/globe-run';
+
+      const stage = document.getElementById('stage') as HTMLElement;
+      const controls = document.getElementById('controls') as HTMLElement;
+      const viewer = await runGlobe(stage, {
+        view: wholeEarth(stage),
+        onLive: () => (controls.hidden = false),
+        onStill: () => (controls.hidden = true),
+      });
+
+      controls.addEventListener('click', (event) => {
+        const button = (event.target as Element).closest('button');
+        if (!button || !viewer) return;
+        if (button.dataset.go === 'whole') {
+          viewer.flyTo({ ...viewer.getView(), ...wholeEarth(stage), heading: 0, pitch: 90 });
+        } else if (button.dataset.go === 'closer') {
+          viewer.flyTo({ lon: 9, lat: 42.5, altitude: 900000, heading: 0, pitch: 55 }, { duration: 5 });
+        } else {
+          const on = button.getAttribute('aria-pressed') !== 'true';
+          button.setAttribute('aria-pressed', String(on));
+          viewer.diagnostic(on ? 'levels' : 'normal');
+        }
+      });
+    </script>
+    <noscript><style>.globe .status { display: none }</style></noscript>
+  </body>
+</html>
+
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid;
+    grid-template-columns: minmax(20rem, 30rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: 'words globe' 'credit globe';
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--space-field);
+    color: var(--on-field);
+    font: var(--text-base) / var(--leading-body) var(--font-sans);
+  }
+  header {
+    grid-area: words;
+    align-self: center;
+    padding: var(--space-6) var(--space-6) var(--space-4) var(--space-7);
+  }
+  .wordmark {
+    display: inline-block;
+    margin-bottom: var(--space-6);
+    color: var(--on-field);
+    font: 700 1.5rem var(--font-display);
+    text-decoration: none;
+    border-bottom: 4px solid var(--art-earth);
+  }
+  h1 {
+    font: 700 clamp(2rem, 1rem + 2.6vw, 3.5rem) / 1.08 var(--font-display);
+    letter-spacing: -0.02em;
+    margin: 0 0 var(--space-5);
+    text-wrap: balance;
+  }
+  .lede { font-size: var(--text-lede); margin: 0 0 var(--space-4); }
+  .what { color: var(--on-field-muted); margin: 0; }
+  nav { display: flex; gap: var(--space-3); margin-top: var(--space-6); }
+  nav a, button {
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid var(--on-field-muted);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--on-field);
+    font: 600 var(--text-md) var(--font-sans);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  nav a.solid, button[aria-pressed='true'] {
+    background: var(--on-field);
+    border-color: var(--on-field);
+    color: var(--space-field);
+  }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--on-field); outline-offset: 2px; }
+
+  main { grid-area: globe; position: relative; min-height: 0; }
+  #controls {
+    position: absolute;
+    left: 50%;
+    bottom: var(--space-7);
+    transform: translateX(-50%);
+    display: flex;
+    gap: var(--space-2);
+    white-space: nowrap;
+  }
+  #controls[hidden] { display: none; }
+  #controls button { background: var(--space-field); }
+  #controls button[aria-pressed='true'] { background: var(--on-field); }
+
+  footer { grid-area: credit; padding: 0 var(--space-6) var(--space-4) var(--space-7); }
+  footer p { margin: 0; color: var(--on-field-muted); font-size: var(--text-xs); }
+
+  @media (max-width: 52rem) {
+    body {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      grid-template-areas: 'words' 'globe' 'credit';
+    }
+    header { padding: var(--space-4) var(--space-4) 0; }
+    .wordmark { margin-bottom: var(--space-3); }
+    h1 { font-size: 1.75rem; margin-bottom: var(--space-2); }
+    .lede { font-size: var(--text-md); margin-bottom: 0; }
+    .what { display: none; }
+    nav { margin-top: var(--space-3); }
+    #controls { bottom: var(--space-8); }
+    #controls button { padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+    footer { padding: var(--space-1) var(--space-4) var(--space-3); }
+  }
+</style>

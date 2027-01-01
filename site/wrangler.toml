@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) lapoule.dev
 
-# The site as a Cloudflare Worker made of static assets only: no script, the
-# build output served as files.
+# Two sites as one Cloudflare Worker: the build output served as files, and a
+# short script that reads the name asked for (worker/router.js), so that
+# tuile.io is the front page and docs.tuile.io the documentation.
 #
 #   npm run build:all               rustdoc, then the static build into dist/
 #   npm run deploy   (names the domains)
@@ -11,9 +12,14 @@
 # owns the zone of the domain.
 name = "tuile-site"
 compatibility_date = "2026-04-01"
+main = "worker/router.js"
 
 [assets]
 directory = "./dist"
+binding = "ASSETS"
+# The script sees every address whose answer depends on the name asked for;
+# hashed files and the engine's are the same under both.
+run_worker_first = ["/*", "!/_astro/*", "!/engine/*", "!/docs/api/*"]
 # `/docs` answers with `docs.html`; rustdoc's own `.html` files keep resolving,
 # their relative links untouched.
 html_handling = "auto-trailing-slash"

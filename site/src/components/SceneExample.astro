@@ -1,0 +1,36 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+// A scene document shown with the button that runs it in the page. The page
+// holds one `ScenePlayer`, which every button opens.
+
+interface Props {
+  id: string;
+  title: string;
+  teaches?: string;
+  scene: string;
+}
+
+const { id, title, teaches, scene } = Astro.props;
+---
+
+<section class="example">
+  <h2 id={id}>{title}</h2>
+  {teaches && <p>{teaches}</p>}
+  <slot />
+  <button type="button" data-run={scene} data-title={title}>Run it interactively</button>
+</section>
+
+<style>
+  .example button {
+    padding: var(--space-2) var(--space-4);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--accent);
+    color: var(--bg);
+    font: 600 var(--text-md) var(--font-sans);
+    cursor: pointer;
+  }
+  .example button:hover { background: var(--accent-hover); }
+</style>

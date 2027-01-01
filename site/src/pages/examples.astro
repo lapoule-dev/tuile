@@ -1,0 +1,56 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+import { Code } from 'astro:components';
+import Base from '../layouts/Base.astro';
+import SceneExample from '../components/SceneExample.astro';
+import ScenePlayer from '../components/ScenePlayer.astro';
+
+// Files of the repository: a test opens each of them as a page does.
+const files = import.meta.glob<string>('../../../crates/tuile-scene/tests/examples/site/*.yaml', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
+const titles: Record<string, [string, string]> = {
+  '01-from-above': ['From above', 'A still camera, looking straight down.'],
+  '02-the-horizon': ['The horizon', 'The same camera tipped up to the limb.'],
+  '03-morning': ['Morning', 'A date and an hour, and the sun lights the ground.'],
+  '04-evening': ['Evening', 'Thirteen hours later, looking the other way.'],
+  '05-haze': ['Haze', 'One word changes the air.'],
+  '07-a-flight': ['A flight', 'Two poses, and the move between them.'],
+  '08-names': ['Names', 'Text placed on the globe.'],
+  '09-a-route': ['A route', 'A line drawn as the scene’s clock runs.'],
+  '10-follow': ['Follow', 'The camera keeps its distance from what moves.'],
+};
+
+const examples = Object.entries(files)
+  .map(([path, text]) => {
+    const name = path.replace(/^.*\/(.*)\.yaml$/, '$1');
+    const [title, teaches] = titles[name] ?? [name, ''];
+    return { name, title, teaches, text: text.replace(/^# SPDX.*\n# Copyright.*\n#\n/, '') };
+  })
+  .sort((a, b) => a.name.localeCompare(b.name));
+---
+
+<Base
+  title="Scene examples — Tuile"
+  description="Short Tuile scene documents, each showing one thing, each running in the page."
+  kicker="Scene language"
+  heading="One scene, one idea."
+  lede="Each file below shows one thing. Run it and turn the globe: the engine reads the text you see, on your device."
+>
+  <p class="note">
+    The pictures of the Earth here are coarse on purpose, free of any key: look from high up.
+    Films are not made in this page yet; the <a href="/scenes">scene document</a> says how
+    one is made.
+  </p>
+  {examples.map((e) => (
+    <SceneExample id={e.name} title={e.title} teaches={e.teaches} scene={e.text}>
+      <Code code={e.text} lang="yaml" theme="css-variables" />
+    </SceneExample>
+  ))}
+  <ScenePlayer />
+</Base>

@@ -10,7 +10,7 @@ export const AA = 4.5;
 
 const surfaces = ['bg', 'bg-sunk', 'bg-raised'];
 const tints = ['link-soft', 'ok-soft', 'accent-soft'];
-const fields = ['night-field', 'ocean-field', 'leaf-field', 'earth-field'];
+const fields = ['space-field', 'night-field', 'ocean-field', 'leaf-field', 'earth-field'];
 
 const on = (texts, grounds) => texts.flatMap((text) => grounds.map((ground) => [text, ground]));
 

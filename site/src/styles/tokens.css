@@ -58,6 +58,9 @@
   /* The sky above the limb: the darkest field, for an opening or a close. */
   --night-field:   light-dark(#0b1b2b, #070d14);
 
+  /* The sky the engine draws behind the globe: black in both themes. */
+  --space-field:   light-dark(#000000, #000000);
+
   /* What is written on a field. */
   --on-field:       light-dark(#fbf8f2, #f1eee8);
   --on-field-muted: light-dark(#d6dde0, #c3ccd2);

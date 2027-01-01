@@ -4,7 +4,6 @@
 
 import { Code } from 'astro:components';
 import Base from '../layouts/Base.astro';
-import { HEIGHT, WIDTH, limb, tiles } from '../lib/globe';
 // The file the tests give to every player; the homepage shows its camera.
 import walk from '../../../crates/tuile-scene/tests/examples/walk.yaml?raw';
 import { version } from '../lib/version';
@@ -13,34 +12,21 @@ const excerpt = walk.slice(walk.indexOf('camera:'), walk.indexOf('atmosphere:'))
 ---
 
 <Base
-  title="Tuile — an OGC 3D Tiles and globe engine in Rust"
+  title="Tuile documentation — an OGC 3D Tiles and globe engine in Rust"
   description="Tuile is an open-source Rust workspace built on the OGC 3D Tiles Community Standard: a render-agnostic core that compiles to WebAssembly, a terrain-and-imagery globe, a wgpu renderer, viewers on desktop, phone and browser, films, and OpenUSD rendering."
   bare
 >
-  <section class="hero">
+  <div class="page-head">
     <div class="shell">
       <p class="page-kicker">OGC 3D Tiles · Rust · {version} · MIT OR Apache-2.0</p>
-      <h1>One foundation for every way a <em>globe</em> is drawn.</h1>
-      <p class="hero-lede">
-        Terrain, imagery, sky and sea from one Rust core: in a browser, on a phone, in a
-        terminal, in a film, inside someone else’s renderer.
+      <h1>Documentation</h1>
+      <p class="lede">
+        Reference for the Tuile engine: the scene document, the architecture, the crates and
+        what is shipped. To see it run, turn the globe on
+        <a href="https://tuile.io/">tuile.io</a>.
       </p>
-      <div class="cta">
-        <a class="solid" href="/scenes">Write a scene</a>
-        <a href="/getting-started">Getting started</a>
-        <a href="/architecture">Architecture</a>
-        <a href="/docs">API reference</a>
-        <a href="https://github.com/lapoule-dev/tuile" rel="noopener">Source</a>
-      </div>
     </div>
-    <svg class="planet" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="xMidYMin slice" aria-hidden="true">
-      <path class="air wide" d={limb} />
-      <g class="tiles">
-        {tiles.map((t) => <path d={t.d} fill={t.fill} fill-opacity={t.opacity} />)}
-      </g>
-      <path class="air" d={limb} />
-    </svg>
-  </section>
+  </div>
 
   <section class="doors shell" aria-label="Where to start">
     <a class="door do" href="/scenes">
@@ -253,52 +239,6 @@ const excerpt = walk.slice(walk.indexOf('camera:'), walk.indexOf('atmosphere:'))
 </Base>
 
 <style>
-  .hero {
-    background: var(--gradient-horizon);
-    color: var(--on-field);
-    padding-top: var(--space-8);
-    overflow: hidden;
-  }
-  .hero .shell { text-align: center; }
-  .hero .page-kicker { margin-inline: auto; }
-  .hero .page-kicker,
-  .hero-lede { color: var(--on-field-muted); }
-  .hero h1 {
-    font-size: var(--text-display);
-    line-height: 1.04;
-    letter-spacing: -0.025em;
-    max-width: 20ch;
-    margin: 0 auto var(--space-5);
-    text-wrap: balance;
-  }
-  .hero h1 em { font-style: italic; font-weight: 700; }
-  .hero-lede {
-    font-size: 1.25rem;
-    max-width: 34rem;
-    margin: 0 auto;
-    text-wrap: balance;
-  }
-  .hero .cta { justify-content: center; margin-top: var(--space-6); }
-  .hero .cta a { color: var(--on-field); border-color: var(--on-field-muted); }
-  .hero .cta a.solid {
-    background: var(--on-field);
-    border-color: var(--on-field);
-    color: var(--earth-field);
-    font-weight: 700;
-  }
-  .hero .cta a:hover { text-decoration: underline; }
-  .hero .cta a:focus-visible { outline-color: var(--on-field); }
-
-  .planet {
-    display: block;
-    width: 100%;
-    height: clamp(15rem, 36vw, 34rem);
-    margin-top: var(--space-5);
-  }
-  .planet .tiles path { stroke: var(--night-field); stroke-width: 1; }
-  .planet .air { fill: none; stroke: var(--art-air); stroke-width: 3; }
-  .planet .air.wide { stroke-width: 34; opacity: 0.35; filter: blur(14px); }
-
   .doors {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
@@ -371,7 +311,6 @@ const excerpt = walk.slice(walk.indexOf('camera:'), walk.indexOf('atmosphere:'))
   .field .next a { color: var(--on-field); border-color: var(--on-field-muted); }
 
   @media (max-width: 48rem) {
-    .hero { padding-top: var(--space-6); }
     .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
     .sample :global(pre) { margin-top: var(--space-2); }
   }

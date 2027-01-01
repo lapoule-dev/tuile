@@ -1,0 +1,85 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+// The window a `SceneExample` runs in: one for the page, since a page holds
+// one viewer at a time.
+
+import Globe from './Globe.astro';
+---
+
+<dialog id="player" class="theme-dark" aria-labelledby="player-title">
+  <header>
+    <strong id="player-title"></strong>
+    <button type="button" data-close>Close</button>
+  </header>
+  <div class="room"><Globe id="player-globe" /></div>
+</dialog>
+
+<script>
+  import { runGlobe, type Running } from '../lib/globe-run';
+
+  let running: Running | undefined;
+  // Which opening is the current one: a start that arrives after its window
+  // was closed is put away.
+  let opening = 0;
+
+  const stop = () => {
+    opening += 1;
+    running?.destroy();
+    running = undefined;
+    document.getElementById('player-globe')?.classList.remove('live');
+  };
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target as Element;
+    const player = document.getElementById('player') as HTMLDialogElement | null;
+    if (!player) return;
+    if (target.closest('[data-close]')) player.close();
+    const button = target.closest<HTMLButtonElement>('button[data-run]');
+    if (!button) return;
+    stop();
+    const mine = opening;
+    player.querySelector('#player-title')!.textContent = button.dataset.title ?? '';
+    player.addEventListener('close', stop, { once: true });
+    player.showModal();
+    const viewer = await runGlobe(document.getElementById('player-globe') as HTMLElement, {
+      scene: button.dataset.run,
+    });
+    if (mine === opening) running = viewer;
+    else viewer?.destroy();
+  });
+
+  // The documentation swaps pages in place: the viewer must not outlive its own.
+  document.addEventListener('astro:before-swap', stop);
+</script>
+
+<style>
+  dialog {
+    width: min(70rem, 96vw);
+    height: min(46rem, 90dvh);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-xl);
+    background: var(--night-field);
+    color: var(--on-field);
+    flex-direction: column;
+    overflow: hidden;
+  }
+  dialog[open] { display: flex; }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: var(--space-3) var(--space-4);
+  }
+  header button {
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--on-field-muted);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--on-field);
+    cursor: pointer;
+  }
+  .room { position: relative; flex: 1; min-height: 0; }
+</style>

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# A camera that follows: it keeps its distance while the line is drawn.
+scene: 0
+time:
+  at: "2026-06-21T00:00:00Z"
+  pace: 2880
+define:
+  route:
+    line:
+      - [-17.45, 14.69, 0]
+      - [-7.99, 31.63, 0]
+      - [10.18, 36.81, 0]
+      - [31.24, 30.04, 0]
+  journey:
+    timed:
+      of: { ref: route }
+      stops: [[0, 0], [1, 86400]]
+camera:
+  follow:
+    subject: { ref: journey }
+    heading_deg: 30
+    pitch_deg: 55
+    distance_m: 2500000
+layers:
+  - name: way
+    kind: trail
+    from: { ref: journey }
+    width_ln: 5
+    colour: "#f2c14e"

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# A camera move: one place, then another, with four seconds to hand over.
+scene: 0
+camera:
+  then:
+    - pose:
+        eye: { lon: -5.0, lat: 38.0, height_m: 6000000 }
+        heading_deg: 0
+        pitch_deg: 90
+      until: 4
+    - pose:
+        eye: { lon: 12.0, lat: 38.0, height_m: 900000 }
+        heading_deg: 20
+        pitch_deg: 40
+      until: 16
+      blend_s: 6

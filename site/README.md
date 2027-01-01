@@ -3,10 +3,12 @@
 
 # The Tuile site
 
-The project's marketing and documentation site: Astro, built statically, with
-the workspace's rustdoc served alongside it. It is published at
-<https://docs.tuile.io> (and, until a marketing page replaces it, at
-<https://tuile.io>), the API reference under `/docs`.
+Two sites from one build: Astro, built statically, with the workspace's rustdoc
+served alongside it.
+
+- <https://tuile.io> is the front page (`src/pages/front.astro`): one screen
+  that runs the engine.
+- <https://docs.tuile.io> is the documentation, the API reference under `/docs`.
 
 It is a single-page application in the sense that matters — `ClientRouter`
 (Astro's view transitions) intercepts in-site navigation, so moving between
@@ -28,7 +30,8 @@ floor; `engines` in `package.json` says so).
 | `npm run docs:api` | `cargo doc --no-deps` for the published crates, then stage the result under `public/docs/api/`. |
 | `npm run build` | Static build into `dist/`. |
 | `npm run preview` | Serve `dist/` locally on <http://localhost:4321>. |
-| `npm run build:all` | `docs:api` then `build`, in that order. |
+| `npm run engine` | Build the web viewer to WebAssembly and stage it under `public/engine/`, with the globe's ground and coarse imagery. |
+| `npm run build:all` | `engine`, `docs:api` then `build`, in that order. |
 | `npm run check:links` | Every internal link and anchor of the built pages, and every documented crate, resolves in `dist/`. Needs `build:all` first. |
 | `npm run deploy` | Publish `dist/` (see *Publishing* below). |
 
@@ -82,8 +85,8 @@ rather than pretending otherwise.
 ## Publishing
 
 The build is a folder of files, so publishing is uploading `dist/`.
-`wrangler.toml` describes it as a Cloudflare Worker made of static assets only
-— no script — and the custom domain is attached at deploy time:
+`wrangler.toml` describes it as one Cloudflare Worker: the files, and a short
+script (`worker/router.js`). The custom domains are attached at deploy time:
 
 ```bash
 npm run build:all
@@ -107,18 +110,53 @@ Nothing publishes the site automatically: `.github/workflows/site.yml` builds it
 completely and checks its links, and does not deploy. A merge to `main` changes
 nothing online. Publishing is the `npm run deploy` above, run by hand by someone logged in to the account that owns the zone.
 
+### One Worker, two names
+
+`worker/router.js` reads the name asked for. On `tuile.io`, `/` answers with
+the front page and every other address but the page's own files is redirected
+to `docs.tuile.io`, where the documentation was also served before. One build
+and one deployment, so the two cannot drift apart, and no old link breaks. To
+try it on a machine: `npx wrangler dev --host tuile.io`.
+
+## The front page
+
+It asks nothing of anyone but its own origin, and holds no credential.
+
+- The ground is the bare ellipsoid, written at build time
+  (`scripts/globe-terrain.mjs`). It has no relief.
+- The imagery is NASA's Blue Marble with shaded relief and bathymetry, public
+  domain. Levels 0 to 3 are fetched at build time and ship with the site; the
+  finer ones are passed on by the Worker, which answers 404 for what it cannot
+  get, so the engine keeps drawing the level above.
+- The first picture is a disc baked from those tiles and carried inside the
+  HTML (`scripts/poster.mjs`). It stays until the engine has drawn the whole
+  globe, and for good where the engine cannot draw.
+
+## The engine in a page
+
+`components/Globe.astro` is the stage (the still picture, the place the viewer
+goes, what is said while it is not there) and `lib/globe-run.ts` starts the
+engine in it: the coarse globe fetched first, the fallbacks, the reveal once
+the first view is whole. The front page gives it a view; a scene example
+(`components/SceneExample.astro`, opened by `components/ScenePlayer.astro`)
+gives it the scene's text. A scene of `/examples` is a file of
+`crates/tuile-scene/tests/examples/site/`, which a test opens as a page does.
+
 ## Layout
 
 ```
 site/
 ├── astro.config.mjs        # output: 'static', one .html file per page
-├── wrangler.toml           # the deployment: dist/ as static assets
+├── wrangler.toml           # the deployment: one Worker, two names
+├── worker/router.js        # which site a name asks for; the imagery
 ├── scripts/rustdoc.mjs     # cargo doc → public/docs/api/
 ├── src/
 │   ├── layouts/Base.astro  # shell, nav, ClientRouter, footer
 │   ├── pages/
+│   │   ├── front.astro             tuile.io         the globe, running
 │   │   ├── index.astro             /                what Tuile is and why
 │   │   ├── scenes.astro            /scenes          the scene document
+│   │   ├── examples.astro          /examples        short scenes, each run in the page
 │   │   ├── scene-support.astro     /scene-support   players × constructs
 │   │   ├── architecture.astro      /architecture    crates, seams, rules
 │   │   ├── 3d-tiles.astro          /3d-tiles        the standard, condensed

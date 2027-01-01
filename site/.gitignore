@@ -9,3 +9,7 @@ public/docs/api/
 
 # Local state of the deployment tool.
 .wrangler/
+
+# The viewer the front page runs, the ground under it and the coarse imagery.
+# `npm run engine` rebuilds all three.
+public/engine/

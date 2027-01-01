@@ -1,0 +1,63 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+// A stage for the engine: a still picture of the Earth, and the place
+// `lib/globe-run.ts` starts the viewer over it. It fills its parent, which
+// must be positioned and have a height.
+
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+interface Props {
+  id: string;
+}
+
+const { id } = Astro.props;
+
+// Absent from a build made without `npm run engine`: a plain disc stands in,
+// and `npm run deploy` refuses such a build.
+const poster = await readFile(join(process.cwd(), 'public', 'engine', 'poster.webp')).then(
+  (bytes) => `data:image/webp;base64,${bytes.toString('base64')}`,
+  () => undefined,
+);
+---
+
+<div id={id} class="globe">
+  <div class="poster" role="img" aria-label="The Earth seen from space">
+    {poster ? <img src={poster} alt="" width="900" height="900" /> : <span></span>}
+  </div>
+  <div class="engine" data-engine></div>
+  <p class="status" role="status" data-status>Starting the engine…</p>
+  <button type="button" class="start" data-start hidden>Start the live globe</button>
+</div>
+
+<style is:global>
+  .globe { position: absolute; inset: 0; container-type: size; color: var(--on-field); }
+  .globe .poster,
+  .globe .engine { position: absolute; inset: 0; }
+  .globe .poster { display: grid; place-items: center; transition: opacity var(--duration-slow) var(--ease); }
+  .globe .poster > * { width: 86cqmin; height: 86cqmin; border-radius: 50%; }
+  .globe .poster span { background: var(--art-ocean); }
+  .globe .engine { opacity: 0; pointer-events: none; transition: opacity var(--duration-slow) var(--ease); }
+  /* The engine comes over the picture, which leaves only once it is covered. */
+  .globe.live .engine { opacity: 1; pointer-events: auto; }
+  .globe.live .poster { opacity: 0; transition-delay: var(--duration-slow); }
+  .globe .status,
+  .globe .start {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+  }
+  .globe .status {
+    bottom: var(--space-7);
+    width: max-content;
+    max-width: 90%;
+    text-align: center;
+    color: var(--on-field-muted);
+    font-size: var(--text-sm);
+  }
+  .globe .start { bottom: var(--space-8); white-space: nowrap; }
+  .globe [hidden] { display: none; }
+</style>
