@@ -390,6 +390,10 @@ pub struct GpuContext {
     /// The adapter the device came from, when the context made it
     /// ([`Self::headless_choosing`]); a host's own device says nothing.
     adapter: Option<wgpu::AdapterInfo>,
+    /// The card's own stopwatch over the frame's passes, where the device
+    /// can stamp one ([`crate::frame_timing`]). `None` is no measurement,
+    /// never a made-up number.
+    pub(crate) frame_timing: Option<crate::frame_timing::FrameTiming>,
     /// See [`Self::with_scene_format`].
     scene_format: Option<wgpu::TextureFormat>,
 }
@@ -632,6 +636,8 @@ impl GpuContext {
         let unmasked_view = unmasked.create_view(&wgpu::TextureViewDescriptor::default());
         let sea_derive = crate::sea_derive::SeaDerive::new(&device, imagery_slots);
         let points_bgl = crate::points::cloud_layout(&device);
+        // Before the device and the queue are moved into the context.
+        let frame_timing = crate::frame_timing::FrameTiming::new(&device, &queue);
         Self {
             device,
             queue,
@@ -659,6 +665,7 @@ impl GpuContext {
             chains: crate::chains::Chains::default(),
             uploads: Mutex::new(uploads),
             adapter: None,
+            frame_timing,
             scene_format: None,
         }
     }
@@ -1005,6 +1012,11 @@ impl GpuContext {
         if switchable {
             required_features |= switchable_features(&adapter);
         }
+        // The card's own stopwatch over a frame's passes
+        // ([`crate::frame_timing`]): asking for it costs nothing until a
+        // pass is stamped, and without it a run can say how long a frame
+        // took but never where it went.
+        required_features |= adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("tuile headless"),

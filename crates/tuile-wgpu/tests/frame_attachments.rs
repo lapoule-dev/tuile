@@ -244,3 +244,53 @@ fn a_pass_after_can_come_and_go() {
         assert_eq!(at(&pixels, WIDTH - 2, HEIGHT - 2), [255, 0, 0, 255]);
     }
 }
+
+/// **The card times the frame's own pass, and the host reads it back
+/// without waiting.** A wall-clock frame time says how long a frame took;
+/// only the card says where it went, and a counter nobody writes is worse
+/// than no counter at all.
+///
+/// Several frames, because the stamps of one are read back while a later
+/// one is drawn: nothing blocks on the card to be measured.
+#[test]
+fn the_card_times_the_frames_own_pass() {
+    let Some(gpu) = gpu() else { return };
+    if !gpu
+        .device
+        .features()
+        .contains(wgpu::Features::TIMESTAMP_QUERY)
+    {
+        eprintln!("skipping: this adapter has no timestamp query");
+        return;
+    }
+    let metrics = tuile_core::metrics::metrics();
+    let before = metrics.gpu_frame_seconds.count();
+    let targets = FrameTargets::new(&gpu, TEXTURE_FORMAT, (WIDTH, HEIGHT));
+    let texture = texture(&gpu);
+    let mut readback = Readback::default();
+    for _ in 0..4 {
+        draw_to_texture(
+            FrameOnTexture {
+                gpu: &gpu,
+                texture: &texture,
+                targets: &targets,
+                clear: RED,
+                capture: Some(&mut readback),
+            },
+            |_| {},
+            tuile_wgpu::NOTHING_OVER,
+            NOTHING_AFTER,
+        );
+        // Reading the picture back lets the card answer the map asked for
+        // the frame before — the one place a frame meets the card at all.
+        let _ = readback.take(&gpu, (WIDTH, HEIGHT));
+    }
+    assert!(
+        metrics.gpu_frame_seconds.count() > before,
+        "the card's clock over the scene's pass was never recorded"
+    );
+    assert!(
+        metrics.gpu_frame_seconds.mean_millis() > 0.0,
+        "a recorded pass took no time at all"
+    );
+}

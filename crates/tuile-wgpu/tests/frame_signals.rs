@@ -50,6 +50,11 @@ fn what_a_frame_drew_is_published_and_a_dropped_pump_takes_its_meshes_back() {
     assert_eq!(m.frame_lost.get(), 1, "the hole is published");
     assert_eq!(m.frame_exact.get(), 0);
     assert_eq!(m.drawn_by_level.total(), 0, "a hole draws nothing");
+    assert_eq!(
+        m.drawn_triangles_by_level.total(),
+        0,
+        "a hole draws no triangles either"
+    );
     let empty = m.frame_digest.get();
 
     // Its parent arrives, and stands in for it: covered, softly.
@@ -64,6 +69,18 @@ fn what_a_frame_drew_is_published_and_a_dropped_pump_takes_its_meshes_back() {
     // Drawn per level: the parent, at its own level, not the tile it serves.
     assert_eq!((m.drawn_by_level.get(2), m.drawn_by_level.get(3)), (1, 0));
     assert_eq!(m.drawn_by_level.total(), 1);
+    // And the geometry behind it, at the same level: a 5 × 5 fill grid is
+    // 4 × 4 cells of two triangles (`tuile_terrain::fill_content`), drawn in
+    // the one imagery pass a mesh with no imagery still has.
+    assert_eq!(
+        (
+            m.drawn_triangles_by_level.get(2),
+            m.drawn_triangles_by_level.get(3)
+        ),
+        (32, 0),
+        "the triangles follow the level the tile is drawn at"
+    );
+    assert_eq!(m.drawn_draws_by_level.get(2), 1);
     let soft = m.frame_digest.get();
     assert_ne!(soft, empty, "drawing a fallback is a different picture");
 
@@ -98,4 +115,9 @@ fn what_a_frame_drew_is_published_and_a_dropped_pump_takes_its_meshes_back() {
     );
     assert_eq!(m.prepared_tiles.get(), 0);
     assert_eq!(m.drawn_by_level.total(), 0, "a dropped pump still draws");
+    assert_eq!(
+        m.drawn_triangles_by_level.total(),
+        0,
+        "nor any of its geometry"
+    );
 }

@@ -278,6 +278,18 @@ pub struct Start {
     /// the eye's readings are those of the latest frame the scan finished.
     /// One eye only.
     pub capture: Option<CaptureSettings>,
+    /// Which of the catalogue's survey terrains the run lays over the
+    /// globe's own relief ([`crate::survey_terrain`]): off, as a window has
+    /// it until someone turns one on; every one the catalogue can draw; or
+    /// these, by catalogue id.
+    ///
+    /// **The run's own, never the person's.** A window reads the choice the
+    /// menu last kept; a run states it, so that the same scenario with the
+    /// survey on and with it off is two runs of one script and not two
+    /// states of one machine. With the survey off, nothing of it is
+    /// resolved, selected or asked for, and the host is left exactly as the
+    /// caller composed it.
+    pub survey_terrain: crate::survey_terrain::SurveyTerrain,
 }
 
 /// `host` with what the configuration file at `path` names in its place —
@@ -327,6 +339,7 @@ impl Start {
             compensation_ev: None,
             played: None,
             capture: None,
+            survey_terrain: crate::survey_terrain::SurveyTerrain::Off,
         }
     }
 
@@ -609,9 +622,23 @@ impl Headless {
             }
             None => None,
         };
+        // The surveys the run asked for, laid over the host's own relief:
+        // the catalogue's, listed and resolved exactly as a window's menu
+        // does it (`native::catalogued`). Off — the default — the host is
+        // left as the caller composed it and nothing of a survey is reached.
+        let host = if start.survey_terrain.is_on() {
+            crate::native::catalogued::Catalogued::wrap(
+                Arc::clone(&start.host),
+                None,
+                crate::built_in_sources::BuiltIn::default(),
+                start.survey_terrain.clone(),
+            )
+        } else {
+            Arc::clone(&start.host)
+        };
         let brought = crate::offscreen::bring_up(crate::offscreen::Bringing {
             start: crate::offscreen::OffscreenStart {
-                host: Arc::clone(&start.host),
+                host,
                 store: start.store.clone(),
                 view: start.view,
                 size: start.size,
@@ -641,8 +668,9 @@ impl Headless {
                 tilesets: start.tilesets_offered.clone(),
                 tilesets_on: start.tilesets.clone(),
                 tileset_fit: start.tileset_fit.clone(),
-                // A run lays the surveys the host itself lists, and offers
-                // no menu of its own.
+                // A run lays the surveys `Start::survey_terrain` asked for,
+                // through the host wrapped above, and offers no menu of its
+                // own.
                 surveys: Vec::new(),
             },
             rig: start.eyes.rig(),

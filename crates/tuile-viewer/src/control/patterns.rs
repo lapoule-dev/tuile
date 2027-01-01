@@ -34,6 +34,11 @@ use super::{Action, Device, Eyes, Series, Start, View};
 /// Where the patterns look: Paris.
 pub const PARIS: (f64, f64) = (2.35, 48.85);
 
+/// A ridge in the eastern Pyrenees the French LiDAR HD survey covers, where
+/// the survey's own levels are what a close eye selects: the view the
+/// survey's cost was first measured at.
+pub const SURVEYED_RIDGE: (f64, f64) = (2.5333, 42.6490);
+
 /// The specification's convergence bound, seconds: a desktop's, a phone's.
 pub const DESKTOP_SECONDS: f64 = 2.0;
 pub const PHONE_SECONDS: f64 = 4.0;
@@ -223,6 +228,36 @@ pub fn zoom_in_to_the_deepest_level() -> Pattern {
     )
 }
 
+/// Over the Pyrenean ridge the LiDAR HD survey covers, at the altitude the
+/// survey's own levels are chosen from, zooming in to half of it.
+///
+/// Not over Paris like the rest: the point of this one is ground a survey
+/// terrain holds, so its place is inside a survey's footprint and its
+/// altitude low enough that the survey's levels — not the world's — are what
+/// the screen-space error asks for. Flown with the survey off it is the same
+/// flight over the world's relief alone, which is the A/B: one scenario,
+/// two runs, the same frames compared.
+pub fn survey_close() -> Pattern {
+    let (lon, lat) = SURVEYED_RIDGE;
+    let mut p = pattern(
+        "survey-close",
+        "Close over surveyed ground",
+        over(lon, lat, 327.0, 0.85, 18.0),
+        Series::path(4.0, 60.0, move |t| {
+            over(lon, lat, 327.0 * 0.5f64.powf(t), 0.85, 18.0)
+        }),
+    );
+    // Longer than the others: a survey's tiles are one web-map request each
+    // and its service paces them, so the picture takes longer to come up
+    // than a run over the world's relief does. Twenty-one is as long as the
+    // bound every pattern keeps allows — a suite nobody waits through, 35 s
+    // of warm, motion and watch together — with this pattern's four
+    // seconds of motion and the full ten of watch kept whole. A run that
+    // wants to wait longer says so (`--warm`, `--watch`, `--idle`).
+    p.warm = 21.0;
+    p
+}
+
 /// P3: from 10 km out to 200 km and back in, ten times a second each way.
 pub fn zoom_out_and_back() -> Pattern {
     let (lon, lat) = PARIS;
@@ -397,6 +432,7 @@ pub fn all() -> Vec<Pattern> {
         zoom_in_slow(),
         zoom_in_fast(),
         zoom_in_to_the_deepest_level(),
+        survey_close(),
         zoom_out_and_back(),
         yaw_in_place(),
         yaw_at_head_rate(),

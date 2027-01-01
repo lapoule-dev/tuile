@@ -1333,7 +1333,36 @@ impl TileRenderer {
                 label: Some("tuile sun map"),
             });
         let cut = self.ground_cut.load(std::sync::atomic::Ordering::Relaxed);
-        for ((map, sun), layer) in frame.maps().zip(&self.sun_passes).zip(&held.layers) {
+        // One span over every cascade: the stamp that begins it on the
+        // first pass, the one that ends it on the last, so the number is
+        // what the sun's maps cost the card altogether
+        // ([`crate::frame_timing`]).
+        let stamps = gpu
+            .frame_timing
+            .as_ref()
+            .and_then(|t| t.writes(crate::frame_timing::Span::Shadow));
+        let last = self
+            .sun_passes
+            .len()
+            .min(held.layers.len())
+            .saturating_sub(1);
+        for (at, ((map, sun), layer)) in frame
+            .maps()
+            .zip(&self.sun_passes)
+            .zip(&held.layers)
+            .enumerate()
+        {
+            let timestamp_writes = stamps
+                .as_ref()
+                .map(|writes| wgpu::RenderPassTimestampWrites {
+                    query_set: writes.query_set,
+                    beginning_of_pass_write_index: (at == 0)
+                        .then_some(writes.beginning_of_pass_write_index)
+                        .flatten(),
+                    end_of_pass_write_index: (at == last)
+                        .then_some(writes.end_of_pass_write_index)
+                        .flatten(),
+                });
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("tuile sun map"),
                 color_attachments: &[],
@@ -1345,6 +1374,7 @@ impl TileRenderer {
                     }),
                     stencil_ops: None,
                 }),
+                timestamp_writes,
                 ..Default::default()
             });
             pass.set_pipeline(if cut {

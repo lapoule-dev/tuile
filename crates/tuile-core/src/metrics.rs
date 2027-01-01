@@ -712,6 +712,45 @@ pub struct Metrics {
     /// its mesh on the GPU. Of `selected_by_level`, what reached the screen.
     pub drawn_by_level: ByLevel,
 
+    // --- The geometry a frame submits ---
+    //
+    // A tile is one tile whatever its grid, and `drawn_by_level` says so. A
+    // source may declare four times the steps along a tile's side
+    // ([`crate::tile_steps`]) and then every one of its tiles costs four
+    // times the triangles, with nothing above counting them. These do.
+    /// Triangles the last frame submits, by the quadtree level of the tile
+    /// they belong to: each drawn tile's meshes, once per imagery pass the
+    /// mesh is drawn in, the pieces of a cut tile included. Set each frame,
+    /// beside [`Self::drawn_by_level`].
+    pub drawn_triangles_by_level: ByLevel,
+    /// Draw calls the last frame submits for the ground, by level, counted
+    /// the same way: what the triangles are spread over.
+    pub drawn_draws_by_level: ByLevel,
+    /// Terrain tiles a survey answered, by level, over the life of the
+    /// process: a survey laid over the world's relief serves the tiles its
+    /// own `layer.json` holds and hands the rest on
+    /// (`tuile_terrain::surveyed`). Against [`Self::world_tiles_by_level`],
+    /// which source a level's geometry came from.
+    pub survey_tiles_by_level: ByLevel,
+    /// Terrain tiles the world's relief answered, by level: the rest.
+    pub world_tiles_by_level: ByLevel,
+
+    // --- What the card spends a frame on ---
+    //
+    // A frame merely *waiting* for the card looks exactly like an idle one
+    // from the processor's side. These are read from the GPU's own
+    // timestamps, one pass at a time, and are absent where the adapter has
+    // no stopwatch (`wgpu::Features::TIMESTAMP_QUERY`).
+    /// The ground, the sea, the sky and the overlays, as the card timed its
+    /// own pass — the scene's pass alone, so that this and the two below
+    /// add up to the frame and a reader sees which of them grew.
+    pub gpu_frame_seconds: Timer,
+    /// The sun's maps, as the card timed them: the same ground again, once
+    /// per cascade, with no imagery and no air.
+    pub gpu_shadow_seconds: Timer,
+    /// The picture the scene is graded into, as the card timed it.
+    pub gpu_picture_seconds: Timer,
+
     // --- Imagery layer substitution ---
     /// What a source layer and its substitute cost and answer, what the
     /// fallback specification decided: see [`LayerMetrics`].

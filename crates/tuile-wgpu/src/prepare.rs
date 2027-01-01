@@ -1294,6 +1294,34 @@ impl PreparedTile {
         self.meshes.iter().any(|m| m.material_bgs.len() > 1)
     }
 
+    /// The triangles and the draw calls the tile submits in one frame's
+    /// ground pass ([`crate::TileRenderer::render`]): each mesh's indices
+    /// over three, once for every imagery pass the mesh is drawn in, and a
+    /// cut tile's pieces in place of the mesh they were cut from.
+    ///
+    /// The count the engine publishes
+    /// ([`tuile_core::metrics::Metrics::drawn_triangles_by_level`]), and the
+    /// one thing a tile's own level does not say: a source that declares
+    /// four times the steps along a side (`tuile_core::tile_steps`) is still
+    /// one tile and four times this.
+    pub fn geometry_drawn(&self) -> (u64, u64) {
+        let mut triangles = 0u64;
+        let mut draws = 0u64;
+        for mesh in &self.meshes {
+            // Never nought: a mesh with no imagery still has the one pass
+            // that carries its base colour.
+            let passes = mesh.material_bgs.len().max(1) as u64;
+            let counts: Vec<u32> = if mesh.pieces.is_empty() {
+                vec![mesh.index_count]
+            } else {
+                mesh.pieces.iter().map(|p| p.index_count).collect()
+            };
+            draws += passes * counts.len() as u64;
+            triangles += passes * counts.iter().map(|c| u64::from(*c) / 3).sum::<u64>();
+        }
+        (triangles, draws)
+    }
+
     /// The sea texture the tile wears, once it is dressed with a drape
     /// whose sea the device has derived (`PreparedDrape::derive_sea`):
     /// colour display bytes, alpha the depth ladder (`tuile_sea::derive_wgsl`).

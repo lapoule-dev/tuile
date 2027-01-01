@@ -96,14 +96,27 @@ impl Surveyed {
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl TerrainSource for Surveyed {
     async fn fetch_tile(&self, coord: TileCoord) -> Result<Fetched<Vec<u8>>, TerrainSourceError> {
+        // Which source answered, by level: the one thing a tile's own level
+        // does not say, and the whole question when a survey's tiles are
+        // four times the geometry of the world's
+        // (`tuile_core::metrics::Metrics::survey_tiles_by_level`). Counted
+        // where the choice is made, not guessed from the level afterwards.
+        let m = tuile_core::metrics::metrics();
         for survey in self.surveys.iter().filter(|s| s.has(coord)) {
             match survey.source.fetch_tile(coord).await {
-                Ok(tile) => return Ok(tile),
+                Ok(tile) => {
+                    m.survey_tiles_by_level.inc(coord.level);
+                    return Ok(tile);
+                }
                 Err(none) if none.is_absence() => continue,
                 Err(failed) => return Err(failed),
             }
         }
-        self.world.fetch_tile(coord).await
+        let tile = self.world.fetch_tile(coord).await;
+        if tile.is_ok() {
+            m.world_tiles_by_level.inc(coord.level);
+        }
+        tile
     }
 }
 
@@ -258,6 +271,44 @@ mod tests {
         let (stacked, _) = surveyed(1.5);
         let holed = block(stacked.fetch_tile(tile_at(12, 1.2, 43.6))).expect("the world's tile");
         assert!((height_of(&holed) - 100.0).abs() < 0.01);
+    }
+
+    /// **Which source answered is counted, by level.** A frame's geometry is
+    /// read by level, and a survey's tile at a level is four times the
+    /// world's at the same one: without this, nothing says which of the two
+    /// a level's triangles came from.
+    /// The counters are the *process's*, and the other tests of this file
+    /// run beside this one: it reads only levels none of them fetches (16
+    /// inside the survey, 11 and 10 outside it), so no two tests count into
+    /// the same slot.
+    #[test]
+    fn which_source_answered_is_counted_by_level() {
+        let m = tuile_core::metrics::metrics();
+        let (stacked, _) = surveyed(-999.0);
+        let inside = tile_at(16, 1.44, 43.6);
+        let outside = tile_at(11, 5.0, 43.6);
+        block(stacked.fetch_tile(inside)).expect("the survey's tile");
+        block(stacked.fetch_tile(outside)).expect("the world's tile");
+        assert_eq!(
+            (
+                m.survey_tiles_by_level.get(16),
+                m.world_tiles_by_level.get(11),
+                m.world_tiles_by_level.get(16),
+                m.survey_tiles_by_level.get(11),
+            ),
+            (1, 1, 0, 0)
+        );
+        // A tile the survey holes is the world's, and counted as the
+        // world's: the count follows the answer, never the footprint.
+        let (holed, _) = surveyed(1.5);
+        block(holed.fetch_tile(tile_at(10, 1.2, 43.6))).expect("the world's tile");
+        assert_eq!(
+            (
+                m.world_tiles_by_level.get(10),
+                m.survey_tiles_by_level.get(10)
+            ),
+            (1, 0)
+        );
     }
 
     /// **A survey that fails fails the tile**: the client keeps the coarser

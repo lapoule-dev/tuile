@@ -7,6 +7,7 @@ mod chains;
 mod compress;
 mod context;
 mod encode;
+mod frame_timing;
 mod ground_paint;
 mod host;
 mod in_place;
