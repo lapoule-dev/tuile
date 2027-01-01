@@ -264,7 +264,7 @@ fn start_viewer_with(
         // else the globe's own field (`crate::lens`).
         lens,
         // A page reads no catalogue yet, so it lists no survey terrain to
-        // lay and shows no LiDAR menu (`crate::survey_terrain`). The host's
+        // lay and shows no Relief menu (`crate::survey_terrain`). The host's
         // own list is read all the same, so a page given one has the menu.
         survey_terrain: crate::survey_terrain::SurveyTerrain::Off,
         // How far a tile's ground mesh may depart from the grid its

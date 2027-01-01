@@ -305,8 +305,10 @@ pub(crate) fn survey_menu_order(surveys: &[SurveyChoice]) -> Vec<usize> {
     order
 }
 
-/// One survey terrain a session can lay over the globe, as the host's LiDAR
-/// menu lists it.
+/// One relief a session can stand the globe on, as the host's Relief menu
+/// lists it: a world relief in place of the world's own, or a national LiDAR
+/// survey laid over it. **One of them at a time**
+/// ([`crate::survey_terrain`]).
 ///
 /// Data, not code: what the menu shows, what the setting names and what a
 /// session lays are the one list, and the host is the only one who knows it.
@@ -334,6 +336,11 @@ pub struct SurveyChoice {
     /// source not yet drawable — shown beside its name, greyed. `None` for
     /// one that can be chosen.
     pub note: Option<String>,
+    /// Whether it is a **world relief**, which covers the whole globe and
+    /// replaces the world's own, rather than a survey laid over it where it
+    /// reaches. The menu groups the world reliefs above the surveys; both
+    /// are one choice.
+    pub world: bool,
 }
 
 impl SurveyChoice {
@@ -529,28 +536,33 @@ pub trait ViewerHost: Send + Sync + 'static {
     /// finer relief, a national LiDAR survey's, each served in the tiles it
     /// holds and the terrain everywhere else. None by default.
     ///
-    /// These are the ones a session **lays**. A host whose surveys are a
-    /// menu of their own answers with those the person chose, and lists
-    /// every one it offers in [`Self::survey_listing`].
+    /// These are the ones a session **lays**. A host whose relief is a menu
+    /// of its own answers with the survey the person chose — **one at a
+    /// time** — and lists every relief it offers in
+    /// [`Self::relief_listing`].
     fn surveys(&self) -> Vec<TerrainChoice> {
         Vec::new()
     }
 
-    /// Every survey the host offers, chosen or not, as its LiDAR menu lists
-    /// them. None by default: a host whose surveys are fixed
-    /// ([`Self::surveys`]) offers no choice and shows no menu.
-    fn survey_listing(&self) -> Vec<SurveyChoice> {
+    /// Every relief the host offers, chosen or not, as its Relief menu lists
+    /// them: a world relief that stands in place of [`Self::terrain`]
+    /// (`SurveyChoice::world`) as much as a survey laid over it
+    /// ([`Self::surveys`]). **One of them is chosen at a time.** None by
+    /// default: a host whose relief is fixed offers no choice and shows no
+    /// menu.
+    fn relief_listing(&self) -> Vec<SurveyChoice> {
         Vec::new()
     }
 
-    /// Lays `chosen` from now on, of the surveys [`Self::survey_listing`]
-    /// offers: what the LiDAR menu asks for under a running session, before
-    /// the globe is composed again around the answer
-    /// ([`Self::surveys`], `crate::survey_terrain`).
+    /// Lays `chosen` from now on, of the reliefs [`Self::relief_listing`]
+    /// offers: what the Relief menu asks for under a running session, before
+    /// the globe is composed again around the answer ([`Self::terrain`],
+    /// [`Self::surveys`], `crate::survey_terrain`).
     ///
-    /// Nothing by default — a host whose surveys are fixed has nothing to
-    /// choose, and [`Self::surveys`] goes on answering as it always did.
-    /// Called from the window's thread, never on the network's.
+    /// Nothing by default — a host whose relief is fixed has nothing to
+    /// choose, and [`Self::terrain`] and [`Self::surveys`] go on answering
+    /// as they always did. Called from the window's thread, never on the
+    /// network's.
     fn lay_surveys(&self, _chosen: &crate::survey_terrain::SurveyTerrain) {}
 
     /// Finds the host's credentials and answers with its sources.

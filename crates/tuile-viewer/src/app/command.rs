@@ -412,7 +412,7 @@ impl App {
                 compressed: self.imagery_compression != tuile_wgpu::ImageryCompression::Off,
                 lit: self.views.lighting.is_on(),
                 sea: self.views.sea,
-                surveys: self.surveys.bits(),
+                relief: self.surveys.chosen_at(),
                 ground_mesh: self.ground_mesh,
             },
             |snapshot| crate::menu::State::of(&snapshot, layers),
@@ -458,7 +458,7 @@ impl App {
             compression: self.imagery_compression,
             lighting: self.views.lighting,
             sea: self.views.sea,
-            surveys: self.surveys.bits(),
+            relief: self.surveys.chosen_at(),
             ground_mesh: self.ground_mesh,
             projection: self.views.projection,
             ..Snapshot::of(&self.controller, size)

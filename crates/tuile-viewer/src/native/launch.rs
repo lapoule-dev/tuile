@@ -146,11 +146,15 @@ impl Started {
         let (scene, gate) = (self.scene.clone(), self.gate.clone());
         let plan = self.plan.clone();
         self.runtime.spawn(async move {
+            // The host's answers now, not the launch's: the relief chosen
+            // may be a world relief in place of the host's own as much as a
+            // survey laid over it.
+            let terrain = plan.host.terrain();
             let surveys = plan.host.surveys();
             let composed = crate::globe::assemble(
                 sources,
                 store,
-                &plan.terrain,
+                &terrain,
                 &surveys,
                 plan.layers,
                 opening,

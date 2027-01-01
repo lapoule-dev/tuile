@@ -24,9 +24,9 @@ pub(super) struct Page {
     compression: Option<tuile_wgpu::ImageryCompression>,
     /// The procedural sea, on or off: the page has no word on its state.
     sea: Option<bool>,
-    /// The survey terrain (the national LiDAR models): on is every survey
-    /// of the catalogue that covers, off is none — a phone's page is one
-    /// switch, and the LiDAR menu is where they are chosen one at a time.
+    /// The survey terrain (the national LiDAR models): on asks for a survey
+    /// of the catalogue that covers, off for none — a phone's page is one
+    /// switch, and the Relief menu is where one is chosen by name.
     survey_terrain: Option<bool>,
     /// The camera's lens, as the page keeps it (`crate::lens`): a focal
     /// length, which is the field of view in other units.

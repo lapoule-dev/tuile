@@ -744,8 +744,9 @@ fn session(
         // is for the next session.
         survey_terrain: settings::survey_terrain(&host::Machine, survey_terrain_kept),
         ground_mesh: crate::ground_mesh::chosen(None, ground_mesh_kept),
-        // Every one the host offers, a switch each in the LiDAR menu.
-        surveys: embedder.survey_listing(),
+        // Every one the host offers, an item each in the Relief menu, of
+        // which exactly one is chosen.
+        surveys: embedder.relief_listing(),
         record,
         tilesets: offered,
         tilesets_on: on.clone(),

@@ -99,10 +99,10 @@ pub(crate) struct Snapshot {
     pub lighting: crate::lighting::Lighting,
     /// The person's sea in force (`crate::sea`).
     pub sea: crate::sea::Sea,
-    /// Which of the session's survey terrains — the national LiDAR models a
-    /// catalogue names — are laid over the globe, a bit each by their order
-    /// (`crate::menu::State::surveys`, `crate::survey_terrain`).
-    pub surveys: u32,
+    /// Which relief the globe stands on: the place of the chosen one in the
+    /// session's relief list, counted from one; zero is the host's own
+    /// (`crate::menu::State::relief`, `crate::survey_terrain`).
+    pub relief: usize,
     /// How far a tile's ground mesh may depart from the grid its source
     /// samples (`crate::ground_mesh`): each tile at its own geometric
     /// error, measured, as a session comes.
@@ -161,7 +161,7 @@ impl Snapshot {
             compression: tuile_wgpu::ImageryCompression::Off,
             lighting: crate::lighting::Lighting::Off,
             sea: crate::sea::Sea::default(),
-            surveys: 0,
+            relief: 0,
             ground_mesh: tuile_terrain::Simplification::default(),
         }
     }

@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! The host's survey terrains — the national LiDAR models a catalogue names
-//! — switched on and off, from the LiDAR menu, a steering link or a script.
+//! The relief the globe stands on — the world's own, a world relief a
+//! catalogue names, or one national LiDAR survey laid over the world's —
+//! chosen from the Relief menu, a steering link or a script.
 //!
-//! One switch a survey, several on at once, **every one of them off until
-//! the person switches it on**: the same shape as the 3D Tiles section
-//! (`super::tilesets`), for the same reason — a survey is read one box at a
+//! **One at a time.** Unlike the 3D Tiles section (`super::tilesets`), which
+//! is a set of switches, this is a choice: a survey is read one box at a
 //! time from a service of its own, which answers one request per terrain
-//! tile and refuses a flood.
+//! tile and refuses a flood, and two surveys over one ground is two of those
+//! asked for every tile of it while only one answer can be the relief. A
+//! survey chosen is laid over the world's relief where it reaches and the
+//! world's everywhere else, so a choice never leaves a hole.
 //!
-//! Unlike a tileset, a survey is not a source the scene gains beside the
-//! globe: it is part of the relief, and the relief settles how deep the
-//! quadtree divides. So a switch here cannot be half-laid into the globe
-//! that is standing — the globe is **composed again** around the surveys
-//! chosen, and the two stand in the same scene until the new one covers the
-//! view:
+//! Unlike a tileset, the relief is not a source the scene gains beside the
+//! globe: it *is* the globe, and it settles how deep the quadtree divides.
+//! So a choice here cannot be half-laid into the globe that is standing —
+//! the globe is **composed again** around the relief chosen, and the two
+//! stand in the same scene until the new one covers the view:
 //!
 //! 1. the choice is kept (`crate::shell::keep_survey_terrain`) and told to
-//!    the host (`ViewerHost::lay_surveys`), which is where a survey switched
-//!    off stops being resolved, selected or asked for at all;
+//!    the host (`ViewerHost::lay_surveys`), which is where a relief not
+//!    chosen stops being resolved, selected or asked for at all;
 //! 2. the window takes a free tag, **hides** it, and asks the session for a
 //!    globe under it (`Started::compose_globe_again`): it loads behind the
 //!    picture, with the globe on screen still drawing;
@@ -37,12 +39,13 @@ use crate::survey_terrain::SurveyTerrain;
 
 use super::App;
 
-/// One of the session's surveys, as the host lists it.
+/// One of the session's reliefs, as the host lists it.
 pub(super) struct Slot {
     /// What the menu shows and the setting names.
     pub choice: SurveyChoice,
-    /// Whether it is meant to be laid. A survey the person switched on in a
-    /// session already open is on here and not yet on the globe.
+    /// Whether it is the relief chosen. A relief chosen in a session already
+    /// open is on here before it is on the globe — the globe is composed
+    /// again around it.
     pub on: bool,
 }
 
@@ -58,8 +61,8 @@ impl Slot {
     }
 }
 
-/// A globe being composed again around the surveys now chosen, while the
-/// one on screen keeps drawing. See the module.
+/// A globe being composed again around the relief now chosen, while the one
+/// on screen keeps drawing. See the module.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Recomposing {
     /// On its way from the session's runtime; `None` once it has arrived.
@@ -78,9 +81,9 @@ pub(super) struct Recomposing {
     chosen: SurveyTerrain,
 }
 
-/// The session's surveys, in the order the host lists them — which is the
-/// order the menu shows, so that a bit of
-/// [`crate::menu::State::surveys`] is the item above it.
+/// The session's reliefs, in the order the host lists them — the world
+/// reliefs first, then the surveys — which is the order the menu counts in,
+/// so that [`crate::menu::State::relief`] names the item it marks.
 #[derive(Default)]
 pub(super) struct Surveys {
     pub slots: Vec<Slot>,
@@ -89,72 +92,58 @@ pub(super) struct Surveys {
 }
 
 impl Surveys {
-    /// The surveys `offered`, those `chosen` switched on.
+    /// The reliefs `offered`, with the one `chosen` marked. A choice kept by
+    /// an older session that named several comes down to one
+    /// ([`SurveyTerrain::only`]), because the relief is one choice.
     pub(super) fn new(offered: &[SurveyChoice], chosen: &SurveyTerrain, keeps: bool) -> Self {
+        let chosen = chosen.only(|id| {
+            offered
+                .iter()
+                .any(|relief| relief.id == id && relief.note.is_none())
+        });
         Self {
             slots: offered
                 .iter()
-                .map(|survey| Slot {
-                    on: chosen.includes(&survey.id),
-                    choice: survey.clone(),
+                .map(|relief| Slot {
+                    on: chosen.includes(&relief.id),
+                    choice: relief.clone(),
                 })
                 .collect(),
             keeps,
         }
     }
 
-    /// Which are on, a bit each by their order.
-    pub(super) fn bits(&self) -> u32 {
+    /// Which relief the globe stands on, as the menu counts it: the place of
+    /// the chosen one in the list, from one; zero is the world's own.
+    pub(super) fn chosen_at(&self) -> usize {
         self.slots
             .iter()
-            .take(32)
-            .enumerate()
-            .filter(|(_, slot)| slot.on)
-            .fold(0, |bits, (index, _)| bits | (1 << index))
+            .position(|slot| slot.on)
+            .map_or(0, |at| at + 1)
     }
 
-    /// Every survey the session lists, by id and in its order: what a chosen
-    /// set is written in terms of.
-    fn listed(&self) -> Vec<String> {
-        self.slots.iter().map(|slot| slot.id().to_owned()).collect()
-    }
-
-    /// Every survey the session lists, as the menu shows them: the host's
-    /// order, which is the order a bit of `crate::menu::State::surveys`
-    /// counts in.
+    /// Every relief the session lists, as the menu shows them: the host's
+    /// order, which is the order `crate::menu::State::relief` counts in.
     pub(super) fn offered(&self) -> Vec<SurveyChoice> {
         self.slots.iter().map(|slot| slot.choice.clone()).collect()
     }
 
-    /// The choice as it is kept: the ids switched on, or off where none is.
+    /// The choice as it is kept: the id chosen, or off where none is.
     pub(super) fn chosen(&self) -> SurveyTerrain {
-        let on: Vec<String> = self
-            .slots
-            .iter()
-            .filter(|slot| slot.on)
-            .map(|slot| slot.id().to_owned())
-            .collect();
-        if on.is_empty() {
-            SurveyTerrain::Off
-        } else {
-            SurveyTerrain::Chosen(on)
+        match self.slots.iter().find(|slot| slot.on) {
+            Some(slot) => SurveyTerrain::Chosen(vec![slot.id().to_owned()]),
+            None => SurveyTerrain::Off,
         }
     }
 
     /// What the relief is now, in the words the viewer says it in: the
-    /// surveys laid, or the world's own relief where none is.
+    /// relief chosen, or the world's own where none is.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn said(&self, chosen: &SurveyTerrain) -> String {
-        let laid: Vec<&str> = self
-            .slots
-            .iter()
-            .filter(|slot| chosen.includes(slot.id()))
-            .map(|slot| slot.choice.name.as_str())
-            .collect();
-        if laid.is_empty() {
-            return "the world's own relief".to_owned();
+        match self.slots.iter().find(|slot| chosen.includes(slot.id())) {
+            Some(slot) => slot.choice.name.clone(),
+            None => "the world's own relief".to_owned(),
         }
-        laid.join(" · ")
     }
 
     /// The same choice with `ask` carried out; `None` where nothing changes
@@ -171,7 +160,7 @@ impl Surveys {
                     ));
                 };
                 let id = slot.id().to_owned();
-                Ok(now.with(&id, on, &self.listed()))
+                Ok(now.with(&id, on))
             }
         }
     }
@@ -205,7 +194,7 @@ impl App {
             crate::shell::keep_survey_terrain(&chosen);
         }
         if changed {
-            tracing::info!(survey_terrain = chosen.name(), "survey terrain switched");
+            tracing::info!(relief = chosen.name(), "the relief is chosen");
             self.compose_the_globe_again();
         }
         self.draw_soon();
@@ -286,7 +275,7 @@ impl App {
     }
 
     /// A browser's globe lives in its worker, which composes it: the page
-    /// shows no LiDAR menu, so nothing asks for this there yet.
+    /// shows no Relief menu, so nothing asks for this there yet.
     #[cfg(target_arch = "wasm32")]
     pub(super) fn compose_the_globe_again(&mut self) {}
 
@@ -414,8 +403,9 @@ mod tests {
 
     use crate::steer::SurveyAsk;
 
+    /// Two surveys and one world relief, as a host lists them.
     fn offered() -> Vec<SurveyChoice> {
-        ["fr.ign.lidar-hd", "ch.swisstopo.alti"]
+        let mut offered: Vec<SurveyChoice> = ["fr.ign.lidar-hd", "ch.swisstopo.alti"]
             .iter()
             .enumerate()
             .map(|(n, id)| SurveyChoice {
@@ -430,41 +420,93 @@ mod tests {
                 depicts: None,
                 covers: None,
                 note: None,
+                world: false,
             })
-            .collect()
+            .collect();
+        offered.push(SurveyChoice {
+            id: "world.quantized".to_owned(),
+            name: "A world relief".to_owned(),
+            terrain: crate::embed::TerrainChoice {
+                asset: -21,
+                cache: "relief-world.quantized".to_owned(),
+            },
+            attribution: "© someone".to_owned(),
+            provider: None,
+            depicts: None,
+            covers: None,
+            note: None,
+            world: true,
+        });
+        offered
     }
 
-    /// **Every survey the host offers is off until it is switched on**, and
+    /// **Every relief the host offers is unchosen until it is chosen**, and
     /// a session with nothing chosen keeps nothing to ask for.
     #[test]
-    fn what_is_offered_is_off_unless_it_was_chosen() {
+    fn what_is_offered_is_unchosen_unless_it_was_chosen() {
         let none = Surveys::new(&offered(), &SurveyTerrain::Off, true);
-        assert_eq!(none.bits(), 0);
+        assert_eq!(none.chosen_at(), 0, "zero is the world's own relief");
         assert_eq!(none.chosen(), SurveyTerrain::Off);
         let one = Surveys::new(
             &offered(),
             &SurveyTerrain::Chosen(vec!["ch.swisstopo.alti".to_owned()]),
             true,
         );
-        assert_eq!(one.bits(), 0b10);
+        assert_eq!(one.chosen_at(), 2, "the second of the list, counted from 1");
         assert_eq!(
             one.chosen(),
             SurveyTerrain::Chosen(vec!["ch.swisstopo.alti".to_owned()])
         );
-        // Automatic is every one of them, so every switch is on.
-        let all = Surveys::new(&offered(), &SurveyTerrain::Automatic, true);
-        assert_eq!(all.bits(), 0b11);
+        let world = Surveys::new(
+            &offered(),
+            &SurveyTerrain::Chosen(vec!["world.quantized".to_owned()]),
+            true,
+        );
+        assert_eq!(world.chosen_at(), 3, "a world relief is a relief chosen");
+    }
+
+    /// **Never two reliefs at once.** A choice kept by an older session that
+    /// named several — which the menu used to allow — comes down to the
+    /// first of them that can be drawn, and one choice replaces another
+    /// rather than joining it.
+    #[test]
+    fn only_one_relief_is_ever_chosen() {
+        let several = SurveyTerrain::Chosen(vec![
+            "ch.swisstopo.alti".to_owned(),
+            "fr.ign.lidar-hd".to_owned(),
+        ]);
+        let kept = Surveys::new(&offered(), &several, true);
         assert_eq!(
-            Surveys::new(&[], &SurveyTerrain::Automatic, false).bits(),
-            0
+            kept.chosen(),
+            SurveyTerrain::Chosen(vec!["ch.swisstopo.alti".to_owned()]),
+            "a kept set of several comes down to its first drawable"
+        );
+        assert_eq!(kept.chosen_at(), 2);
+        // And choosing another leaves that one alone, not both.
+        assert_eq!(
+            kept.asked(SurveyAsk::One {
+                asset: -11,
+                on: true
+            }),
+            Ok(SurveyTerrain::Chosen(vec!["fr.ign.lidar-hd".to_owned()])),
+            "choosing a relief drops the one chosen before"
+        );
+        // Including a world relief, which is the same one choice.
+        assert_eq!(
+            kept.asked(SurveyAsk::One {
+                asset: -21,
+                on: true
+            }),
+            Ok(SurveyTerrain::Chosen(vec!["world.quantized".to_owned()])),
+            "a world relief turns the survey off"
         );
     }
 
-    /// A switch names the set that is kept: one on from nothing is that one
-    /// alone, the last one off is off again, and a survey this session does
-    /// not list is a sentence rather than a silent nothing.
+    /// A choice names what is kept: the world's own relief is off, a relief
+    /// dropped is off again, and a relief this session does not list is a
+    /// sentence rather than a silent nothing.
     #[test]
-    fn a_switch_names_the_set_that_is_kept() {
+    fn a_choice_names_what_is_kept() {
         let none = Surveys::new(&offered(), &SurveyTerrain::Off, true);
         assert_eq!(
             none.asked(SurveyAsk::One {
@@ -475,18 +517,10 @@ mod tests {
         );
         assert_eq!(
             none.asked(SurveyAsk::Automatic),
-            Ok(SurveyTerrain::Automatic)
+            Ok(SurveyTerrain::Automatic),
+            "a configuration may still ask for automatic"
         );
         assert_eq!(none.asked(SurveyAsk::Off), Ok(SurveyTerrain::Off));
-        let all = Surveys::new(&offered(), &SurveyTerrain::Automatic, true);
-        assert_eq!(
-            all.asked(SurveyAsk::One {
-                asset: -11,
-                on: false
-            }),
-            Ok(SurveyTerrain::Chosen(vec!["ch.swisstopo.alti".to_owned()])),
-            "switching one off from automatic names every other"
-        );
         let one = Surveys::new(
             &offered(),
             &SurveyTerrain::Chosen(vec!["fr.ign.lidar-hd".to_owned()]),
@@ -498,55 +532,87 @@ mod tests {
                 on: false
             }),
             Ok(SurveyTerrain::Off),
-            "the last one switched off asks nothing of anyone again"
+            "the relief dropped asks nothing of anyone again"
         );
         assert!(one.asked(SurveyAsk::One { asset: 7, on: true }).is_err());
     }
 
-    /// **A survey switched off in the menu is kept as off** — the very
+    /// **A survey dropped in the menu is kept as dropped** — the very
     /// surveys the viewer ships with, by the ids and the asset numbers the
     /// menu gives them, not the short names a unit test makes up.
     ///
-    /// The one the person reported: the LiDAR menu's IGN entry switched off,
-    /// and `~/Library/Application Support/Tuile/survey-terrain` still naming
-    /// it. Whatever the globe does with the choice, the choice that is kept
-    /// is the choice that was made.
+    /// The one the person reported: the menu's IGN entry switched off, and
+    /// `~/Library/Application Support/Tuile/survey-terrain` still naming it.
+    /// Whatever the globe does with the choice, the choice that is kept is
+    /// the choice that was made.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn a_built_in_survey_switched_off_is_kept_as_off() {
+    fn a_built_in_survey_dropped_is_kept_as_dropped() {
         let built_in = crate::built_in_sources::catalogue().expect("the built-in catalogue");
-        let offered =
-            crate::catalogue::survey_listing(&built_in, &crate::catalogue::Provided::everything());
+        let provided = crate::catalogue::Provided::everything();
+        let mut offered = crate::catalogue::world_listing(&built_in, &provided);
+        offered.extend(crate::catalogue::survey_listing(&built_in, &provided));
         let ign = offered
             .iter()
-            .find(|survey| survey.id == "fr.ign.lidar-hd-terrain")
+            .find(|relief| relief.id == "fr.ign.lidar-hd-terrain")
             .expect("the IGN LiDAR HD terrain is one of the built-in surveys");
         assert_eq!(ign.note, None, "it is drawable with what is provided");
+        assert!(!ign.world, "a survey, laid over the world's own relief");
         let asset = ign.terrain.asset;
         let kept = SurveyTerrain::Chosen(vec!["fr.ign.lidar-hd-terrain".to_owned()]);
         let surveys = Surveys::new(&offered, &kept, true);
         assert_eq!(surveys.chosen(), kept, "the kept choice is the one shown");
         assert_eq!(
-            surveys.asked(SurveyAsk::One { asset, on: false }),
+            surveys.asked(SurveyAsk::Off),
             Ok(SurveyTerrain::Off),
-            "the last survey switched off is off again"
+            "going back to the world's own relief drops it"
         );
-        // And the menu's own reading of it: the bit the switch shows must be
-        // the bit the click reads, or a click sends `on` again and nothing
-        // ever goes off.
+        // And the menu's own reading of it: the item the menu marks must be
+        // the item the click reads, or a click marks the wrong line.
         let index = offered
             .iter()
-            .position(|survey| survey.id == "fr.ign.lidar-hd-terrain")
+            .position(|relief| relief.id == "fr.ign.lidar-hd-terrain")
             .expect("its place in the list");
         let state = crate::menu::State {
-            surveys: surveys.bits(),
+            relief: surveys.chosen_at(),
             ..crate::menu::State::default()
         };
-        assert!(state.survey_on(index), "the menu shows it on");
+        assert!(state.relief_is(index), "the menu marks it");
         assert_eq!(
-            crate::menu::Ask::ToggleSurvey { index, asset }.command(&state),
-            crate::steer::Command::Surveys(SurveyAsk::One { asset, on: false }),
-            "clicking the item switches it off"
+            crate::menu::Ask::HostRelief.command(&state),
+            crate::steer::Command::Surveys(SurveyAsk::Off),
+            "the menu's first item goes back to the world's own relief"
+        );
+        let _ = asset;
+    }
+
+    /// **The surface model is offered beside the bare-ground one.** France's
+    /// LiDAR HD publishes both; a person choosing relief chooses between
+    /// them, and the menu says which is which.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_built_in_surveys_offer_a_surface_model_and_a_terrain() {
+        let built_in = crate::built_in_sources::catalogue().expect("the built-in catalogue");
+        let listed =
+            crate::catalogue::survey_listing(&built_in, &crate::catalogue::Provided::everything());
+        let said = |id: &str| {
+            listed
+                .iter()
+                .find(|relief| relief.id == id)
+                .unwrap_or_else(|| panic!("{id} is one of the built-in surveys"))
+                .depicts
+                .clone()
+                .unwrap_or_default()
+        };
+        assert!(
+            said("fr.ign.lidar-hd-terrain").contains("terrain"),
+            "the bare-ground model reads as terrain: {:?}",
+            said("fr.ign.lidar-hd-terrain")
+        );
+        assert!(
+            said("fr.ign.lidar-hd-surface").contains("surface model"),
+            "the surface model says so: {:?}",
+            said("fr.ign.lidar-hd-surface")
         );
     }
 }

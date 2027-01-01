@@ -78,15 +78,89 @@ fn survey_terrain_of(source: &Source) -> TerrainChoice {
     }
 }
 
-/// The surveys `chosen` names, of the catalogue's that can be drawn with
-/// what is provided, in its order: each laid over the globe's terrain where
-/// it reaches, its tiles stored under a namespace of its own.
+/// Whether an entry is a world relief: a `kind = "terrain"` entry that is
+/// not a survey — a mesh or an elevation-image terrain that stands for the
+/// globe's relief as a whole, in place of the host's own, rather than being
+/// laid over it.
+fn is_world_relief(source: &Source) -> bool {
+    source.kind == Kind::Terrain && !is_survey(source)
+}
+
+/// The terrain a chosen world relief is drawn as. Its own namespace, and not
+/// a survey's: the same service under two namespaces would serve whichever
+/// was stored first.
+fn world_terrain_of(source: &Source) -> TerrainChoice {
+    TerrainChoice {
+        asset: asset_of(&source.id),
+        cache: format!("relief-{}", source.id),
+    }
+}
+
+/// The world relief `chosen` names, of the catalogue's that can be drawn
+/// with what is provided: the relief of the whole globe, **in place of the
+/// host's own**.
 ///
-/// **None at all where the LiDAR menu is off** ([`crate::survey_terrain`]),
+/// `None` where the choice names none, where the one it names is a survey —
+/// which is laid over the host's relief rather than put in its place
+/// ([`surveys`]) — and for [`SurveyTerrain::Automatic`], which asks for
+/// surveys and says nothing about the world under them.
+pub(crate) fn world_relief(
+    catalogue: &Catalogue,
+    provided: &Provided<'_>,
+    chosen: &SurveyTerrain,
+) -> Option<TerrainChoice> {
+    let SurveyTerrain::Chosen(_) = chosen else {
+        return None;
+    };
+    catalogue
+        .sources()
+        .iter()
+        .find(|s| {
+            is_world_relief(s)
+                && chosen.includes(&s.id)
+                && listing(s, provided) == Listing::Drawable
+        })
+        .map(world_terrain_of)
+}
+
+/// Every world relief the catalogue holds, chosen or not, as the Relief menu
+/// lists them — and, greyed, why one cannot be chosen. In the catalogue's
+/// order; the menu puts them in its own.
+pub(crate) fn world_listing(catalogue: &Catalogue, provided: &Provided<'_>) -> Vec<SurveyChoice> {
+    catalogue
+        .sources()
+        .iter()
+        .filter(|s| is_world_relief(s))
+        .map(|s| SurveyChoice {
+            id: s.id.clone(),
+            name: listed_name(s),
+            terrain: world_terrain_of(s),
+            attribution: s.attribution.clone(),
+            provider: s.provider.clone(),
+            depicts: survey_depicts(s),
+            covers: s.coverage.bbox.as_ref().map(covered_box),
+            note: listing(s, provided).note(),
+            world: true,
+        })
+        .collect()
+}
+
+/// The survey `chosen` names, of the catalogue's that can be drawn with
+/// what is provided: laid over the globe's terrain where it reaches, its
+/// tiles stored under a namespace of its own.
+///
+/// **None at all where no survey is chosen** ([`crate::survey_terrain`]),
 /// which is how a session comes: a survey nobody asked for is not named
 /// here, so nothing downstream resolves it, lays it, selects a tile of it
 /// or sends a request to its service. That is the whole of the guarantee —
 /// this is the one place a catalogue entry becomes a survey of the globe.
+///
+/// **At most one**, whatever the choice names. Two surveys over one ground
+/// is two requests asked of two services for every terrain tile while only
+/// one answer can be the relief, so a choice that names several — which only
+/// one kept by an older session, a configuration or a link can — comes down
+/// to the first of them in the catalogue's order. `SurveyTerrain::Automatic`
+/// is such a choice: it names every survey, and takes the first drawable.
 pub(crate) fn surveys(
     catalogue: &Catalogue,
     provided: &Provided<'_>,
@@ -98,14 +172,15 @@ pub(crate) fn surveys(
     catalogue
         .sources()
         .iter()
-        .filter(|s| {
+        .find(|s| {
             is_survey(s) && chosen.includes(&s.id) && listing(s, provided) == Listing::Drawable
         })
         .map(survey_terrain_of)
+        .into_iter()
         .collect()
 }
 
-/// Every survey the catalogue holds, chosen or not, as the LiDAR menu lists
+/// Every survey the catalogue holds, chosen or not, as the Relief menu lists
 /// them: what each is, where it reaches, and — greyed — why one cannot be
 /// chosen. In the catalogue's order; the menu puts them in its own
 /// (`crate::embed::survey_menu_order`), as it does the imagery.
@@ -123,6 +198,7 @@ pub(crate) fn survey_listing(catalogue: &Catalogue, provided: &Provided<'_>) -> 
             depicts: survey_depicts(s),
             covers: s.coverage.bbox.as_ref().map(covered_box),
             note: listing(s, provided).note(),
+            world: false,
         })
         .collect()
 }
@@ -491,7 +567,7 @@ credential = { name = "EXAMPLE_TOKEN" }
         assert_eq!(laid(SurveyTerrain::Automatic), std::slice::from_ref(&geoid));
         assert!(
             laid(SurveyTerrain::Off).is_empty(),
-            "and none at all while the LiDAR menu is off"
+            "and none at all while the Relief menu is off"
         );
         // Chosen by id: that one, and nothing the choice does not name.
         assert_eq!(
@@ -508,7 +584,7 @@ credential = { name = "EXAMPLE_TOKEN" }
         );
     }
 
-    /// **The LiDAR menu lists every survey the catalogue holds**, chosen or
+    /// **The Relief menu lists every survey the catalogue holds**, chosen or
     /// not: what each is, where it reaches, and — greyed, with the
     /// credential named — the ones that cannot be chosen. In the
     /// catalogue's order here; the menu puts them in the imagery menu's
@@ -683,23 +759,45 @@ credential = { name = "EXAMPLE_TOKEN" }
             laid.is_empty(),
             "no survey is laid over the terrain until a person chooses one: {laid:?}"
         );
+        // **Never two over one ground**, whatever the choice names. Two
+        // surveys is two services asked for every terrain tile while only
+        // one answer can be the relief.
         let automatic = surveys(
             &built_in,
             &Provided::everything(),
             &SurveyTerrain::Automatic,
         );
-        assert!(
-            !automatic.is_empty(),
-            "and automatic lays the catalogue's surveys"
+        assert_eq!(
+            automatic.len(),
+            1,
+            "automatic names every survey and lays one: {automatic:?}"
         );
-        // Every one of them is in the menu, so a person can pick it.
+        let several = surveys(
+            &built_in,
+            &Provided::everything(),
+            &SurveyTerrain::Chosen(vec![
+                "fr.ign.lidar-hd-terrain".to_owned(),
+                "ch.swisstopo.swissalti3d".to_owned(),
+            ]),
+        );
+        assert_eq!(
+            several.len(),
+            1,
+            "a choice that names two lays the first: {several:?}"
+        );
+        // And each of them can be chosen on its own, by the id the menu
+        // gives it: what is listed as drawable is what a choice lays.
         let listed = survey_listing(&built_in, &Provided::everything());
-        let drawable: Vec<_> = listed.iter().filter(|s| s.can_be_chosen()).collect();
-        assert_eq!(drawable.len(), automatic.len());
-        for survey in drawable {
-            assert!(
-                automatic.contains(&survey.terrain),
-                "{} is listed as drawable but never laid",
+        for survey in listed.iter().filter(|s| s.can_be_chosen()) {
+            let alone = surveys(
+                &built_in,
+                &Provided::everything(),
+                &SurveyTerrain::Chosen(vec![survey.id.clone()]),
+            );
+            assert_eq!(
+                alone,
+                vec![survey.terrain.clone()],
+                "{} is listed as drawable but is not what choosing it lays",
                 survey.id
             );
         }

@@ -26,7 +26,7 @@
 //! | `tuile://goto?…&time=&timeOffset=&timeRate=` | also sets the scene's clock, as `--time`, `--time-offset` and `--time-rate` do: see below |
 //! | `tuile://north` | north up, about the point at the centre of the view |
 //! | `tuile://here` | centres on the current location (the system still asks the person) |
-//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=automatic\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` is `automatic` or `off`: `automatic` lays every national LiDAR terrain model a catalogue names over the relief where it reaches, `off` — the default — asks nothing of any of them, and nothing of them is resolved or selected either; taken at once, the globe composed again around it while the one on screen keeps drawing, and kept for the next session; the LiDAR menu switches them one at a time (`crate::survey_terrain`) |
+//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=automatic\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` is `automatic` or `off`: `automatic` lays the first national LiDAR terrain model a catalogue names that can be drawn, over the relief where it reaches, `off` — the default — asks nothing of any of them, and nothing of them is resolved or selected either; taken at once, the globe composed again around it while the one on screen keeps drawing, and kept for the next session; the Relief menu is where one is chosen by name, **one at a time** (`crate::survey_terrain`) |
 //! | `tuile://tileset?asset=<n>&show=on\|off` | one of the host's 3D Tiles tilesets drawn over the globe, or not |
 //! | `tuile://imagery?name=<key>` | drapes another of the host's imagery layers; `name=next` takes the one after the present |
 //! | `tuile://lens?focal=<millimetres>` | the camera's lens, from now on and for the next session: the focal length in millimetres on the 35 mm still frame, any value from 2 to 2000 and not only the ones the Lens menu names. A focal length **is** the field of view, in other units, so this is the one place it is said (`docs/24-camera-lens.md` L-1); the menu's stops, `G`/`H` and `Alt` with the wheel change the same thing (`crate::lens`) |
@@ -331,11 +331,11 @@ pub(crate) enum Command {
     Lens(crate::lens::Lens),
     /// The survey terrains a catalogue names — the national LiDAR models —
     /// laid over the globe's relief, or not asked for at all: the viewer's
-    /// LiDAR menu (`crate::survey_terrain`), kept for the next session and
+    /// Relief menu (`crate::survey_terrain`), kept for the next session and
     /// taken on this one, which is composed again around the answer.
     Surveys(SurveyAsk),
     /// How far a tile's ground mesh may depart from the grid its source
-    /// samples: the viewer's LiDAR menu (`crate::ground_mesh`), kept for
+    /// samples: the viewer's Relief menu (`crate::ground_mesh`), kept for
     /// the next session, which is the one built to it.
     GroundMesh(tuile_terrain::Simplification),
     /// How finely the ground is chosen, against the profile's own rule: 2 is
@@ -876,7 +876,7 @@ pub(crate) fn parse_url_among(
                     }
                     if *key == "survey-terrain" {
                         // A link names the whole of it, not one survey: the
-                        // ids a chosen set holds are the LiDAR menu's, which
+                        // ids a chosen set holds are the Relief menu's, which
                         // switches them one at a time.
                         return match crate::survey_terrain::SurveyTerrain::named(text)? {
                             crate::survey_terrain::SurveyTerrain::Off => {
@@ -886,9 +886,9 @@ pub(crate) fn parse_url_among(
                                 Ok(Command::Surveys(SurveyAsk::Automatic))
                             }
                             crate::survey_terrain::SurveyTerrain::Chosen(_) => {
-                                Err("a link lays every survey that covers, or none: \
-                                 survey-terrain is automatic or off, and the LiDAR \
-                                 menu chooses them one at a time"
+                                Err("a link asks for a survey or none: \
+                                 survey-terrain is automatic or off, and the \
+                                 Relief menu is where one is chosen"
                                     .to_owned())
                             }
                         };

@@ -40,7 +40,7 @@ pub(crate) struct Catalogued {
     /// ([`crate::survey_terrain`]): off — as a session comes — none is
     /// named, so none is resolved and none is ever asked for.
     ///
-    /// Live, because the LiDAR menu is: switched under a running session it
+    /// Live, because the Relief menu is: chosen under a running session it
     /// is set here and the globe composed again from what [`Self::surveys`]
     /// then answers ([`ViewerHost::lay_surveys`]).
     survey_terrain: std::sync::RwLock<SurveyTerrain>,
@@ -217,7 +217,7 @@ impl Fetchers for NativeFetchers {
 
 impl Catalogued {
     /// Calls `read` with what the host provides, for an entry to be drawn
-    /// or to be listed greyed: the one answer the LiDAR menu, the imagery
+    /// or to be listed greyed: the one answer the Relief menu, the imagery
     /// and the tilesets all read.
     fn with_provided<T>(&self, read: impl FnOnce(&Provided<'_>) -> T) -> T {
         let identity = self.inner.identity();
@@ -235,8 +235,15 @@ impl ViewerHost for Catalogued {
         self.inner.identity()
     }
 
+    /// The relief the globe stands on: the world relief chosen, where one
+    /// is, else the host's own — which is also what a chosen survey is laid
+    /// over, so there is never a hole where the survey does not reach.
     fn terrain(&self) -> TerrainChoice {
-        self.inner.terrain()
+        let chosen = self.chosen();
+        self.with_provided(|provided| {
+            crate::catalogue::world_relief(&self.catalogue, provided, &chosen)
+        })
+        .unwrap_or_else(|| self.inner.terrain())
     }
 
     fn surveys(&self) -> Vec<TerrainChoice> {
@@ -255,13 +262,13 @@ impl ViewerHost for Catalogued {
             .unwrap_or_else(|e| e.into_inner()) = chosen.clone();
     }
 
-    fn survey_listing(&self) -> Vec<SurveyChoice> {
-        let mut listed = self.inner.survey_listing();
-        listed.extend(
-            self.with_provided(|provided| {
-                crate::catalogue::survey_listing(&self.catalogue, provided)
-            }),
-        );
+    fn relief_listing(&self) -> Vec<SurveyChoice> {
+        let mut listed = self.inner.relief_listing();
+        listed.extend(self.with_provided(|provided| {
+            let mut mine = crate::catalogue::world_listing(&self.catalogue, provided);
+            mine.extend(crate::catalogue::survey_listing(&self.catalogue, provided));
+            mine
+        }));
         listed
     }
 
