@@ -47,10 +47,15 @@ impl Default for Frame {
     }
 }
 
-/// The shortest focal length a lens is allowed, millimetres: under it the
-/// field of view is within a hair of 180° and `tan(fovy/2)` stops being a
-/// number. A rectilinear lens shorter than this is a fisheye, which is a
-/// projection and not a focal length (L-8).
+/// The shortest focal length a lens is allowed, millimetres.
+///
+/// At 2 mm the vertical field is already 161° and `tan(fovy/2)` is 12: every
+/// screen-space error is a twelfth of what a normal lens gives, the frustum
+/// is all but a half-space, and the corners of a rectilinear frame are
+/// stretched past anything a person would call a picture. No rectilinear
+/// lens that wide exists — the widest ever made is about 12 mm — and what
+/// people mean by one is a fisheye, which is a projection and not a focal
+/// length (L-8).
 pub const MIN_FOCAL_MM: f64 = 2.0;
 
 /// The longest focal length a lens is allowed, millimetres. Not a limit of
@@ -160,12 +165,34 @@ mod tests {
         }
     }
 
-    /// The defaults are the globe's own lens: `DEFAULT_GLOBE_FOVY` is the
-    /// 60 mm its documentation claims, on the 35 mm frame.
+    /// **The globe's default field is a 38 mm lens, not the 60 mm its own
+    /// documentation called it.**
+    ///
+    /// [`crate::DEFAULT_GLOBE_FOVY`] is 35° *vertical*, and 35° vertical on
+    /// a 24 mm frame height is 38 mm. "Around a 60 mm" reads the same 35° as
+    /// a **horizontal** field (57 mm) or as a diagonal (69 mm) — which is
+    /// how a focal length is loosely talked about, and exactly the ambiguity
+    /// L-1 exists to remove: a focal length is read against the frame's
+    /// *height*, because `fovy` is vertical.
+    ///
+    /// The picture did not change and no default moved. What moved is the
+    /// name: the globe is framed at 38 mm, whose horizontal field is that of
+    /// a 57 mm, which is still the slightly-long lens aerial imagery is shot
+    /// at. This test is the pin.
     #[test]
-    fn the_globes_default_field_is_a_sixty_millimetre_lens() {
+    fn the_globes_default_field_is_a_thirty_eight_millimetre_lens() {
         let mm = focal_mm(crate::DEFAULT_GLOBE_FOVY);
-        assert!((mm - 60.0).abs() < 1.5, "{mm} mm");
+        assert!((mm - 38.06).abs() < 0.05, "{mm} mm");
+        // The horizontal field of the same lens is a 57 mm's, which is where
+        // "around a 60 mm" came from.
+        let across = focal_mm_of_fovy(
+            crate::DEFAULT_GLOBE_FOVY,
+            Frame {
+                width_mm: 36.0,
+                height_mm: 36.0,
+            },
+        );
+        assert!((across - 57.09).abs() < 0.05, "{across} mm");
     }
 
     /// A focal length outside the range is clamped rather than turned into

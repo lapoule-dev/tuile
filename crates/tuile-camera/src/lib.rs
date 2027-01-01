@@ -80,9 +80,13 @@ fn wrap_angle(radians: f64) -> f64 {
 /// visibly at heights where the real horizon is nearly flat, and the globe reads
 /// as a small ball rather than as a planet.
 ///
-/// 35° is around a 60 mm lens — slightly long, which is what aerial and
+/// 35° vertical is a **38 mm** lens on the 35 mm still frame
+/// ([`optics::focal_mm`], and L-1 of `docs/24-camera-lens.md`: a focal
+/// length is read against the frame's *height*, because `fovy` is vertical).
+/// Its horizontal field is a 57 mm's, which is where this comment's earlier
+/// "around a 60 mm" came from — slightly long, which is what aerial and
 /// satellite imagery is shot at and therefore what the eye expects of this
-/// subject.
+/// subject. Nothing about the default moved; only its name is now exact.
 ///
 /// Not free: the imagery detail target goes as `tan(fovy / 2)`, so narrowing the
 /// lens asks for **sharper** imagery over a smaller area. Anything that changes
