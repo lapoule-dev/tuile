@@ -75,6 +75,22 @@
 //! the ground drawn on the body. It only ever adds: nothing a flat grid
 //! keeps is dropped because the grid is laid on a body.
 //!
+//! That keeps the *tolerance* honest and it is not enough, because a
+//! tolerance is two-sided and the body's departure is not. A facet left
+//! uncut whose departure is under the tolerance still hangs entirely
+//! **below** the body, by as much as that departure — and ground that hangs
+//! below the body is ground a ray that should have struck it flies over, out
+//! to space. At the coarsest levels the two quantities are not even of the
+//! same order: a tolerance halves from level to level while the departure it
+//! would license quarters, so no tolerance small enough to matter is ever
+//! reached.
+//!
+//! So a facet of a grid laid on a body is laid as a **supporting** plane and
+//! not as a chord: [`Grid::support`] says how far each kept vertex rises for
+//! the mesh to sit at or above every sample it covers. What that costs is a
+//! coarse stand-in that **bulges** — kilometres at the root of the globe,
+//! centimetres by level ten — which is overlap, never a hole.
+//!
 //! # Edges between neighbours
 //!
 //! Two things, and between them nothing cracks.
@@ -102,13 +118,26 @@ pub struct Grid<'a> {
 }
 
 /// What a [`Grid`] is laid on, as far as the simplification needs to know it:
-/// how far a straight line falls from it.
+/// how far a flat facet rises to clear it.
 pub trait LaidOn: std::fmt::Debug {
-    /// Metres between the body and the straight line joining its points at
-    /// `a` and `b`, at the middle of that line, measured vertically. `a` and
-    /// `b` are the ends of a hypotenuse, so the grid has a point halfway
-    /// between them.
-    fn chord_departure_m(&self, a: Point, b: Point) -> f32;
+    /// Metres every corner of the flat facet over `corners` rises, each
+    /// along the body's own vertical there, for the facet to lie **at or
+    /// above** the body over the whole of its area.
+    ///
+    /// Larger than how far the body departs from the facet, on two counts.
+    /// The corners rise along verticals that lean apart, so the inside of
+    /// the facet rises by less than its corners do — and a rise of exactly
+    /// the departure leaves the inside short. And the departure is to be
+    /// taken where the body stands highest over the facet, which is not the
+    /// middle of anything the grid names: a grid of degrees on a globe is
+    /// squeezed along the parallels and not along the meridians, so a facet
+    /// that is right-angled and isoceles in the grid is neither on the body.
+    ///
+    /// [`f32::INFINITY`] where no finite rise answers — a facet of the globe
+    /// reaching from one pole towards the other, whose plane passes through
+    /// the body's centre and whose inside does not rise at all — which
+    /// keeps that facet cut.
+    fn facet_support_m(&self, corners: [Point; 3]) -> f32;
 }
 
 /// Why a grid was refused.
@@ -162,12 +191,18 @@ impl<'a> Grid<'a> {
         }
     }
 
-    /// How far the body departs from the line between `a` and `b`: nought for
-    /// a grid on a plane. A body that cannot say keeps the span cut, since a
-    /// `NaN` would be dropped by the maxima it goes into.
-    fn departure(&self, a: Point, b: Point) -> f32 {
+    /// How far the facet over `a`, `b` and `c` rises to clear the body
+    /// ([`LaidOn::facet_support_m`]): nought for a grid on a plane. A body
+    /// that cannot say keeps the facet cut, since a `NaN` would be dropped
+    /// by the maxima it goes into.
+    ///
+    /// This, and not the departure of the facet, is the figure a node's
+    /// error carries: a facet of a grid laid on a body is drawn lifted
+    /// ([`Grid::support`]), so what it really costs against the body is its
+    /// lift, and a facet no lift can support must stay cut.
+    fn lift(&self, a: Point, b: Point, c: Point) -> f32 {
         self.body.map_or(0.0, |body| {
-            let metres = body.chord_departure_m(a, b);
+            let metres = body.facet_support_m([a, b, c]);
             if metres.is_nan() {
                 f32::INFINITY
             } else {
@@ -192,6 +227,55 @@ impl<'a> Grid<'a> {
     #[must_use]
     pub fn at(&self, p: Point) -> f32 {
         self.heights[p.1 as usize * self.side + p.0 as usize]
+    }
+
+    /// How far each of `tin`'s vertices rises for the mesh to sit **at or
+    /// above every sample of the grid it covers** — metres, one a point of
+    /// `tin.points`, in the same order, and nought everywhere for a grid
+    /// that is laid on nothing.
+    ///
+    /// A facet of the cut is a chord of the body: it touches the body at its
+    /// three corners and passes under it everywhere between them.
+    /// [`LaidOn::facet_support_m`] says how far its corners rise for it to
+    /// clear the body over its whole area, and raising **all three** by that
+    /// much is what carries the whole plane up — a facet whose hypotenuse's
+    /// two ends alone were raised would clear the body in the middle and
+    /// still hang under it a quarter of the way in from the right angle,
+    /// because a rise falls off towards an unlifted corner faster than the
+    /// body does. No sample the facet covers is then left standing above it.
+    ///
+    /// A vertex takes the greatest lift of the facets it is a corner of, so
+    /// every one of them is carried clear.
+    ///
+    /// A **leaf** facet spans one cell of the grid and holds no sample but
+    /// its own three corners, which are on it. It is the grid's own
+    /// triangle, so it gets no lift: this is how far the *cut* put the
+    /// ground under what the grid states, never how far the grid's own
+    /// sampling does.
+    #[must_use]
+    pub fn support(&self, tin: &Tin) -> Vec<f32> {
+        let mut lift = vec![0.0f32; tin.points.len()];
+        if self.body.is_none() {
+            return lift;
+        }
+        for t in 0..tin.triangle_count() {
+            let [a, b, c] = tin.corners(t);
+            if is_leaf(a, b) && is_leaf(b, c) && is_leaf(c, a) {
+                continue;
+            }
+            // A body that cannot say keeps the facet cut, so such a facet is
+            // never emitted; were one to be, no lift is better than a
+            // vertex flung off the globe.
+            let metres = self.lift(a, b, c);
+            if !metres.is_finite() {
+                continue;
+            }
+            for &k in &tin.triangles[t] {
+                let slot = &mut lift[k as usize];
+                *slot = slot.max(metres);
+            }
+        }
+        lift
     }
 }
 
@@ -265,7 +349,9 @@ impl Errors {
     /// sample, against a plane.
     ///
     /// On a grid laid on a body ([`Grid::laid_on`]) the triangle's own error
-    /// also carries how far that body departs from its hypotenuse.
+    /// also carries the lift its hypotenuse takes to clear that body
+    /// ([`LaidOn::facet_support_m`]) — the figure the facet is really drawn
+    /// away from the body by, once [`Grid::support`] has lifted it.
     #[must_use]
     pub fn of(grid: &Grid<'_>) -> Self {
         let last = grid.steps() as u32;
@@ -281,7 +367,7 @@ impl Errors {
                     continue;
                 }
                 let m = middle(a, b);
-                let own = furthest_from_plane(grid, a, b, c) + grid.departure(a, b);
+                let own = furthest_from_plane(grid, a, b, c) + grid.lift(a, b, c);
                 // A child that is a leaf has no midpoint of its own, and
                 // the point `middle` would name for it belongs to another
                 // triangle entirely — reading it would drag that triangle's
@@ -307,9 +393,9 @@ impl Errors {
     /// be too large, never too small: a tolerance is still kept, and what
     /// it costs is triangles that were not needed.
     ///
-    /// The departure of a body ([`Grid::laid_on`]) is added to a node's sum
-    /// of heights and not summed down the hierarchy: it is the distance from
-    /// the body itself, not from the child's plane.
+    /// A body's lift ([`Grid::laid_on`]) is added to a node's sum of heights
+    /// and not summed down the hierarchy: it is measured against the body
+    /// itself, not against the child's plane.
     ///
     /// Which to use is the caller's, and the trial prints both.
     #[must_use]
@@ -320,7 +406,7 @@ impl Errors {
             at: border_set_apart(grid.side),
         };
         // The heights' own bound, kept apart: it accumulates down the
-        // hierarchy, and a body's departure must not.
+        // hierarchy, and a body's lift must not.
         let mut heights = errors.clone();
         for level in hierarchy(last).iter().rev() {
             for &(a, b, c) in level {
@@ -332,7 +418,7 @@ impl Errors {
                 let own = (f64::from(grid.at(m)) - chord).abs() as f32;
                 let under = heights.under(c, a).max(heights.under(b, c));
                 heights.set_max(m, own + under);
-                let here = heights.at(m) + grid.departure(a, b);
+                let here = heights.at(m) + grid.lift(a, b, c);
                 let below = errors.under(c, a).max(errors.under(b, c));
                 errors.set_max(m, here.max(below));
             }
@@ -1188,9 +1274,18 @@ mod tests {
     }
 
     impl LaidOn for Dome {
-        fn chord_departure_m(&self, a: Point, b: Point) -> f32 {
-            let (x, y) = (a.0.abs_diff(b.0) as f32, a.1.abs_diff(b.1) as f32);
-            (x * x + y * y) / (8.0 * self.radius)
+        fn facet_support_m(&self, corners: [Point; 3]) -> f32 {
+            // A right facet's circumradius is half its hypotenuse, and a
+            // dome stands over its plane by that squared over twice the
+            // radius. The rise is the dome's to a part in its own radius,
+            // which a test of a simplification need not carry.
+            let span = |a: Point, b: Point| {
+                let (x, y) = (a.0.abs_diff(b.0) as f32, a.1.abs_diff(b.1) as f32);
+                x * x + y * y
+            };
+            let [a, b, c] = corners;
+            let widest = span(a, b).max(span(b, c)).max(span(c, a));
+            widest / (8.0 * self.radius)
         }
     }
 
@@ -1230,7 +1325,7 @@ mod tests {
 
     /// **A body that cannot say keeps the span cut.**
     #[test]
-    fn a_departure_that_is_no_number_coarsens_nothing() {
+    fn a_lift_that_is_no_number_coarsens_nothing() {
         let side = 17;
         let heights = vec![0.0; side * side];
         let grid = Grid::new(side, &heights).expect("a grid");
