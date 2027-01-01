@@ -459,6 +459,41 @@ impl GlobeCamera {
         ViewState::perspective(self.position, self.direction, self.up, viewport, self.fovy)
     }
 
+    /// **L-8** — the same view through a stated lens: the mapping decides
+    /// whether the field is a frustum or a cone
+    /// (`docs/24-camera-lens.md` §4).
+    ///
+    /// The optics are a *parameter* and not a field of the camera, for the
+    /// same reason the focal length is not one (L-1): a camera that says
+    /// nothing has said `Optics::default()`, and
+    /// `view_state_through(v, Optics::default())` is
+    /// [`GlobeCamera::view_state`] bit for bit — asserted by test, because
+    /// it is the one thing a lens change must keep (L-4).
+    ///
+    /// A fisheye's field of view is the *lens's*, not the camera's `fovy`:
+    /// the two are different quantities the moment the mapping is not a
+    /// plane, and only the rectilinear arm reads `fovy`.
+    pub fn view_state_through(
+        &self,
+        viewport: glam::DVec2,
+        optics: crate::optics::Optics,
+    ) -> ViewState {
+        match optics.projection.for_selection(viewport, self.fovy) {
+            tuile_core::traversal::Projection::Rectilinear => self.view_state(viewport),
+            tuile_core::traversal::Projection::Radial {
+                half_angle_rad,
+                focal_px_per_rad,
+            } => ViewState::radial(
+                self.position,
+                self.direction,
+                self.up,
+                viewport,
+                half_angle_rad,
+                focal_px_per_rad,
+            ),
+        }
+    }
+
     /// The f32 view-projection for a renderer, rebased onto `render_origin`
     /// (anti-jitter). Near/far are derived from altitude and the horizon
     /// distance so depth precision holds from orbit to street level.

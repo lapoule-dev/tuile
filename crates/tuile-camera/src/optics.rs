@@ -103,6 +103,331 @@ pub fn focal_mm(fovy_rad: f64) -> f64 {
     focal_mm_of_fovy(fovy_rad, Frame::STILL_35MM)
 }
 
+/// **L-8** — how a fisheye turns a direction into an image point, named the
+/// way a lens names it (`docs/24-camera-lens.md` §4).
+///
+/// A fisheye is not a distortion applied to a rectilinear picture and it is
+/// not a parameter to turn up: it is a **mapping**, and there are four that
+/// lenses are actually made in. Each is stated as the image radius `r` a ray
+/// at angle `θ` from the axis lands at, for a lens of focal `f`:
+///
+/// | mapping | `r(θ)` | what it keeps | what it is made for |
+/// |---|---|---|---|
+/// | [`Fisheye::Equidistant`] | `f · θ` | angle per pixel, everywhere | measurement; the most common fisheye |
+/// | [`Fisheye::Equisolid`] | `2f · sin(θ/2)` | solid angle per pixel (equal area) | photometry, sky cover, illuminance |
+/// | [`Fisheye::Stereographic`] | `2f · tan(θ/2)` | angles between lines (conformal) | the one that looks least distorted |
+/// | [`Fisheye::Orthographic`] | `f · sin θ` | the sphere as seen from infinity | a 180° field and no more |
+///
+/// The rectilinear mapping `r = f · tan θ` is the absent fifth: it is
+/// [`LensProjection::Rectilinear`], it is every camera in Tuile today, and
+/// it is the one that cannot reach 180° — `tan(π/2)` is not a number, and
+/// that is not a numerical accident but what a plane is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fisheye {
+    /// `r = f · θ`. Equal angle per unit of radius, which is why it is the
+    /// fisheye a measurement is taken through and the default here.
+    #[default]
+    Equidistant,
+    /// `r = 2f · sin(θ/2)`. Equal solid angle per unit of *area*: every
+    /// pixel covers the same piece of sky, which is what a sky-cover or an
+    /// illuminance reading needs. Also called equal-area.
+    Equisolid,
+    /// `r = 2f · tan(θ/2)`. Conformal — it is the one mapping here that
+    /// preserves angles, so small shapes keep their shape and the picture
+    /// reads as the least distorted of the four. It magnifies the rim hard:
+    /// the price of looking right.
+    Stereographic,
+    /// `r = f · sin θ`. The sphere drawn as a disc seen from infinitely far.
+    /// **Cannot pass a 180° field**: `sin θ` turns over at `π/2`, so past it
+    /// the mapping folds back on itself.
+    Orthographic,
+}
+
+impl Fisheye {
+    /// What a person writes and reads back: `equidistant`, `equisolid`,
+    /// `stereographic`, `orthographic`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Fisheye::Equidistant => "equidistant",
+            Fisheye::Equisolid => "equisolid",
+            Fisheye::Stereographic => "stereographic",
+            Fisheye::Orthographic => "orthographic",
+        }
+    }
+
+    /// The four, in the order a menu lists them.
+    pub const ALL: [Fisheye; 4] = [
+        Fisheye::Equidistant,
+        Fisheye::Equisolid,
+        Fisheye::Stereographic,
+        Fisheye::Orthographic,
+    ];
+
+    /// The mapping of a name; `None` for anything else.
+    pub fn named(text: &str) -> Option<Fisheye> {
+        let text = text.trim().to_ascii_lowercase();
+        Fisheye::ALL.into_iter().find(|m| m.name() == text)
+    }
+
+    /// The largest half angle this mapping can carry, radians.
+    ///
+    /// Not a policy — the mapping's own limit. `r(θ)` must increase over the
+    /// field or two directions land on one pixel: `sin θ` turns over at
+    /// `π/2`, and `tan(θ/2)` leaves the numbers entirely at `π`.
+    pub fn max_half_angle_rad(self) -> f64 {
+        match self {
+            // `f·θ` and `2f·sin(θ/2)` both increase all the way to the far
+            // pole: a whole-sphere image, 360° of field, is theirs.
+            Fisheye::Equidistant | Fisheye::Equisolid => std::f64::consts::PI,
+            // `2f·tan(θ/2)` diverges at the pole; 162° of half angle is a
+            // 324° field and `tan(81°) = 6.3`, which is a number.
+            Fisheye::Stereographic => std::f64::consts::PI * 0.9,
+            Fisheye::Orthographic => std::f64::consts::FRAC_PI_2,
+        }
+    }
+
+    /// `r(θ) / f`: the image radius of a ray at `θ`, in units of the focal
+    /// length. The table above, in code.
+    pub fn radius_over_focal(self, theta_rad: f64) -> f64 {
+        match self {
+            Fisheye::Equidistant => theta_rad,
+            Fisheye::Equisolid => 2.0 * libm::sin(theta_rad / 2.0),
+            Fisheye::Stereographic => 2.0 * libm::tan(theta_rad / 2.0),
+            Fisheye::Orthographic => libm::sin(theta_rad),
+        }
+    }
+
+    /// The inverse: the angle `θ` a point at image radius `r / f` came from.
+    /// The shape the drawing side needs, and the exact inverse of
+    /// [`Fisheye::radius_over_focal`] over the mapping's own range.
+    pub fn theta_of_radius_over_focal(self, radius_over_focal: f64) -> f64 {
+        let r = radius_over_focal.max(0.0);
+        match self {
+            Fisheye::Equidistant => r,
+            Fisheye::Equisolid => 2.0 * libm::asin((r / 2.0).min(1.0)),
+            Fisheye::Stereographic => 2.0 * libm::atan(r / 2.0),
+            Fisheye::Orthographic => libm::asin(r.min(1.0)),
+        }
+    }
+
+    /// **L-9** — how much larger the image's scale gets anywhere in a field
+    /// of `half_angle_rad` than it is at the centre, as a ratio.
+    ///
+    /// A radial mapping stretches the image unevenly, and in two directions
+    /// that differ: *radially* (`dr/dθ`) and *tangentially* (`r/sin θ`,
+    /// the azimuthal arc an angle subtends). At the centre both are exactly
+    /// `f`, for all four mappings, which is what makes `f` the natural
+    /// reference. Away from it:
+    ///
+    /// | mapping | radial `dr/dθ` | tangential `r/sin θ` | largest over the field |
+    /// |---|---|---|---|
+    /// | equidistant | `f` | `f · θ/sin θ` | `θ/sin θ`, at the rim |
+    /// | equisolid | `f · cos(θ/2)` | `f / cos(θ/2)` | `1/cos(θ/2)`, at the rim |
+    /// | stereographic | `f / cos²(θ/2)` | `f / cos²(θ/2)` | `1/cos²(θ/2)`, at the rim |
+    /// | orthographic | `f · cos θ` | `f` | `1`, flat |
+    ///
+    /// Stereographic's two agree because it is conformal — that *is* what
+    /// conformal means. `docs/24-camera-lens.md` §4 had the tangential
+    /// column for equidistant and equisolid as `f·sin θ/θ` and `≤ f`, which
+    /// are the reciprocals: the stretch at the rim is a magnification, not a
+    /// reduction, and the law's own stated intent ("the largest scale over
+    /// the field, so no part of the frame is under-refined") needs the
+    /// larger of the two. Corrected there, measured here.
+    pub fn stretch_at(self, half_angle_rad: f64) -> f64 {
+        let t = half_angle_rad
+            .max(0.0)
+            .min(self.max_half_angle_rad())
+            // At the far pole `sin θ` is zero and the tangential stretch is
+            // unbounded; the caller caps it anyway (`RADIAL_STRETCH_MAX`),
+            // and a ratio that is not a number would defeat the cap.
+            .min(std::f64::consts::PI * 0.999);
+        let stretch = match self {
+            Fisheye::Equidistant => {
+                if t < 1e-9 {
+                    1.0
+                } else {
+                    t / libm::sin(t)
+                }
+            }
+            Fisheye::Equisolid => 1.0 / libm::cos(t / 2.0),
+            Fisheye::Stereographic => {
+                let c = libm::cos(t / 2.0);
+                1.0 / (c * c)
+            }
+            Fisheye::Orthographic => 1.0,
+        };
+        stretch.max(1.0)
+    }
+}
+
+/// How the image circle meets the frame — the two shapes a real fisheye is
+/// made in, and the reason one leaves the corners of the frame outside the
+/// picture and the other does not.
+///
+/// This is not a crop setting: it is which of two lenses you are holding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImageCircle {
+    /// A **circular** fisheye: the image circle is inscribed in the frame's
+    /// shorter side, so the whole field is in the picture and the frame's
+    /// corners are outside the lens's image altogether. The honest shape —
+    /// nothing in the frame is invented — and the one every 180° fisheye
+    /// measurement is made with.
+    ///
+    /// What lies outside the circle is **not ground that went missing**: it
+    /// is outside the lens. The distinction matters because
+    /// `CLAUDE.md`'s rule is about ground, and every direction *inside* the
+    /// circle is inside the cone, hence selected, hence drawn.
+    #[default]
+    Inscribed,
+    /// A **diagonal** (often called full-frame) fisheye: the image circle
+    /// sits on the frame's diagonal, so the frame is filled corner to
+    /// corner and the field's edge is reached only at the corners. Nothing
+    /// in the frame is blank; what it costs is that the stated field is the
+    /// *diagonal* one, and the vertical field is smaller.
+    Diagonal,
+}
+
+impl ImageCircle {
+    /// What a person writes and reads back.
+    pub fn name(self) -> &'static str {
+        match self {
+            ImageCircle::Inscribed => "inscribed",
+            ImageCircle::Diagonal => "diagonal",
+        }
+    }
+
+    /// The one of a name; `None` for anything else.
+    pub fn named(text: &str) -> Option<ImageCircle> {
+        let text = text.trim().to_ascii_lowercase();
+        [ImageCircle::Inscribed, ImageCircle::Diagonal]
+            .into_iter()
+            .find(|c| c.name() == text)
+    }
+
+    /// The image circle's radius in pixels on a viewport of `width × height`
+    /// pixels.
+    pub fn radius_px(self, width_px: f64, height_px: f64) -> f64 {
+        let (w, h) = (width_px.max(1.0), height_px.max(1.0));
+        match self {
+            ImageCircle::Inscribed => w.min(h) / 2.0,
+            ImageCircle::Diagonal => w.hypot(h) / 2.0,
+        }
+    }
+}
+
+/// **L-8** — how a camera's directions become image points.
+///
+/// [`LensProjection::Rectilinear`] is every camera in Tuile today and the
+/// default, so a camera that says nothing about its mapping draws what it
+/// always drew (L-4).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum LensProjection {
+    /// `r = f · tan θ`. A plane: straight lines stay straight, and the field
+    /// cannot reach 180°.
+    #[default]
+    Rectilinear,
+    /// A sphere: one of the four mappings, over a stated field, on a stated
+    /// image circle. The field may pass 180°.
+    Fisheye {
+        /// Which mapping.
+        mapping: Fisheye,
+        /// Half the field of view, radians — the largest angle from the axis
+        /// the image holds. Clamped to the mapping's own limit
+        /// ([`Fisheye::max_half_angle_rad`]).
+        half_angle_rad: f64,
+        /// Where the image circle meets the frame.
+        circle: ImageCircle,
+    },
+}
+
+/// The widest field of view a fisheye may be asked for, radians: a whole
+/// sphere, every direction at once.
+///
+/// Past this there is nothing left to see. `Fisheye::max_half_angle_rad`
+/// narrows it per mapping.
+pub const MAX_FISHEYE_FOV_RAD: f64 = std::f64::consts::TAU;
+
+/// The narrowest, radians. A fisheye of a degree is a telephoto through a
+/// curved mapping — legitimate, and nearly indistinguishable from the
+/// rectilinear lens of the same field, which is a test.
+pub const MIN_FISHEYE_FOV_RAD: f64 = 1.0 * std::f64::consts::PI / 180.0;
+
+impl LensProjection {
+    /// A fisheye, held inside what the mapping can carry.
+    pub fn fisheye(mapping: Fisheye, fov_rad: f64, circle: ImageCircle) -> LensProjection {
+        let fov = if fov_rad.is_finite() {
+            fov_rad.clamp(MIN_FISHEYE_FOV_RAD, MAX_FISHEYE_FOV_RAD)
+        } else {
+            std::f64::consts::PI
+        };
+        LensProjection::Fisheye {
+            mapping,
+            half_angle_rad: (fov / 2.0).min(mapping.max_half_angle_rad()),
+            circle,
+        }
+    }
+
+    /// The field of view this projection draws, radians. For a rectilinear
+    /// projection there is none to state here: it is the camera's `fovy`
+    /// (L-1), and this returns `None` to say so.
+    pub fn fov_rad(self) -> Option<f64> {
+        match self {
+            LensProjection::Rectilinear => None,
+            LensProjection::Fisheye { half_angle_rad, .. } => Some(2.0 * half_angle_rad),
+        }
+    }
+
+    /// Whether this is the mapping every camera has unless a lens says
+    /// otherwise.
+    pub fn is_rectilinear(self) -> bool {
+        matches!(self, LensProjection::Rectilinear)
+    }
+
+    /// **L-0, L-8, L-9** — the two numbers the selection consumes, and the
+    /// only thing that crosses from the camera into the core.
+    ///
+    /// `viewport_px` is the viewport in **physical** pixels, as
+    /// `ViewState::viewport_px` is. `fovy_rad` is the camera's own field,
+    /// used only by the rectilinear arm — where there is nothing to convert,
+    /// because a rectilinear view already is what the core expects.
+    ///
+    /// For a fisheye:
+    ///
+    /// * the **cone** is the half angle, straight through: a point is in the
+    ///   image exactly when its direction is within it;
+    /// * the **scale** is `f` — the image circle's radius over `r(θmax)/f` —
+    ///   raised by the stretch at the rim ([`Fisheye::stretch_at`]) and
+    ///   capped at `RADIAL_STRETCH_MAX` times `f`.
+    ///
+    /// Nothing else crosses. The core never hears "equisolid".
+    pub fn for_selection(
+        self,
+        viewport_px: glam::DVec2,
+        fovy_rad: f64,
+    ) -> tuile_core::traversal::Projection {
+        use tuile_core::traversal::{Projection, RADIAL_STRETCH_MAX};
+        let LensProjection::Fisheye {
+            mapping,
+            half_angle_rad,
+            circle,
+        } = self
+        else {
+            let _ = (viewport_px, fovy_rad);
+            return Projection::Rectilinear;
+        };
+        let radius_px = circle.radius_px(viewport_px.x, viewport_px.y);
+        // `f` in pixels: the circle's radius divided by the mapping's radius
+        // at the rim, in units of `f`. This is the scale at the *centre* of
+        // the image, where all four mappings agree.
+        let at_centre = radius_px / mapping.radius_over_focal(half_angle_rad).max(1e-12);
+        let stretch = mapping.stretch_at(half_angle_rad).min(RADIAL_STRETCH_MAX);
+        Projection::Radial {
+            half_angle_rad,
+            focal_px_per_rad: at_centre * stretch,
+        }
+    }
+}
+
 /// A camera's lens, beside its field of view.
 ///
 /// The focal length is **not** here: it is the camera's field of view, in
@@ -117,18 +442,35 @@ pub fn focal_mm(fovy_rad: f64) -> f64 {
 pub struct Optics {
     /// The frame focal lengths are read against.
     pub frame: Frame,
+    /// How directions become image points: rectilinear, which is what every
+    /// camera is, or one of the four fisheye mappings over a stated field
+    /// (L-8).
+    pub projection: LensProjection,
 }
 
 impl Optics {
     /// The 35 mm still frame, nothing else said.
     pub const PINHOLE_35MM: Optics = Optics {
         frame: Frame::STILL_35MM,
+        projection: LensProjection::Rectilinear,
     };
 
     /// The same optics on another frame.
     pub fn on_frame(mut self, frame: Frame) -> Self {
         self.frame = frame;
         self
+    }
+
+    /// The same optics with another mapping.
+    pub fn with_projection(mut self, projection: LensProjection) -> Self {
+        self.projection = projection;
+        self
+    }
+
+    /// The same optics as a fisheye of `fov_rad`, held inside what the
+    /// mapping can carry.
+    pub fn as_fisheye(self, mapping: Fisheye, fov_rad: f64, circle: ImageCircle) -> Self {
+        self.with_projection(LensProjection::fisheye(mapping, fov_rad, circle))
     }
 
     /// The field of view, radians, of `focal_mm` through these optics.
