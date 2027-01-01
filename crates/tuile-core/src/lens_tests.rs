@@ -30,7 +30,12 @@ struct PlaneTree {
 }
 
 impl PlaneTree {
-    const MAX_LEVEL: u32 = 20;
+    /// Deep enough that a 600 mm lens never reaches the leaves: the root is
+    /// 1 000 km and a leaf is 24 cm, and the deepest level any lens in these
+    /// tests asks for is 19. A tree that bottoms out stops refining, and a
+    /// count taken there measures the tree's floor and not the lens — which
+    /// is what the first run of this test measured.
+    const MAX_LEVEL: u32 = 22;
 
     /// The root's error is its cell's side, as a tiling scheme's is.
     fn new(side: f64) -> PlaneTree {
@@ -132,30 +137,63 @@ fn selected(tree: &PlaneTree, view: ViewState) -> Vec<(TileId, f64)> {
 /// six stops of focal length — a 14 mm wide angle to a 600 mm telephoto, a
 /// factor of 43 in the field of view.
 ///
-/// The bound is ±25 %, not equality, and the slack is the tree's and not the
-/// law's: a field of view lands where it lands across a quadtree's cell
-/// boundaries, and the tiles that straddle the screen's edge are a larger
-/// share of a small count than of a large one. The *trend* is what would
-/// break the budget, and a trend would show as a factor of 43, not 1.25.
+/// Asserted over six stops — a 14 mm wide angle to a 600 mm telephoto, a
+/// factor of 43 in the field of view — in the three forms the budget
+/// actually needs:
+///
+/// 1. **A closed-form ceiling with no focal length in it.** A selected tile
+///    has geometric error at most `E · 2 t d / h` and at least half that
+///    (one level), and its ground extent *is* its error here, so the screen
+///    — `2 t d` wide, widened by [`CULL_MARGIN`] for culling — holds at most
+///    `2 · (h/E) · (1 + margin)` tiles across, whatever `t` is. That square
+///    is the ceiling the graphics budget can size against, and it is a
+///    function of the viewport and the error alone.
+/// 2. **No trend.** A telephoto does not cost more than a wide angle: the
+///    count at 600 mm is at or under the count at 14 mm. A law that merely
+///    bounded the count would not catch a budget that grows with the focal
+///    length and happens to stay under the bound at these six points.
+/// 3. **A factor of four, once.** Max over min stays inside a single level
+///    of the quadtree's own quantisation. The slack is the tree's, not the
+///    law's: a field of view lands where it lands across cell boundaries,
+///    and a quadtree can only halve, so the same screen is covered by `n²`
+///    or `(2n)²` tiles and nothing between. That is why the ceiling in (1)
+///    carries its factor of 2 — and measured, the counts do sit at both ends
+///    of it.
 #[test]
 fn the_tile_count_on_screen_does_not_follow_the_focal_length() {
-    let tree = PlaneTree::new(1.0e7);
+    let tree = PlaneTree::new(1.0e6);
+    let (px, config) = (1024.0, Config::default());
     let counts: Vec<(f64, usize)> = [14.0, 24.0, 50.0, 100.0, 200.0, 600.0]
         .iter()
         .map(|mm| {
             let fovy = 2.0 * libm::atan(24.0 / (2.0 * mm));
-            (
-                *mm,
-                selected(&tree, looking_down(4000.0, 1024.0, fovy)).len(),
-            )
+            (*mm, selected(&tree, looking_down(4000.0, px, fovy)).len())
         })
         .collect();
     let least = counts.iter().map(|(_, n)| *n).min().expect("a count");
     let most = counts.iter().map(|(_, n)| *n).max().expect("a count");
     assert!(least > 0, "nothing selected: {counts:?}");
+
+    // 1. The ceiling, from the viewport and the error alone. The `+ 2` is
+    // the row and the column that straddle each edge.
+    let across = 2.0 * (px / config.maximum_screen_space_error) * (1.0 + CULL_MARGIN) + 2.0;
+    let ceiling = (across * across) as usize;
     assert!(
-        (most as f64) <= 1.25 * (least as f64),
-        "the count follows the focal length: {counts:?}"
+        most <= ceiling,
+        "over the ceiling {ceiling}, which has no focal length in it: {counts:?}"
+    );
+
+    // 2. No trend: the longest lens costs no more than the shortest.
+    let (short, long) = (counts[0].1, counts[counts.len() - 1].1);
+    assert!(
+        long <= short,
+        "600 mm costs {long} tiles where 14 mm costs {short}: {counts:?}"
+    );
+
+    // 3. One level of the quadtree's quantisation, and no more.
+    assert!(
+        most <= 4 * least,
+        "more than one level apart across the range: {counts:?}"
     );
 }
 
@@ -166,7 +204,7 @@ fn the_tile_count_on_screen_does_not_follow_the_focal_length() {
 /// error is linear in `1 / tan(fovy/2)` and a level halves the error.
 #[test]
 fn doubling_the_focal_length_descends_one_level() {
-    let tree = PlaneTree::new(1.0e7);
+    let tree = PlaneTree::new(1.0e6);
     let level_of = |mm: f64| -> f64 {
         let fovy = 2.0 * libm::atan(24.0 / (2.0 * mm));
         let chosen = selected(&tree, looking_down(4000.0, 1024.0, fovy));
@@ -192,7 +230,7 @@ fn doubling_the_focal_length_descends_one_level() {
 /// logarithmic, which is what makes a focal rack affordable.
 #[test]
 fn a_telephotos_chain_grows_by_one_tile_a_stop() {
-    let tree = PlaneTree::new(1.0e7);
+    let tree = PlaneTree::new(1.0e6);
     let deepest = |mm: f64| -> u32 {
         let fovy = 2.0 * libm::atan(24.0 / (2.0 * mm));
         selected(&tree, looking_down(4000.0, 1024.0, fovy))

@@ -124,6 +124,28 @@ same screen, at the same cost in bytes, and the graphics budget's ceilings
 need no term in the focal length. What changes is *which* tiles, and how deep
 in the tree they sit.
 
+**What the budget may size against.** A selected tile's error is at most
+`E · 2 t d / h` and, because a level halves it, at least half that; its
+ground extent is its error. So the screen — `2 t d` across, widened by
+`CULL_MARGIN` for culling — holds at most
+
+```
+(2 · (h / E) · (1 + CULL_MARGIN) + 2)²      tiles
+```
+
+and that expression has **no `t` in it at all**: it is a function of the
+viewport and the error alone. Measured over 14 mm to 600 mm at 1024 px and
+`E = 16`, the count sits between 7 744 and 25 600 against a ceiling of
+26 244, with the longest lens costing no more than the shortest.
+
+The spread inside the bound is a **factor of four, once, and it is the
+quadtree's and not the lens's**: a quadtree can only halve, so one screen is
+covered by `n²` tiles or by `(2n)²` and nothing between, and where a field of
+view falls across a cell boundary decides which. That is why the bound above
+carries its factor of 2, and why the law is stated as *bounded with no
+trend* rather than as equality. A budget that grew with the focal length
+would show as a factor of 43, not of 4.
+
 Two consequences the budget does feel, and which are bounded, not quadratic:
 
 * **The ancestor chain grows by one tile per branch per doubling of the

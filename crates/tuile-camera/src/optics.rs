@@ -76,7 +76,13 @@ pub const MAX_FOCAL_MM: f64 = 2000.0;
 /// assert!((fovy.to_degrees() - 27.0).abs() < 0.1);
 /// ```
 pub fn fovy_of_focal_mm(focal_mm: f64, frame: Frame) -> f64 {
-    let focal = focal_mm.clamp(MIN_FOCAL_MM, MAX_FOCAL_MM);
+    // `clamp` carries a NaN through; a lens that is not a number is no lens,
+    // and the globe's own is the one nobody chose.
+    let focal = if focal_mm.is_nan() {
+        focal_mm_of_fovy(crate::DEFAULT_GLOBE_FOVY, frame)
+    } else {
+        focal_mm.clamp(MIN_FOCAL_MM, MAX_FOCAL_MM)
+    };
     2.0 * libm::atan(frame.height_mm / (2.0 * focal))
 }
 
@@ -84,6 +90,9 @@ pub fn fovy_of_focal_mm(focal_mm: f64, frame: Frame) -> f64 {
 /// field of view on `frame`: the inverse of [`fovy_of_focal_mm`] over
 /// `[MIN_FOCAL_MM, MAX_FOCAL_MM]`.
 pub fn focal_mm_of_fovy(fovy_rad: f64, frame: Frame) -> f64 {
+    if fovy_rad.is_nan() {
+        return frame.height_mm / (2.0 * libm::tan(crate::DEFAULT_GLOBE_FOVY / 2.0));
+    }
     let half = (fovy_rad / 2.0).clamp(1e-9, std::f64::consts::FRAC_PI_2 * 0.999_999);
     (frame.height_mm / (2.0 * libm::tan(half))).clamp(MIN_FOCAL_MM, MAX_FOCAL_MM)
 }
@@ -158,8 +167,10 @@ mod tests {
             let back = focal_mm(fovy_of_focal_mm(mm, Frame::STILL_35MM));
             assert!((back - mm).abs() < 1e-9, "{mm} mm came back as {back}");
         }
-        // The lengths a photographer names, to a tenth of a degree.
-        for (mm, deg) in [(14.0, 71.6), (24.0, 53.1), (50.0, 27.0), (200.0, 6.87)] {
+        // The lengths a photographer names, to a twentieth of a degree,
+        // **vertically** — 14 mm is 81.2° high and 114° across, and it is
+        // the 81.2° that L-1 reads against the frame's 24 mm height.
+        for (mm, deg) in [(14.0, 81.20), (24.0, 53.13), (50.0, 26.99), (200.0, 6.867)] {
             let got = fovy_of_focal_mm(mm, Frame::STILL_35MM).to_degrees();
             assert!((got - deg).abs() < 0.05, "{mm} mm is {got}°, not {deg}°");
         }
