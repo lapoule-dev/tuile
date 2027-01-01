@@ -501,6 +501,28 @@ mod tests {
         .expect("a key")
     }
 
+    /// A version set against itself is not a comparison, and the server says
+    /// so rather than drawing the same run twice.
+    ///
+    /// Found by somebody using the page: picking one version on both sides
+    /// rendered two identical tables, headed "Before" and "New", with no word
+    /// that there was nothing between them. Two identical tables are a worse
+    /// answer than a refusal, because they look like a result.
+    #[test]
+    fn a_version_set_against_itself_is_refused_by_name() {
+        let one = key("viewer", "ground", "v0.22.0-aaaaaaaaaaaa");
+        let other = key("viewer", "ground", "v0.23.0-bbbbbbbbbbbb");
+        assert_eq!(comparable(&one, &other), Ok(()));
+
+        let refused = comparable(&one, &one).expect_err("a version against itself");
+        assert_eq!(refused.id(), "same_version");
+        let said = refused.to_string();
+        assert!(
+            said.contains("v0.22.0-aaaaaaaaaaaa"),
+            "the refusal names the version: {said}"
+        );
+    }
+
     /// The key a finished run is actually stored under, as the job writes it
     /// (`crates/tuile-farm/src/bin/tuile-bench-job.rs`, `stored_key`, and
     /// `docs/23-flight-bench.md` §3.2): the half and the relief come first,
