@@ -3,7 +3,8 @@
 # Public sample data, fetched by scripts/fetch-samples.sh; only its index is kept.
 /samples/*
 !/samples/README.md
-.gitmodules
+# .gitmodules is tracked: the test assets under fixtures/ are submodules
+# pinned by commit, and CI needs their declaration.
 .DS_Store
 # Secrets — ion token etc. Never commit.
 .env

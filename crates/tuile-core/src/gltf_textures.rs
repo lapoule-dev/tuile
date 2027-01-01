@@ -205,8 +205,13 @@ fn image_bytes<'a>(
     index: usize,
 ) -> Result<&'a [u8], TextureError> {
     let image = doc.images().nth(index).ok_or(TextureError::OutsideBuffer)?;
-    let gltf::image::Source::View { view, .. } = image.source() else {
-        return Err(TextureError::External);
+    let view = match image.try_source() {
+        Some(gltf::image::Source::View { view, .. }) => view,
+        Some(gltf::image::Source::Uri { .. }) => return Err(TextureError::External),
+        // An image in a buffer view without the media type the specification
+        // then requires, or one naming neither a view nor a URI: there is
+        // nothing to read, and saying so is not a panic.
+        None => return Err(TextureError::Encoding("image without a source".into())),
     };
     let buffer = buffers
         .get(view.buffer().index())

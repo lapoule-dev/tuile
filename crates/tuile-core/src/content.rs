@@ -826,7 +826,13 @@ fn walk_node(
     if let Some(mesh) = node.mesh() {
         let normal_matrix = glam::DMat3::from_mat4(world).inverse().transpose();
         for prim in mesh.primitives() {
-            if prim.mode() == gltf::mesh::Mode::Points {
+            let Some(mode) = prim.try_mode() else {
+                // glTF 2.1 allows a "Custom Topology Type": any integer, which
+                // an extension may define and this crate cannot draw. Skip the
+                // primitive rather than fail — or panic on — the whole tile.
+                continue;
+            };
+            if mode == gltf::mesh::Mode::Points {
                 let raw = (
                     walk.raw.custom(mesh.index(), prim.index()),
                     walk.raw.compressed(mesh.index(), prim.index()),
@@ -838,7 +844,7 @@ fn walk_node(
                 }
                 continue;
             }
-            if prim.mode() != gltf::mesh::Mode::Triangles {
+            if mode != gltf::mesh::Mode::Triangles {
                 // Lines are not drawn; skip rather than fail the whole tile.
                 continue;
             }
