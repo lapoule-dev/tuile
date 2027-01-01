@@ -4,14 +4,9 @@
 
 import Base from '../layouts/Base.astro';
 import { version } from '../lib/version';
+import { asOf, milestones, stateOf } from '../lib/roadmap';
 
-const status = [
-  ['MG — the globe', 'shipping', 'delivered', 'Terrain and imagery, interactive on desktop, phones, the web and a terminal, token-free sources included.'],
-  ['M1 — core and reference renderer', 'shipping', 'built, not closed', 'Tilesets are parsed, traversed, decoded and opened in the viewers; some criteria are still unmet.'],
-  ['M2 — network middleware', 'planned', 'not started', 'A dataset catalogue server and a source-tile store exist beside it; neither serves 3D Tiles or streams geometry.'],
-  ['M2.5 — raster imagery', 'shipping', 'delivered for terrain', 'Draped, attributed, budgeted, compressed on demand. Draping a 3D Tiles tileset is not done.'],
-  ['M3 — USD', 'shipping', 'redirected', 'A USD stage and a Hydra plugin shipped instead of a packaged-archive exporter, which is not started.'],
-];
+
 ---
 
 <Base
@@ -30,11 +25,16 @@ const status = [
 
   <h2>Where things stand</h2>
 
+  <p class="note">
+    Read from <code>docs/03-roadmap.md</code> as of {asOf}. That document is the
+    roadmap; this table cannot say anything it does not.
+  </p>
+
   <table>
     <thead><tr><th>Milestone</th><th>Status</th><th>In short</th></tr></thead>
     <tbody>
-      {status.map(([m, kind, label, what]) => (
-        <tr><td>{m}</td><td><span class={`tag ${kind}`}>{label}</span></td><td>{what}</td></tr>
+      {milestones.map((m) => (
+        <tr><td>{m.name}</td><td><span class={`tag ${m.kind}`}>{m.state}</span></td><td>{m.detail}</td></tr>
       ))}
     </tbody>
   </table>
@@ -42,7 +42,7 @@ const status = [
   <h2>MG — the globe</h2>
 
   <div class="milestone">
-    <h3>Quantized-mesh terrain and draped imagery <span class="tag shipping">delivered</span></h3>
+    <h3>Quantized-mesh terrain and draped imagery <span class={`tag ${stateOf("MG").kind}`}>{stateOf("MG").state}</span></h3>
     <p>
       Terrain decoding and encoding — header, delta-encoded vertices, high-water-mark
       indices, skirts, octahedral normals — producing the same decoded content type a glTF
@@ -65,7 +65,7 @@ const status = [
   <h2>M1 — core and reference renderer</h2>
 
   <div class="milestone">
-    <h3>The MVP that proves everything else is possible <span class="tag shipping">built, not closed</span></h3>
+    <h3>The MVP that proves everything else is possible <span class={`tag ${stateOf("M1").kind}`}>{stateOf("M1").state}</span></h3>
     <p>
       Full parsing of the tile tree in both versions of the standard, external tilesets
       included. Content decoding for both container generations. A pure, tested traversal:
@@ -86,7 +86,7 @@ const status = [
   <h2>M2 — network middleware</h2>
 
   <div class="milestone">
-    <h3>Streaming over a network, static mode, a removable cache <span class="tag planned">not started</span></h3>
+    <h3>Streaming over a network, static mode, a removable cache <span class={`tag ${stateOf("M2 ").kind}`}>{stateOf("M2 ").state}</span></h3>
     <p>
       The network binding of the streaming protocol: one session per consumer that declares
       its memory, one geometry server and budget per session, a message envelope versioned
@@ -108,7 +108,7 @@ const status = [
   <h2>M2.5 — raster imagery in the core</h2>
 
   <div class="milestone">
-    <h3>Because geometry needs something draped over it <span class="tag shipping">delivered for terrain</span></h3>
+    <h3>Because geometry needs something draped over it <span class={`tag ${stateOf("M2.5").kind}`}>{stateOf("M2.5").state}</span></h3>
     <p>
       An imagery-provider trait and its implementations, web-mercator and geographic grids,
       imagery tiles picked at a density matching the geometry's screen-space error and
@@ -125,7 +125,7 @@ const status = [
   <h2>M3 — USD</h2>
 
   <div class="milestone">
-    <h3>From exporting geometry to rendering inside OpenUSD <span class="tag shipping">redirected</span></h3>
+    <h3>From exporting geometry to rendering inside OpenUSD <span class={`tag ${stateOf("M3").kind}`}>{stateOf("M3").state}</span></h3>
     <p>
       The plan was a packaged-archive exporter: a bounding box and a target error in, a
       portable scene out. What shipped follows where the need went — rendering a recorded
