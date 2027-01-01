@@ -205,6 +205,54 @@ fn a_telephotos_chain_grows_by_one_tile_a_stop() {
     assert_eq!((b - a, c - b), (1, 1), "levels: {a}, {b}, {c}");
 }
 
+/// **L-8's first half — the view decides what it sees, and for a
+/// rectilinear view it decides exactly what the frustum decided.**
+///
+/// `ViewState::sees` replaced `volume.intersects_frustum(view.frustum())`
+/// at every caller. Until a radial projection lands it must be that call and
+/// nothing else, on every volume, including the ones that straddle a plane:
+/// a refactor that changed one answer would change what is drawn.
+#[test]
+fn a_rectilinear_view_sees_exactly_what_its_frustum_held() {
+    let view = looking_down(4000.0, 1024.0, GLOBE_FOVY);
+    let wide = view.widened_by(0.3);
+    let mut tested = 0;
+    for x in -6..=6 {
+        for y in -6..=6 {
+            for z in [-5000.0, -100.0, 0.0, 100.0, 3999.0, 4000.0, 9000.0] {
+                for radius in [1.0, 300.0, 5000.0] {
+                    let sphere = crate::math::Sphere {
+                        center: dvec3(f64::from(x) * 900.0, f64::from(y) * 900.0, z),
+                        radius,
+                    };
+                    let volume = crate::math::BoundingVolume::Sphere(sphere);
+                    for v in [&view, &wide] {
+                        assert_eq!(
+                            v.sees(&volume),
+                            volume.intersects_frustum(v.frustum()),
+                            "{volume:?}"
+                        );
+                        tested += 1;
+                    }
+                    let obb = crate::math::BoundingVolume::Obb(crate::math::Obb {
+                        center: sphere.center,
+                        half_axes: glam::DMat3::from_diagonal(dvec3(
+                            radius,
+                            radius * 0.5,
+                            radius * 2.0,
+                        )),
+                    });
+                    for v in [&view, &wide] {
+                        assert_eq!(v.sees(&obb), obb.intersects_frustum(v.frustum()), "{obb:?}");
+                        tested += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(tested > 2000, "only {tested} volumes tested");
+}
+
 /// The globe's own field of view, 35°, as `tuile-camera` states it — spelt
 /// out here because `tuile-core` cannot depend on the camera.
 const GLOBE_FOVY: f64 = 35.0 * std::f64::consts::PI / 180.0;
