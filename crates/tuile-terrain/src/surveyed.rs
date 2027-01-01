@@ -36,7 +36,8 @@ use crate::layer::LayerJson;
 use crate::source::{TerrainSource, TerrainSourceError};
 use crate::tiling::TileCoord;
 
-/// One survey: its tiles and the `layer.json` that says where they are.
+/// One survey: its tiles and the `layer.json` that says where they are and
+/// who it credits.
 pub struct Survey {
     pub source: Arc<dyn TerrainSource>,
     pub layer: LayerJson,
@@ -52,9 +53,22 @@ impl Survey {
     }
 }
 
+/// Who a `layer.json` credits, where it states anybody: a blank
+/// `attribution` is no credit, which is how the standard's own documents
+/// spell "none".
+fn credit_of(layer: &LayerJson) -> Option<Arc<str>> {
+    layer
+        .attribution
+        .as_deref()
+        .map(str::trim)
+        .filter(|credit| !credit.is_empty())
+        .map(Arc::from)
+}
+
 /// Surveys over the world's relief: see the module.
 pub struct Surveyed {
     world: Arc<dyn TerrainSource>,
+    world_credit: Option<Arc<str>>,
     surveys: Vec<Survey>,
     layer: LayerJson,
 }
@@ -62,11 +76,15 @@ pub struct Surveyed {
 impl Surveyed {
     /// `surveys`, the first that holds a tile serving it, over `world`
     /// whose `layer.json` is `world_layer`.
+    ///
+    /// Who each credits is read off its own `layer.json`, so nothing here
+    /// has to be told: see `credit_of` and [`TerrainSource::credits_for`].
     pub fn new(
         world: Arc<dyn TerrainSource>,
         world_layer: LayerJson,
         surveys: Vec<Survey>,
     ) -> Self {
+        let world_credit = credit_of(&world_layer);
         let mut layer = world_layer;
         for survey in &surveys {
             let levels = survey.layer.available.len();
@@ -80,6 +98,7 @@ impl Surveyed {
         }
         Self {
             world,
+            world_credit,
             surveys,
             layer,
         }
@@ -136,6 +155,43 @@ impl TerrainSource for Surveyed {
             .filter(|s| s.has(coord))
             .find_map(|s| s.source.vertices_per_side(coord))
             .or_else(|| self.world.vertices_per_side(coord))
+    }
+
+    /// The world's credit where any drawn tile is the world's, then each
+    /// survey that holds one, in the order they are laid.
+    ///
+    /// By the same rule `fetch_tile` serves by — the first survey whose
+    /// `layer.json` holds the tile — so what is credited is what answered,
+    /// not what was chosen. A survey chosen whose footprint the camera has
+    /// left holds none of the drawn tiles and is not credited; the world
+    /// under it is, because it is what is being drawn there.
+    ///
+    /// The answer's order does not depend on `drawn`'s, which arrives as a
+    /// set: the world first, then the surveys as they are laid.
+    fn credits_for(&self, drawn: &[TileCoord]) -> Vec<Arc<str>> {
+        let mut laid: Vec<bool> = vec![false; self.surveys.len()];
+        let mut world = false;
+        for &coord in drawn {
+            match self.surveys.iter().position(|s| s.has(coord)) {
+                Some(at) => laid[at] = true,
+                None => world = true,
+            }
+        }
+        let mut credits: Vec<Arc<str>> = Vec::new();
+        let mut add = |credit: &Option<Arc<str>>| {
+            if let Some(credit) = credit {
+                if !credits.iter().any(|said| said == credit) {
+                    credits.push(Arc::clone(credit));
+                }
+            }
+        };
+        if world {
+            add(&self.world_credit);
+        }
+        for (_, survey) in self.surveys.iter().enumerate().filter(|(at, _)| laid[*at]) {
+            add(&credit_of(&survey.layer));
+        }
+        credits
     }
 }
 
@@ -227,12 +283,14 @@ mod tests {
 
     fn surveyed(hole_west_of: f64) -> (Surveyed, Arc<MaybeDown>) {
         let world = world();
-        let world_layer = world.layer();
+        let mut world_layer = world.layer();
+        world_layer.attribution = Some("\u{a9} the world".to_owned());
         let survey = Arc::new(MaybeDown {
             inner: relief(140.0, (1.0, 43.0, 2.0, 44.0), 18, hole_west_of),
             down: AtomicBool::new(false),
         });
-        let layer = survey.inner.layer();
+        let mut layer = survey.inner.layer();
+        layer.attribution = Some("\u{a9} a survey".to_owned());
         let stacked = Surveyed::new(
             Arc::new(world),
             world_layer,
@@ -262,6 +320,55 @@ mod tests {
 
     fn block<T>(f: impl std::future::Future<Output = T>) -> T {
         futures_executor::block_on(f)
+    }
+
+    /// **The relief on screen is credited, and only what is on screen.**
+    ///
+    /// A survey's licence is owed a line while its tiles are drawn — IGN's
+    /// LiDAR HD is Etalab 2.0, which requires the attribution — and the
+    /// world's relief under it is owed one too, because a survey covers part
+    /// of the screen and the world covers the rest. Asked of the tiles
+    /// **drawn**, so a credit appears when the survey's tiles arrive and
+    /// drops when the camera leaves its footprint; a survey whose tiles are
+    /// not on screen is not being shown and is not credited.
+    #[test]
+    fn the_relief_drawn_is_what_is_credited() {
+        let (stacked, _) = surveyed(-999.0);
+        let credits = |drawn: &[TileCoord]| -> Vec<String> {
+            stacked
+                .credits_for(drawn)
+                .into_iter()
+                .map(|c| c.to_string())
+                .collect()
+        };
+        assert!(
+            credits(&[]).is_empty(),
+            "nothing drawn, nothing to credit, and no bar"
+        );
+        // Over the survey's footprint at a level it reaches.
+        let inside = tile_at(14, 1.44, 43.6);
+        assert_eq!(
+            credits(&[inside]),
+            ["\u{a9} a survey"],
+            "a survey's tile drawn credits the survey"
+        );
+        // Away from it: the world alone, and the survey's credit is gone.
+        let outside = tile_at(12, 5.0, 43.6);
+        assert_eq!(
+            credits(&[outside]),
+            ["\u{a9} the world"],
+            "ground the survey does not reach credits the world alone"
+        );
+        // Both on screen at once, as they are along the footprint's edge:
+        // the world first, then the survey, as the menu lists them.
+        assert_eq!(
+            credits(&[inside, outside]),
+            ["\u{a9} the world", "\u{a9} a survey"],
+            "both drawn, both credited, each once"
+        );
+        // And never twice, however many of its tiles are drawn.
+        let also_inside = tile_at(14, 1.45, 43.61);
+        assert_eq!(credits(&[inside, also_inside]), ["\u{a9} a survey"]);
     }
 
     /// **The survey where it holds the tile, the world elsewhere**, and the

@@ -55,6 +55,22 @@ pub trait TerrainSource: Send + Sync {
         let _ = coord;
         None
     }
+
+    /// Who to credit for the tiles `drawn`, in the order a credits line
+    /// reads them, each named once. **Nothing by default**: a source that
+    /// states no credit adds no line, and a host that credits the relief
+    /// itself is unaffected.
+    ///
+    /// `drawn` is what is **on screen**, not what was selected or asked
+    /// for: a licence is owed for what a person is being shown, so a credit
+    /// appears as a source's tiles arrive and goes when the camera leaves
+    /// the ground it covers. Answered from the `layer.json` alone —
+    /// **synchronous, and never any I/O** — because it is asked every
+    /// frame.
+    fn credits_for(&self, drawn: &[TileCoord]) -> Vec<std::sync::Arc<str>> {
+        let _ = drawn;
+        Vec::new()
+    }
 }
 
 /// What the quadtree asks a source about the grid under a tile.
@@ -169,6 +185,12 @@ impl<T: TerrainSource> CachedTerrain<T> {
 impl<T: TerrainSource> TerrainSource for CachedTerrain<T> {
     fn holds(&self, coord: TileCoord) -> bool {
         self.store.holds(&self.key(coord))
+    }
+
+    /// The source's own: a store in front of it changes where the bytes
+    /// come from, never who the relief belongs to.
+    fn credits_for(&self, drawn: &[TileCoord]) -> Vec<std::sync::Arc<str>> {
+        self.inner.credits_for(drawn)
     }
 
     fn stored(&self, out: &mut tuile_core::budget::ByLevel) -> bool {

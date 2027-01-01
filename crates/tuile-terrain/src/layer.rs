@@ -148,6 +148,16 @@ pub struct LayerJson {
     /// `available[level]` = ranges of existing tiles at that level (TMS).
     #[serde(default)]
     pub available: Vec<Vec<AvailabilityRange>>,
+    /// Who the relief belongs to, kept on screen while its tiles are drawn
+    /// ([`crate::TerrainSource::credits_for`]). Blank or absent: the relief
+    /// states no credit and adds no line — which is how the standard's own
+    /// documents spell "none".
+    ///
+    /// It is read here, off the source's own document, rather than stated
+    /// beside it in a session's configuration: a relief that travels — an
+    /// asset, a survey fetched from a catalogue, a directory served over
+    /// HTTP — carries its licence with it, and no path has to remember to
+    /// pass it along.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribution: Option<String>,
 }
