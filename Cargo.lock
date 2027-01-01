@@ -10952,6 +10952,7 @@ version = "0.22.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "criterion",
  "draco-core",
  "futures-channel",
  "futures-core",

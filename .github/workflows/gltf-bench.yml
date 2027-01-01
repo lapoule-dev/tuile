@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# What decoding a glTF tile costs, stage by stage.
+#
+# On demand, on a push to main that touched the decode, and on a pull request
+# that asks for it by carrying the `bench` label. Not on every pull request: a
+# benchmark is minutes of a runner, and a number from a runner under other load
+# compares to nothing.
+#
+# The label is the ask. A pull request that changes what decoding costs adds
+# `bench`, and every push to it from then on is measured; one that does not,
+# is not. That is also why there is no separate switch: the label a pull
+# request already carries for navigation is the one that runs this.
+#
+# Reading it: on a pull request the job measures the base and the head in one
+# run, on one runner, and prints Criterion's own change figure per stage. Never
+# compare two runs: the hardware behind `ubuntu-latest` varies by more than
+# anything worth optimising. Never quote a figure from a laptop.
+name: gltf decode bench
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  push:
+    branches: [main]
+    paths:
+      - "crates/tuile-core/src/content.rs"
+      - "crates/tuile-core/src/points.rs"
+      - "crates/tuile-core/src/gltf_textures.rs"
+      - "crates/tuile-core/benches/gltf_decode.rs"
+      - "Cargo.lock"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gltf-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    # On a pull request, only one that asked.
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'bench')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Both revisions are checked out below, in this job.
+          fetch-depth: 0
+      - uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      # On a pull request: the base and the head, in this job, on this
+      # runner.
+      #
+      # Two runs on two runners do not compare. Measured that way, the stage
+      # that splits the container -- which a change to the decode cannot touch
+      # -- came out 43% faster, and two other stages came out twice as slow.
+      # The hardware behind `ubuntu-latest` varies, and the variation is larger
+      # than anything worth optimising.
+      #
+      # Criterion's own baselines do the comparison: the base is saved under a
+      # name, the head is measured against it, and it prints the change per
+      # benchmark with a p-value. Same runner, same toolchain, same binary
+      # layout.
+      - name: the base
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=2 origin \
+            '${{ github.event.pull_request.base.sha }}'
+          git checkout --detach '${{ github.event.pull_request.base.sha }}'
+          if ! cargo metadata --format-version 1 --no-deps \
+              | grep -q '"name":"gltf_decode"'; then
+            echo "the base has no gltf_decode bench: nothing to compare against"
+            echo "NO_BASE=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          cargo bench -p tuile-core --bench gltf_decode -- \
+            --noplot --save-baseline base > /tmp/gltf-bench-base.log 2>&1
+      - name: the head, against the base
+        run: |
+          git checkout --detach '${{ github.sha }}'
+          if [ "${{ github.event_name }}" = 'pull_request' ] \
+              && [ -z "${NO_BASE:-}" ]; then
+            cargo bench -p tuile-core --bench gltf_decode -- \
+              --noplot --baseline base > /tmp/gltf-bench.log 2>&1 || status=$?
+          else
+            cargo bench -p tuile-core --bench gltf_decode -- \
+              --noplot > /tmp/gltf-bench.log 2>&1 || status=$?
+          fi
+          # The log is the result whether or not the run succeeded: a bench
+          # that failed half way still says where.
+          grep -E '^(gltf|  *time:|  *thrpt:|  *change:|  *(Performance|No change))' \
+            /tmp/gltf-bench.log || true
+          exit "${status:-0}"
+      - name: the figures
+        if: always()
+        run: |
+          echo '### glTF decode, stage by stage' >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${NO_BASE:-}" ]; then
+            echo 'The base carries no `gltf_decode` bench: head only, no comparison.' \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(gltf|  *time:|  *thrpt:|  *change:|  *(Performance|No change))' \
+            /tmp/gltf-bench.log >> "$GITHUB_STEP_SUMMARY" \
+            || echo 'the bench produced no figures' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gltf-bench
+          path: |
+            /tmp/gltf-bench.log
+            /tmp/gltf-bench-base.log
+            target/criterion
+          retention-days: 14
