@@ -115,6 +115,59 @@ pub struct Grid<'a> {
     side: usize,
     heights: &'a [f32],
     body: Option<&'a dyn LaidOn>,
+    widest: WidestFacet,
+}
+
+/// How wide a facet of the cut may grow, **counted in cells of the grid it
+/// was cut from** and in nothing else.
+///
+/// # Why the grid's own cells and not metres, a level, or an error
+///
+/// A facet laid on a body departs from it by the square of its width, while
+/// every tolerance in sight halves from level to level. So no tolerance ever
+/// binds where the departure is worst, and a bound in metres is a constant
+/// tuned to whichever camera was on screen when it was chosen. The grid's
+/// own sampling is the one yardstick that is neither: it says what the
+/// source itself claims to know about the ground, it is the same statement
+/// at every level, and a facet held to a few cells of it departs from the
+/// body by a few cells' worth — whatever the level, whatever the body.
+///
+/// What it costs is triangles, and the figure is not small: over flat
+/// ground at 128 steps a side, holding every facet to two cells takes a
+/// tile from 1 928 triangles to 8 952, at every level. That is the price of
+/// a bound that is scale-free — it binds the same at the root, where the
+/// departure is kilometres, and at level 10, where it is already under a
+/// millimetre and nothing needed binding.
+///
+/// **It is a net and not a proof.** Two cells of the globe's root stand
+/// 3 837 m over it, which is under a camera at 5 500 m and over one at
+/// 500 m. A bound that holds for every eye is the eye's own, and that is
+/// not a figure a baker has: a tile is cut once and then drawn from
+/// everywhere, a stand-in for ground a hundred times finer included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidestFacet {
+    /// No bound: a facet may grow to the whole tile, as far as the
+    /// tolerance allows.
+    Whole,
+    /// At most this many cells of the grid along a facet's longest side.
+    /// One leaves the grid as it is, cutting nothing.
+    Cells(u32),
+}
+
+/// How wide a facet may grow unless a host says otherwise: two cells.
+///
+/// One cuts nothing at all, and the departure from a body grows with the
+/// square of the width, so two is already four times a cell's own — the
+/// first step that both saves triangles and keeps the surface near the
+/// ground the grid states. A constant and not just the [`Default`] because
+/// a host's table of offered settings is built in a `const fn`, and
+/// `Default::default` is not one.
+pub const WIDEST_FACET: WidestFacet = WidestFacet::Cells(2);
+
+impl Default for WidestFacet {
+    fn default() -> Self {
+        WIDEST_FACET
+    }
 }
 
 /// What a [`Grid`] is laid on, as far as the simplification needs to know it:
@@ -179,6 +232,7 @@ impl<'a> Grid<'a> {
             side,
             heights,
             body: None,
+            widest: WidestFacet::Whole,
         })
     }
 
@@ -189,6 +243,28 @@ impl<'a> Grid<'a> {
             body: Some(body),
             ..self
         }
+    }
+
+    /// The same grid, no facet of its cut growing wider than `widest`.
+    #[must_use]
+    pub fn facets_spanning(self, widest: WidestFacet) -> Self {
+        Self { widest, ..self }
+    }
+
+    /// Whether the facet over `a`, `b` and `c` is wider than
+    /// [`WidestFacet`] allows — in which case it is kept cut whatever its
+    /// error, the way the border is ([`border_set_apart`]).
+    ///
+    /// Width is the longest of its three sides, counted in cells along
+    /// whichever of the grid's two directions it runs furthest: a plain
+    /// linear size, which halves every second level of the hierarchy as the
+    /// area halves every level.
+    fn too_wide(&self, a: Point, b: Point, c: Point) -> bool {
+        let WidestFacet::Cells(cells) = self.widest else {
+            return false;
+        };
+        let side = |p: Point, q: Point| p.0.abs_diff(q.0).max(p.1.abs_diff(q.1));
+        side(a, b).max(side(b, c)).max(side(c, a)) > cells.max(1)
     }
 
     /// How far the facet over `a`, `b` and `c` rises to clear the body
@@ -367,7 +443,15 @@ impl Errors {
                     continue;
                 }
                 let m = middle(a, b);
-                let own = furthest_from_plane(grid, a, b, c) + grid.lift(a, b, c);
+                // A facet wider than the grid's own sampling allows is kept
+                // cut whatever it measures ([`WidestFacet`]), the way the
+                // border is: an error at the middle of a hypotenuse is what
+                // decides whether that hypotenuse is cut.
+                let own = if grid.too_wide(a, b, c) {
+                    f32::INFINITY
+                } else {
+                    furthest_from_plane(grid, a, b, c) + grid.lift(a, b, c)
+                };
                 // A child that is a leaf has no midpoint of its own, and
                 // the point `middle` would name for it belongs to another
                 // triangle entirely — reading it would drag that triangle's
@@ -418,7 +502,11 @@ impl Errors {
                 let own = (f64::from(grid.at(m)) - chord).abs() as f32;
                 let under = heights.under(c, a).max(heights.under(b, c));
                 heights.set_max(m, own + under);
-                let here = heights.at(m) + grid.lift(a, b, c);
+                let here = if grid.too_wide(a, b, c) {
+                    f32::INFINITY
+                } else {
+                    heights.at(m) + grid.lift(a, b, c)
+                };
                 let below = errors.under(c, a).max(errors.under(b, c));
                 errors.set_max(m, here.max(below));
             }
@@ -793,15 +881,18 @@ impl Default for Tolerance {
     }
 }
 
-/// What a host asks of the simplification: a [`Tolerance`] and a [`Pass`].
+/// What a host asks of the simplification: a [`Tolerance`], a [`Pass`] and
+/// a [`WidestFacet`].
 ///
-/// Every host names the same two things — a viewer's menu, a command line, a
-/// film's settings — and the default is the same everywhere: the tile's own
-/// error, measured exactly. Nothing here is per-device.
+/// Every host names the same three things — a viewer's menu, a command line,
+/// a film's settings — and the default is the same everywhere: the tile's own
+/// error, measured exactly, over facets of at most two cells. Nothing here is
+/// per-device.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Simplification {
     pub tolerance: Tolerance,
     pub pass: Pass,
+    pub widest_facet: WidestFacet,
 }
 
 impl Simplification {
@@ -810,6 +901,7 @@ impl Simplification {
         Self {
             tolerance: Tolerance::Off,
             pass: Pass::default(),
+            widest_facet: WidestFacet::default(),
         }
     }
 
@@ -830,8 +922,10 @@ impl Simplification {
         }
     }
 
-    /// The errors of `grid` under [`Self::pass`].
+    /// The errors of `grid` under [`Self::pass`], over facets no wider than
+    /// [`Self::widest_facet`].
     pub fn errors(&self, grid: &Grid<'_>) -> Errors {
+        let grid = &grid.facets_spanning(self.widest_facet);
         match self.pass {
             Pass::Exact => Errors::of(grid),
             Pass::Fast => Errors::bounded(grid),
@@ -885,6 +979,57 @@ mod tests {
             let (u, v) = (x as f32 / 8.0, y as f32 / 8.0);
             40.0 * u.sin() * v.cos() + 3.0 * (2.3 * u).sin() + 0.5 * v
         })
+    }
+
+    /// **No facet of the cut is wider than the grid's own sampling
+    /// allows**, whatever the tolerance asks for
+    /// ([`WidestFacet`]) — and the bound really binds, because the same
+    /// grid cut to the same tolerance with no bound keeps facets many times
+    /// wider.
+    ///
+    /// Width is the longest side in cells, so it is also what the departure
+    /// from a body is the square of: bounding it is the whole point, and a
+    /// tolerance never bounds it, which this test states by letting the
+    /// tolerance go to a thousand metres over ground that bends by forty.
+    #[test]
+    fn no_facet_of_the_cut_spans_more_cells_than_the_grid_allows() {
+        let heights = ridge(129);
+        let grid = Grid::new(129, &heights).expect("a grid");
+        let widest = |tin: &Tin| {
+            (0..tin.triangle_count())
+                .map(|t| {
+                    let [a, b, c] = tin.corners(t);
+                    let side = |p: Point, q: Point| p.0.abs_diff(q.0).max(p.1.abs_diff(q.1));
+                    side(a, b).max(side(b, c)).max(side(c, a))
+                })
+                .max()
+                .expect("a mesh with facets")
+        };
+        let cut = |widest_facet| {
+            Simplification {
+                tolerance: Tolerance::TimesOwnError(1.0),
+                pass: Pass::Exact,
+                widest_facet,
+            }
+            .mesh(&grid, 1000.0)
+            .expect("a mesh")
+        };
+        for cells in [2u32, 4, 8, 16] {
+            let tin = cut(WidestFacet::Cells(cells));
+            assert!(
+                widest(&tin) <= cells,
+                "at {cells} cells the cut kept a facet {} wide",
+                widest(&tin)
+            );
+        }
+        // Unbounded, the same tolerance over the same ground keeps facets
+        // thirty-two cells wide — sixteen times the departure from a body
+        // that two cells allow. The bound is not measuring what the
+        // tolerance was going to do anyway.
+        assert_eq!(widest(&cut(WidestFacet::Whole)), 32);
+        // One cell cuts nothing: every facet is a leaf of the grid.
+        assert_eq!(widest(&cut(WidestFacet::Cells(1))), 1);
+        assert_eq!(cut(WidestFacet::Cells(1)).triangle_count(), 2 * 128 * 128);
     }
 
     /// **A grid the halving cannot close is refused**, rather than half
@@ -1370,6 +1515,9 @@ mod tests {
             Simplification {
                 tolerance: Tolerance::TimesOwnError(tolerance),
                 pass,
+                // The widest facet is its own test below: this one weighs
+                // the two passes against each other, at one width.
+                widest_facet: WidestFacet::Whole,
             }
             .mesh(&grid, 1.0)
             .expect("a mesh")

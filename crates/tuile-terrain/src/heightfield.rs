@@ -34,7 +34,7 @@ use tuile_core::fetch::Fetched;
 use tuile_core::geo::{ecef_to_geodetic, enu_frame, geodetic_to_ecef, Geodetic, WGS84_A, WGS84_B};
 pub use tuile_core::tile_steps::{TileSteps, DEFAULT_TILE_STEPS, MAX_TILE_STEPS};
 use tuile_simplify::Tin;
-pub use tuile_simplify::{Pass, Simplification, Tolerance};
+pub use tuile_simplify::{Pass, Simplification, Tolerance, WidestFacet, WIDEST_FACET};
 
 use crate::decode::{encode, Header};
 use crate::ellipsoid::{Ellipsoid, ELLIPSOID_LEVELS};
@@ -2014,6 +2014,7 @@ mod tests {
     /// Around the footprint, flat tiles on the ellipsoid with the relief's
     /// normals down to the ellipsoid's levels, then nothing; past `max_level`, nothing even inside; and with
     /// [`Outside::NoSuchTile`], nothing anywhere outside.
+
     #[test]
     fn outside_the_footprint_is_the_ellipsoid_then_nothing() {
         // Declaring its sampling, so its tiles are cut: a source that
@@ -2043,14 +2044,19 @@ mod tests {
                 .normals
                 .as_ref()
                 .expect("the normals the layer promises");
-            // The ellipsoid does not bend, so the cut takes all of the
-            // interior and leaves the rim — which is kept whole, so the
-            // tile still meets its neighbours along every sampled point.
+            // The ellipsoid does not bend, so the cut takes the interior
+            // down to the width a facet may span ([`WidestFacet`]) and
+            // leaves the rim — which is kept whole, so the tile still meets
+            // its neighbours along every sampled point. At two cells a
+            // facet that is between a third and a quarter of the grid: the
+            // saving is real and it is nothing like the saving a bound on
+            // the tolerance alone would take, which is the price of a
+            // surface that stays on the globe.
             let sampled = source.sampled_per_side(c.level);
             assert!(mesh.edges.iter().all(|e| e.len() == sampled), "{c:?}");
             assert!(mesh.vertex_count() >= 4 * (sampled - 1), "{c:?}");
             assert!(
-                mesh.vertex_count() < sampled * sampled / 8,
+                mesh.vertex_count() < sampled * sampled / 3,
                 "{c:?}: flat ground kept {} of {}",
                 mesh.vertex_count(),
                 sampled * sampled
