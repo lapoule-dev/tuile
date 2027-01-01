@@ -733,3 +733,26 @@ fn an_asset_service_is_named_and_its_asset_numbered() {
     let e = ground("{ service: main, asset: 1, token: x }");
     assert!(matches!(e.kind, ErrorKind::UnknownField { .. }), "{e}");
 }
+
+/// `picture`: what is to be made of the scene, not what the scene is. Each
+/// value is a count of something, so each has a floor.
+#[test]
+fn a_picture_whose_counts_make_no_picture() {
+    for (body, at) in [
+        (r#""width_px":0"#, "/picture/width_px"),
+        (r#""height_px":-720"#, "/picture/height_px"),
+        (r#""fps":0"#, "/picture/fps"),
+        (r#""samples":0"#, "/picture/samples"),
+        (r#""error_px":0"#, "/picture/error_px"),
+    ] {
+        let e = json(&format!(r#"{{"scene":0,"picture":{{{body}}}}}"#));
+        assert_eq!(e.path.pointer(), at, "{body}");
+    }
+    // The encoding is the picture's own section, and its rate is a rate.
+    let e = json(r#"{"scene":0,"picture":{"encode":{"codec":"h264","mbps":0}}}"#);
+    assert_eq!(e.path.pointer(), "/picture/encode/mbps");
+    // Nothing else is read under either, and the key that is not read is
+    // named.
+    let e = json(r#"{"scene":0,"picture":{"bitrate":12}}"#);
+    assert_eq!(e.path.pointer(), "/picture/bitrate");
+}

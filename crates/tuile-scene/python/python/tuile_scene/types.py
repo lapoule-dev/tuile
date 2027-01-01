@@ -1235,6 +1235,65 @@ class Look(TypedDict, closed=True):
     ground: NotRequired[GroundLight]
 
 
+class Encode(TypedDict, closed=True):
+    """
+    `picture.encode`: how the pictures are kept. The codec is a name the
+    host knows, not a name the language fixes — what a machine can encode
+    is the machine's, and a host refuses a name it has no encoder for.
+    """
+    codec: NotRequired[str]
+    """
+    The encoder's name, as the host knows it.
+    """
+    mbps: NotRequired[float]
+    """
+    Megabits a second. Left out: the encoder's own, by the picture's
+    size.
+    """
+
+
+class Picture(TypedDict, closed=True):
+    """
+    `picture`: what is to be made of the scene. Nothing here describes the
+    world — it is the picture the world is drawn into, and every mode of
+    drawing makes one: a film of a stated size and rate, a window, a
+    recording. Each value is optional, and a host that cannot set one says
+    so at its node rather than drop it ([`crate::host::picture`]).
+
+    Expressions are not read here: one picture is made of a whole scene,
+    and a size that changed halfway through would be two films.
+    """
+    width_px: NotRequired[float]
+    """
+    The picture's width in pixels.
+    """
+    height_px: NotRequired[float]
+    """
+    The picture's height in pixels.
+    """
+    fps: NotRequired[float]
+    """
+    Pictures a second. The shown clock is this one: a film of 24 and a
+    film of 60 show the same seconds, with different pictures in them.
+    """
+    samples: NotRequired[float]
+    """
+    Samples a pixel, on a side: 2 draws four samples for each pixel of
+    the picture and resolves them.
+    """
+    error_px: NotRequired[float]
+    """
+    The largest screen-space error, in pixels of this picture, that the
+    selection leaves on screen: the smaller, the finer the ground it
+    climbs down to.
+    """
+    encode: NotRequired[Encode]
+    """
+    How the pictures are encoded, for a host that records them. A host
+    that shows them and keeps none refuses this node.
+    """
+
+
 Ephemeris: TypeAlias = Literal['real', 'off']
 """
 `real` or `off`.
@@ -1388,6 +1447,12 @@ class Document(TypedDict, closed=True):
     `trail`, `text` and `extension` layers.
     """
     camera: NotRequired[Camera]
+    picture: NotRequired[Picture]
+    """
+    What is to be made of the scene, not what the scene is: the size of
+    the picture, its rate, how it is sampled and how it is encoded.
+    Every value optional, and a host takes only what it can set.
+    """
     authoring: NotRequired[object]
     """
     The authoring tool's own value: anything it keeps to edit the scene

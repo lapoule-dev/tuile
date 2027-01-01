@@ -33,7 +33,7 @@ SHARED = Path(__file__).resolve().parents[2] / "tests" / "shared"
 DIGESTS: dict[str, str] = json.loads((SHARED / "digests.json").read_text())
 # The package's own examples, and the digest of the one that is a film.
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-FLIGHT = "sha256:100f43ec2cc1d500d6abefddae3bde304049db6f19d9a320419663c618db1a54"
+FLIGHT = "sha256:602b97d51a088ef2ef0c769ddad2fded774557c833465cf0d67696324b7ecb18"
 
 
 class Shared(unittest.TestCase):
@@ -199,6 +199,21 @@ class Drawn(unittest.TestCase):
             "look": {
                 "exposure_ev": {"keys": [(0, 0.0), (10, 1.5)]},
                 "contrast": {"keys": [(0, 1.0), (10, 1.2)]},
+            },
+        }
+        self.assertEqual(drawn(shot).digest, check(shot).digest)
+
+    def test_a_picture_the_scene_states_is_drawn(self) -> None:
+        # What is to be made of the scene, said in the scene: a film reads
+        # it, and `tuile-film-produce scene.yaml` needs no flag.
+        shot: Document = {
+            "scene": 0,
+            "picture": {
+                "width_px": 1280,
+                "height_px": 720,
+                "fps": 24,
+                "samples": 2,
+                "encode": {"codec": "h264", "mbps": 12},
             },
         }
         self.assertEqual(drawn(shot).digest, check(shot).digest)

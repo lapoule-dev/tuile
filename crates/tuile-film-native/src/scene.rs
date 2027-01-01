@@ -39,9 +39,31 @@ pub fn read(path: &Path, fps: f64) -> Result<SceneFilm, Error> {
 /// The scene file at `path`, as a film at `fps` pictures a second made by a
 /// host with `hosted` ([`SceneFilm::of_hosted`]).
 pub fn read_hosted(path: &Path, fps: f64, hosted: &Hosted) -> Result<SceneFilm, Error> {
+    read_made(path, Some(fps), hosted).map(|(film, _)| film)
+}
+
+/// Pictures a second when neither the caller nor the scene says: the one
+/// place the number lives.
+pub const FPS: f64 = 30.0;
+
+/// The scene file at `path` as a film, with what the scene says is to be
+/// made of it ([`tuile_scene::host::picture`]).
+///
+/// The rate is read before the film, because the film is cut at it: `fps`
+/// is what the caller states — a flag on a command line — and stands over
+/// the scene's own; under both is [`FPS`]. Everything else of the picture
+/// the caller resolves, having both.
+pub fn read_made(
+    path: &Path,
+    fps: Option<f64>,
+    hosted: &Hosted,
+) -> Result<(SceneFilm, tuile_scene::host::Picture), Error> {
     let named = path.display();
     let document = document(path)?;
-    SceneFilm::of_hosted(&document, fps, hosted).map_err(|e| format!("{named}: {e}").into())
+    let made = tuile_scene::host::picture(&document).map_err(|e| format!("{named}: {e}"))?;
+    let film = SceneFilm::of_hosted(&document, fps.or(made.fps).unwrap_or(FPS), hosted)
+        .map_err(|e| format!("{named}: {e}"))?;
+    Ok((film, made))
 }
 
 /// The scene document at `path`.

@@ -92,6 +92,7 @@ fn the_schema_names_the_parts() {
             "ground",
             "layers",
             "look",
+            "picture",
             "scene",
             "sky",
             "time"

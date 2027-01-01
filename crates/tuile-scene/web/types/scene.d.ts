@@ -381,6 +381,12 @@ export type Document = {
   layers?: Layer[];
   camera?: Camera;
   /**
+   * What is to be made of the scene, not what the scene is: the size of
+   * the picture, its rate, how it is sampled and how it is encoded.
+   * Every value optional, and a host takes only what it can set.
+   */
+  picture?: Picture;
+  /**
    * The authoring tool's own value: anything it keeps to edit the scene
    * again, never read by a player and outside the scene's digest.
    */
@@ -434,6 +440,23 @@ export type Ease =
    * Holds the key's value and cuts to the next one at its time.
    */
   | "step";
+
+/**
+ * `picture.encode`: how the pictures are kept. The codec is a name the
+ * host knows, not a name the language fixes — what a machine can encode
+ * is the machine's, and a host refuses a name it has no encoder for.
+ */
+export type Encode = {
+  /**
+   * The encoder's name, as the host knows it.
+   */
+  codec?: string;
+  /**
+   * Megabits a second. Left out: the encoder's own, by the picture's
+   * size.
+   */
+  mbps?: number;
+};
 
 /**
  * `real` or `off`.
@@ -1182,6 +1205,48 @@ export type PhotoShade = {
    * out.
    */
   highlight?: [number, number];
+};
+
+/**
+ * `picture`: what is to be made of the scene. Nothing here describes the
+ * world — it is the picture the world is drawn into, and every mode of
+ * drawing makes one: a film of a stated size and rate, a window, a
+ * recording. Each value is optional, and a host that cannot set one says
+ * so at its node rather than drop it ([`crate::host::picture`]).
+ *
+ * Expressions are not read here: one picture is made of a whole scene,
+ * and a size that changed halfway through would be two films.
+ */
+export type Picture = {
+  /**
+   * The picture's width in pixels.
+   */
+  width_px?: number;
+  /**
+   * The picture's height in pixels.
+   */
+  height_px?: number;
+  /**
+   * Pictures a second. The shown clock is this one: a film of 24 and a
+   * film of 60 show the same seconds, with different pictures in them.
+   */
+  fps?: number;
+  /**
+   * Samples a pixel, on a side: 2 draws four samples for each pixel of
+   * the picture and resolves them.
+   */
+  samples?: number;
+  /**
+   * The largest screen-space error, in pixels of this picture, that the
+   * selection leaves on screen: the smaller, the finer the ground it
+   * climbs down to.
+   */
+  error_px?: number;
+  /**
+   * How the pictures are encoded, for a host that records them. A host
+   * that shows them and keeps none refuses this node.
+   */
+  encode?: Encode;
 };
 
 /**
