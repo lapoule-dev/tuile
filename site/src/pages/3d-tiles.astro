@@ -22,24 +22,15 @@ const support = [
   ['Point clouds', 'pnts tiles and glTF points are decoded and drawn, Draco-compressed ones included.'],
   ['Gaussian splats', 'The glTF splat extension, SPZ compression included, is decoded and drawn. Colour that varies with the viewing direction (the higher spherical harmonics) is not evaluated. The extension is a draft.'],
   ['glTF 2.1', 'Parts of the review draft: GLB version 3, new component types, node visibility and bounding volumes, external assets.'],
-  ['i3dm, cmpt', 'Not supported: a typed unsupported-content error, never a panic.'],
+  ['i3dm, cmpt', 'Not read. A tile in one of these formats is refused with a typed error naming the format; it never brings the viewer down.'],
 ];
 
-const pitfalls = [
-  ['The Y-up to Z-up rotation on glTF content', 'Forget it and every model lies on its side. Classic mistake number one.'],
-  ['A geometric error of zero on a leaf', 'Means never attempt to refine further. Not "refine infinitely".'],
-  ['Refinement inherited from the parent', 'When a tile omits refine, it takes the parent’s, not the default.'],
-  ['Regions are in radians', 'Not degrees. The bounding-region variant is the only one that is angular.'],
-  ['transform is column-major', 'Same convention as glTF. Compose root to leaf.'],
-  ['The legacy container carries a centre offset', 'Read it from the feature table and compose it into the transform, or the tile lands kilometres away.'],
-  ['f64 everywhere before rebasing', 'The single rule that decides whether the render jitters.'],
-  ['External tilesets graft at the referencing tile’s error', 'Not at their own root error.'],
-];
+
 ---
 
 <Base
   title="3D Tiles, condensed — Tuile"
-  description="What the OGC 3D Tiles standard actually asks an implementation to do: the tile tree, the content formats, screen-space error traversal, and the pitfalls that cost the most time."
+  description="What the OGC 3D Tiles standard actually asks an implementation to do: the tile tree, the content formats, screen-space error traversal, and what this engine reads of it today."
   kicker="The standard"
   heading="3D Tiles, condensed."
   lede="A working summary of what the standard asks an implementation to do, written from the notes the engine was built against. The normative reference is OGC 3D Tiles 1.1; where the specification leaves grey areas, the behaviour of the established open-source implementations settles them."
@@ -180,15 +171,6 @@ const pitfalls = [
     abstraction, so the screen-space-error traversal refines terrain with no terrain-specific
     selection code anywhere in it.
   </p>
-
-  <h2>The pitfalls, as a checklist</h2>
-
-  <table>
-    <thead><tr><th>Trap</th><th>Why it bites</th></tr></thead>
-    <tbody>
-      {pitfalls.map(([a, b]) => (<tr><td>{a}</td><td>{b}</td></tr>))}
-    </tbody>
-  </table>
 
   <p class="next">Next → <a href="/roadmap">The roadmap</a></p>
 </Base>
