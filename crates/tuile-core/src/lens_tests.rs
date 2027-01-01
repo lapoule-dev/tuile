@@ -111,6 +111,25 @@ fn looking_down(height: f64, px: f64, fovy_rad: f64) -> ViewState {
     )
 }
 
+/// The same eye through a radial projection of `half_angle_rad`, on a square
+/// viewport of `px` pixels whose image circle is inscribed in it.
+///
+/// The scale is an **equidistant** fisheye's — `radius / θmax` pixels per
+/// radian, no stretch — spelt out here because `tuile-core` cannot depend on
+/// `tuile-camera` and must not know the word "equidistant" (L-0). It is the
+/// camera's job to compute this; this is a number, which is all the core
+/// ever receives.
+fn looking_down_radially(height: f64, px: f64, half_angle_rad: f64) -> ViewState {
+    ViewState::radial(
+        dvec3(0.0, 0.0, height),
+        dvec3(0.0, 0.0, -1.0),
+        dvec3(0.0, 1.0, 0.0),
+        dvec2(px, px),
+        half_angle_rad,
+        (px / 2.0) / half_angle_rad,
+    )
+}
+
 /// What one pass of the traversal selects on `tree` through `view`.
 fn selected(tree: &PlaneTree, view: ViewState) -> Vec<(TileId, f64)> {
     let mut out = TraversalOutput::default();
@@ -294,6 +313,225 @@ fn a_rectilinear_view_sees_exactly_what_its_frustum_held() {
 /// The globe's own field of view, 35°, as `tuile-camera` states it — spelt
 /// out here because `tuile-core` cannot depend on the camera.
 const GLOBE_FOVY: f64 = 35.0 * std::f64::consts::PI / 180.0;
+
+/// **L-8 — nothing inside the image is culled, for any field up to the whole
+/// sphere.**
+///
+/// The law's claim is one-sided and that is the only side that matters: a
+/// cull may admit a volume that is outside (it costs tiles), it may never
+/// refuse one that holds a point the image shows (it costs *ground*, which
+/// `CLAUDE.md` says is never acceptable). So this discharges the claim by
+/// sampling the field densely rather than by restating the inequality:
+/// directions over the whole cone, distances over ten decades, volumes from
+/// a metre to a continent, half angles from 30° to 180° — the last being a
+/// 360° field, which no frustum can express at all.
+///
+/// It then checks the cull is a cull: a volume well outside the widened cone
+/// is refused, or the test would pass on `fn sees(..) -> true`.
+#[test]
+fn a_radial_view_never_culls_what_its_image_holds() {
+    let mut held = 0u32;
+    let mut refused = 0u32;
+    for half_deg in [30.0, 60.0, 90.0, 120.0, 150.0, 180.0] {
+        let half = f64::to_radians(half_deg);
+        let view = looking_down_radially(0.0, 1024.0, half);
+        // An orthonormal basis about the axis, to place directions by
+        // (polar, azimuth) without trigonometric guesswork.
+        let axis = dvec3(0.0, 0.0, -1.0);
+        let (e1, e2) = (dvec3(1.0, 0.0, 0.0), dvec3(0.0, 1.0, 0.0));
+        for i in 0..=8 {
+            // Up to the rim itself, which is the case a margin would hide.
+            let theta = half * f64::from(i) / 8.0;
+            for j in 0..12 {
+                let phi = std::f64::consts::TAU * f64::from(j) / 12.0;
+                let dir = axis * libm::cos(theta)
+                    + (e1 * libm::cos(phi) + e2 * libm::sin(phi)) * libm::sin(theta);
+                for decade in 0..10 {
+                    let away = libm::pow(10.0, f64::from(decade) - 1.0);
+                    for radius in [1.0, 300.0, 1.0e6] {
+                        // A volume centred on a point the image holds: the
+                        // point is in it, so the image holds part of it.
+                        let on_the_point =
+                            crate::math::BoundingVolume::Sphere(crate::math::Sphere {
+                                center: view.position() + dir * away,
+                                radius,
+                            });
+                        assert!(
+                            view.sees(&on_the_point),
+                            "{half_deg}° lost a volume holding an in-image point at \
+                             θ={theta}, φ={phi}, {away} m, r={radius}"
+                        );
+                        held += 1;
+                    }
+                }
+            }
+        }
+        // And it refuses what is certainly outside — a small volume behind
+        // the rim by more than the culling margin. There is no such place
+        // at 180°, where the field is everything; that is the point of the
+        // shape, and the count below proves the other cases happened.
+        let beyond = half * (1.0 + CULL_MARGIN) + f64::to_radians(20.0);
+        if beyond < std::f64::consts::PI {
+            let dir = axis * libm::cos(beyond) + dvec3(1.0, 0.0, 0.0) * libm::sin(beyond);
+            let outside = crate::math::BoundingVolume::Sphere(crate::math::Sphere {
+                center: view.position() + dir * 1.0e5,
+                radius: 10.0,
+            });
+            assert!(!view.sees(&outside), "{half_deg}° culled nothing");
+            refused += 1;
+        }
+    }
+    assert!(held > 5000, "only {held} volumes held");
+    assert!(refused >= 5, "only {refused} fields culled anything");
+}
+
+/// **L-8 — a 360° field is a shape a frustum does not have.**
+///
+/// Four planes through the eye bound at most a wedge, so the claim is not
+/// that a frustum is a worse bound past 180° but that it is *not a bound*.
+/// Asserted the only way it can be: at a whole-sphere field the cone holds
+/// every direction, including straight backwards, and the frustum the view
+/// still answers with for a renderer's sake does not.
+#[test]
+fn a_whole_sphere_field_holds_what_is_behind_the_eye() {
+    let view = looking_down_radially(0.0, 1024.0, std::f64::consts::PI);
+    let behind = crate::math::BoundingVolume::Sphere(crate::math::Sphere {
+        center: dvec3(0.0, 0.0, 1000.0),
+        radius: 1.0,
+    });
+    assert!(view.sees(&behind), "a whole sphere missed its own back");
+    assert!(
+        !behind.intersects_frustum(view.frustum()),
+        "the frustum held it, so this proves nothing about the cone"
+    );
+    // The same eye rectilinear does not, at any field a frustum can carry.
+    let flat = looking_down(0.0, 1024.0, std::f64::consts::PI * 0.9);
+    assert!(!flat.sees(&behind));
+}
+
+/// **L-9 — a radial projection prices by distance, not by depth.**
+///
+/// The consequence a person sees is that detail falls off in *rings* about
+/// the eye rather than in bands parallel to the screen: two patches the same
+/// distance away are drawn the same size by a fisheye wherever they sit in
+/// the frame, because the mapping reads a direction and not a depth. So the
+/// test is an equality a rectilinear view fails: same distance, different
+/// angle off the axis, same price.
+#[test]
+fn a_fisheye_prices_two_equal_distances_alike() {
+    let half = std::f64::consts::FRAC_PI_2;
+    let fisheye = looking_down_radially(4000.0, 1024.0, half);
+    // The widest field a rectilinear lens is sanely given, so that the depth
+    // floor under a straddling volume (`cos_corner`) is as weak as it gets
+    // and the difference below is the *rule's* and not the floor's.
+    let flat = looking_down(4000.0, 1024.0, std::f64::consts::FRAC_PI_2);
+    let at = |theta: f64| {
+        let away = 5000.0;
+        crate::math::BoundingVolume::Sphere(crate::math::Sphere {
+            center: dvec3(
+                libm::sin(theta) * away,
+                0.0,
+                4000.0 - libm::cos(theta) * away,
+            ),
+            radius: 1.0,
+        })
+    };
+    let (straight, oblique) = (at(0.0), at(f64::to_radians(60.0)));
+    let price = |v: &ViewState, vol| v.screen_space_error(100.0, v.sse_depth(vol));
+    let (a, b) = (price(&fisheye, &straight), price(&fisheye, &oblique));
+    assert!(
+        (a - b).abs() / a < 1.0e-9,
+        "a fisheye priced {a} and {b} at one distance"
+    );
+    // The rectilinear view, priced by depth, does not — which is what makes
+    // the equality above a measurement and not a tautology. The oblique
+    // patch is *shallower* at the same distance, so it is priced dearer.
+    let (c, d) = (price(&flat, &straight), price(&flat, &oblique));
+    assert!(d / c > 1.5, "the flat lens priced {c} and {d}, too alike");
+}
+
+/// **L-9, and the one number the contract owed the budget: what a fisheye
+/// costs.**
+///
+/// L-3 does not rescue a fisheye, and the contract says so: L-3 compares two
+/// *rectilinear* fields at one screen-space error, and a scale in pixels per
+/// radian is not a focal length in pixels per tangent. The count grows with
+/// the solid angle the frame covers, which is the whole point of the lens.
+/// This is that growth, measured on the plane the other laws are measured on
+/// — so the pull request quotes a figure instead of an adjective.
+///
+/// What it asserts is the *shape* of the cost and not a frozen number: the
+/// count rises with the field, and a 180° fisheye stays inside the ceiling a
+/// viewport and an error give, which is what the budget sizes against.
+#[test]
+fn a_fisheyes_cost_is_its_field_and_it_stays_under_the_ceiling() {
+    let tree = PlaneTree::new(1.0e6);
+    let (px, config) = (1024.0, Config::default());
+    let counts: Vec<(f64, usize)> = [30.0, 60.0, 90.0, 120.0, 180.0]
+        .iter()
+        .map(|deg| {
+            let half = f64::to_radians(*deg) / 2.0;
+            (
+                *deg,
+                selected(&tree, looking_down_radially(4000.0, px, half)).len(),
+            )
+        })
+        .collect();
+    // The field is the cost: wider holds more ground, and unlike a focal
+    // length it does not cut it finer in the same proportion.
+    for pair in counts.windows(2) {
+        assert!(
+            pair[1].1 >= pair[0].1,
+            "{}° cost {} and {}° cost {}",
+            pair[0].0,
+            pair[0].1,
+            pair[1].0,
+            pair[1].1
+        );
+    }
+    assert!(
+        counts[4].1 > counts[0].1,
+        "the field cost nothing: {counts:?}"
+    );
+    // And it is bounded by the same expression L-3 bounds a rectilinear view
+    // with — the viewport and the error, with no lens in it. The radial
+    // scale is `radius/θmax` and the radius is `px/2`, so the image holds
+    // `2·(px/E)` tiles across at the most, as the flat lens does.
+    let across = 2.0 * (px / config.maximum_screen_space_error) * (1.0 + CULL_MARGIN) + 2.0;
+    let ceiling = (across * across) as usize;
+    let most = counts.iter().map(|(_, n)| *n).max().expect("a count");
+    assert!(most <= ceiling, "over the ceiling {ceiling}: {counts:?}");
+}
+
+/// **L-4, and the line the whole stack rests on: a camera with no mapping
+/// draws exactly what it drew.**
+///
+/// Not "nearly", and not "on the fixtures we tried". A view built the way
+/// every view is built today is rectilinear, keeps the frustum it kept,
+/// prices by the depth it priced by, and serialises to the bytes it always
+/// serialised to — the projection rides behind `skip_serializing_if`, so the
+/// JSON of a view with no lens does not even mention one.
+#[test]
+fn a_view_with_no_mapping_is_the_view_it_always_was() {
+    let view = looking_down(4000.0, 1024.0, GLOBE_FOVY);
+    assert!(view.projection().is_rectilinear());
+    assert_eq!(view.cone(), None);
+    let json = serde_json::to_string(&view).expect("json");
+    assert!(
+        !json.contains("shape") && !json.contains("projection"),
+        "a view with no lens wrote one: {json}"
+    );
+    let back: ViewState = serde_json::from_str(&json).expect("a view");
+    assert!(back.same_as(&view));
+    // And a radial view does cross, so the silence above is the default's
+    // and not the field's.
+    let fisheye = looking_down_radially(4000.0, 1024.0, std::f64::consts::FRAC_PI_2);
+    let json = serde_json::to_string(&fisheye).expect("json");
+    let back: ViewState = serde_json::from_str(&json).expect("a view");
+    assert!(back.same_as(&fisheye), "{json}");
+    assert_eq!(back.projection(), fisheye.projection());
+    assert_eq!(back.cone(), fisheye.cone());
+}
 
 /// **L-4 — a camera with no lens draws what it drew.** A view built the way
 /// every view is built today, serialized and read back, is the same view:
