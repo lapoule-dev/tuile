@@ -3,12 +3,13 @@
 #
 # What decoding a glTF tile costs, stage by stage.
 #
-# On demand on a branch, and on every push to main that touched the decode.
-# Never on a pull request of its own accord, as `gpu-tests` and `budget-sim`
-# are never: a benchmark is minutes of a runner, and a job that triggers on
-# every pull request only to skip itself leaves an empty run in every pull
-# request's list, which teaches a reader nothing and hides the runs that did
-# measure something.
+# On demand on a branch. On main it is a job of `ci.yml`, inside the main
+# graph, exactly as `gpu-tests` and `budget-sim` are: this file exists so a
+# branch can ask for the measurement before it is merged, and for nothing
+# else. Never on a pull request of its own accord -- a benchmark is minutes
+# of a runner, and a job that triggers on every pull request only to skip
+# itself leaves an empty run in every pull request's list, which teaches a
+# reader nothing and hides the runs that did measure something.
 #
 # A branch that changes what decoding costs asks for it:
 #
@@ -27,14 +28,6 @@ name: gltf decode bench
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "crates/tuile-core/src/content.rs"
-      - "crates/tuile-core/src/points.rs"
-      - "crates/tuile-core/src/gltf_textures.rs"
-      - "crates/tuile-core/benches/gltf_decode.rs"
-      - "Cargo.lock"
 
 permissions:
   contents: read
