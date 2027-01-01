@@ -154,7 +154,11 @@ run has exited green in ninety seconds having executed no step at all.
   read.
 - A change of behaviour is two commits of one pull request: the test first, then
   the behaviour. Push them together: never a test alone, and no waiting for a
-  red run in between.
+  red run in between. **The red is proven on this machine, before the push** —
+  revert the behaviour, or run `cargo mutants` restricted to the tests that
+  cover it, and watch the test fail at its own assertion. A pull request is
+  never where a test is seen failing: a red pull request is a defect in the
+  branch, not a step of the method.
 - A pull request's checks do not run the slow tests, the GPU tests or the
   graphics budget's simulation: the last two are jobs of `ci.yml` on every
   push to `main` (`gpu-tests`, `budget-sim`), after the merge. A green pull
