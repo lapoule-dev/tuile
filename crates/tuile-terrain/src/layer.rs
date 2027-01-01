@@ -157,6 +157,24 @@ impl LayerJson {
         Ok(serde_json::from_slice(bytes)?)
     }
 
+    /// The deepest level this layer serves data for: `maxzoom`, or the
+    /// deepest level `available` lists where `maxzoom` is left out.
+    ///
+    /// **`maxzoom` is optional, and absent it deserialises to nought** — a
+    /// layer that lists availability for thirteen levels and states no
+    /// `maxzoom` would answer nought to anything that read the field alone.
+    /// Anything bounding what the quadtree does by the source's data has to
+    /// ask this instead; reading `maxzoom` straight capped such a layer's
+    /// division three levels below its root.
+    pub fn deepest_data(&self) -> u32 {
+        let listed = self
+            .available
+            .iter()
+            .rposition(|ranges| !ranges.is_empty())
+            .map_or(0, |at| u32::try_from(at).unwrap_or(u32::MAX));
+        self.maxzoom.max(listed)
+    }
+
     /// The `layer.json` of a terrain whose tiles are those covering `rect`
     /// (radians) at every level from 0 to `max_level`: quantized mesh, TMS,
     /// geographic, its tiles at `{z}/{x}/{y}.terrain` beside it, offering
@@ -251,6 +269,39 @@ impl LayerJson {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The deepest level a layer serves, whether or not it says so.**
+    /// `maxzoom` wins where it is stated — a seed of shallow availability
+    /// under `metadataAvailability` says nothing about the depth — and
+    /// where it is absent the listed levels answer instead. Levels listed
+    /// with no ranges are no data and do not count.
+    #[test]
+    fn the_deepest_level_served_is_the_stated_one_or_the_listed_one() {
+        let stated: LayerJson = serde_json::from_str(LAYER).expect("layer.json");
+        assert_eq!(stated.maxzoom, 19);
+        assert_eq!(
+            stated.deepest_data(),
+            19,
+            "two seeded levels do not shorten a stated nineteen"
+        );
+
+        let unstated = LayerJson::from_slice(
+            br#"{"format":"quantized-mesh-1.0","tiles":["{z}/{x}/{y}.terrain"],
+                 "available":[[{"startX":0,"startY":0,"endX":1,"endY":0}],
+                              [{"startX":0,"startY":0,"endX":3,"endY":1}],
+                              [{"startX":0,"startY":0,"endX":7,"endY":3}]]}"#,
+        )
+        .expect("layer.json");
+        assert_eq!(unstated.maxzoom, 0, "absent, as the format allows");
+        assert_eq!(unstated.deepest_data(), 2, "three levels listed");
+
+        let trailing = LayerJson::from_slice(
+            br#"{"format":"quantized-mesh-1.0","tiles":["{z}/{x}/{y}.terrain"],
+                 "available":[[{"startX":0,"startY":0,"endX":1,"endY":0}],[],[]]}"#,
+        )
+        .expect("layer.json");
+        assert_eq!(trailing.deepest_data(), 0, "an empty level serves nothing");
+    }
 
     // A trimmed Cesium World Terrain layer.json shape.
     const LAYER: &str = r#"{

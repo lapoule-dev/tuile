@@ -103,7 +103,43 @@ pub struct TerrainTree {
     /// How many times its ancestor's error a tile not decoded yet is allowed
     /// past its ancestor's range: [`ERRORS_ALLOWED`] unless a host states it.
     errors_allowed: f64,
+    /// What the source lays along a tile's side where it serves it, if
+    /// anything can say: see [`TerrainTree::with_grid`].
+    grid: Option<Arc<dyn crate::source::TileGrid>>,
+    /// How many levels past its data a tile's error keeps halving:
+    /// [`REACH_PAST_DATA`] unless a host states it.
+    reach_past_data: u32,
 }
+
+/// How many levels past the deepest it declares a source's quadtree keeps
+/// dividing.
+///
+/// Past the data a tile's surface is its nearest available ancestor's, cut
+/// up ([`crate::upsample`]), and it is no more accurate for being smaller.
+/// Screen-space error cannot stop there — an upsampled tile's error halves
+/// like any other while its surface gets no better — so the division has to,
+/// and this is how far it goes.
+///
+/// Not nought, and that is the whole reason division carries on past the
+/// data at all: a tile carries imagery a few levels finer than its own and
+/// no finer, so the sharpest photography a provider has is only ever shown
+/// on tiles smaller than the terrain data goes. Three is what a drape
+/// reaches over its tile on a desktop (`tuile_budget::Config::imagery_cap`
+/// — two on a handheld, one where memory is short), which is also as far as
+/// a 2048-pixel drape of 256-pixel tiles can reach. Past three, dividing
+/// buys smaller tiles and an identical picture.
+///
+/// What this replaces: `max_level` alone, the imagery provider's deepest,
+/// 21 or 22. Over ground whose terrain declares 15 that left six or seven
+/// levels of division buying nothing — the level-21 churn a LiDAR session
+/// was measured thrashing in, 1 045 mesh and 979 drape evictions at that
+/// one level. `max_level` still bounds this from above: a host whose
+/// imagery stops shallower than the terrain's data gets its own number.
+///
+/// A host that drapes nothing states nought
+/// ([`TerrainTree::with_reach_past_data`]) and the division stops at the
+/// data exactly.
+pub const REACH_PAST_DATA: u32 = 3;
 
 impl TerrainTree {
     /// Builds a terrain tree from a parsed `layer.json`, with its own
@@ -135,6 +171,8 @@ impl TerrainTree {
             heights: None,
             max_level,
             errors_allowed: ERRORS_ALLOWED,
+            grid: None,
+            reach_past_data: REACH_PAST_DATA,
         }
     }
 
@@ -200,6 +238,18 @@ impl TerrainTree {
             return (global, None);
         };
         let parent = TileCoord::new(c.level - 1, c.x / 2, c.y / 2);
+        // The convention's error, deliberately, and not the grid-aware one
+        // [`Self::tile_error`] prices refinement with.
+        //
+        // What the slack below has to cover is how far the *ground* climbs
+        // out of the range a coarse mesh of it states — a ridge that mesh
+        // shaved off, 73 m of Mont Blanc over a level-13 tile — and a finer
+        // grid under it does not shrink that by one metre. Pricing the
+        // slack off a survey's own error would divide it by two and more,
+        // and a volume too short culls ground that is on screen: a culled
+        // tile draws nothing, and nothing stands in for it. The slack is a
+        // bound, so too wide costs a few tiles asked for and too narrow
+        // costs a hole.
         let error = |level| level_geometric_error(level, WGS84_A, self.scheme.root_tiles_x);
         let widened = |(lo, hi): (f32, f32), slack: f64| {
             (
@@ -227,17 +277,101 @@ impl TerrainTree {
         }
     }
 
+    /// The deepest level the source declares it serves
+    /// ([`LayerJson::deepest_data`]), and the ancestor of `c` there — `c`
+    /// itself above it.
+    ///
+    /// The *declaration*, deliberately, and never the availability. A
+    /// reveal grows the availability between two passes and must leave the
+    /// shape of the tree and every tile's properties exactly as they were
+    /// (see [`TileTree::revision`] below): a selection that moved because a
+    /// tile happened to land would depend on the order tiles arrived in.
+    /// The declaration does not move.
+    fn declared_data(&self, c: TileCoord) -> TileCoord {
+        let level = c.level.min(self.layer.deepest_data());
+        let up = c.level - level;
+        TileCoord::new(level, c.x >> up, c.y >> up)
+    }
+
+    /// The geometric error (metres) of the surface tile `c` carries.
+    ///
+    /// **The grid the source really lays, where anything can say it.** A
+    /// level's error has always been written as if every tile took 64 steps
+    /// a side, the 65 × 65 heightmap the quantized-mesh format grew up with
+    /// ([`level_geometric_error`]). For a server's mesh that convention is
+    /// all there is — its vertices are its own and unknown until it is read
+    /// — and it stays. For a source that builds its tiles from a grid of
+    /// heights and declares how many steps it takes
+    /// ([`tuile_core::tile_steps`]), the real count is known before the
+    /// tile is asked for, and the error is a quarter of *that* spacing.
+    ///
+    /// Why it matters: a survey declaring 152 steps puts a vertex exactly
+    /// where 76 steps one level deeper would, so its tile already carries
+    /// the detail the level below would have been asked for — and under the
+    /// 65-step convention it was priced at 2.3 times its real error and
+    /// refined a level and more too far, each of those tiles carrying four
+    /// times the geometry of a default one.
+    ///
+    /// **It goes on halving with the level past the data**, anchored on the
+    /// real spacing at the deepest level the source declares. It has to:
+    /// screen-space error refines while a tile is too coarse, so an error
+    /// that stood still past the data would refine for ever, to whatever
+    /// bounds the division. What stops the refinement there is the
+    /// division's own bound ([`Self::children`]), which is where stopping
+    /// belongs.
+    fn tile_error(&self, c: TileCoord) -> f64 {
+        let data = self.declared_data(c);
+        let grid = self.grid.as_ref().and_then(|g| g.vertices_per_side(data));
+        let Some(vertices) = grid else {
+            return level_geometric_error(c.level, WGS84_A, self.scheme.root_tiles_x);
+        };
+        let at_data =
+            tuile_core::tile_steps::grid_geometric_error(data.level, vertices.max(2) as u32 - 1);
+        at_data / 2f64.powi((c.level - data.level).min(62) as i32)
+    }
+
     /// Tile `c` over the heights `low..high`.
     fn properties_over(&self, c: TileCoord, (low, high): (f64, f64)) -> TileProperties {
         let rect = self.scheme.tile_rect(c);
         let region = [rect.west, rect.south, rect.east, rect.north, low, high];
         TileProperties {
             bounding_volume: BoundingVolume::Obb(region_to_obb(&region)),
-            geometric_error: level_geometric_error(c.level, WGS84_A, self.scheme.root_tiles_x),
+            geometric_error: self.tile_error(c),
             // Terrain children replace the parent.
             refine: Refine::Replace,
             has_content: true,
         }
+    }
+
+    /// What the source lays along a tile's side where it serves it: the
+    /// grid a tile's geometric error is a quarter of the spacing of
+    /// (`Self::tile_error`). Without one every tile keeps the
+    /// quantized-mesh convention, which is what a server's own vertices
+    /// deserve and what every tree did before.
+    #[must_use]
+    pub fn with_grid(mut self, grid: Arc<dyn crate::source::TileGrid>) -> Self {
+        self.grid = Some(grid);
+        self
+    }
+
+    /// How many levels past the deepest it declares the source's quadtree
+    /// keeps dividing ([`REACH_PAST_DATA`] by default): the same law,
+    /// another value. Nought stops the division at the data exactly.
+    #[must_use]
+    pub fn with_reach_past_data(mut self, levels: u32) -> Self {
+        self.reach_past_data = levels;
+        self
+    }
+
+    /// The deepest level the quadtree divides to: the lesser of what the
+    /// imagery can still be sharp on ([`Self::with_max_level`]) and
+    /// [`REACH_PAST_DATA`] levels past the data the source declares.
+    fn deepest(&self) -> u32 {
+        self.max_level.min(
+            self.layer
+                .deepest_data()
+                .saturating_add(self.reach_past_data),
+        )
     }
 
     /// How far the quadtree may divide past the data. See `TerrainTree`'s
@@ -368,7 +502,16 @@ impl TileTree for TerrainTree {
         // and none of it could be shown, because nothing small enough existed to
         // draw it on. Past the data a tile is built from its ancestor's surface;
         // see [`crate::upsample`].
-        if c.level >= self.max_level {
+        // Nor `max_level` alone any more. That is how deep the *imagery* can
+        // still be sharp, 21 or 22, and over ground whose terrain declares 15
+        // it left six levels of division buying nothing but churn — 1 045 mesh
+        // and 979 drape evictions at level 21 in one measured LiDAR session,
+        // where the survey's own data stops at 18. Past the data a tile is its
+        // ancestor's surface cut up, and screen-space error will not stop
+        // there, so the division does: `REACH_PAST_DATA` levels past the data
+        // the source declares, which is as far as a drape over a tile can
+        // still gain. See `Self::deepest`.
+        if c.level >= self.deepest() {
             return Vec::new();
         }
 
@@ -454,6 +597,54 @@ impl TileTree for TerrainTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A layer that states no `maxzoom` still divides to its data.**
+    ///
+    /// `maxzoom` is optional in a `layer.json` and deserialises to nought
+    /// when it is left out, while the levels a source serves are listed in
+    /// `available`. Reading the bound on division off `maxzoom` alone
+    /// therefore stopped such a layer at [`REACH_PAST_DATA`] — level three,
+    /// a globe of six enormous tiles — and the only thing that said so was
+    /// a film's tile count.
+    #[test]
+    fn a_layer_without_a_stated_maxzoom_divides_to_the_levels_it_lists() {
+        let available: Vec<String> = (0..=12)
+            .map(|level: u32| {
+                format!(
+                    r#"[{{"startX":0,"startY":0,"endX":{},"endY":{}}}]"#,
+                    (2u64 << level) - 1,
+                    (1u64 << level) - 1
+                )
+            })
+            .collect();
+        let layer = LayerJson::from_slice(
+            format!(
+                r#"{{"format":"quantized-mesh-1.0","tiles":["{{z}}/{{x}}/{{y}}.terrain"],
+                    "available":[{}]}}"#,
+                available.join(",")
+            )
+            .as_bytes(),
+        )
+        .expect("layer");
+        assert_eq!(layer.maxzoom, 0, "the field is absent, as in the wild");
+        let tree = TerrainTree::new(layer).with_max_level(19);
+        assert_eq!(
+            tree.deepest(),
+            12 + REACH_PAST_DATA,
+            "division stops at the listed data, not at an unstated maxzoom"
+        );
+        // And the tree really hands out children that deep.
+        let mut id = TileId::from_terrain(0, 0, 0);
+        for level in 1..=12 + REACH_PAST_DATA {
+            let children = tree.children(id);
+            assert!(
+                !children.is_empty(),
+                "level {level} has no children to divide into"
+            );
+            id = children[0];
+        }
+        assert!(tree.children(id).is_empty(), "and stops there");
+    }
 
     /// The occluder has to survive the trip through `dyn TileTree`.
     ///
@@ -583,6 +774,21 @@ mod tests {
         .expect("layer")
     }
 
+    /// A metadata-driven terrain, as a descent really meets one: it
+    /// declares data to level 20 and is seeded with the ranges of the first
+    /// few, the rest revealed by the tiles as they land (Cesium World
+    /// Terrain's shape).
+    ///
+    /// What the declaration is for: it bounds the division
+    /// ([`TerrainTree::deepest`]), so a fixture declaring four levels and
+    /// driven to fifteen by `max_level` alone would be a globe nobody
+    /// serves.
+    fn deep_layer() -> LayerJson {
+        let mut layer = cwt_layer();
+        layer.maxzoom = 20;
+        layer
+    }
+
     /// Availability that stops mid-tile, which a mosaic source really does.
     ///
     /// Level 2 reaches x = 2 but not x = 3, so the level-1 tile at x = 1 has two
@@ -603,6 +809,132 @@ mod tests {
         .expect("layer")
     }
 
+    /// A source that lays `vertices` along a tile's side wherever it is
+    /// asked.
+    #[derive(Debug)]
+    struct Grid(usize);
+
+    impl crate::source::TileGrid for Grid {
+        fn vertices_per_side(&self, _coord: TileCoord) -> Option<usize> {
+            Some(self.0)
+        }
+    }
+
+    /// **A tile is priced at the spacing its source really lays.**
+    ///
+    /// A level's error used to be written as if every tile took 64 steps a
+    /// side, whatever grid was under it, so a survey laying 152 was priced
+    /// at 2.3 times its real error — and refined a level and more too far,
+    /// every one of those tiles carrying four times the geometry of a
+    /// default one.
+    ///
+    /// Where nothing declares a grid, nothing changes: a server's quantized
+    /// mesh has vertices of its own and keeps the convention it was
+    /// authored under.
+    #[test]
+    fn a_tile_is_priced_at_the_grid_its_source_lays() {
+        let convention = |level| level_geometric_error(level, WGS84_A, 2);
+        let plain = TerrainTree::new(cwt_layer());
+        for level in 0..=2 {
+            let got = plain.tile_error(TileCoord::new(level, 0, 0));
+            assert!(
+                (got - convention(level)).abs() < 1e-12,
+                "level {level}: {got} against {}",
+                convention(level)
+            );
+        }
+        let at = |steps: usize, level: u32| {
+            TerrainTree::new(cwt_layer())
+                .with_grid(Arc::new(Grid(steps + 1)))
+                .tile_error(TileCoord::new(level, 0, 0))
+        };
+        // 152 steps against the convention's 65: the error is the ratio of
+        // the two, and no tile moved.
+        let dense = at(152, 2);
+        assert!(
+            (dense * 152.0 / 65.0 - convention(2)).abs() < 1e-9,
+            "{dense}"
+        );
+        // And the point of it: 152 steps at a level put a vertex exactly
+        // where 76 steps one level deeper would, so the two are the same
+        // error — which is why refining the denser one is buying detail it
+        // already has.
+        assert!((at(152, 1) - at(76, 2)).abs() < 1e-12);
+        // The default declaration is 76, not the convention's 65: a source
+        // that says nothing about its grid keeps the convention, one that
+        // declares the default is priced slightly finer, as it is.
+        assert!(at(76, 2) < convention(2));
+    }
+
+    /// **The division stops a few levels past the data the source
+    /// declares**, not at whatever depth the imagery reaches.
+    ///
+    /// Past the data a tile's surface is its ancestor's cut up, and no more
+    /// accurate for being smaller. Screen-space error will not stop there —
+    /// an upsampled tile's error halves like any other — so the division
+    /// does. Not *at* the data, because a tile carries imagery a few levels
+    /// finer than its own and those levels still buy a sharper picture; a
+    /// host that drapes nothing says nought and gets the data exactly.
+    ///
+    /// And every child still exists down to that bound, which is what keeps
+    /// a mosaic's coverage boundary from punching black strips through the
+    /// globe.
+    #[test]
+    fn division_stops_a_few_levels_past_the_data_the_source_declares() {
+        // The fixture declares data to level 4.
+        let deepest = 4;
+        let kids =
+            |t: &TerrainTree, level: u32| t.children(TileId::from_terrain(level, 0, 0)).len();
+        let tree = TerrainTree::new(cwt_layer()).with_max_level(14);
+        for level in 0..deepest + REACH_PAST_DATA {
+            assert_eq!(kids(&tree, level), 4, "level {level} still divides");
+        }
+        assert_eq!(
+            kids(&tree, deepest + REACH_PAST_DATA),
+            0,
+            "and stops {REACH_PAST_DATA} levels past the data, not at 14"
+        );
+        let strict = TerrainTree::new(cwt_layer())
+            .with_max_level(14)
+            .with_reach_past_data(0);
+        assert_eq!(kids(&strict, deepest - 1), 4);
+        assert_eq!(kids(&strict, deepest), 0, "nought: the data exactly");
+        // Imagery shallower than the terrain's data keeps its own bound.
+        assert_eq!(kids(&TerrainTree::new(cwt_layer()).with_max_level(3), 3), 0);
+    }
+
+    /// **Past the data the error goes on halving, from the real spacing.**
+    ///
+    /// It has to: screen-space error refines while a tile is too coarse, so
+    /// an error that stood still past the data would refine for ever, to
+    /// whatever bounds the division. The stopping belongs to the division
+    /// ([`TerrainTree::children`]), the pricing to this.
+    #[test]
+    fn past_the_data_the_error_keeps_halving_from_the_declared_grid() {
+        let deepest = 4;
+        let grid = TerrainTree::new(cwt_layer())
+            .with_max_level(14)
+            .with_grid(Arc::new(Grid(153)));
+        let at_data = grid.tile_error(TileCoord::new(deepest, 0, 0));
+        for past in 1..=6 {
+            let want = at_data / f64::from(1u32 << past);
+            let got = grid.tile_error(TileCoord::new(deepest + past, 0, 0));
+            assert!((got - want).abs() < 1e-12, "{past} past: {got} / {want}");
+        }
+        // And the anchor is the grid's, not the convention's: 152 steps
+        // where the convention assumes 64, so every level of this source is
+        // priced at 65/152 of what it used to be.
+        let plain = TerrainTree::new(cwt_layer()).with_max_level(14);
+        for level in [deepest, deepest + 3] {
+            let ratio = grid.tile_error(TileCoord::new(level, 0, 0))
+                / plain.tile_error(TileCoord::new(level, 0, 0));
+            assert!(
+                (ratio - 65.0 / 152.0).abs() < 1e-9,
+                "level {level}: {ratio}"
+            );
+        }
+    }
+
     #[test]
     fn children_are_four_and_available() {
         let tree = TerrainTree::new(cwt_layer());
@@ -621,15 +953,19 @@ mod tests {
     /// keeps a coverage boundary from punching holes — the children a boundary
     /// leaves without data still exist and are still drawn.
     ///
-    /// Where it stops is not this crate's call. Dividing past the terrain is
+    /// How far it carries on is bounded twice. Dividing past the terrain is
     /// only worth doing while the *imagery* draped on the smaller tiles can
-    /// still get sharper, so the bound is the imagery's maximum and
-    /// `tuile-planetary` sets it from the provider it was handed. Picking a
+    /// still get sharper, so one bound is the imagery's maximum, which
+    /// `tuile-planetary` sets from the provider it was handed; picking a
     /// number here instead is how the ground once stopped sharpening several
-    /// levels short of what the photography actually had.
+    /// levels short of what the photography actually had. The other is
+    /// [`REACH_PAST_DATA`] levels past the data the source declares, because
+    /// a drape reaches no further than that over its tile and every level
+    /// beyond is smaller tiles with an identical picture.
     #[test]
     fn division_runs_past_the_data_and_stops_where_it_is_told() {
-        // The fixture declares data to level 4.
+        // The fixture declares data to level 4, so this one stops at 7 —
+        // three levels past it — rather than at the 9 it is given.
         let tree = TerrainTree::new(cwt_layer()).with_max_level(9);
         assert_eq!(
             tree.children(TileId::from_terrain(4, 20, 12)).len(),
@@ -637,14 +973,20 @@ mod tests {
             "the deepest tile with data divides"
         );
         assert_eq!(
-            tree.children(TileId::from_terrain(8, 320, 192)).len(),
+            tree.children(TileId::from_terrain(6, 80, 48)).len(),
             4,
-            "four levels past the data, still dividing"
+            "two levels past the data, still dividing"
         );
         assert!(
-            tree.children(TileId::from_terrain(9, 640, 384)).is_empty(),
-            "and it stops at the level it was given"
+            tree.children(TileId::from_terrain(7, 160, 96)).is_empty(),
+            "and stops three past it, a drape reaching no further"
         );
+        // Where the imagery stops first, that is the bound.
+        let shallow = TerrainTree::new(deep_layer()).with_max_level(9);
+        assert_eq!(shallow.children(TileId::from_terrain(8, 320, 192)).len(), 4);
+        assert!(shallow
+            .children(TileId::from_terrain(9, 640, 384))
+            .is_empty());
     }
 
     /// But a tile that straddles a coverage boundary still divides into **all
@@ -1102,9 +1444,9 @@ mod tests {
         use tuile_core::traversal::{PriorityGroup, ResidentSet};
         let h = Arc::new(TerrainHeights::new(GeographicTilingScheme::default()));
         let tree = if heights {
-            TerrainTree::new(cwt_layer()).with_heights(Arc::clone(&h))
+            TerrainTree::new(deep_layer()).with_heights(Arc::clone(&h))
         } else {
-            TerrainTree::new(cwt_layer())
+            TerrainTree::new(deep_layer())
         };
         let mut resident = ResidentSet::default();
         let mut loaded = Loaded::new();
@@ -1453,7 +1795,7 @@ mod tests {
     #[test]
     fn what_the_camera_can_reach_runs_past_what_has_landed() {
         let heights = Arc::new(TerrainHeights::new(GeographicTilingScheme::default()));
-        let tree = TerrainTree::new(cwt_layer()).with_heights(Arc::clone(&heights));
+        let tree = TerrainTree::new(deep_layer()).with_heights(Arc::clone(&heights));
         for root in tree.roots() {
             let (l, x, y) = root.terrain_coord();
             let (lo, hi) = landes_range(l);

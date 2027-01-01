@@ -38,7 +38,7 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// The pack's sha256 and size, as every target makes it.
 const RECORDED: (&str, usize) = (
-    "eac8cfc9927888f33da6fb56d06a36c00a9c0682f562b8e15fa23e243b5edaa3",
+    "1ca7b5cadec6b11844b4f2f50e2065447dcaa2a791b3aa802a36269ed201f439",
     69_176,
 );
 
@@ -47,7 +47,15 @@ const VIEWPORT: (f64, f64) = (960.0, 540.0);
 const SSE: f64 = 4.0;
 const BAKE_MAX: u32 = 2048;
 /// The finest terrain the made-up source has.
-const DEEPEST: u32 = 14;
+///
+/// Deep enough that division, which stops
+/// [`tuile_terrain::tree::REACH_PAST_DATA`] levels past a source's data,
+/// still reaches the levels this film's camera asks for seven hundred
+/// metres up: a frame is a many-tile frame, which is what
+/// [`a_film_is_the_pack_recorded_on_every_target`] reads it for. The
+/// camera asks for sixteen here, well short of the bound — where the
+/// bound itself is is asserted on the tree, not through a film.
+const DEEPEST: u32 = 18;
 
 struct Relief;
 
