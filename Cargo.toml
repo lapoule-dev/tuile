@@ -61,6 +61,7 @@ members = [
     "crates/tuile-terrain",
     "crates/tuile-terrain-fixtures",
     "crates/tuile-tests",
+    "crates/tuile-tile-api",
     "crates/tuile-tile-server",
     "crates/tuile-usd",
     "crates/tuile-web",
