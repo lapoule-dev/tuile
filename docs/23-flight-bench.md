@@ -158,7 +158,7 @@ from the session's raw topics (§3.6).
 | Corridor and shaped server | `tuile-bench` (bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
 | Checker | `tuile-bench` | `tuile-record` diagnoses luma flicker and black ground (`crates/tuile-record/src/diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
 | Bucket, job, image build, CI launch | `integrations/bench/` | The job and its image are written, on the film's pattern (`docs/22-film-jobs.md`): `integrations/bench/Dockerfile`, `integrations/bench/cloudbuild.yaml`, and the job itself declared outside this repository, launched by `tuile-launch-job bench`, whose job side is `tuile-bench-job` (`crates/tuile-farm`). The launch from CI by federated identity is not written (L10). |
-| History server and comparison page | `crates/tuile-bench-history` (the binary), `crates/tuile-bench-page` (the page) | Written: the store read by ranges, the session's topics read chunk by chunk, the key and its refusals, the five figures with their medians and spreads, the strips, and the page in Leptos compiled to wasm. Not deployed (§8.1), and it does not serve the pictures yet (§7, L12). An Astro page under `integrations/bench/web` reads an earlier, four-segment key; it is not deployed and not extended, and it goes when this one covers what it covers. |
+| History server and comparison page | `crates/tuile-bench-history` (the binary), `crates/tuile-bench-page` (the page) | Written: the store read by ranges, the session's topics read chunk by chunk, the key and its refusals, the five figures with their medians and spreads, the strips, and the page in Leptos compiled to wasm. Not deployed (§8.1). An Astro page under `integrations/bench/web` reads an earlier, four-segment key; it is not deployed and not extended, and it goes when this one covers what it covers. |
 | Notebooks | `lab/bench` (typed package, strict typing, `# %%` notebooks paired by role, as `lab/overzoom`); reads `session.mcap` only, with the `mcap` Python package | The package and its notebooks (#501). |
 
 ## 3. The data contract
@@ -1186,7 +1186,7 @@ computed from the lifecycle read from the session's topics (§3.6).
 
 ## 6. Comparability
 
-**Three refusals, and three statements.** A refusal means the history server
+**Four refusals, and three statements.** A refusal means the history server
 will not serve the pair at all and answers with the reason. A statement means
 it serves both sides, shows them, and says they are not differenced. Neither
 is ever a banner the page invents.
@@ -1196,13 +1196,40 @@ is ever a banner the page invents.
 | Refusal | two reliefs | `409`, the reason |
 | Refusal | two flights (scenario or digest) | `409`, the reason |
 | Refusal | a half that records no session | `409`, the reason |
+| Refusal | one version set against itself | `409`, the reason |
 | Statement | fewer than three valid repetitions a side | shown, not differenced |
 | Statement | more than one GPU class | shown, not differenced |
 | Statement | read identities that disagree | shown, not differenced |
 
+**The routes.** Everything under `/api/v1`; a path that names no route there
+is a `404` that says so, never the page. A page returned with `200` where JSON
+was expected makes every route that does not exist look like one that works.
+
+| Route | Answers |
+|---|---|
+| `GET /latest?bound=&after=` | a page of runs across every flight, newest first, the cursor a run's key rather than a count |
+| `GET /flights` | the flights in the store |
+| `GET /runs/{flight}` | a flight's runs by version |
+| `GET /strips/{run}` | one run's per-frame rows, by ranged reads |
+| `GET /picture/{run}?frame=` | the access units that decode one drawn frame, read from the chunks the index names |
+| `GET /compare?before=&after=` | two versions' figures, or a refusal |
+
+- **A figure of nothing is written as no figure at all (defect).** The checker
+  writes `null` for a detector that ran over every frame and found nothing,
+  exactly as it does for one that could not run — so a flawless run and an
+  unchecked one cannot be told apart from the figures, which is the one
+  distinction a reader acts on. Until it writes a zero, a reader must fall back
+  on `checker.unevaluated` to tell a result from an absence, and the history
+  server does. It belongs fixed where it is caused.
 - **One relief, always.** Two runs over different relief (`ground`, `lidar`,
   `tiles3d`) are not one comparison. It is a refusal rather than a banner: the
   server will not serve the pair, and says why.
+- **A version is not compared with itself.** Picking the same version on both
+  sides rendered two identical tables, headed "Before" and "New", with no word
+  that there was nothing between them — which looks like a result and is not
+  one. Two runs of one version differ by what the machine and the network did
+  that minute, and that spread is what the repetitions already measure; naming
+  it a difference would report noise as the engine's doing.
 - **The film is not the other side of a comparison**; it is a half with
   nothing to read. It records no session by definition (§1), so there is no
   timeline of one to set beside a viewer run's, and the answer says that rather
