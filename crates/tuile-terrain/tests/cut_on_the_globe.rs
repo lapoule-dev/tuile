@@ -55,11 +55,31 @@
 //! sample — and over ground of one height it comes out at nought, at every
 //! level, because the facets are laid as supporting planes
 //! (`tuile_simplify::Grid::support`) and not as chords.
+//!
+//! # The other side of a supporting plane, and the bound on it
+//!
+//! A plane that never sinks under a curved body stands **over** it instead,
+//! by the same `s²/8R`. Laid as a supporting plane and nothing else, the
+//! root's facets stood 61 km over the globe and swallowed a camera at
+//! 5 500 m whole: the eye was inside the ground, saw the back of it, and
+//! the picture went black. One rigid facet a thousand kilometres across
+//! holds a hole at the limb and ground overhead at the same time, and the
+//! sign of its departure means opposite things at the two places.
+//!
+//! So the bulge is bounded too, by the one yardstick a baker has that is
+//! neither a camera nor a level: the grid's own sampling
+//! (`tuile_simplify::WidestFacet`). A facet spanning at most *k* cells
+//! departs from the body by at most what *k* cells of the grid can sag, and
+//! this file holds that figure as well as the sinking. **It is a net and
+//! not a proof** — at two cells the root stands 3 837 m over the globe,
+//! which is under a camera at 5 500 m and over one at 500 m.
 
 use glam::DVec3;
-use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic};
+use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic, WGS84_A};
 use tuile_terrain::tiling::{GeographicTilingScheme, TileCoord};
-use tuile_terrain::{decode, GeoRect, HeightfieldSource, Heights, Pass, Simplification};
+use tuile_terrain::{
+    decode, GeoRect, HeightfieldSource, Heights, Pass, Simplification, WidestFacet,
+};
 
 /// Ground of one height over the whole globe, which every error of the cut
 /// reads as nought — so the cut collapses the interior to the two triangles
@@ -270,10 +290,29 @@ const SWELL_RANGE_M: f64 = 1000.0;
 fn nothing_stands_above_the_cut<H: Heights>(heights: H, pass: Pass, relief_m: f64) {
     let source = source(heights, pass);
     let mut over = Vec::new();
+    let mut bulging = Vec::new();
+    let widest = match Simplification::default().widest_facet {
+        WidestFacet::Cells(cells) => cells,
+        // Unbounded, there is no figure to hold the bulge to: the cut may
+        // take a facet to the whole tile and the body's curvature with it.
+        WidestFacet::Whole => u32::MAX,
+    };
     for level in 0..14 {
         let c = tile(level);
         let (above, below, triangles) = against_the_grid(&source, c);
         let tile = source.relief(c, None).expect("a tile");
+        // How far the cut is allowed to stand **over** the body: the sag of
+        // the longest side a facet may have, which is `WIDEST` cells of
+        // this tile's grid along its diagonal. Half again, because a chord
+        // on an ellipsoid whose radius varies by 21 km from equator to pole
+        // sags a little more than the sphere formula says, and because the
+        // polar fan is levelled to its row's worst rather than left to
+        // stand up as a spike.
+        let rect = GeographicTilingScheme::default().tile_rect(c);
+        let steps = (source.sampled_per_side(level) - 1) as f64;
+        let cell = WGS84_A * rect.width().max(rect.height()) / steps;
+        let span = f64::from(widest) * cell * std::f64::consts::SQRT_2;
+        let bulge_allowed = 1.5 * span * span / (8.0 * WGS84_A) + relief_m + 1e-3;
         // What the measure is not asked to see through. A height is kept in
         // fifteen bits of the tile's own range and a lift is rounded up
         // into them, so half a step of that is the most the storage can
@@ -284,15 +323,25 @@ fn nothing_stands_above_the_cut<H: Heights>(heights: H, pass: Pass, relief_m: f6
         println!(
             "level {level:2}: the grid stands {above:10.2} m above the cut \
              ground ({allowed:.3} m is allowed), the cut bulges \
-             {below:10.2} m over it, and it kept {triangles} triangles"
+             {below:10.2} m over it ({bulge_allowed:.2} m is allowed), and \
+             it kept {triangles} triangles"
         );
         if above > allowed {
             over.push((level, above, allowed));
+        }
+        if below > bulge_allowed {
+            bulging.push((level, below, bulge_allowed));
         }
     }
     assert!(
         over.is_empty(),
         "levels whose cut ground is laid under the grid it was cut from \
          (level, metres the grid stands above it, metres allowed): {over:?}"
+    );
+    assert!(
+        bulging.is_empty(),
+        "levels whose cut ground stands further over the body than {widest} \
+         cells of their own grid can sag (level, metres it bulges, metres \
+         allowed): {bulging:?}"
     );
 }
