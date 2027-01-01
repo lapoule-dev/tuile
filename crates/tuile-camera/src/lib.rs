@@ -1979,6 +1979,65 @@ mod tests {
         );
     }
 
+    /// A turn of the view is the head turning, not the eye travelling: a tilt
+    /// moves the pitch by what was asked and leaves the eye where it is.
+    #[test]
+    fn a_tilt_leaves_the_eye_where_it_is() {
+        let viewport = (1024.0, 768.0);
+        for delta in [0.2, -0.2] {
+            let mut ctrl = looking_down(0.7);
+            let (eye, pitch) = (ctrl.camera.position, ctrl.camera.pitch());
+            ctrl.tilt(delta, viewport);
+            ctrl.update(1.0);
+            let moved = ctrl.camera.position.distance(eye);
+            assert!(moved < 1e-6, "tilt {delta} moved the eye {moved} m");
+            let by = ctrl.camera.pitch() - pitch;
+            // Positive tilts up, and pitch counts downwards.
+            assert!((by + delta).abs() < 1e-9, "tilt {delta} pitched by {by}");
+        }
+    }
+
+    /// The same for the heading, at every pitch: the eye stays, the bearing
+    /// turns by what was asked, and neither pitch nor horizon changes.
+    #[test]
+    fn a_heading_turn_leaves_the_eye_where_it_is() {
+        for pitch in [0.1, 0.7, FRAC_PI_2] {
+            for delta in [0.4, -2.0] {
+                let mut ctrl = looking_down(pitch);
+                let before = ctrl.camera;
+                ctrl.rotate_heading(delta, (1024.0, 768.0));
+                ctrl.update(1.0);
+                let moved = ctrl.camera.position.distance(before.position);
+                assert!(moved < 1e-6, "turn {delta} at {pitch} moved {moved} m");
+                let turned = degrees_apart(ctrl.camera.heading(), before.heading() - delta);
+                assert!(turned < 1e-6, "turn {delta} at {pitch}: {turned} off");
+                assert!((ctrl.camera.pitch() - before.pitch()).abs() < 1e-9);
+                assert!(ctrl.camera.roll().abs() < 1e-9);
+            }
+        }
+    }
+
+    /// What the hand flung goes on turning the view, and still not the eye.
+    #[test]
+    fn a_coasting_turn_leaves_the_eye_where_it_is() {
+        let viewport = (1024.0, 768.0);
+        let mut ctrl = looking_down(0.7);
+        let eye = ctrl.camera.position;
+        ctrl.press();
+        for _ in 0..10 {
+            ctrl.rotate_heading(0.02, viewport);
+            ctrl.tilt(-0.005, viewport);
+            ctrl.advance(1.0 / 60.0);
+        }
+        ctrl.let_go();
+        assert!(ctrl.is_coasting());
+        for frame in 0..240 {
+            ctrl.advance(1.0 / 60.0);
+            let moved = ctrl.camera.position.distance(eye);
+            assert!(moved < 1e-6, "frame {frame}: the eye moved {moved} m");
+        }
+    }
+
     /// The floor must follow altitude: the horizon dips further the higher you
     /// are, and a fixed pitch that feels flat near the ground aims at sky from
     /// altitude.
