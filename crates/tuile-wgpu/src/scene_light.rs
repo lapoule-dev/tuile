@@ -54,6 +54,102 @@ pub const VIEW_REAL: usize = 0;
 /// the lighting is off.
 pub const VIEW_UNLIT: usize = 1;
 
+/// The departure view's index in the shader (`DIAGNOSTIC_DEPARTURE`): the
+/// ground shaded by how far the surface drawn stands from the ground its
+/// own mesh states, signed.
+///
+/// # What it measures, and what it does not
+///
+/// The surface drawn is the flat facet; the ground its mesh states is the
+/// curve through that facet's own vertices. The difference is the facet's
+/// **sag** — the half of a cut's departure from the body that takes ground
+/// away and opens a hole — and it is negative almost everywhere, because a
+/// flat facet on a curved body passes under the curve through its corners.
+/// Positive readings are the stitch, where an edge vertex is slid onto a
+/// neighbour's line, and saddles.
+///
+/// The other half — the **bulge**, a facet laid as a supporting plane
+/// standing over the body — is not in this view, and saying so matters
+/// because it is what swallows a low camera. Showing it would mean
+/// measuring against the body rather than against the mesh, and the mesh
+/// does not carry how far its own vertices were lifted off the body
+/// (`tuile_simplify::Grid::support`): that is a per-vertex quantity the
+/// wire format has no room for yet. Until it does, the bulge is held by
+/// the baker's own test (`tuile-terrain/tests/cut_on_the_globe.rs`) and
+/// the sag is what is on screen.
+pub const VIEW_DEPARTURE: usize = 9;
+
+/// The departure view's floor, metres (`DEPARTURE_FLOOR_M`): a facet
+/// nearer the ground than this is drawn as on it.
+///
+/// **It is the arithmetic's own floor and not a choice of taste.** Both
+/// terms of the difference are a length from the body's centre less its
+/// radius, taken in f32, and f32 resolves a length of 6 378 km to
+/// `6_378_137 × 2⁻²³`, about three quarters of a metre. Two of them, and a
+/// reading under a couple of metres is noise. Set lower, the view speckles
+/// orange and blue over ground that is exactly where it should be —
+/// measured, and the reason this figure is what it is.
+///
+/// What that costs is the centimetres: this view cannot see a departure
+/// smaller than a few metres, and the cut's departure at level 10 and
+/// below is smaller than that. Those levels are covered on the CPU
+/// (`tuile-terrain/tests/cut_on_the_globe.rs`), where the arithmetic is
+/// f64 and the body is not a thing being drawn.
+pub const DEPARTURE_FLOOR_M: f32 = 3.0;
+
+/// How many decades of metres the departure view's ramp spans above
+/// [`DEPARTURE_FLOOR_M`] (`DEPARTURE_DECADES`): four, which is three
+/// metres to thirty kilometres.
+///
+/// Decades and not metres because the quantity is a sag, and a sag is the
+/// square of a span: it runs from a few metres inside a tile of a valley
+/// to tens of kilometres inside the root's facets, and no ramp in metres
+/// reads at both ends. The legend states the same decades
+/// ([`departure_legend`]), from these constants, so the picture and the
+/// figures beside it cannot drift apart.
+pub const DEPARTURE_DECADES: u32 = 4;
+
+/// The metre value at each step of the departure view's ramp, coarsest
+/// first: one per decade, ending at the floor.
+///
+/// What a legend beside the picture is written from — and what a test
+/// holds the shader's own numbers to.
+#[must_use]
+pub fn departure_legend() -> Vec<f32> {
+    (0..=DEPARTURE_DECADES)
+        .rev()
+        .map(|decade| DEPARTURE_FLOOR_M * 10f32.powi(decade as i32))
+        .collect()
+}
+
+/// The departure view's colour for a facet on the ground, linear.
+pub const DEPARTURE_ON_IT: [f32; 3] = [0.42, 0.42, 0.42];
+/// The ramp for a facet **under** the ground its mesh states, from the
+/// floor to the coarsest step.
+pub const DEPARTURE_UNDER: [[f32; 3]; 2] = [[0.62, 0.93, 1.0], [0.04, 0.09, 0.85]];
+/// The ramp for a facet **over** it, from the floor to the coarsest step.
+pub const DEPARTURE_OVER: [[f32; 3]; 2] = [[1.0, 0.94, 0.55], [0.85, 0.04, 0.04]];
+
+/// The departure view's colour for `metres`, negative under the ground the
+/// mesh states: the shader's `departure_colour`, in Rust, so a legend
+/// beside the picture is painted with the ramp the picture is painted with
+/// and not with one that looks like it. A test holds the two together.
+#[must_use]
+pub fn departure_colour(metres: f32) -> [f32; 3] {
+    let m = metres.abs();
+    if m < DEPARTURE_FLOOR_M {
+        return DEPARTURE_ON_IT;
+    }
+    let decades = (m / DEPARTURE_FLOOR_M).log10();
+    let t = (decades / f64::from(DEPARTURE_DECADES) as f32).clamp(0.0, 1.0);
+    let [near, far] = if metres < 0.0 {
+        DEPARTURE_UNDER
+    } else {
+        DEPARTURE_OVER
+    };
+    [0, 1, 2].map(|k| near[k] + (far[k] - near[k]) * t)
+}
+
 /// How far the sky turns, radians per second of the scene's clock: the
 /// Earth's rotation, which carries the sun, the Moon and the stars across the
 /// picture together.
@@ -226,6 +322,96 @@ mod tests {
         let wgsl = include_str!("shader.wgsl");
         assert!(wgsl.contains(&format!("const DIAGNOSTIC_UNLIT: f32 = {}.0;", VIEW_UNLIT)));
         assert!(wgsl.contains(&format!("const DIAGNOSTIC_OFF: f32 = {}.0;", VIEW_REAL)));
+        assert!(wgsl.contains(&format!(
+            "const DIAGNOSTIC_DEPARTURE: f32 = {}.0;",
+            VIEW_DEPARTURE
+        )));
+    }
+
+    /// **The departure view's ramp is the legend's**: the floor and the
+    /// decades the shader shades by are the ones the legend beside the
+    /// picture prints, so a colour read off the one means what the other
+    /// says it means.
+    #[test]
+    fn the_departure_ramp_is_the_legend_it_is_read_with() {
+        let wgsl = include_str!("shader.wgsl");
+        assert!(wgsl.contains(&format!(
+            "const DEPARTURE_FLOOR_M: f32 = {DEPARTURE_FLOOR_M:.1};"
+        )));
+        assert!(wgsl.contains(&format!(
+            "const DEPARTURE_DECADES: f32 = {DEPARTURE_DECADES}.0;"
+        )));
+        // Coarsest first, a decade a step, ending on the floor — so the
+        // legend reads from the kilometres a root's facet sags down to the
+        // centimetres a tile of a street does.
+        let legend = departure_legend();
+        assert_eq!(legend.len() as u32, DEPARTURE_DECADES + 1);
+        assert_eq!(legend.last().copied(), Some(DEPARTURE_FLOOR_M));
+        for pair in legend.windows(2) {
+            assert!((pair[0] / pair[1] - 10.0).abs() < 1e-3, "{pair:?}");
+        }
+        assert!(legend[0] > 1000.0, "the ramp stops short of a root's sag");
+        // The floor is what f32 can resolve at the body's radius, and a
+        // ramp that started under it would shade the arithmetic's own
+        // noise: measured as orange and blue speckle over ground that is
+        // exactly where it should be.
+        let f32_step_at_the_radius = 6_378_137.0 * f32::EPSILON;
+        assert!(
+            DEPARTURE_FLOOR_M > 2.0 * f32_step_at_the_radius,
+            "{DEPARTURE_FLOOR_M} m is under the {f32_step_at_the_radius} m f32 resolves there"
+        );
+        // The ramp itself, colour for colour: the legend is painted from
+        // [`departure_colour`] and the ground from the shader's, so the
+        // two ends of each ramp and the colour of ground on the body have
+        // to be the same numbers in both.
+        // WGSL writes a whole number as `1.0`, Rust as `1`.
+        let wgsl_f = |v: f32| {
+            if v.fract() == 0.0 {
+                format!("{v:.1}")
+            } else {
+                format!("{v}")
+            }
+        };
+        let vec3 = |c: [f32; 3]| {
+            format!(
+                "vec3f({}, {}, {})",
+                wgsl_f(c[0]),
+                wgsl_f(c[1]),
+                wgsl_f(c[2])
+            )
+        };
+        assert!(
+            wgsl.contains(&format!("return {};", vec3(DEPARTURE_ON_IT)))
+                || wgsl.contains("vec3f(0.42)")
+        );
+        assert!(wgsl.contains(&format!(
+            "mix({}, {}, t)",
+            vec3(DEPARTURE_UNDER[0]),
+            vec3(DEPARTURE_UNDER[1])
+        )));
+        assert!(wgsl.contains(&format!(
+            "mix({}, {}, t)",
+            vec3(DEPARTURE_OVER[0]),
+            vec3(DEPARTURE_OVER[1])
+        )));
+        // And the function agrees with its own ends and its floor.
+        assert_eq!(departure_colour(0.0), DEPARTURE_ON_IT);
+        assert_eq!(departure_colour(-DEPARTURE_FLOOR_M), DEPARTURE_UNDER[0]);
+        assert_eq!(departure_colour(DEPARTURE_FLOOR_M), DEPARTURE_OVER[0]);
+        let same = |got: [f32; 3], want: [f32; 3]| {
+            assert!(
+                (0..3).all(|k| (got[k] - want[k]).abs() < 1e-6),
+                "{got:?} vs {want:?}"
+            );
+        };
+        same(departure_colour(-1e9), DEPARTURE_UNDER[1]);
+        same(departure_colour(1e9), DEPARTURE_OVER[1]);
+        // A decade is one step of the ramp, so ten times the floor is one
+        // step of the way along it — whatever the number of steps.
+        let step = f64::from(DEPARTURE_DECADES) as f32;
+        let one = departure_colour(10.0 * DEPARTURE_FLOOR_M);
+        let want = DEPARTURE_OVER[0][0] + (DEPARTURE_OVER[1][0] - DEPARTURE_OVER[0][0]) / step;
+        assert!((one[0] - want).abs() < 1e-5, "{one:?}");
     }
 
     /// **Lit, the real picture; off, the imagery as sampled**; every other
