@@ -3,6 +3,7 @@
 // Copyright (c) lapoule.dev
 
 import Base from '../layouts/Base.astro';
+import { version } from '../lib/version';
 
 const sse = `sse = (geometricError * viewportHeight)
       / (distanceToCamera * 2 * tan(fovY / 2))`;
@@ -13,11 +14,15 @@ const support = [
   ['tileset.json 1.0 and 1.1', 'Supported, with refinement inheritance and transforms composed in f64.'],
   ['External tilesets', 'Supported: grafted into the same tile arena at load time.'],
   ['Box, region and sphere volumes', 'Supported.'],
-  ['glb content (1.1)', 'Supported, with JPEG and PNG textures.'],
+  ['glb content (1.1)', 'Supported.'],
+  ['Textures', 'PNG, JPEG and WebP; KTX2 in UASTC, BC7 or ASTC 4×4. KTX2 in ETC1S is refused by name and the tile is still drawn.'],
   ['b3dm (1.0)', 'Supported, relative-to-centre offset composed.'],
   ['Implicit tiling', 'Parsed; subtree decoding and implicit traversal are not implemented.'],
-  ['glTF mesh compression', 'Not yet. Meshopt is planned, built into the decoder and always on; other extensions are not scheduled.'],
-  ['i3dm, pnts, cmpt', 'Not supported: a typed unsupported-content error, never a panic.'],
+  ['Compressed geometry', 'Draco and quantized attributes (KHR_mesh_quantization) are read. Meshopt is not.'],
+  ['Point clouds', 'pnts tiles and glTF points are decoded and drawn, Draco-compressed ones included.'],
+  ['Gaussian splats', 'The glTF splat extension, SPZ compression included, is decoded and drawn. Colour that varies with the viewing direction (the higher spherical harmonics) is not evaluated. The extension is a draft.'],
+  ['glTF 2.1', 'Parts of the review draft: GLB version 3, new component types, node visibility and bounding volumes, external assets.'],
+  ['i3dm, cmpt', 'Not supported: a typed unsupported-content error, never a panic.'],
 ];
 
 const pitfalls = [
@@ -42,16 +47,18 @@ const pitfalls = [
   <h2>What Tuile supports today</h2>
 
   <table>
-    <thead><tr><th>Part of the standard</th><th>In Tuile v0.14.0</th></tr></thead>
+    <thead><tr><th>Part of the standard</th><th>In Tuile {version}</th></tr></thead>
     <tbody>
       {support.map(([a, b]) => (<tr><td>{a}</td><td>{b}</td></tr>))}
     </tbody>
   </table>
 
   <p>
-    3D Tiles content is drawn today by the offscreen snapshot of the wgpu backend; the
-    interactive viewers draw the terrain-and-imagery globe, which goes through the same
-    traversal and geometry server (see the end of this page).
+    A tileset is drawn over the globe by the viewer window and the terminal
+    (<code>--tileset-url &lt;address or file&gt;</code>), by the web page for the assets its
+    <code>tilesets</code> option offers, and by a <a href="/scenes">scene</a>’s tileset
+    layers. An offscreen snapshot draws one alone. Imagery is not draped over a tileset:
+    where one replaces the ground, it is drawn with its own textures.
   </p>
 
   <h2>The tile tree</h2>
@@ -100,16 +107,11 @@ const pitfalls = [
   </p>
 
   <p>
-    The glTF payload may itself be compressed — mesh compression, a compact vertex encoding,
-    or a supercompressed texture format. A conforming client has to decode those at the
-    edge, where the geometry is consumed; carried as glb, they survive every hop before it.
-    Tuile reads none of them yet: support for the compact vertex encoding is planned inside
-    the core's decoder, in pure Rust.
-  </p>
-
-  <p>
-    Instanced models, point clouds and composite tiles are out of scope for now. They
-    return a typed unsupported-content error — not a panic.
+    The glTF payload may itself be compressed: mesh compression, a compact vertex encoding,
+    or a supercompressed texture format. A client has to decode those where the geometry is
+    consumed; carried as glb, they survive every hop before it. The table above says which
+    Tuile reads. A compression it does not read, required by the file, is a typed error, not
+    a panic.
   </p>
 
   <h2>Coordinates</h2>

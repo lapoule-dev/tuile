@@ -5,8 +5,8 @@
 
 The project's marketing and documentation site: Astro, built statically, with
 the workspace's rustdoc served alongside it. It is published at
-<https://tuile.lapoule.dev>, the API reference under
-<https://tuile.lapoule.dev/docs>.
+<https://docs.tuile.io> (and, until a marketing page replaces it, at
+<https://tuile.io>), the API reference under `/docs`.
 
 It is a single-page application in the sense that matters — `ClientRouter`
 (Astro's view transitions) intercepts in-site navigation, so moving between
@@ -28,6 +28,7 @@ floor; `engines` in `package.json` says so).
 | `npm run build` | Static build into `dist/`. |
 | `npm run preview` | Serve `dist/` locally on <http://localhost:4321>. |
 | `npm run build:all` | `docs:api` then `build`, in that order. |
+| `npm run check:links` | Every internal link and anchor of the built pages, and every documented crate, resolves in `dist/`. Needs `build:all` first. |
 | `npm run deploy` | Publish `dist/` (see *Publishing* below). |
 
 The usual first run:
@@ -44,11 +45,11 @@ npm run preview           # http://localhost:4321
 ## How the Rust API documentation is wired
 
 Not every crate of the workspace is documented here: `scripts/rustdoc.mjs`
-holds the list — twenty-eight libraries and two programs — and
-`src/pages/docs/index.astro` groups the same names under headings. The crates
+reads the list from `scripts/documented.json`, which `src/pages/docs/index.astro`
+and `scripts/check-links.mjs` read too. The crates
 that record and replay camera paths, the ones that drive a render farm, their
 tools and most examples are held back for a later publication. Adding a crate
-means adding it to both files.
+means adding it to that file.
 
 The script clears `target/doc` (under `$CARGO_TARGET_DIR` when that is set), because rustdoc's search index and crate
 switcher remember every crate ever documented there, runs `cargo doc --no-deps`
@@ -72,7 +73,7 @@ directory is read by Astro's build when it copies `public/`. Re-staging after a
 build without rebuilding will not reach `dist/`. `npm run build:all` gets the
 order right.
 
-The generated tree is about 45 MB in some 1,700 files and is gitignored (`public/docs/api/`), along
+The generated tree is gitignored (`public/docs/api/`), along
 with `dist/`, `node_modules/` and `.astro/`. A fresh checkout therefore starts
 with the API links returning 404, and the API page says so on the page itself
 rather than pretending otherwise.
@@ -86,7 +87,7 @@ The build is a folder of files, so publishing is uploading `dist/`.
 ```bash
 npm run build:all
 CLOUDFLARE_ACCOUNT_ID=<the account that owns the zone> \
-  wrangler deploy --domain tuile.lapoule.dev      # what `npm run deploy` runs
+  npm run deploy
 ```
 
 Two settings in that file carry behaviour. `html_handling =
@@ -101,9 +102,9 @@ The platform caps a deployment's file count and each file's size (25 MiB). The
 rustdoc tree is nearly all of the count; `wrangler deploy` prints it, and
 refuses outright past the cap rather than publishing part of a tree.
 
-Nothing publishes the site automatically: no CI workflow deploys it, and a
-merge to `main` changes nothing online. Publishing is the `wrangler deploy`
-above, run by hand by someone logged in to the account that owns the zone.
+Nothing publishes the site automatically: `.github/workflows/site.yml` builds it
+completely and checks its links, and does not deploy. A merge to `main` changes
+nothing online. Publishing is the `npm run deploy` above, run by hand by someone logged in to the account that owns the zone.
 
 ## Layout
 
@@ -116,12 +117,15 @@ site/
 │   ├── layouts/Base.astro  # shell, nav, ClientRouter, footer
 │   ├── pages/
 │   │   ├── index.astro             /                what Tuile is and why
+│   │   ├── scenes.astro            /scenes          the scene document
+│   │   ├── scene-support.astro     /scene-support   players × constructs
 │   │   ├── architecture.astro      /architecture    crates, seams, rules
 │   │   ├── 3d-tiles.astro          /3d-tiles        the standard, condensed
 │   │   ├── roadmap.astro           /roadmap         milestones and criteria
 │   │   ├── getting-started.astro   /getting-started the real cargo commands
 │   │   ├── docs/index.astro        /docs            rustdoc entry point
 │   │   └── 404.astro
+│   ├── lib/                # version, crates and support matrix, read from the repository
 │   └── styles/global.css   # every colour is a token; dark via prefers-color-scheme
 └── public/docs/api/        # generated, gitignored
 ```
@@ -139,6 +143,9 @@ negotiable:
    name, as it does every other, and says nothing more about them.
 2. **SPDX headers** on every source file: `MIT OR Apache-2.0`, copyright
    lapoule.dev.
+
+The version, the crate list and the support matrix are read from the repository
+at build time (`src/lib/`): do not type them in a page.
 
 The content is written from `docs/00-vision.md`, `docs/01-architecture.md`,
 `docs/02-3d-tiles-primer.md`, `docs/03-roadmap.md` and the per-crate specs. When

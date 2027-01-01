@@ -5,6 +5,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Base from '../../layouts/Base.astro';
+import documented from '../../../scripts/documented.json';
 
 // Where `scripts/rustdoc.mjs` staged the generated HTML. This page is rendered
 // at build time (and by the development server), both started from `site/`, so
@@ -13,48 +14,15 @@ import Base from '../../layouts/Base.astro';
 const staged = join(process.cwd(), 'public', 'docs', 'api');
 const stage = existsSync(join(staged, 'crates.js')) ? staged : undefined;
 
-// The crates the site documents, under the heading each belongs to. The
-// selection itself lives in `scripts/rustdoc.mjs`; a crate staged there and
-// absent here still shows, under the last heading, rather than disappearing.
+// The crates the site documents, under the heading each belongs to, from the
+// list `scripts/rustdoc.mjs` builds. A crate staged and absent there still
+// shows, under the last heading, rather than disappearing.
+const name = (n: string) => n.replaceAll('-', '_');
 const groups: [string, string[]][] = [
-  ['Core and formats', ['tuile_core', 'tuile_b3dm', 'tuile_terrain', 'tuile_pack']],
-  [
-    'Sources and storage',
-    [
-      'tuile_native_fetchers',
-      'tuile_web',
-      'tuile_storage_foyer',
-      'tuile_tile_server',
-      'tuile_repository',
-      'tuile_bing',
-      'tuile_cesium_ion',
-    ],
-  ],
-  [
-    'Scene and rendering',
-    [
-      'tuile_planetary',
-      'tuile_camera',
-      'tuile_ui',
-      'tuile_atmosphere',
-      'tuile_overlay',
-      'tuile_radiometry',
-      'tuile_wgpu',
-    ],
-  ],
-  ['Viewers', ['tuile_viewer', 'tuile_wgpu_viewer']],
-  [
-    'Film',
-    [
-      'tuile_bake',
-      'tuile_film',
-      'tuile_film_gpu',
-      'tuile_film_native',
-      'tuile_mp4',
-    ],
-  ],
-  ['Integrations', ['tuile_usd', 'tuile_hydra', 'tuile_metrics']],
-  ['Programs', ['tuile_film_render', 'tuile_pack_api']],
+  ...Object.entries(documented.libraries).map(
+    ([title, crates]) => [title, crates.map(name)] as [string, string[]],
+  ),
+  ['Programs', documented.programs.map(([, bin]) => name(bin))],
 ];
 
 const known = groups.flatMap(([, crates]) => crates);
@@ -124,9 +92,12 @@ const sections = [
 
   <ul>
     <li>
+      <code>tuile_scene</code> — the <a href="/scenes">scene document</a>: its model, its
+      refusals and its compiled form.
+    </li>
+    <li>
       <code>tuile_core::protocol</code> — the message types and the
-      <code>GeometryStream</code> trait. If you read one module, read this one: the shape of
-      the whole project is in it.
+      <code>GeometryStream</code> trait. The shape of the engine is in it.
     </li>
     <li>
       <code>tuile_core::traversal</code> — screen-space error, culling, refinement, and the
@@ -173,8 +144,8 @@ const sections = [
   </p>
 
   <p class="note">
-    The generated tree is around 45 MB and is <strong>gitignored</strong>. Regenerating it
-    costs a couple of minutes of cold compilation and seconds thereafter. It is not part of
+    The generated tree is <strong>gitignored</strong>. Regenerating it costs several minutes
+    of cold compilation. It is not part of
     <code>npm run build</code>, so editing a page does not pay for a documentation build;
     <code>npm run build:all</code> runs both in order.
   </p>

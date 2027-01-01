@@ -3,6 +3,8 @@
 // Copyright (c) lapoule.dev
 
 import Base from '../layouts/Base.astro';
+import { version } from '../lib/version';
+import { crates } from '../lib/workspace';
 
 const traits = `/// Abstract I/O: the core does not know where the bytes come from.
 pub trait TileFetcher: Send + Sync {
@@ -33,8 +35,8 @@ pub trait GeometryStream: Send {
     fn poll_message(&mut self, cx: &mut Context<'_>) -> Poll<Option<ServerMessage>>;
 }
 
-// ClientMessage : ViewerState | Ack { bytes } | Discarded | Retarget
-//                 | Pressure | Thermal | ReleaseBeyond | Ahead
+// ClientMessage : ViewerState | Ack { bytes } | Discarded | Compressed
+//                 | Pressure | Thermal | Retarget | ReleaseBeyond | Ahead | …
 // ServerMessage : Select { draw, plan, … } | Content | Cancel | Evict
 //                 | Error | Priming`;
 
@@ -51,14 +53,15 @@ Budget::decide ── pure and deterministic: what to load, deliver, draw and
    ├──► Select  ──► the consumer draws: new before old, never a gap
    └──► Evict   ──► released after the draw that stops using it`;
 
-const rules = `tuile-budget    → thiserror                       (pure, deterministic, zero I/O)
+const rules = `tuile-budget    → small utility crates only       (pure, deterministic, zero I/O)
 tuile-ground    → thiserror, glam (f64), libm     (pure, deterministic, zero I/O)
 tuile-b3dm      → serde_json, thiserror           (pure codec, zero I/O)
-tuile-core      → tuile-budget, tuile-b3dm, serde, glam (f64), gltf, image, texcomp,
-                  async traits — and NO runtime (tokio only behind the
+tuile-core      → tuile-budget, tuile-b3dm, tuile-pnts, tuile-spz, tuile-overlay,
+                  serde, glam (f64), gltf, image, texcomp, async traits — and NO runtime (tokio only behind the
                   optional native feature "rt-tokio")
 tuile-terrain, tuile-planetary, tuile-camera, tuile-atmosphere
                 → tuile-core                      (render-agnostic, wasm-clean)
+tuile-scene     → the core's types, no renderer, no runtime, no I/O
 tuile-wgpu      → tuile-core, wgpu, texcomp
 tuile-viewer    → tuile-wgpu, tuile-planetary, winit; native fetchers or
                   the browser transport, per target
@@ -67,67 +70,34 @@ tuile-hydra     → tuile-core, tuile-bake — a C ABI and nothing else
 forbidden in tuile-core: any renderer, any HTTP framework, an unconditional
 async runtime, std::fs on production paths (tests excepted)`;
 
-type Item = [string, string] | [string, string, 'review'];
-
-const crates: { group: string; items: Item[] }[] = [
-  {
-    group: 'The standard and the globe',
-    items: [
-      ['tuile-core', 'Tileset parsing, screen-space-error traversal, content decoding, the graphics budget, the geometry server and the streaming protocol. Render-agnostic, wasm-clean.'],
-      ['tuile-budget', 'The graphics budget: what is loaded, uploaded, drawn and evicted, decided by one pure, deterministic step. Re-exported by tuile-core, wasm-clean.'],
-      ['tuile-ground', 'The authoritative ground: one deterministic terrain contract — pluggable frames, versioned tiles, ordered edits, water, batched queries — that a simulation steps on and a renderer draws. wasm-clean.'],
-      ['tuile-b3dm', 'The legacy 3D Tiles 1.0 batched-model container: parse and encode, zero I/O.'],
-      ['tuile-terrain', 'Quantized-mesh decoding and encoding, geographic tiling, a heightfield source, terrain from any layer.json URL.'],
-      ['tuile-planetary', 'Terrain × imagery assembled into one tile tree and one loader, backend-agnostic.'],
-      ['tuile-camera', 'Globe camera and input controller producing the core view states. Knows no renderer.'],
-      ['tuile-atmosphere', 'Sun position, aerial perspective and sky for a rendered globe — renderer-agnostic.'],
-      ['tuile-ui', 'On-screen navigation controls (compass, tilt, zoom) with no renderer dependency.'],
-      ['tuile-overlay', 'Geometry an application hands a renderer to draw in the world, and how it meets the ground.'],
-    ],
-  },
-  {
-    group: 'Rendering and applications',
-    items: [
-      ['tuile-wgpu', 'The reference render backend: native, WebGPU and WebGL2; the budget’s executor; draws into a frame a host owns.'],
-      ['tuile-viewer', 'The interactive viewer as a library — window, camera, controls, steering — over any terrain and imagery source; desktop, iOS, Android and web shells.'],
-      ['tuile-viewer-bundle', 'Packages the viewer as a macOS application and writes the phone builds’ resources.'],
-      ['tuile-bevy', 'The globe inside a Rust game engine, drawn by tuile-wgpu on the engine’s own device and targets.', 'review'],
-    ],
-  },
-  {
-    group: 'Transport and storage',
-    items: [
-      ['tuile-native-fetchers', 'Pooled HTTP client plus browser-style disk and memory caching, implementing the core fetch seams.'],
-      ['tuile-web', 'Browser transport: fetch, and the streaming protocol over postMessage between a page and its worker.'],
-      ['tuile-storage-foyer', 'Hybrid memory-and-disk content store, native only.'],
-      ['tuile-tile-server', 'The source-tile store: tiles kept once in PMTiles archives per zone and per layer on object storage.'],
-      ['tuile-repository', 'Repositories over the buckets that hold packs, camera paths and tiles, and their read API as a function from request to reply.'],
-      ['tuile-pack-api', 'A native, read-only HTTP host of that API.'],
-      ['tuile-metrics', 'Publishes the core counters on a metrics endpoint.'],
-    ],
-  },
-  {
-    group: 'Films',
-    items: [
-      ['tuile-tape', 'Records a camera path and flies it again, exactly.'],
-      ['tuile-bake', 'Resolves a frame range into tiles once, on a machine with time, and freezes the result into a pack.'],
-      ['tuile-pack', 'The pre-baked scene container — a flat binary structure with compressed payloads.'],
-      ['tuile-film', 'A baked film read frame by frame — no GPU, no I/O.'],
-      ['tuile-film-gpu', 'A film on wgpu: one visibility raster, everything else in compute.'],
-      ['tuile-film-native', 'Renders a film natively to an mp4.'],
-      ['tuile-radiometry', 'Brings imagery tiles to one another’s light.'],
-      ['tuile-mp4', 'H.264 samples into an mp4, in memory.'],
-      ['tuile-farm', 'A render farm’s object storage: ranged reads, multipart writes, film assembly.'],
-    ],
-  },
-  {
-    group: 'OpenUSD',
-    items: [
-      ['tuile-usd', 'A recorded camera path and a globe prim, as a USD stage written in pure Rust.'],
-      ['tuile-hydra', 'A C ABI over the geometry server, consumed by the Hydra plugin under integrations/.'],
-    ],
-  },
+// Which heading each crate belongs under. Names and descriptions come from the
+// manifests; a crate named nowhere here is listed under the last heading.
+const groups: [string, string[]][] = [
+  ['The standard and the globe', ['tuile-core', 'tuile-budget', 'tuile-ground', 'tuile-b3dm', 'tuile-pnts', 'tuile-spz', 'tuile-terrain', 'tuile-simplify', 'tuile-planetary', 'tuile-camera', 'tuile-atmosphere', 'tuile-sea', 'tuile-ui', 'tuile-overlay']],
+  ['The scene document', ['tuile-scene', 'tuile-scene-web', 'tuile-scene-python', 'tuile-module', 'tuile-extension']],
+  ['Rendering and applications', ['tuile-wgpu', 'tuile-viewer', 'tuile-terminal', 'tuile-bevy', 'tuile-viewer-bundle']],
+  ['Map sources, transport and storage', ['tuile-catalogue', 'tuile-catalogue-sources', 'tuile-datasets', 'tuile-server', 'tuile-native-fetchers', 'tuile-web', 'tuile-storage-foyer', 'tuile-tile-server', 'tuile-repository', 'tuile-pack-api', 'tuile-raster', 'tuile-raster-bake', 'tuile-geoid']],
+  ['Films', ['tuile-tape', 'tuile-bake', 'tuile-pack', 'tuile-film', 'tuile-film-gpu', 'tuile-film-render', 'tuile-film-native', 'tuile-film-web', 'tuile-durable', 'tuile-film-durable', 'tuile-radiometry', 'tuile-mp4', 'tuile-farm']],
+  ['OpenUSD', ['tuile-usd', 'tuile-hydra']],
+  ['Instruments', ['tuile-record', 'tuile-telemetry', 'tuile-metrics', 'tuile-bench', 'tuile-bench-run', 'tuile-bench-history', 'tuile-bench-page', 'tuile-budget-sim', 'tuile-forecast-bench', 'tuile-air-calibration', 'tuile-star-catalogue', 'tuile-tests', 'tuile-budget-fixtures', 'tuile-terrain-fixtures']],
 ];
+
+// The connectors have their own paragraph; one description is reworded so that
+// it names no outside product.
+const connectors = ['tuile-bing', 'tuile-cesium-ion'];
+const reworded: Record<string, string> = {
+  'tuile-metrics': 'Publishes the core’s counters on a metrics endpoint.',
+  'tuile-bevy': 'The globe inside a Rust game engine, drawn by tuile-wgpu on the engine’s own device and targets.',
+};
+
+const named = new Set([...groups.flatMap(([, names]) => names), ...connectors]);
+const listed = [
+  ...groups.map(([group, names]) => ({
+    group,
+    items: names.flatMap((n) => crates.filter((c) => c.name === n)),
+  })),
+  { group: 'Others', items: crates.filter((c) => !named.has(c.name)) },
+].filter((g) => g.items.length > 0);
 ---
 
 <Base
@@ -140,21 +110,19 @@ const crates: { group: string; items: Item[] }[] = [
   <h2>The workspace</h2>
 
   <p>
-    A Cargo workspace of small crates with one shared dependency table, so the graph builds
-    exactly one copy of the maths type, one error type, one runtime. Thirty-one crates are
-    on <code>main</code> at v0.14.0; one more is <span class="tag review">in review</span>.
+    A Cargo workspace of small crates with one shared dependency table. At {version} it
+    holds {crates.length} crates under <code>crates/</code>, each listed here with the
+    description its manifest gives, and a handful of examples.
   </p>
 
-  {crates.map((g) => (
+  {listed.map((g) => (
     <>
       <h3>{g.group}</h3>
       <ul class="crate-list">
-        {g.items.map(([name, what, state]) => (
+        {g.items.map(({ name, what }) => (
           <li>
             <span class="name">{name}</span>
-            <span class="what">
-              {what} {state === 'review' && <span class="tag review">in review</span>}
-            </span>
+            <span class="what">{reworded[name] ?? what}</span>
           </li>
         ))}
       </ul>
@@ -176,7 +144,7 @@ const crates: { group: string; items: Item[] }[] = [
   <p>
     <code>packages/tuile-viewer</code> is the ES module a web page imports: the viewer in
     WebAssembly, its geometry server in a Web Worker. <code>examples/</code> holds the
-    desktop viewer binary, the heightfield server, a catalog proxy that keeps a connector's
+    viewer and terminal binaries, a game-engine viewer, the heightfield server, a catalog proxy that keeps a connector's
     token off the client, and headless harnesses for bulk frames, cache warming and probing
     what a traversal selects. <code>integrations/</code> holds the C++ Hydra plugin and the
     images and job scripts around it. GPU texture compression lives in a sibling repository,
@@ -267,7 +235,8 @@ const crates: { group: string; items: Item[] }[] = [
     Traversal and budget are pure functions of their inputs — tree, views, residency,
     arrivals, platform signals — with no I/O and no clock inside. That is the property that
     makes them testable, portable and replayable: the same inputs give the same decisions,
-    bit for bit, and CI simulates the budget on every change.
+    bit for bit. A simulation of the budget runs in CI on every push to the main branch
+    and on demand, not on pull requests.
   </p>
 
   <h2>Compression is the client's choice</h2>
@@ -310,25 +279,24 @@ const crates: { group: string; items: Item[] }[] = [
     <li>Build the view matrix relative to that same origin.</li>
   </ol>
 
-  <h2>The network middleware</h2>
+  <h2>The network middleware (planned)</h2>
 
   <p class="note">
-    <strong>Status, plainly.</strong> The network server — a socket binding of the
-    protocol, and a static server for tilesets — is specified in the repository's design
-    documents, and the protocol it would carry lives in <code>tuile-core</code>, but
-    <strong>no such server is in the workspace</strong>. What serves today is narrower: the
-    source-tile store and its read API, used by the film pipeline; a heightfield served as
-    terrain and imagery; and a proxy that keeps a connector's token off the client. The
+    <strong>Not built.</strong> No binary in the workspace serves 3D Tiles or the geometry
+    stream over a network. <code>tuile-server</code> exists and is something narrower: a
+    server of a catalogue of map sources, its storage on files and buckets, with no
+    network code. What does speak HTTP today is the read API of the film stores
+    (<code>tuile-pack-api</code>), a render service for films, the heightfield example, and
+    a proxy that keeps a connector’s token off the client. The
     <a href="/roadmap">roadmap</a> says where it sits.
   </p>
 
   <p>
-    When it lands, the shape is already decided: one service written once against the
-    storage and cache traits, with the HTTP framework and the edge runtime as thin adapters
-    over it, rather than two forks of the same routes. Static responses carry a
-    content-hash entity tag and immutable cache headers, because a tile is immutable by
-    construction. The design rule for that mode is short — the server does nothing a content
-    delivery network could do, except when there is no content delivery network.
+    The intended shape: one service written once against the storage and cache traits,
+    with the HTTP framework and the edge runtime as thin adapters over it. Static
+    responses would carry a content-hash entity tag and immutable cache headers, because a
+    tile is immutable by construction. The design rule is short: the server does nothing a
+    content delivery network could do, except when there is none.
   </p>
 
   <p class="next">Next → <a href="/3d-tiles">What 3D Tiles actually is</a></p>

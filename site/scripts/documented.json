@@ -1,0 +1,73 @@
+{
+  "libraries": {
+    "Scenes": [
+      "tuile-scene",
+      "tuile-module",
+      "tuile-extension"
+    ],
+    "Core and formats": [
+      "tuile-core",
+      "tuile-budget",
+      "tuile-ground",
+      "tuile-b3dm",
+      "tuile-pnts",
+      "tuile-spz",
+      "tuile-terrain",
+      "tuile-simplify",
+      "tuile-pack"
+    ],
+    "Sources and storage": [
+      "tuile-catalogue",
+      "tuile-catalogue-sources",
+      "tuile-datasets",
+      "tuile-server",
+      "tuile-geoid",
+      "tuile-native-fetchers",
+      "tuile-web",
+      "tuile-storage-foyer",
+      "tuile-tile-server",
+      "tuile-repository",
+      "tuile-bing",
+      "tuile-cesium-ion"
+    ],
+    "Globe and rendering": [
+      "tuile-planetary",
+      "tuile-camera",
+      "tuile-ui",
+      "tuile-atmosphere",
+      "tuile-sea",
+      "tuile-overlay",
+      "tuile-radiometry",
+      "tuile-wgpu"
+    ],
+    "Viewers": [
+      "tuile-viewer",
+      "tuile-wgpu-viewer",
+      "tuile-terminal",
+      "tuile-bevy"
+    ],
+    "Film": [
+      "tuile-bake",
+      "tuile-film",
+      "tuile-film-gpu",
+      "tuile-film-native",
+      "tuile-mp4"
+    ],
+    "Integrations": [
+      "tuile-usd",
+      "tuile-hydra",
+      "tuile-metrics",
+      "tuile-telemetry"
+    ]
+  },
+  "programs": [
+    [
+      "tuile-film-native",
+      "tuile-film-render"
+    ],
+    [
+      "tuile-pack-api",
+      "tuile-pack-api"
+    ]
+  ]
+}

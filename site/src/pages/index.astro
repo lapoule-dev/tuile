@@ -3,17 +3,19 @@
 // Copyright (c) lapoule.dev
 
 import Base from '../layouts/Base.astro';
+import { version } from '../lib/version';
 ---
 
 <Base
   title="Tuile — an OGC 3D Tiles and globe engine in Rust"
   description="Tuile is an open-source Rust workspace built on the OGC 3D Tiles Community Standard: a render-agnostic core that compiles to WebAssembly, a terrain-and-imagery globe, a wgpu renderer, viewers on desktop, phone and browser, films, and OpenUSD rendering."
-  kicker="OGC 3D Tiles · Rust · v0.14.0 · MIT OR Apache-2.0"
+  kicker={`OGC 3D Tiles · Rust · ${version} · MIT OR Apache-2.0`}
   heading="One foundation for every way a globe is drawn."
-  lede="Tuile is a Cargo workspace built on the OGC 3D Tiles Community Standard. Its core holds the engine — parsing, screen-space-error traversal, a graphics budget, decoding — and knows nothing about renderers, HTTP frameworks or async runtimes. A window, a phone, a browser tab, a game engine, a film and an offline renderer are all bindings of the same core."
+  lede="Tuile is a Cargo workspace built on the OGC 3D Tiles Community Standard. Its core holds the engine — parsing, screen-space-error traversal, a graphics budget, decoding — and knows nothing about renderers, HTTP frameworks or async runtimes. A window, a phone, a browser tab, a terminal, a game engine, a film and an offline renderer are all bindings of the same core, and one scene document tells them what to show."
 >
   <div class="cta">
-    <a class="solid" href="/getting-started">Getting started</a>
+    <a class="solid" href="/scenes">Write a scene</a>
+    <a href="/getting-started">Getting started</a>
     <a href="/architecture">Architecture</a>
     <a href="/docs">API reference</a>
     <a href="https://github.com/lapoule-dev/tuile" rel="noopener">Source</a>
@@ -47,8 +49,19 @@ import Base from '../layouts/Base.astro';
   <p>
     The other hole is serving. There is no lightweight dynamic server for 3D Tiles — one
     binary, several sources, a cache you can swap or remove. That server is designed and
-    its seams are kept open, but it is <strong>not built yet</strong>; the
-    <a href="/roadmap">roadmap</a> says where it stands.
+    its seams are kept open, but it is <strong>not built yet</strong>: no binary serves
+    tilesets or streams geometry over a network. The <a href="/roadmap">roadmap</a> says
+    where it stands.
+  </p>
+
+  <h2>Start with a scene</h2>
+
+  <p>
+    The part you write is a <a href="/scenes">scene document</a>: a YAML or JSON file that
+    says when it is, where the camera is, what is on the globe and what the sky does. The
+    viewer window, the terminal, a web page and a film read the same file. None of them
+    takes the whole language yet; each refuses what it cannot do, with few exceptions,
+    and the <a href="/scene-support">support matrix</a> says which.
   </p>
 
   <h2>What is in the box</h2>
@@ -56,74 +69,40 @@ import Base from '../layouts/Base.astro';
   <div class="grid">
     <div>
       <span class="name">tuile-core</span>
-      <p>
-        3D Tiles 1.0 and 1.1 parsing with external tilesets, glb and b3dm decoding,
-        screen-space-error traversal, a deterministic graphics budget, and the geometry
-        server. No renderer, no async runtime, no HTTP client. Compiles to
-        <code>wasm32-unknown-unknown</code>, and CI enforces it.
-      </p>
+      <p>3D Tiles 1.0 and 1.1 parsing with external tilesets; glb, b3dm and pnts decoding; screen-space-error traversal, a deterministic graphics budget, and the geometry server. No renderer, no HTTP client by default, no async runtime unless a host asks for its optional one. Compiles to <code>wasm32-unknown-unknown</code>, checked on every pull request.</p>
     </div>
     <div>
       <span class="name">GeometryStream</span>
-      <p>
-        The streaming protocol as a core trait, not a network API. The geometry server runs
-        in-process, or in a browser worker behind <code>postMessage</code>; the renderer
-        cannot tell them apart.
-      </p>
+      <p>The streaming protocol as a core trait, not a network API. The geometry server runs in-process, or in a browser worker behind <code>postMessage</code>; the renderer is written against the trait.</p>
     </div>
     <div>
       <span class="name">The globe</span>
-      <p>
-        Quantized-mesh terrain draped with raster imagery, walked by the same traversal as
-        3D Tiles. Sources from connectors, from any <code>layer.json</code> and XYZ template,
-        or from a heightfield of your own served over plain HTTP — no token required.
-      </p>
+      <p>Quantized-mesh terrain draped with raster imagery, walked by the same traversal as 3D Tiles. Sources from connectors, from any <code>layer.json</code> and XYZ template, from a catalogue of map sources, or from a heightfield of your own served over plain HTTP, with no token.</p>
     </div>
     <div>
       <span class="name">tuile-wgpu</span>
-      <p>
-        The reference renderer on wgpu 30: Metal, Vulkan, OpenGL ES, WebGPU and WebGL2. It
-        executes the budget's plan, never leaves the ground black, and can draw into a frame
-        that a host engine owns — its device, colour and depth.
-      </p>
+      <p>The reference renderer: Metal, Vulkan, OpenGL ES, WebGPU and WebGL2. It executes the budget’s plan, is built so that ground is never left black, and can draw into a frame a host engine owns. A physical sky with sun, moon and stars, and an optional procedural sea.</p>
     </div>
     <div>
       <span class="name">Viewers</span>
-      <p>
-        One application, four shells: desktop (with a macOS application bundle), iOS,
-        Android, and the browser as an ES module — WebGPU, or WebGL2 where there is none,
-        its geometry server in a Web Worker.
-      </p>
-    </div>
-    <div>
-      <span class="name">Compressed imagery</span>
-      <p>
-        Imagery held on the GPU as BC7 or ASTC blocks — a quarter of the memory — encoded on
-        the GPU, in the page's workers, or transcoded from stored KTX2. The client's choice,
-        off by default; anything that cannot be encoded stays RGBA8.
-      </p>
+      <p>One application: desktop (with a macOS bundle), iOS, Android, the browser as an ES module (WebGPU, or WebGL2 where there is none, its geometry server in a Web Worker), and a terminal. <code>tuile-bevy</code> puts the same globe inside a Rust game engine, native and web.</p>
     </div>
     <div>
       <span class="name">Films</span>
-      <p>
-        Record a flight, bake its tiles once, render it frame-exact on a laptop or on a farm
-        of GPUs — with radiometric harmonisation of the imagery and a physical sky. One
-        render mode among the others.
-      </p>
+      <p>From a recorded flight or a scene file: bake the tiles once, render frame-exact, in parts that resume. H.264, AV1, stereo and spatial video.</p>
     </div>
     <div>
       <span class="name">OpenUSD</span>
-      <p>
-        A recorded camera path written as a USD stage in pure Rust, and a Hydra plugin over
-        a C ABI that streams terrain and imagery into whichever Hydra renderer draws it.
-      </p>
+      <p>A recorded camera path written as a USD stage in pure Rust, and a Hydra plugin over a C ABI that streams terrain and imagery into whichever Hydra renderer draws it.</p>
+    </div>
+    <div>
+      <span class="name">Compressed imagery</span>
+      <p>Imagery held on the GPU as BC7 or ASTC blocks, a quarter of the memory. The client’s choice, off by default; anything that cannot be encoded stays RGBA8.</p>
     </div>
   </div>
 
   <p>
-    In review: <code>tuile-bevy</code>, the globe inside a Rust game engine, drawn by
-    <code>tuile-wgpu</code> on the engine's own device and targets. The full list, with what is
-    shipped and what is not, is on the <a href="/architecture">architecture</a> page.
+    The full list of crates is on the <a href="/architecture">architecture</a> page.
   </p>
 
   <h2>The rules it is built under</h2>
@@ -135,14 +114,14 @@ import Base from '../layouts/Base.astro';
 
   <ol class="rule-list">
     <li>
-      <strong>The core depends on no backend.</strong> No renderer, no async runtime, no
-      HTTP framework, no filesystem on production paths. Input and output cross named
+      <strong>The core depends on no backend.</strong> No renderer, no HTTP framework, no
+      filesystem on production paths, and no async runtime of its own. Input and output cross named
       traits — <code>TileFetcher</code>, <code>ContentStore</code>,
       <code>GeometryStream</code>. Wanting to add a heavy dependency to the core is the
       signal that an abstraction is in the wrong place.
     </li>
     <li>
-      <strong>The core compiles to WebAssembly.</strong> Checked on every change. It is the
+      <strong>The core compiles to WebAssembly.</strong> Checked on every pull request. It is the
       cheapest possible proof that rule one still holds.
     </li>
     <li>
@@ -154,12 +133,15 @@ import Base from '../layouts/Base.astro';
     <li>
       <strong>Ground is never black.</strong> A soft, blurry or stale tile is always
       preferable to an absent one: a replacement is created and activated before what it
-      replaces is switched off, and there is no frame in between.
+      replaces is switched off. It is a rule the code is built for, not something a test
+      proves for every case.
     </li>
     <li>
-      <strong>What crosses a network is a standard format.</strong> Tilesets, glb,
-      quantized-mesh, image tiles — never a private wire format, so any conforming producer
-      can feed Tuile. The decoded form exists only in memory, on the consumer's side.
+      <strong>Data comes in standard formats.</strong> Tilesets, glb, quantized-mesh, image
+      tiles and tile archives, so any conforming producer can feed Tuile. Tuile has formats
+      of its own only between its own parts: the messages between a web page and its
+      worker, and the packs a film is baked into and read back from, over the network
+      included.
     </li>
     <li>
       <strong>The project defines itself by the standard.</strong> Not against any product.
@@ -176,8 +158,8 @@ import Base from '../layouts/Base.astro';
       own wgpu application or game engine without embedding a C++ engine.
     </li>
     <li>
-      Someone who needs the same globe on a desktop, a phone and a web page, from one
-      codebase, with the memory budget each device can afford.
+      Someone who needs the same globe on a desktop, a phone, a web page and a terminal,
+      from one codebase, with the memory budget each device can afford.
     </li>
     <li>
       Anyone who wants a flight over real ground rendered as a film, or in an OpenUSD
@@ -185,5 +167,5 @@ import Base from '../layouts/Base.astro';
     </li>
   </ul>
 
-  <p class="next">Next → <a href="/architecture">Architecture: the crates and the seams</a></p>
+  <p class="next">Next → <a href="/scenes">The scene document</a></p>
 </Base>
