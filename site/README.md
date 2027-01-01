@@ -125,7 +125,7 @@ It asks nothing of anyone but its own origin, and holds no credential.
 - The ground is the bare ellipsoid, written at build time
   (`scripts/globe-terrain.mjs`). It has no relief.
 - The imagery is NASA's Blue Marble with shaded relief and bathymetry, public
-  domain. Levels 0 to 3 are fetched at build time and ship with the site; the
+  domain. Levels 0 to 3 are kept in `imagery/` and ship with the site; the
   finer ones are passed on by the Worker, which answers 404 for what it cannot
   get, so the engine keeps drawing the level above.
 - The first picture is a disc baked from those tiles and carried inside the

@@ -48,10 +48,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(join(out, 'wasm'), { recursive: true });
 for (const file of files) await copyFile(join(viewer, file), join(out, file));
 await writeTerrain(join(out, 'relief'));
-const imagery = await writeImagery(
-  join(out, 'imagery'),
-  join(siteDir, 'node_modules', '.cache', 'coarse-imagery'),
-);
+const imagery = await writeImagery(join(out, 'imagery'), join(siteDir, 'imagery'));
 
 const poster = await writePoster(join(out, 'imagery'), join(out, 'poster.webp'));
 

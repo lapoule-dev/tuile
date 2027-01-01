@@ -2,8 +2,10 @@
 // Copyright (c) lapoule.dev
 
 // The coarse picture of the Earth that ships with the front page: the source's
-// own tiles, fetched at build time and served as files. Nothing is drawn or
-// recompressed here, and a build that cannot get them all fails.
+// own tiles, kept in `imagery/` as it served them. Nothing is drawn or
+// recompressed here. They are committed, so that a build asks nothing of the
+// source: it is a fixed public domain composite. A tile that is missing is
+// fetched and kept, and a build that cannot get it fails.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -24,19 +26,19 @@ async function fetched(address, tries = 4) {
   }
 }
 
-/** Writes `z/x/y.jpg` under `dir`, keeping under `cache` what was fetched. */
-export async function writeImagery(dir, cache) {
+/** Writes `z/x/y.jpg` under `dir`, from `kept` or else from the source. */
+export async function writeImagery(dir, kept) {
   const tiles = mercatorTiles(SHIPPED_IMAGERY);
   let bytes = 0;
   for (let from = 0; from < tiles.length; from += 8) {
     await Promise.all(
       tiles.slice(from, from + 8).map(async ([z, x, y]) => {
-        const kept = join(cache, `${z}-${x}-${y}.jpg`);
-        let tile = await readFile(kept).catch(() => undefined);
+        const held = join(kept, `${z}-${x}-${y}.jpg`);
+        let tile = await readFile(held).catch(() => undefined);
         if (!tile) {
           tile = await fetched(upstream(z, x, y));
-          await mkdir(cache, { recursive: true });
-          await writeFile(kept, tile);
+          await mkdir(kept, { recursive: true });
+          await writeFile(held, tile);
         }
         const file = join(dir, `${z}`, `${x}`, `${y}.jpg`);
         await mkdir(dirname(file), { recursive: true });
