@@ -8,7 +8,7 @@ that runs one execution per film and brings the film home.
 
 | Piece | Where | What |
 |---|---|---|
-| Job definitions | `integrations/film/infra/` (Pulumi, Python) | `tuile-film-oneoff` (L4, `europe-west1`: H.264, AV1) and `tuile-film-oneoff-spatial` (RTX PRO 6000, `europe-west4`: MV-HEVC). Command `tuile-film-produce`; image, identity and stores from config. One task, no retry, an hour at most (Cloud Run's limit for a task with a card): a longer film takes more tasks, or the same command again — a production resumes from the parts already in the store. |
+| Job definitions | declared outside this repository (Pulumi) | `tuile-film-oneoff` (L4, `europe-west1`: H.264, AV1) and `tuile-film-oneoff-spatial` (RTX PRO 6000, `europe-west4`: MV-HEVC). Command `tuile-film-produce`; image, identity and stores from config. One task, no retry, an hour at most (Cloud Run's limit for a task with a card): a longer film takes more tasks, or the same command again — a production resumes from the parts already in the store. |
 | Image | `integrations/film/Dockerfile` | `tuile-film-produce`, `-render`, `-serve` on Vulkan + NVENC. Tagged by commit. |
 | Launcher | `tuile-launch-job film` (`crates/tuile-farm`) | Puts the tape in the run's prefix (`renders/<run>/traj.mcap`, beside its manifest and receipt), starts an execution with the production's flags as its arguments, follows it, reads the receipt, downloads the film to `videos/` and opens it. |
 | Production | `tuile-film-produce` | Bakes, renders in parts, joins (H.264 or spatial), writes `--receipt`. |
@@ -24,9 +24,9 @@ jobs share none of them.
 # once, and whenever the image changes
 docker buildx build --builder <builder> -f integrations/film/Dockerfile \
   -t <registry>/film:<commit> --push .
-TUILE_GCP_PROJECT=… TUILE_FILM_IMAGE=<registry>/film:<commit> \
-TUILE_FILM_SERVICE_ACCOUNT=… TUILE_STORE_…=… TUILE_TILES_BUCKET=… \
-  integrations/film/infra/up.sh          # preview; --yes to apply
+# The jobs themselves are declared where the deployment is declared, which
+# is not this repository. What this repository holds is the image they run
+# and the launcher that starts an execution of them.
 
 # a film: the tape states its frames' instants
 tuile-film-timelapse sky.mcap place=0.14,42.94 height=4000 \
