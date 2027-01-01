@@ -213,12 +213,17 @@ fn expressions_beyond_keys() {
     let e = yaml("scene: 0\nlook:\n  contrast: { keys: [[0, 1]], ease: linear }\n");
     assert_eq!(e.path.pointer(), "/look/contrast");
     assert_eq!(e.kind, ErrorKind::NotAnExpression { count: 2 });
+    // `lerp` is read now; its arguments are named, not a list.
     let e = yaml("scene: 0\nlook:\n  contrast: { lerp: [1, 2, 0.5] }\n");
     assert_eq!(e.path.pointer(), "/look/contrast/lerp");
+    assert!(matches!(e.kind, ErrorKind::WrongType { .. }), "{e}");
+    // One the design has and this version does not.
+    let e = yaml("scene: 0\nlook:\n  contrast: { envelope: 1 }\n");
+    assert_eq!(e.path.pointer(), "/look/contrast/envelope");
     assert_eq!(
         e.kind,
         ErrorKind::OperatorNotInThisVersion {
-            name: "lerp".into()
+            name: "envelope".into()
         }
     );
     let e = yaml("scene: 0\nlook:\n  contrast: { wobble: 1 }\n");
@@ -481,12 +486,20 @@ fn a_pace_never_runs_backwards() {
     let e = scene("time:\n  pace: { keys: [[0, 0], [10, 600], [20, 300]] }\n");
     assert_eq!(e.path.pointer(), "/time/pace/keys/2/1");
     assert!(matches!(e.kind, ErrorKind::GoesBack { .. }), "{e}");
-    let e = scene("time:\n  pace: { lerp: [1, 2, 0.5] }\n");
-    assert_eq!(e.path.pointer(), "/time/pace/lerp");
+    // The clock reads `keys` alone: a pace that never runs backwards is
+    // read key by key, and the algebra has its own form elsewhere.
+    let e = scene("time:\n  pace: { envelope: 1 }\n");
+    assert_eq!(e.path.pointer(), "/time/pace/envelope");
     assert!(
         matches!(e.kind, ErrorKind::OperatorNotInThisVersion { .. }),
         "{e}"
     );
+    // The algebra has its own form where an expression is read; the clock
+    // reads `keys` alone, since a pace that never runs backwards is read
+    // key by key.
+    let e = scene("time:\n  pace: { mul: { of: 2, by: 1 } }\n");
+    assert_eq!(e.path.pointer(), "/time/pace/mul");
+    assert!(matches!(e.kind, ErrorKind::UnknownField { .. }), "{e}");
 }
 
 #[test]
@@ -755,4 +768,53 @@ fn a_picture_whose_counts_make_no_picture() {
     // named.
     let e = json(r#"{"scene":0,"picture":{"bitrate":12}}"#);
     assert_eq!(e.path.pointer(), "/picture/bitrate");
+}
+
+/// The algebra's operators, each refused where it makes no sense.
+#[test]
+fn the_algebra_refused_where_it_cannot_stand() {
+    // A sum of one is not a sum.
+    let e = json(r#"{"scene":0,"look":{"contrast":{"add":[1]}}}"#);
+    assert_eq!(e.path.pointer(), "/look/contrast/add");
+
+    // A share of the way is a share: outside nought to one it is not one.
+    let e = json(r#"{"scene":0,"look":{"contrast":{"lerp":{"from":1,"to":2,"by":1.5}}}}"#);
+    assert_eq!(e.path.pointer(), "/look/contrast/lerp/by");
+
+    // Where the language bounds a value it must be able to say what range
+    // an expression takes, and of a sum or a product it cannot.
+    for (body, at) in [
+        (
+            r#""atmosphere":{"use":"clear","clarity":{"add":[0.5,0.6]}}"#,
+            "/atmosphere/clarity/add",
+        ),
+        (
+            r#""atmosphere":{"use":"clear","clarity":{"mul":{"of":0.5,"by":4}}}"#,
+            "/atmosphere/clarity/mul",
+        ),
+    ] {
+        let e = json(&format!(r#"{{"scene":0,{body}}}"#));
+        assert_eq!(e.path.pointer(), at, "{body}");
+    }
+    // A lerp is between its ends, so a bounded value takes one: each end
+    // is held to the bound instead.
+    assert!(
+        from_json(r#"{"scene":0,"atmosphere":{"use":"clear","clarity":{"lerp":{"from":0.2,"to":0.9,"by":0.5}}}}"#)
+            .is_ok()
+    );
+    let e = json(
+        r#"{"scene":0,"atmosphere":{"use":"clear","clarity":{"lerp":{"from":0.2,"to":4,"by":0.5}}}}"#,
+    );
+    assert_eq!(e.path.pointer(), "/atmosphere/clarity/lerp/to");
+
+    // Where a place is read, the algebra is not read: it is said so, and
+    // where it IS read is named.
+    let e = json(
+        r#"{"scene":0,"camera":{"pose":{"eye":{"lerp":{"from":{"lon":0,"lat":0,"height_m":1},"to":{"lon":1,"lat":0,"height_m":1},"by":0.5}},"heading_deg":0,"pitch_deg":0}}}"#,
+    );
+    assert_eq!(e.path.pointer(), "/camera/pose/eye/lerp");
+    assert!(
+        matches!(e.kind, ErrorKind::OperatorNotHere { ref name, .. } if name == "lerp"),
+        "{e}"
+    );
 }

@@ -218,6 +218,22 @@ class Drawn(unittest.TestCase):
         }
         self.assertEqual(drawn(shot).digest, check(shot).digest)
 
+    def test_the_algebra_is_a_scene_the_engine_draws(self) -> None:
+        # A curve built from others: the pitch is a base plus a nodding
+        # motion, the field is interpolated between two angles.
+        shot: Document = {
+            "scene": 0,
+            "camera": {
+                "pose": {
+                    "eye": {"lon": 6.87, "lat": 45.92, "height_m": 2000},
+                    "heading_deg": {"add": [90, {"keys": [(0, -5), (10, 5)]}]},
+                    "pitch_deg": {"mul": {"of": {"keys": [(0, 1), (10, 2)]}, "by": 3}},
+                },
+                "field_deg": {"lerp": {"from": 50, "to": 42, "by": 0.5}},
+            },
+        }
+        self.assertEqual(drawn(shot).digest, check(shot).digest)
+
     def test_the_example_flight_is_a_scene_the_engine_draws(self) -> None:
         flight = EXAMPLES / "chamonix_flight.py"
         loaded = importlib.util.spec_from_file_location("chamonix_flight", flight)

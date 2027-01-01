@@ -159,7 +159,7 @@ pub enum ErrorKind {
     NotAnExpression { count: usize },
     /// An operator of the language's design that this version does not
     /// evaluate yet.
-    #[error("the operator `{name}` is in the design of the scene language but not in this version of the model, which reads `keys` everywhere and `turn`, `course`, `timed`, `ref` and `offset` where a heading, a place or a gaze is read")]
+    #[error("the operator `{name}` is in the design of the scene language but not in this version of the model, which reads `keys`, `add`, `mul` and `lerp` where an expression is read, and `turn`, `course`, `timed`, `ref` and `offset` where a heading, a place or a gaze is read")]
     OperatorNotInThisVersion { name: String },
     /// An operator of this version written where its value is not read: a
     /// `turn` where no heading is, a `timed` line where no place is.

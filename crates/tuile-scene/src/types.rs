@@ -453,8 +453,16 @@ fn is_identifier(key: &str) -> bool {
 
 /// The document's types as Python: `TypedDict`s closed to other keys (PEP
 /// 728, through `typing_extensions`, for every CPython from 3.10 on) and
-/// type aliases, each declared after what it names, since an alias is
-/// evaluated when the module is imported.
+/// type aliases, each declared after what it names where that can be done
+/// at all.
+///
+/// It cannot always. An expression names the operators that build one, and
+/// each of those names an expression again ([`crate::expr`]) — a cycle, so
+/// no order puts every declaration after what it names. Python evaluates
+/// an alias and the functional form of a `TypedDict` when the module is
+/// imported, so both are written as **strings**, which the type checkers
+/// resolve and the interpreter leaves alone. A class body needs no quoting
+/// (`from __future__ import annotations`).
 pub fn python() -> String {
     let mut out = String::new();
     for line in banner() {
@@ -473,7 +481,9 @@ pub fn python() -> String {
         match &decl.ty {
             Ty::Object(props) => py_class(&mut out, &decl, props),
             ty => {
-                let _ = writeln!(out, "{}: TypeAlias = {}", decl.name, py(ty));
+                // Quoted: an alias is evaluated on import, and an
+                // expression's names its operators, which name it back.
+                let _ = writeln!(out, "{}: TypeAlias = \"{}\"", decl.name, py(ty));
                 py_docstring(&mut out, &alias_docs(&decl.docs, ty), "");
             }
         }
@@ -565,7 +575,14 @@ fn py_class(out: &mut String, decl: &Decl, props: &[Prop]) {
         let _ = writeln!(out, "    {},", py_string(&decl.name));
         let _ = writeln!(out, "    {{");
         for prop in props {
-            let _ = writeln!(out, "        {}: {},", py_string(&prop.name), field(prop));
+            // Quoted, for the same reason the aliases are: the dict is
+            // built on import, and `lerp`'s arguments are expressions.
+            let _ = writeln!(
+                out,
+                "        {}: {},",
+                py_string(&prop.name),
+                py_string(&field(prop))
+            );
         }
         let _ = writeln!(out, "    }},");
         let _ = writeln!(out, "    closed=True,");

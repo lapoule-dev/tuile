@@ -165,7 +165,7 @@ pub(crate) fn check_place_expr(value: &Value, path: &Path) -> Result<()> {
         Value::Object(entries)
             if entries.len() == 1 && !entries.keys().any(|k| PLACE_KEYS.contains(&k.as_str())) =>
         {
-            expr::check_form(value, path)
+            expr::check_place_form(value, path)
         }
         _ => Ok(()),
     }
@@ -1754,7 +1754,7 @@ impl Camera {
         }
         if let Some(field) = &self.field_deg {
             // Open at both ends: no picture at 0°, none at 180°.
-            for (x, at) in field_numbers(field, &path.key("field_deg")) {
+            for (x, at) in field_numbers(field, &path.key("field_deg"))? {
                 if x <= 0.0 || x >= 180.0 {
                     return refuse(
                         &at,
@@ -1881,16 +1881,41 @@ fn check_spans(spans: &[CameraSpan], path: &Path, at_unix: Option<f64>) -> Resul
     Ok(())
 }
 
-/// Each number of a field of view, with its node.
-fn field_numbers(field: &Expr<f64>, path: &Path) -> Vec<(f64, Path)> {
+/// Each number of a field of view, with its node. A field is open at both
+/// ends, which [`Expr::within`] cannot say, so its numbers are gathered
+/// here and bounded by the caller — and the operators are held to the same
+/// rule as everywhere a value is bounded: a lerp by its ends, a sum or a
+/// product by the range it can take.
+fn field_numbers(field: &Expr<f64>, path: &Path) -> Result<Vec<(f64, Path)>> {
     match field {
-        Expr::Keys(keys) => keys
+        Expr::Keys(keys) => Ok(keys
             .keys()
             .iter()
             .enumerate()
             .map(|(i, k)| (*k.value(), path.key("keys").index(i).index(1)))
-            .collect(),
-        Expr::Constant(x) => vec![(*x, path.clone())],
+            .collect()),
+        Expr::Constant(x) => Ok(vec![(*x, path.clone())]),
+        Expr::Lerp(lerp) => {
+            let at = path.key("lerp");
+            lerp.by().within(&at.key("by"), 0.0, 1.0, expr::SHARE)?;
+            let mut numbers = field_numbers(lerp.from(), &at.key("from"))?;
+            numbers.extend(field_numbers(lerp.to(), &at.key("to"))?);
+            Ok(numbers)
+        }
+        // A sum or a product: the least and greatest it can take
+        // ([`Expr::range`]), each held to the open bound.
+        operator => {
+            let at = path.key(if matches!(operator, Expr::Add(_)) {
+                "add"
+            } else {
+                "mul"
+            });
+            Ok(operator
+                .range()
+                .into_iter()
+                .flat_map(|(least, most)| [(least, at.clone()), (most, at.clone())])
+                .collect())
+        }
     }
 }
 

@@ -302,7 +302,7 @@ fn form(name: &str) -> Form {
         keys,
     };
     match name {
-        "Expr" => told(crate::expr::check_form, &["keys"]),
+        "Expr" => told(crate::expr::check_form, crate::expr::OPERATORS),
         "ExprPlace" => told(crate::camera::check_place_expr, &["keys"]),
         "Track" => told(crate::camera::check_track, &["timed", "ref"]),
         "Heading" => told(crate::camera::check_heading, &["turn", "course"]),

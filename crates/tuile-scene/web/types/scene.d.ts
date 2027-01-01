@@ -6,6 +6,33 @@
 //   TUILE_SCENE_WRITE_TYPES=1 cargo test -p tuile-scene --features types --test types
 
 /**
+ * The `add` operator: two arguments or more, summed number by number at
+ * every instant. An angle sums as it is written — the short way round is
+ * for moving between two angles, not for adding them.
+ */
+export type AddAngle = {
+  add: ExprAngle[];
+};
+
+/**
+ * The `add` operator: two arguments or more, summed number by number at
+ * every instant. An angle sums as it is written — the short way round is
+ * for moving between two angles, not for adding them.
+ */
+export type AddNumber = {
+  add: ExprNumber[];
+};
+
+/**
+ * The `add` operator: two arguments or more, summed number by number at
+ * every instant. An angle sums as it is written — the short way round is
+ * for moving between two angles, not for adding them.
+ */
+export type AddPlace = {
+  add: ExprPlace[];
+};
+
+/**
  * An air.
  */
 export type Air = {
@@ -499,7 +526,20 @@ export type ExprAngle =
   /**
    * `{ keys: [[time, value], …] }`.
    */
-  | KeysAngle;
+  | KeysAngle
+  /**
+   * `{ add: [a, b, …] }`: its arguments summed, number by number.
+   */
+  | AddAngle
+  /**
+   * `{ mul: { of: a, by: n } }`: a value times a number.
+   */
+  | MulAngle
+  /**
+   * `{ lerp: { from: a, to: b, by: s } }`: a share of the way from one
+   * value to another.
+   */
+  | LerpAngle;
 
 /**
  * A property's value: a constant, or a function of the part's clock.
@@ -512,7 +552,20 @@ export type ExprNumber =
   /**
    * `{ keys: [[time, value], …] }`.
    */
-  | KeysNumber;
+  | KeysNumber
+  /**
+   * `{ add: [a, b, …] }`: its arguments summed, number by number.
+   */
+  | AddNumber
+  /**
+   * `{ mul: { of: a, by: n } }`: a value times a number.
+   */
+  | MulNumber
+  /**
+   * `{ lerp: { from: a, to: b, by: s } }`: a share of the way from one
+   * value to another.
+   */
+  | LerpNumber;
 
 /**
  * A property's value: a constant, or a function of the part's clock.
@@ -525,7 +578,20 @@ export type ExprPlace =
   /**
    * `{ keys: [[time, value], …] }`.
    */
-  | KeysPlace;
+  | KeysPlace
+  /**
+   * `{ add: [a, b, …] }`: its arguments summed, number by number.
+   */
+  | AddPlace
+  /**
+   * `{ mul: { of: a, by: n } }`: a value times a number.
+   */
+  | MulPlace
+  /**
+   * `{ lerp: { from: a, to: b, by: s } }`: a share of the way from one
+   * value to another.
+   */
+  | LerpPlace;
 
 /**
  * `{ extension: { id, version } }` in `define`: a host's extension, by
@@ -918,6 +984,84 @@ export type LayerKind =
   | "extension";
 
 /**
+ * The `lerp` operator: two values and the share of the way between them.
+ */
+export type LerpAngle = {
+  lerp: LerpArgsAngle;
+};
+
+/**
+ * `lerp`'s arguments. "Between" is the value's own: an angle goes the
+ * short way round, a triple channel by channel, a number straight.
+ */
+export type LerpArgsAngle = {
+  /**
+   * The value at a share of nought.
+   */
+  from: ExprAngle;
+  /**
+   * The value at a share of one.
+   */
+  to: ExprAngle;
+  /**
+   * The share of the way, nought to one, on the same clock.
+   */
+  by: ExprNumber;
+};
+
+/**
+ * `lerp`'s arguments. "Between" is the value's own: an angle goes the
+ * short way round, a triple channel by channel, a number straight.
+ */
+export type LerpArgsNumber = {
+  /**
+   * The value at a share of nought.
+   */
+  from: ExprNumber;
+  /**
+   * The value at a share of one.
+   */
+  to: ExprNumber;
+  /**
+   * The share of the way, nought to one, on the same clock.
+   */
+  by: ExprNumber;
+};
+
+/**
+ * `lerp`'s arguments. "Between" is the value's own: an angle goes the
+ * short way round, a triple channel by channel, a number straight.
+ */
+export type LerpArgsPlace = {
+  /**
+   * The value at a share of nought.
+   */
+  from: ExprPlace;
+  /**
+   * The value at a share of one.
+   */
+  to: ExprPlace;
+  /**
+   * The share of the way, nought to one, on the same clock.
+   */
+  by: ExprNumber;
+};
+
+/**
+ * The `lerp` operator: two values and the share of the way between them.
+ */
+export type LerpNumber = {
+  lerp: LerpArgsNumber;
+};
+
+/**
+ * The `lerp` operator: two values and the share of the way between them.
+ */
+export type LerpPlace = {
+  lerp: LerpArgsPlace;
+};
+
+/**
  * A line: its points, each with its height.
  */
 export type Line = {
@@ -1020,6 +1164,72 @@ export type Moment =
    * A name of `time.chapters`.
    */
   | string;
+
+/**
+ * The `mul` operator: a value and the number it is multiplied by.
+ */
+export type MulAngle = {
+  mul: MulArgsAngle;
+};
+
+/**
+ * `mul`'s arguments. The factor is a number whatever the value is: an
+ * angle times an angle has no meaning, an angle times a number has.
+ */
+export type MulArgsAngle = {
+  /**
+   * The value multiplied.
+   */
+  of: ExprAngle;
+  /**
+   * What it is multiplied by, on the same clock.
+   */
+  by: ExprNumber;
+};
+
+/**
+ * `mul`'s arguments. The factor is a number whatever the value is: an
+ * angle times an angle has no meaning, an angle times a number has.
+ */
+export type MulArgsNumber = {
+  /**
+   * The value multiplied.
+   */
+  of: ExprNumber;
+  /**
+   * What it is multiplied by, on the same clock.
+   */
+  by: ExprNumber;
+};
+
+/**
+ * `mul`'s arguments. The factor is a number whatever the value is: an
+ * angle times an angle has no meaning, an angle times a number has.
+ */
+export type MulArgsPlace = {
+  /**
+   * The value multiplied.
+   */
+  of: ExprPlace;
+  /**
+   * What it is multiplied by, on the same clock.
+   */
+  by: ExprNumber;
+};
+
+/**
+ * The `mul` operator: a value and the number it is multiplied by.
+ */
+export type MulNumber = {
+  mul: MulArgsNumber;
+};
+
+/**
+ * The `mul` operator: a value and the number it is multiplied by.
+ */
+export type MulPlace = {
+  mul: MulArgsPlace;
+};
 
 /**
  * A place of `define`: a place, and the name a layer may show there.

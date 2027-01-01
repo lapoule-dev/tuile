@@ -284,6 +284,40 @@ RFC 3339 with their zone, compiled to Unix seconds (UTC). Headings run
 clockwise from true north; the pitch is the angle of the line of sight below
 the horizon.
 
+## Curves built from curves
+
+Every expression is a literal or an object of **one key, the operator**.
+This version reads four where a number, an angle or a triple is:
+
+```yaml
+contrast: { keys: [[0, 1.0], [30, 1.1]] }                  # a function of time
+heading_deg: { add: [90, { keys: [[0, -5], [10, 5]] }] }   # a base and a motion
+pitch_deg: { mul: { of: { keys: [[0, 1], [10, 2]] }, by: 3 } }  # a value times a number
+field_deg: { lerp: { from: 50, to: 42, by: 0.5 } }         # a share of the way
+```
+
+- **`add`** sums two arguments or more, number by number. An angle sums as
+  it is written — the short way round is for *moving between* two angles,
+  not for adding them.
+- **`mul`** multiplies a value by a **number**, whatever the value is: an
+  angle times an angle has no meaning, an angle times a number has.
+- **`lerp`** takes a share of the way from one value to another, "between"
+  being the value's own: an angle the short way, a triple channel by
+  channel. The share is held to nought and one rather than clamped in
+  silence.
+
+Each stands where the language bounds a value, because the model can say
+what range it takes over the whole clock: a constant is a point, keys lie
+between their keys, a sum's range is its arguments' summed, a product's is
+the least and greatest of the four corner products (a negative factor
+included), and a share of the way never leaves its two ends. It is wider
+than the curve in places — a sum of two keys never both at their greatest
+at once never reaches the sum of the two — and that is the safe side.
+
+Where a **place** is read the algebra is not read: summing two places or
+scaling one has no meaning on an ellipsoid, and a share of the way between
+two is what `keys` already gives. The refusal names where it *is* read.
+
 ## Two notations, one tree
 
 JSON is read whole; YAML through the strict profile of the design

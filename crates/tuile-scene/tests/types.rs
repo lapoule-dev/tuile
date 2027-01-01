@@ -79,8 +79,8 @@ fn python_names_generic_types_by_their_value() {
         );
     }
     assert!(
-        py.contains("KeyNumber: TypeAlias = tuple[float, float] | tuple[float, float, Ease]"),
-        "a key is a typed tuple, with or without its ease"
+        py.contains("KeyNumber: TypeAlias = \"tuple[float, float] | tuple[float, float, Ease]\""),
+        "a key is a typed tuple, with or without its ease, quoted as every alias is"
     );
     assert!(!py.contains("None"), "the language has no null");
 }

@@ -2,6 +2,57 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "Add": {
+      "additionalProperties": false,
+      "description": "The `add` operator: two arguments or more, summed number by number at\nevery instant. An angle sums as it is written — the short way round is\nfor moving between two angles, not for adding them.",
+      "properties": {
+        "add": {
+          "items": {
+            "$ref": "#/definitions/ExprNumber"
+          },
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "add"
+      ],
+      "type": "object"
+    },
+    "Add2": {
+      "additionalProperties": false,
+      "description": "The `add` operator: two arguments or more, summed number by number at\nevery instant. An angle sums as it is written — the short way round is\nfor moving between two angles, not for adding them.",
+      "properties": {
+        "add": {
+          "items": {
+            "$ref": "#/definitions/ExprAngle"
+          },
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "add"
+      ],
+      "type": "object"
+    },
+    "Add3": {
+      "additionalProperties": false,
+      "description": "The `add` operator: two arguments or more, summed number by number at\nevery instant. An angle sums as it is written — the short way round is\nfor moving between two angles, not for adding them.",
+      "properties": {
+        "add": {
+          "items": {
+            "$ref": "#/definitions/ExprPlace"
+          },
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "add"
+      ],
+      "type": "object"
+    },
     "Air": {
       "additionalProperties": false,
       "description": "An air.",
@@ -672,6 +723,30 @@
             }
           ],
           "description": "`{ keys: [[time, value], …] }`."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Add2"
+            }
+          ],
+          "description": "`{ add: [a, b, …] }`: its arguments summed, number by number."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Mul2"
+            }
+          ],
+          "description": "`{ mul: { of: a, by: n } }`: a value times a number."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Lerp2"
+            }
+          ],
+          "description": "`{ lerp: { from: a, to: b, by: s } }`: a share of the way from one\nvalue to another."
         }
       ],
       "description": "A property's value: a constant, or a function of the part's clock."
@@ -690,6 +765,30 @@
             }
           ],
           "description": "`{ keys: [[time, value], …] }`."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Add"
+            }
+          ],
+          "description": "`{ add: [a, b, …] }`: its arguments summed, number by number."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Mul"
+            }
+          ],
+          "description": "`{ mul: { of: a, by: n } }`: a value times a number."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Lerp"
+            }
+          ],
+          "description": "`{ lerp: { from: a, to: b, by: s } }`: a share of the way from one\nvalue to another."
         }
       ],
       "description": "A property's value: a constant, or a function of the part's clock."
@@ -711,6 +810,30 @@
             }
           ],
           "description": "`{ keys: [[time, value], …] }`."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Add3"
+            }
+          ],
+          "description": "`{ add: [a, b, …] }`: its arguments summed, number by number."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Mul3"
+            }
+          ],
+          "description": "`{ mul: { of: a, by: n } }`: a value times a number."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Lerp3"
+            }
+          ],
+          "description": "`{ lerp: { from: a, to: b, by: s } }`: a share of the way from one\nvalue to another."
         }
       ],
       "description": "A property's value: a constant, or a function of the part's clock."
@@ -1344,6 +1467,153 @@
         }
       ]
     },
+    "Lerp": {
+      "additionalProperties": false,
+      "description": "The `lerp` operator: two values and the share of the way between them.",
+      "properties": {
+        "lerp": {
+          "$ref": "#/definitions/LerpArgs"
+        }
+      },
+      "required": [
+        "lerp"
+      ],
+      "type": "object"
+    },
+    "Lerp2": {
+      "additionalProperties": false,
+      "description": "The `lerp` operator: two values and the share of the way between them.",
+      "properties": {
+        "lerp": {
+          "$ref": "#/definitions/LerpArgs2"
+        }
+      },
+      "required": [
+        "lerp"
+      ],
+      "type": "object"
+    },
+    "Lerp3": {
+      "additionalProperties": false,
+      "description": "The `lerp` operator: two values and the share of the way between them.",
+      "properties": {
+        "lerp": {
+          "$ref": "#/definitions/LerpArgs3"
+        }
+      },
+      "required": [
+        "lerp"
+      ],
+      "type": "object"
+    },
+    "LerpArgs": {
+      "additionalProperties": false,
+      "description": "`lerp`'s arguments. \"Between\" is the value's own: an angle goes the\nshort way round, a triple channel by channel, a number straight.",
+      "properties": {
+        "by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "The share of the way, nought to one, on the same clock."
+        },
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "The value at a share of nought."
+        },
+        "to": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "The value at a share of one."
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "by"
+      ],
+      "type": "object"
+    },
+    "LerpArgs2": {
+      "additionalProperties": false,
+      "description": "`lerp`'s arguments. \"Between\" is the value's own: an angle goes the\nshort way round, a triple channel by channel, a number straight.",
+      "properties": {
+        "by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "The share of the way, nought to one, on the same clock."
+        },
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprAngle"
+            }
+          ],
+          "description": "The value at a share of nought."
+        },
+        "to": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprAngle"
+            }
+          ],
+          "description": "The value at a share of one."
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "by"
+      ],
+      "type": "object"
+    },
+    "LerpArgs3": {
+      "additionalProperties": false,
+      "description": "`lerp`'s arguments. \"Between\" is the value's own: an angle goes the\nshort way round, a triple channel by channel, a number straight.",
+      "properties": {
+        "by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "The share of the way, nought to one, on the same clock."
+        },
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprPlace"
+            }
+          ],
+          "description": "The value at a share of nought."
+        },
+        "to": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprPlace"
+            }
+          ],
+          "description": "The value at a share of one."
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "by"
+      ],
+      "type": "object"
+    },
     "Line": {
       "additionalProperties": false,
       "description": "A line: its points, each with its height.",
@@ -1511,6 +1781,126 @@
         }
       ],
       "description": "An instant of the film: a shown second, or the chapter of\n`time.chapters` at one."
+    },
+    "Mul": {
+      "additionalProperties": false,
+      "description": "The `mul` operator: a value and the number it is multiplied by.",
+      "properties": {
+        "mul": {
+          "$ref": "#/definitions/MulArgs"
+        }
+      },
+      "required": [
+        "mul"
+      ],
+      "type": "object"
+    },
+    "Mul2": {
+      "additionalProperties": false,
+      "description": "The `mul` operator: a value and the number it is multiplied by.",
+      "properties": {
+        "mul": {
+          "$ref": "#/definitions/MulArgs2"
+        }
+      },
+      "required": [
+        "mul"
+      ],
+      "type": "object"
+    },
+    "Mul3": {
+      "additionalProperties": false,
+      "description": "The `mul` operator: a value and the number it is multiplied by.",
+      "properties": {
+        "mul": {
+          "$ref": "#/definitions/MulArgs3"
+        }
+      },
+      "required": [
+        "mul"
+      ],
+      "type": "object"
+    },
+    "MulArgs": {
+      "additionalProperties": false,
+      "description": "`mul`'s arguments. The factor is a number whatever the value is: an\nangle times an angle has no meaning, an angle times a number has.",
+      "properties": {
+        "by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "What it is multiplied by, on the same clock."
+        },
+        "of": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "The value multiplied."
+        }
+      },
+      "required": [
+        "of",
+        "by"
+      ],
+      "type": "object"
+    },
+    "MulArgs2": {
+      "additionalProperties": false,
+      "description": "`mul`'s arguments. The factor is a number whatever the value is: an\nangle times an angle has no meaning, an angle times a number has.",
+      "properties": {
+        "by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "What it is multiplied by, on the same clock."
+        },
+        "of": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprAngle"
+            }
+          ],
+          "description": "The value multiplied."
+        }
+      },
+      "required": [
+        "of",
+        "by"
+      ],
+      "type": "object"
+    },
+    "MulArgs3": {
+      "additionalProperties": false,
+      "description": "`mul`'s arguments. The factor is a number whatever the value is: an\nangle times an angle has no meaning, an angle times a number has.",
+      "properties": {
+        "by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprNumber"
+            }
+          ],
+          "description": "What it is multiplied by, on the same clock."
+        },
+        "of": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ExprPlace"
+            }
+          ],
+          "description": "The value multiplied."
+        }
+      },
+      "required": [
+        "of",
+        "by"
+      ],
+      "type": "object"
     },
     "NamedPlace": {
       "additionalProperties": false,
