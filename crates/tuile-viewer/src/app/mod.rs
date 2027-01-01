@@ -688,7 +688,8 @@ impl App {
             controller: {
                 // The lens the session opens at: a focal length is a field
                 // of view (L-1), so wearing it is one assignment on the
-                // camera and nothing else has to be told.
+                // camera and nothing else has to be told. The mapping is the
+                // exception and goes to `views` below (L-8).
                 let mut controller = config.controller.clone();
                 controller.set_fovy(config.lens.fovy());
                 controller
@@ -770,6 +771,11 @@ impl App {
             views: input::Views {
                 lighting: config.lighting,
                 sea: config.sea,
+                // The mapping the session opens at, beside the focal length
+                // the controller was given above: the one part of a lens
+                // that is not the field of view (L-8), read from the same
+                // `--lens`, link, settings page or kept choice.
+                projection: config.lens.projection,
                 ..input::Views::default()
             },
             budget_ask: crate::steer::BudgetAsk::default(),
@@ -1157,10 +1163,22 @@ impl App {
         // The display's density: the need is counted in logical pixels
         // (D-L1), so a window moved between displays asks for nothing new.
         let scale = self.need_scale();
+        // Through the lens the person is wearing (L-8): the mapping decides
+        // whether the field is a frustum or a cone, and with no mapping set
+        // this is `view_state` bit for bit — every film, bake and scene goes
+        // through the same call and none of them moves (L-4).
+        // The mapping only: the focal length is already the camera's `fovy`
+        // and every eye carries it (L-1), so a `Lens` assembled here needs
+        // nothing but its projection.
+        let optics = crate::lens::Lens {
+            projection: self.views.projection,
+            ..crate::lens::Lens::default()
+        }
+        .optics();
         let mut views: Vec<_> = self
             .eyes()
             .iter()
-            .map(|eye| eye.view_state(viewport).with_scale(scale))
+            .map(|eye| eye.view_state_through(viewport, optics).with_scale(scale))
             .collect();
         // The first eye as it is drawn: what casts into it is fitted to the
         // picture, not to the margin a page asks around it.
@@ -1190,10 +1208,11 @@ impl App {
         }
         // The view the answer will be drawn in, while the camera moves: the
         // ground that comes in by then is chosen now (`landing`).
-        views.extend(
-            self.lands_in
-                .map(|camera| camera.view_state(viewport).with_scale(scale)),
-        );
+        views.extend(self.lands_in.map(|camera| {
+            camera
+                .view_state_through(viewport, optics)
+                .with_scale(scale)
+        }));
         // A host's preload views join the union: traversed, so their tiles
         // are asked for, and never drawn — nothing downstream reads past the
         // eyes. They are added after, so an empty list leaves the selection

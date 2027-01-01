@@ -93,12 +93,20 @@ IMAGERY_LAYERS
                        Moon and draws the air over it — most of the GPU's
                        work at rest. Without it, the last choice of the
                        menu's View > Lighting holds
-    --lens <focal=mm>  the camera's lens: the focal length in millimetres on
-                       the 35 mm still frame, 2 to 2000 — the same quantity
-                       as the field of view, in the units a lens is named in.
-                       85 and focal=85 both read. Without it, the last choice
-                       of the Lens menu holds; in the session, the menu's
-                       stops, G/H and Alt with the wheel rack it live
+    --lens <lens>      the camera's lens. focal=<mm> is the focal length in
+                       millimetres on the 35 mm still frame, 2 to 2000 — the
+                       same quantity as the field of view, in the units a
+                       lens is named in; 85 and focal=85 both read.
+                       mapping=<rectilinear|equidistant|equisolid|
+                       stereographic|orthographic> is how directions become
+                       image points: a fisheye is a mapping and not a focal
+                       length, and its field=<degrees> may pass 180, which no
+                       focal length reaches. circle=<inscribed|diagonal> is
+                       where the image circle meets the frame. So
+                       mapping=stereographic,field=200 is a 200° fisheye.
+                       Without it, the last choice of the Lens menu holds; in
+                       the session, the menu, M, G/H and Alt with the wheel
+                       change it live
     --sea <off|on>     whether a procedural sea is drawn where the terrain
                        says there is water: off (the default) leaves the
                        imagery's; on draws waves that move while they can be
@@ -190,6 +198,8 @@ KEYS:
     O                  record the session, the pictures drawn included, or stop
     G                  the lens a stop wider (hold it: a continuous rack)
     H                  the lens a stop longer
+    M                  the next lens mapping: rectilinear, then the four a
+                       fisheye is made in
 ";
 
 /// What only an application that is its own window answers.
