@@ -9,7 +9,7 @@
 //! streaming sessions share one immutable tile arena (see
 //! `docs/10-crate-core.md`, « Décisions tranchées »).
 
-use crate::math::{Frustum, Occluder, Plane};
+use crate::math::{Cone, Frustum, Occluder, Plane};
 use crate::source::{Refine, TileId, TileTree};
 use glam::{DMat4, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,78 @@ pub struct ViewState {
     casting: Option<Casting>,
     /// Radians it culls wider by on every side ([`ViewState::widened_by`]).
     widened: f64,
+    /// How directions become image points: a plane, or a sphere
+    /// ([`Projection`], L-8). [`Projection::Rectilinear`] is every view that
+    /// does not say otherwise, and is what every view was before lenses.
+    projection: Projection,
 }
+
+/// **L-8** — how a view's directions become image points, in the only terms
+/// the selection consumes (`docs/24-camera-lens.md` §4).
+///
+/// The words "fisheye", "equidistant" and "millimetre" do not appear here:
+/// `tuile-core` cannot depend on `tuile-camera`, and what the selection needs
+/// from a fisheye is a **culling shape** and a **scale**. Which mapping a
+/// person asked for is the camera's business; by the time it reaches here it
+/// is two numbers (L-0).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "shape", rename_all = "snake_case")]
+pub enum Projection {
+    /// A plane. Points divide by depth, the field is a frustum, and this is
+    /// what every view is unless a lens says otherwise.
+    Rectilinear,
+    /// A sphere. Points divide by distance, the field is a cone, and the
+    /// field of view may pass 180° — which is the whole point.
+    Radial {
+        /// Half the field of view, radians: the largest angle from the
+        /// forward axis the image holds anywhere in the frame. May exceed
+        /// `π/2`; `π` is the whole sphere.
+        half_angle_rad: f64,
+        /// The image scale in **physical pixels per radian** at the centre
+        /// of the image, raised to the largest scale anywhere in the field
+        /// so that no part of the frame is under-refined, and by at most
+        /// [`RADIAL_STRETCH_MAX`] (L-9).
+        ///
+        /// Not a focal length in pixels per unit of tangent: a radial
+        /// projection has no tangent plane. The two agree only as the field
+        /// narrows to nothing, which is a test.
+        focal_px_per_rad: f64,
+    },
+}
+
+impl Default for Projection {
+    fn default() -> Self {
+        Projection::Rectilinear
+    }
+}
+
+impl Projection {
+    /// Whether this is the projection every view has unless a lens says
+    /// otherwise — the test `serde` skips the field on, so a view with no
+    /// lens crosses a wire as the bytes it always crossed as (L-4).
+    pub fn is_rectilinear(&self) -> bool {
+        matches!(self, Projection::Rectilinear)
+    }
+}
+
+/// **L-9** — how much extra detail a radial projection's stretch may buy, as
+/// a multiple of the scale at the centre of the image.
+///
+/// A radial mapping does not stretch the image evenly. An equidistant
+/// fisheye magnifies the rim tangentially by `θ / sin θ`, which *diverges* as
+/// the field approaches 360°; a stereographic one magnifies it radially by
+/// `1 / cos²(θ/2)`, which diverges there too. Pricing every tile at the rim's
+/// scale would refine the middle of the frame — where most of the picture is
+/// — for detail only the rim could ever show, and at 170° stereographic that
+/// factor is 131.
+///
+/// So the price is the centre's scale raised to the largest scale anywhere
+/// in the field, by a factor of four at the most: two levels, capped at four
+/// for the same reason `BLUR_RELIEF_MAX` is (L-7) — past two levels the
+/// estimate is no longer worth what it gives away. What it gives away here is
+/// the rim of a very wide field, **under-refined rather than absent**: the
+/// cone still selects it (L-8), so it is coarser ground and never no ground.
+pub const RADIAL_STRETCH_MAX: f64 = 4.0;
 
 /// The least depth a tile's screen-space error is priced at, metres: the
 /// culling frustum's near plane. Only a volume the eye is inside, or one
@@ -126,6 +197,11 @@ pub struct ViewStateParams {
     /// ([`ViewState::widened_by`]); 0 when unsaid.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub widened: f64,
+    /// How directions become image points (L-8); rectilinear when unsaid,
+    /// and then not written at all — a view with no lens crosses a wire as
+    /// the bytes it always crossed as (L-4).
+    #[serde(default, skip_serializing_if = "Projection::is_rectilinear")]
+    pub projection: Projection,
 }
 
 /// What casts a shadow into a view, for [`ViewState::casting`]: the sun,
@@ -182,15 +258,34 @@ impl ViewStateParams {
             scale: 1.0,
             casting: None,
             widened: 0.0,
+            projection: Projection::Rectilinear,
         }
     }
 }
 
 impl From<ViewStateParams> for ViewState {
     fn from(p: ViewStateParams) -> Self {
-        let view = match p.fov {
-            Some(fov) => Self::from_fov(p.position, p.direction, p.up, p.viewport_px, fov),
-            None => Self::perspective(p.position, p.direction, p.up, p.viewport_px, p.fovy_rad),
+        let view = match (p.projection, p.fov) {
+            (
+                Projection::Radial {
+                    half_angle_rad,
+                    focal_px_per_rad,
+                },
+                _,
+            ) => Self::radial(
+                p.position,
+                p.direction,
+                p.up,
+                p.viewport_px,
+                half_angle_rad,
+                focal_px_per_rad,
+            ),
+            (Projection::Rectilinear, Some(fov)) => {
+                Self::from_fov(p.position, p.direction, p.up, p.viewport_px, fov)
+            }
+            (Projection::Rectilinear, None) => {
+                Self::perspective(p.position, p.direction, p.up, p.viewport_px, p.fovy_rad)
+            }
         };
         let view = view.with_scale(p.scale).widened_by(p.widened);
         match p.casting {
@@ -212,6 +307,7 @@ impl From<ViewState> for ViewStateParams {
             scale: v.scale,
             casting: v.casting,
             widened: v.widened,
+            projection: v.projection,
         }
     }
 }
@@ -291,6 +387,7 @@ impl ViewState {
             },
             casting: None,
             widened: 0.0,
+            projection: Projection::Rectilinear,
         }
     }
 
@@ -338,6 +435,76 @@ impl ViewState {
             ),
             casting: None,
             widened: 0.0,
+            projection: Projection::Rectilinear,
+        }
+    }
+
+    /// **L-8, L-9** — a view whose directions map to the image by distance
+    /// and not by depth: the core's half of a fisheye
+    /// (`docs/24-camera-lens.md` §4).
+    ///
+    /// `half_angle_rad` is the largest angle from the forward axis the image
+    /// holds anywhere in the frame; it may pass `π/2`, which is what no
+    /// rectilinear lens can do, and `π` is the whole sphere.
+    /// `focal_px_per_rad` is the image's scale in physical pixels per radian
+    /// (L-9), which the camera computes from the mapping it was asked for —
+    /// this constructor knows nothing about equidistant or stereographic,
+    /// and must not (L-0).
+    ///
+    /// The frustum this keeps is **not this view's field**, and nothing
+    /// culls by it: [`ViewState::sees`] asks the cone. It is the frustum of
+    /// the widest rectilinear view that still means anything, kept so that
+    /// [`ViewState::frustum`] answers a renderer that wants planes, and
+    /// documented as a lie at [`ViewState::frustum`] itself.
+    pub fn radial(
+        position: DVec3,
+        direction: DVec3,
+        up: DVec3,
+        viewport_px: DVec2,
+        half_angle_rad: f64,
+        focal_px_per_rad: f64,
+    ) -> Self {
+        let direction = direction.normalize();
+        let up = up.normalize();
+        let half_angle_rad = if half_angle_rad.is_finite() {
+            half_angle_rad.clamp(1e-6, std::f64::consts::PI)
+        } else {
+            std::f64::consts::FRAC_PI_2
+        };
+        let focal_px_per_rad = if focal_px_per_rad.is_finite() && focal_px_per_rad > 0.0 {
+            focal_px_per_rad
+        } else {
+            // A scale that is not a number is no scale; one pixel a radian
+            // refines nothing, which is visibly wrong rather than quietly
+            // catastrophic.
+            1.0
+        };
+        Self {
+            position,
+            direction,
+            up,
+            viewport_px,
+            fovy_rad: 2.0 * half_angle_rad,
+            fov: None,
+            scale: 1.0,
+            frustum: bounding_frustum(position, direction, up, half_angle_rad),
+            // L-9: the price is `error · focal_px_per_rad / distance`, which
+            // is this numerator over this denominator — so
+            // `screen_space_error` needs no branch at all, and `focal_px`
+            // reads the radial scale in logical pixels as it reads the
+            // rectilinear one.
+            sse_numerator_px: focal_px_per_rad,
+            sse_denominator: 1.0,
+            // Never read: `sse_depth` prices a radial view by distance and
+            // returns before the floor. Kept meaningful rather than 1.0 so
+            // that a future reader is not misled.
+            cos_corner: libm::cos(half_angle_rad.min(std::f64::consts::FRAC_PI_2)),
+            casting: None,
+            widened: 0.0,
+            projection: Projection::Radial {
+                half_angle_rad,
+                focal_px_per_rad,
+            },
         }
     }
 
@@ -365,6 +532,7 @@ impl ViewState {
             && self.fovy_rad == other.fovy_rad
             && self.fov == other.fov
             && self.scale == other.scale
+            && self.projection == other.projection
     }
 
     /// The focal length in logical pixels per unit of tangent (spec §13.2):
@@ -383,8 +551,36 @@ impl ViewState {
         self.direction
     }
 
+    /// The view's six planes.
+    ///
+    /// **For a radial view this is not the field** and nothing culls by it:
+    /// a cone wider than `π/2` has no bounding frustum at all, so what comes
+    /// back is the 80° frustum of [`bounding_frustum`]. Ask
+    /// [`ViewState::sees`], which asks the projection.
     pub fn frustum(&self) -> &Frustum {
         &self.frustum
+    }
+
+    /// How this view's directions become image points (L-8).
+    pub fn projection(&self) -> Projection {
+        self.projection
+    }
+
+    /// **L-8** — the field of a radial view as the shape it is: the cone
+    /// about the forward axis, widened by [`CULL_MARGIN`] as every field of
+    /// view is, plus whatever [`ViewState::widened_by`] added, clamped to
+    /// the whole sphere. `None` for a rectilinear view, whose field is its
+    /// frustum.
+    pub fn cone(&self) -> Option<Cone> {
+        match self.projection {
+            Projection::Rectilinear => None,
+            Projection::Radial { half_angle_rad, .. } => Some(Cone {
+                apex: self.position,
+                axis: self.direction,
+                half_angle_rad: (half_angle_rad * (1.0 + CULL_MARGIN) + self.widened)
+                    .min(std::f64::consts::PI),
+            }),
+        }
     }
 
     /// **L-8** — whether this view holds any part of `volume`
@@ -401,7 +597,10 @@ impl ViewState {
     /// volume is certainly outside. It says nothing about the planet
     /// standing in the way, which is the [`Occluder`]'s own question.
     pub fn sees(&self, volume: &crate::math::BoundingVolume) -> bool {
-        volume.intersects_frustum(&self.frustum)
+        match self.cone() {
+            Some(cone) => volume.intersects_cone(&cone),
+            None => volume.intersects_frustum(&self.frustum),
+        }
     }
 
     /// The view's up, normalized.
@@ -413,6 +612,11 @@ impl ViewState {
     /// field of view itself, not the culling margin's (the larger side of
     /// an asymmetric lens).
     pub fn half_angles(&self) -> (f64, f64) {
+        // A radial field has no corner and no two axes: the same half angle
+        // every way out of the centre, which is what a circle is.
+        if let Projection::Radial { half_angle_rad, .. } = self.projection {
+            return (half_angle_rad, half_angle_rad);
+        }
         match self.fov {
             Some(f) => (
                 f.left.abs().max(f.right.abs()),
@@ -450,7 +654,20 @@ impl ViewState {
     /// Unchanged when the sun is at or below the eye's horizon, when
     /// `casting.reach` is not a distance, or when there is no sun to look
     /// from: nothing casts.
+    /// **A radial view does not cast.** The sweep above moves six planes
+    /// out toward the sun, and a cone has no planes and no far bound: the
+    /// box that holds "the ground this view shows, and whatever stands
+    /// between that ground and the sun" is not expressible over a field that
+    /// may be the whole sphere. Rather than guess a shape, a fisheye keeps
+    /// its own cone and casts nothing extra, exactly as a view whose sun is
+    /// below the horizon does. What that costs is a shadow from a caster
+    /// *outside* the image; what is in the image is selected by the cone and
+    /// still shades. Stated in `docs/24-camera-lens.md` §6, and no ground
+    /// goes missing for it.
     pub fn casting(mut self, casting: Casting) -> Self {
+        if !self.projection.is_rectilinear() {
+            return self;
+        }
         let Some(to_sun) = casting.to_sun.try_normalize() else {
             return self;
         };
@@ -508,6 +725,15 @@ impl ViewState {
         // widened by a spread does not describe: the box stays.
         if extra == 0.0 || self.casting.is_some() {
             return *self;
+        }
+        // A radial field is a cone, and widening a cone is widening one
+        // angle: `cone()` reads `widened`, so there is no frustum to rebuild
+        // and no limit at `π/2` to respect.
+        if !self.projection.is_rectilinear() {
+            return ViewState {
+                widened: extra,
+                ..*self
+            };
         }
         let limit = std::f64::consts::FRAC_PI_2 * 0.98;
         let (h, v) = self.half_angles();
@@ -570,6 +796,21 @@ impl ViewState {
     /// Each view prices with its own depth: a stereo rig's need is the
     /// largest over its eyes (the traversal's `max`).
     pub fn sse_depth(&self, volume: &crate::math::BoundingVolume) -> f64 {
+        // **L-9 — a radial projection prices by distance, not by depth.**
+        // The depth rule above follows from the perspective divide: a plane
+        // divides by depth, so two patches at one depth draw the same size
+        // wherever they sit across the screen. A sphere does not. It maps a
+        // *direction* to a radius, so a patch's drawn size depends on its
+        // distance and on nothing else, and the right price is the distance.
+        //
+        // This removes machinery rather than adding it: no `cos_corner`
+        // floor (there is no corner — the field is a circle), and no
+        // straddling case (a distance is never negative), so the two
+        // paragraphs of reasoning under the depth rule do not apply and the
+        // one line here is the whole of it.
+        if !self.projection.is_rectilinear() {
+            return volume.distance_to_point(self.position).max(SSE_NEAR_DEPTH);
+        }
         // A casting view's own, when it states one.
         if let Some(at) = self
             .casting
@@ -587,6 +828,21 @@ impl ViewState {
         }
         near.max(distance * self.cos_corner).max(SSE_NEAR_DEPTH)
     }
+}
+
+/// The frustum of the widest rectilinear view that still means anything,
+/// for a radial view that has to answer [`ViewState::frustum`].
+///
+/// A cone of more than `π/2` has **no** bounding frustum — four planes
+/// through the eye bound at most a wedge — so past 80° this returns the 80°
+/// frustum and is simply not the field. Nothing culls by it (L-8 moved every
+/// cull behind [`ViewState::sees`]); it exists for a renderer that asks for
+/// planes, and for the depth range a rasteriser needs.
+fn bounding_frustum(position: DVec3, direction: DVec3, up: DVec3, half_angle_rad: f64) -> Frustum {
+    let limit = 80.0_f64.to_radians();
+    let t = libm::tan(half_angle_rad.min(limit));
+    let view = glam::dcamera::rh::view::look_to_mat4(position, direction, up);
+    Frustum::from_view_proj(&(off_center_rh(-t, t, -t, t, 0.05, 1.0e10) * view))
 }
 
 /// A right-handed off-centre perspective projection, depth 0..1, from the

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! f64 geometry primitives: oriented bounding boxes, spheres, frustums.
+//! f64 geometry primitives: oriented bounding boxes, spheres, frustums and
+//! cones (the field of a radial projection — [`Cone`], `docs/24-camera-lens.md`).
 //!
 //! Everything here is in ECEF (or any metric frame) and stays in f64:
 //! geospatial magnitudes (~6.4e6 m) lose ~0.5 m of precision in f32.
@@ -256,6 +257,95 @@ impl Frustum {
     }
 }
 
+/// **L-8** — the field of a radial projection: a cone about the view's
+/// forward axis (`docs/24-camera-lens.md` §4).
+///
+/// # Why a frustum cannot do this
+///
+/// A frustum's four side planes all pass through the eye, so they bound at
+/// most a wedge: **no set of four such planes bounds a field wider than
+/// 180°**, and a fisheye's whole point is that it can pass 180°. Worse, well
+/// before 180° the frustum is useless rather than merely absent — at a 170°
+/// field the side planes are 5° apart from the far side of the eye and the
+/// volume they enclose is most of space.
+///
+/// A cone is the shape the field of a radial projection actually *is*: a
+/// point is in the image exactly when the angle between its direction and
+/// the axis is at most the half angle. It costs one angle instead of six
+/// planes, it is exact for a sphere, and it keeps working at 360°
+/// (`half_angle_rad = π`, the whole sphere).
+///
+/// A cone has no far bound, as the culling frustum's far plane at 1e10 was
+/// none in practice: what bounds a globe view from behind is the planet
+/// itself ([`Occluder`]), not a plane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cone {
+    /// The eye.
+    pub apex: DVec3,
+    /// The forward axis, **assumed normalised**.
+    pub axis: DVec3,
+    /// Half the field of view, radians. `π` is the whole sphere; anything
+    /// at or above it holds everything.
+    pub half_angle_rad: f64,
+}
+
+impl Cone {
+    /// Conservative sphere test: `false` only if the sphere is certainly
+    /// outside the cone.
+    ///
+    /// The angle from the axis to the nearest point of a sphere of radius
+    /// `r` whose centre is at distance `D` is at least `angle(centre) −
+    /// asin(r/D)`, the half-angle the sphere subtends at the eye; the sphere
+    /// meets the cone when that is within the half angle. A sphere that
+    /// holds the eye (`D ≤ r`) subtends every direction and is always in.
+    ///
+    /// **Nothing inside the image is culled.** For a sphere holding a point
+    /// whose direction is inside the cone, the angle to its centre is at
+    /// most `half_angle + asin(r/D)`, which is exactly what this admits.
+    pub fn intersects_sphere(&self, s: &Sphere) -> bool {
+        // A field of a full sphere or more holds everything, and saves the
+        // trigonometry on the way: a 360° fisheye culls nothing by its cone.
+        if !(self.half_angle_rad < std::f64::consts::PI) {
+            return true;
+        }
+        let to_centre = s.center - self.apex;
+        let away = to_centre.length();
+        if away <= s.radius {
+            // The eye is inside the sphere: every direction is in it.
+            return true;
+        }
+        let from_axis = libm::acos((to_centre.dot(self.axis) / away).clamp(-1.0, 1.0));
+        let subtended = libm::asin((s.radius / away).min(1.0));
+        from_axis - subtended <= self.half_angle_rad
+    }
+
+    /// Conservative OBB test, through the box's bounding sphere: `false`
+    /// only if the box is certainly outside.
+    ///
+    /// The bounding sphere is an upper bound and not the tightest one, so
+    /// this admits a little more than a box–cone test would — which is the
+    /// safe direction, and the same direction the frustum's
+    /// effective-radius test errs in.
+    pub fn intersects_obb(&self, b: &Obb) -> bool {
+        let (center, radius) = BoundingVolume::Obb(*b).bounding_sphere();
+        self.intersects_sphere(&Sphere { center, radius })
+    }
+
+    /// The same cone opened by `extra` radians on every side, clamped to the
+    /// whole sphere: a culling margin, or a predicted pose's spread.
+    pub fn widened_by(&self, extra: f64) -> Cone {
+        let extra = if extra.is_finite() {
+            extra.max(0.0)
+        } else {
+            0.0
+        };
+        Cone {
+            half_angle_rad: (self.half_angle_rad + extra).min(std::f64::consts::PI),
+            ..*self
+        }
+    }
+}
+
 /// A sphere that hides whatever is behind it. For a globe, the planet.
 ///
 /// # Why this exists
@@ -414,6 +504,15 @@ impl BoundingVolume {
         match self {
             Self::Obb(b) => f.intersects_obb(b),
             Self::Sphere(s) => f.intersects_sphere(s),
+        }
+    }
+
+    /// **L-8** — whether the volume meets a radial projection's field. See
+    /// [`Cone::intersects_sphere`]; conservative in both shapes.
+    pub fn intersects_cone(&self, c: &Cone) -> bool {
+        match self {
+            Self::Obb(b) => c.intersects_obb(b),
+            Self::Sphere(s) => c.intersects_sphere(s),
         }
     }
 

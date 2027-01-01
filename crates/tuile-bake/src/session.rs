@@ -1268,6 +1268,7 @@ pub(crate) mod tests {
             scale: 1.0,
             casting: None,
             widened: 0.0,
+            projection: tuile_core::traversal::Projection::Rectilinear,
         }
     }
 
@@ -1563,6 +1564,7 @@ pub(crate) mod tests {
             scale: 1.0,
             casting: None,
             widened: 0.0,
+            projection: tuile_core::traversal::Projection::Rectilinear,
         }
     }
 
@@ -1820,6 +1822,7 @@ pub(crate) mod tests {
             scale: 1.0,
             casting: None,
             widened: 0.0,
+            projection: tuile_core::traversal::Projection::Rectilinear,
         }
     }
 
