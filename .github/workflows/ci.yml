@@ -33,7 +33,8 @@ concurrency:
 #
 # The tests are compiled ONCE, in `build`, into a nextest archive that `test`
 # and `gpu-tests` run without compiling (`.github/actions/test-build` and
-# `test-archive`). The archive (about 2.4 GB) goes through the runner's object
+# `test-archive`). The archive (about 1.0 GB, packed with a window wide enough
+# to catch what its binaries repeat) goes through the runner's object
 # store (`scripts/ci-store.py`, the bucket named in `env` below), not GitHub's
 # artifacts, whose storage quota it exhausted. The other jobs are other compilations by nature (clippy and
 # rustdoc read metadata only, the MSRV toolchain, wasm32, aarch64-android) and

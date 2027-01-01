@@ -4,7 +4,8 @@ name: Test build
 description: >-
   The one build of the workspace's tests: every test binary, in the `ci-test`
   profile (Cargo.toml: optimised, debug assertions and overflow checks on),
-  packed by nextest into one archive and put in the runner's object store
+  packed by nextest into one archive, packed again with zstd's widest stock
+  window (`scripts/repack-archive.sh`) and put in the runner's object store
   (`scripts/ci-store.py`) at
   `test-archive/<owner>/<repo>/<run id>/test-archive.tar.zst`.
   The jobs that run tests (`.github/actions/test-archive`) get it from there
@@ -56,14 +57,18 @@ runs:
       uses: taiki-e/install-action@v2
       with:
         tool: nextest@0.9.148
-    # The archive is zstd already: written once here, uploaded as it is (no
-    # second compression), and nothing else is copied out of target/.
+    # Nothing but the archive is copied out of target/. nextest writes it
+    # with zstd's default window, which sees each binary alone; it is packed
+    # again with a 128 MiB one, which sees the line tables the binaries carry
+    # for the same crates over and over (`scripts/repack-archive.sh` has the
+    # measurements, and why the bytes themselves cannot go).
     - name: Build the tests and archive them
       if: inputs.tests == 'true'
       shell: bash
       run: >-
         cargo nextest archive --workspace --cargo-profile ci-test
         --archive-file "$RUNNER_TEMP/test-archive.tar.zst"
+        && sh "$GITHUB_WORKSPACE/scripts/repack-archive.sh" "$RUNNER_TEMP/test-archive.tar.zst"
         && ls -l "$RUNNER_TEMP/test-archive.tar.zst"
     # Keyed by the run, not the attempt: a re-run of only the failed test
     # jobs finds the archive of the first attempt; a re-run of this job
@@ -89,6 +94,7 @@ runs:
         --test budget_sim --test budget_properties --test budget_core --test budget_signals
         --test budget_imagery --test aggressive --test prediction
         --archive-file "$RUNNER_TEMP/budget-archive.tar.zst"
+        && sh "$GITHUB_WORKSPACE/scripts/repack-archive.sh" "$RUNNER_TEMP/budget-archive.tar.zst"
         && ls -l "$RUNNER_TEMP/budget-archive.tar.zst"
     - name: Put the budget's archive in the runner's object store
       if: inputs.budget == 'true'
