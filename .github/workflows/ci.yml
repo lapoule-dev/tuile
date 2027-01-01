@@ -22,6 +22,21 @@ on:
       - site/**
       - reports/**
       - videos/**
+      # The other workflows. Changing one of them cannot change what this one
+      # builds, and a workflow is where a reviewer looks anyway.
+      #
+      # `ci.yml` itself is deliberately NOT here: a change to this file must
+      # run this file, because that run is the only evidence the change works.
+      # Nor is `ci-image.yml`, which builds the image the jobs below run in,
+      # nor `.github/actions/**`, which those jobs call directly.
+      - .github/workflows/budget-sim.yml
+      - .github/workflows/gltf-bench.yml
+      - .github/workflows/gpu-tests.yml
+      - .github/workflows/release-apps.yml
+      - .github/workflows/release-crates.yml
+      - .github/workflows/site.yml
+      - .github/workflows/slow-tests.yml
+      - .github/workflows/wheels.yml
 
 # A new push to a pull request supersedes the run of the previous one: that
 # run is cancelled rather than left holding runners. Runs on main share ONE
