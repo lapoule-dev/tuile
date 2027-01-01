@@ -1195,8 +1195,11 @@ mod tests {
     #[test]
     fn neighbours_share_their_edge_bit_for_bit() {
         let source = source();
-        let n = DEFAULT_VERTICES_PER_SIDE as i64;
         for level in [2u32, 6, 9, 11, 13, 15] {
+            // The grid the source samples at, which is not the grid it
+            // declares: a tile meant to be cut is sampled at the next
+            // 2^k + 1 ([`sampled_vertices_per_side`]).
+            let n = source.sampled_per_side(level) as i64;
             // Just south of the equator: the edge it shares with its
             // northern neighbour crosses the footprint at every level.
             let a = tile_at(level, 0.07, -0.001);
