@@ -20,6 +20,7 @@ pub mod embed;
 pub mod frame_host;
 mod gate;
 mod globe;
+mod ground_mesh;
 mod host;
 #[cfg(not(target_arch = "wasm32"))]
 mod import;

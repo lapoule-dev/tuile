@@ -219,6 +219,11 @@ fn start_viewer_with(
     let max_altitude = options.max_altitude().map_err(|e| JsError::new(&e))?;
     let tileset_filter = options.tileset_filter().map_err(|e| JsError::new(&e))?;
     let steep_faces = options.steep_faces().map_err(|e| JsError::new(&e))?;
+    // How far a tile's ground mesh may depart from the grid its source
+    // samples (`crate::ground_mesh`): what this page was left on, else each
+    // tile at its own error, measured. Read before the name is moved.
+    let ground_mesh =
+        crate::ground_mesh::chosen(None, || crate::shell::ground_mesh_kept(&options.name));
     let config = ViewerConfig {
         controller: CameraController::new(view.camera())
             .with_min_altitude(1.0)
@@ -256,6 +261,10 @@ fn start_viewer_with(
         // lay and shows no LiDAR menu (`crate::survey_terrain`). The host's
         // own list is read all the same, so a page given one has the menu.
         survey_terrain: crate::survey_terrain::SurveyTerrain::Off,
+        // How far a tile's ground mesh may depart from the grid its
+        // source samples (`crate::ground_mesh`): what this page was left
+        // on, else each tile at its own error, measured.
+        ground_mesh,
         surveys: Vec::new(),
         // The page's menu has it, on a phone too.
         // A page has no file to record into from the start: a recording is

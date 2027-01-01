@@ -208,6 +208,7 @@ mod tests {
         hole_west_of: f64,
     ) -> HeightfieldSource<Flat> {
         HeightfieldSource {
+            simplify: crate::Simplification::default(),
             heights: Flat {
                 height,
                 footprint,

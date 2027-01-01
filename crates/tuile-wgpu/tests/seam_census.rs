@@ -59,6 +59,7 @@ use tuile_core::source::TileId;
 use tuile_core::traversal::{Config, ViewState};
 use tuile_terrain::{
     GeoRect, HeightfieldSource, Heights, Outside, TerrainSource, TerrainSourceError, TileCoord,
+    TileSteps,
 };
 use tuile_wgpu::{
     ContentPump, DepthDirection, GpuContext, TargetLayout, TileRenderer, ViewUniform, DEPTH_FORMAT,
@@ -372,8 +373,20 @@ struct Session {
 }
 
 fn session() -> Session {
+    session_of(None)
+}
+
+/// The census's session over ground whose source declares how finely its
+/// data is sampled — `Some(metres)` — so its tiles are read denser than
+/// they are declared and cut to each tile's own error. A source that
+/// declares nothing is read and laid as it always was, and that is the
+/// `None` this file's other tests take.
+fn session_of(sample_spacing_m: Option<f64>) -> Session {
     let mut source = HeightfieldSource::new(Alps, 16);
     source.outside = Outside::Ellipsoid;
+    if let Some(spacing) = sample_spacing_m {
+        source.tile_steps = TileSteps::new(76, Vec::new(), Some(spacing)).expect("a declaration");
+    }
     let layer = source.layer();
     let (tree, loader, _) = tuile_planetary::globe(
         Relief(source),
@@ -840,6 +853,42 @@ fn close_up(seam: &Seam) -> (Camera, f64) {
 /// it opens no pixel, unstitched at least half of the [`GAP_PIXELS`] its
 /// gap stands — and the pump's own state says the switch took: tiles
 /// pinned stitched, none pinned nor any band morphing unstitched.
+/// **The same census over ground that is cut.** A source declaring
+/// half-metre samples is read denser than it declares and laid cut to each
+/// tile's own error, so a tile over ground that barely bends keeps its
+/// border and little else. That is the case a person reports as thin dark
+/// lines along tile borders over flat water at a grazing angle, and a dark
+/// line is ground that did not draw. No frame of the glide may open a
+/// pixel, on cut ground as on whole.
+#[test]
+#[ignore = "slow: gpu: the census over cut ground, minutes under lavapipe"]
+fn census_of_a_glide_over_relief_cut_to_its_error() {
+    let Some(gpu) = gpu() else { return };
+    let renderer = renderer(&gpu);
+    let mut s = session_of(Some(0.5));
+    let elapsed = std::cell::Cell::new(std::time::Duration::ZERO);
+    let mut open = Vec::new();
+    let mut landed = false;
+    for k in 0..FRAMES + SETTLE_FRAMES {
+        let pose = along((f64::from(k) / f64::from(FRAMES - 1)).min(1.0));
+        let label = if k < FRAMES { "glide" } else { "still" };
+        let cam = camera(pose);
+        let n = frame(&gpu, &renderer, &mut s, k, (&cam, &cam), label, &elapsed);
+        landed |= n.drawn > 0;
+        if landed && n.open > 0 {
+            open.push((k, n.open));
+        }
+        if k >= FRAMES && at_rest(&n) {
+            break;
+        }
+    }
+    assert!(landed, "the census over cut ground drew no frame");
+    assert!(
+        open.is_empty(),
+        "cut ground, frames with it open (frame, pixels): {open:?}"
+    );
+}
+
 #[test]
 #[ignore = "slow: gpu: a census of a glide over relief, minutes under lavapipe"]
 fn census_of_a_glide_over_relief() {

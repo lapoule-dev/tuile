@@ -40,6 +40,7 @@ tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw
 # backend, wasm32 alike. MIT OR Apache-2.0.
 flate2 = { workspace = true }
 tuile-core = { version = "0.22.0", path = "../tuile-core" }
+tuile-simplify = { version = "0.22.0", path = "../tuile-simplify" }
 
 [dev-dependencies]
 tuile-terrain-fixtures = { path = "../tuile-terrain-fixtures" }

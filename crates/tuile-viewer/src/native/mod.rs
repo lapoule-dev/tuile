@@ -182,6 +182,31 @@ pub(crate) fn survey_terrain_kept() -> Option<crate::survey_terrain::SurveyTerra
         .and_then(|text| crate::survey_terrain::SurveyTerrain::named(&text).ok())
 }
 
+/// Keeps `chosen`, how far a tile's ground mesh may depart from the grid
+/// its source samples, for the next session: a file in the application's
+/// support directory, removed for the default. See [`crate::ground_mesh`].
+pub(crate) fn keep_ground_mesh(chosen: &tuile_terrain::Simplification) {
+    let Some(file) = host::ground_mesh_file(&host::Machine) else {
+        return;
+    };
+    if *chosen == tuile_terrain::Simplification::default() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&file, format!("{}\n", crate::ground_mesh::name(chosen)));
+}
+
+/// The ground mesh the last session left, if it left one: a file that does
+/// not read as one is no choice at all.
+pub(crate) fn ground_mesh_kept() -> Option<tuile_terrain::Simplification> {
+    host::ground_mesh_file(&host::Machine)
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| crate::ground_mesh::named(&text).ok())
+}
+
 fn sea_kept_in(file: &std::path::Path) -> Option<crate::sea::Sea> {
     let text = std::fs::read_to_string(file).ok()?;
     crate::sea::Sea::named(&text).ok()
@@ -274,11 +299,17 @@ pub fn main(embedder: impl ViewerHost) -> ! {
     // None — as it comes — the globe is composed without them: none is
     // resolved, none is selected, none is asked for (`crate::survey_terrain`).
     let survey_terrain = settings::survey_terrain(&host::Machine, survey_terrain_kept);
+    let ground_mesh = crate::ground_mesh::chosen(None, ground_mesh_kept);
     let embedder = configured::Configured::wrap(Arc::new(embedder), configured);
     let catalogue = addresses.catalogue.clone();
     let embedder = open::Addressed::wrap(embedder, addresses);
-    let embedder =
-        catalogued::Catalogued::wrap(embedder, catalogue.as_deref(), built_in, survey_terrain);
+    let embedder = catalogued::Catalogued::wrap(
+        embedder,
+        catalogue.as_deref(),
+        built_in,
+        survey_terrain,
+        ground_mesh,
+    );
     embed::adopt(embedder.identity(), embedder.imagery());
     journal::open();
     if let Err(error) = session(embedder, invocation, taken) {
@@ -666,6 +697,7 @@ fn session(
         // globe was composed with it, the menu marks it, and switching it
         // is for the next session.
         survey_terrain: settings::survey_terrain(&host::Machine, survey_terrain_kept),
+        ground_mesh: crate::ground_mesh::chosen(None, ground_mesh_kept),
         // Every one the host offers, a switch each in the LiDAR menu.
         surveys: embedder.survey_listing(),
         record,

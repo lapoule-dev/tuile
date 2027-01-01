@@ -169,7 +169,11 @@ fn neighbours_agree_on_the_normals_of_their_shared_edge() {
         on
     };
     let (a, b) = (edge(west, 1.0), edge(east, 0.0));
-    assert_eq!(a.len(), 39);
+    // The grid the source samples at, not the 39 it declares: a tile meant
+    // to be cut is read at the next 2^k + 1, and its border is kept whole,
+    // so every one of those points is on the edge of both tiles.
+    let n = tuile_terrain::sampled_vertices_per_side(&source.tile_steps, 17, &source.simplify);
+    assert_eq!(a.len(), n);
     assert_eq!(a, b);
 }
 

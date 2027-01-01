@@ -209,6 +209,7 @@ impl App {
             }
             Command::Sea(sea) => self.switch_the_sea(sea),
             Command::Surveys(ask) => self.ask_the_surveys(ask),
+            Command::GroundMesh(simplify) => self.ask_the_ground_mesh(simplify),
             #[cfg(target_arch = "wasm32")]
             Command::Detail(times) => self.views.detail = super::input::detail_asked(times),
             #[cfg(target_arch = "wasm32")]
@@ -382,6 +383,7 @@ impl App {
                 lit: self.views.lighting.is_on(),
                 sea: self.views.sea,
                 surveys: self.surveys.bits(),
+                ground_mesh: self.ground_mesh,
             },
             |snapshot| crate::menu::State::of(&snapshot, layers),
         )
@@ -427,6 +429,7 @@ impl App {
             lighting: self.views.lighting,
             sea: self.views.sea,
             surveys: self.surveys.bits(),
+            ground_mesh: self.ground_mesh,
             ..Snapshot::of(&self.controller, size)
         };
         crate::snapshot::publish(snapshot);

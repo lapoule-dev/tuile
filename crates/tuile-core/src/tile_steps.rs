@@ -165,6 +165,18 @@ impl TileSteps {
         self.sample_spacing_m
     }
 
+    /// The samples along a side of a tile at `level` that the source's data
+    /// holds, where it says how finely it is sampled: `None` where it says
+    /// nothing, and then its declaration is all that is known of it.
+    ///
+    /// This is what a reader may ask for and no more — a declaration of
+    /// 152 steps with 0.5 m samples holds thousands across a tile at
+    /// level 13, and twenty across one at level 21.
+    pub fn samples_held(&self, level: u32) -> Option<u32> {
+        self.sample_spacing_m
+            .map(|spacing| samples_across(level, spacing))
+    }
+
     /// The geometric error (metres) of a tile at `level` built on this
     /// declaration: [`grid_geometric_error`] of the steps it gives there.
     pub fn geometric_error(&self, level: u32) -> f64 {

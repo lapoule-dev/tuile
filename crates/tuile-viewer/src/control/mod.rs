@@ -290,6 +290,11 @@ pub struct Start {
     /// resolved, selected or asked for, and the host is left exactly as the
     /// caller composed it.
     pub survey_terrain: crate::survey_terrain::SurveyTerrain,
+    /// How far a tile's ground mesh may depart from the grid its source
+    /// samples (`tuile_terrain::Simplification`): each tile at its own
+    /// geometric error, measured, unless the caller says otherwise. A run
+    /// that measures the grid itself asks for `Tolerance::Off`.
+    pub ground_mesh: tuile_terrain::Simplification,
 }
 
 /// `host` with what the configuration file at `path` names in its place —
@@ -331,6 +336,7 @@ impl Start {
             pictures: Pictures::WhenWrong,
             budget_topics: None,
             imagery_compression: tuile_wgpu::ImageryCompression::Off,
+            ground_mesh: tuile_terrain::Simplification::default(),
             tilesets: Vec::new(),
             tilesets_offered: Vec::new(),
             tileset_fit: Vec::new(),
@@ -632,6 +638,7 @@ impl Headless {
                 None,
                 crate::built_in_sources::BuiltIn::default(),
                 start.survey_terrain.clone(),
+                start.ground_mesh,
             )
         } else {
             Arc::clone(&start.host)

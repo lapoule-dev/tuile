@@ -249,6 +249,13 @@ async fn a_layer_s_tiles_are_the_grid_its_description_declares() {
         let r = made.layer.available[level as usize][0];
         let at = TileCoord::new(level, r.start_x, r.start_y);
         let mesh = decode(&terrain.fetch_tile(at).await.expect("held").value).expect("a mesh");
+        // The grid the description declares, vertex for vertex. This layer
+        // says nothing of how finely its data is sampled, so its tiles are
+        // read at the grid it declares and laid whole — no cut, because a
+        // grid that does not close under halving is no grid to cut and
+        // reading it denser to make one buys nothing. A layer that declares
+        // its spacing is read denser and cut: `tuile_terrain`'s
+        // `the_grid_asked_follows_the_steps_of_the_level` holds that half.
         let n = if level == 14 { 49 } else { 21 };
         assert_eq!(mesh.vertex_count(), n * n, "level {level}");
         seen += 1;

@@ -37,6 +37,10 @@ pub(crate) struct Catalogued {
     /// ([`crate::survey_terrain`]): off — as a session comes — none is
     /// named, so none is resolved and none is ever asked for.
     survey_terrain: SurveyTerrain,
+    /// How far a tile's mesh may depart from the grid its source samples
+    /// ([`crate::ground_mesh`]): the tile's own geometric error, measured,
+    /// as a session comes.
+    simplify: tuile_terrain::Simplification,
 }
 
 impl Catalogued {
@@ -51,6 +55,7 @@ impl Catalogued {
         at: Option<&str>,
         built_in: BuiltIn,
         survey_terrain: SurveyTerrain,
+        simplify: tuile_terrain::Simplification,
     ) -> Arc<dyn ViewerHost> {
         let given = at.and_then(|at| {
             read(at)
@@ -70,6 +75,7 @@ impl Catalogued {
                 inner,
                 catalogue,
                 survey_terrain,
+                simplify,
             }),
             None => inner,
         }
@@ -271,6 +277,7 @@ impl ViewerHost for Catalogued {
                 http,
                 host: self.inner.identity(),
             }),
+            simplify: self.simplify,
         }))
     }
 }

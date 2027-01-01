@@ -308,6 +308,7 @@ const HUGE_SQUARE_M: f64 = 10_000.0;
 fn survey_of(
     source: &Source,
     fetcher: Arc<dyn TileFetcher>,
+    simplify: tuile_terrain::Simplification,
 ) -> Result<SurveyTerrainSource, String> {
     use std::f64::consts::{FRAC_PI_2, PI};
     use tuile_terrain::projected::{
@@ -399,6 +400,7 @@ fn survey_of(
         // the reader's default where it says nothing.
         let mut survey = survey.scaled(source.elevation_scale.unwrap_or(1.0));
         survey.tile_steps = source.tile_steps.clone().unwrap_or_default();
+        survey.simplify = simplify;
         survey
     })
     .map_err(|e| format!("{}: {e}", source.id))
@@ -414,6 +416,7 @@ struct Datumed {
     fetcher: Arc<dyn TileFetcher>,
     grids: Arc<dyn TileFetcher>,
     raised: tokio::sync::OnceCell<SurveyTerrainSource>,
+    simplify: tuile_terrain::Simplification,
 }
 
 impl Datumed {
@@ -421,7 +424,7 @@ impl Datumed {
         self.raised
             .get_or_try_init(|| async {
                 let model = self.entry.vertical_model(Arc::clone(&self.grids)).await?;
-                let survey = survey_of(&self.entry, Arc::clone(&self.fetcher))?;
+                let survey = survey_of(&self.entry, Arc::clone(&self.fetcher), self.simplify)?;
                 Ok(survey.above(Arc::new(move |lon: f64, lat: f64| model.offset(lon, lat))))
             })
             .await
@@ -590,6 +593,12 @@ pub(crate) struct CatalogueSources {
     /// is drawn over when its entry names no fallback.
     pub(crate) base: Option<i64>,
     pub(crate) fetchers: Arc<dyn Fetchers>,
+    /// How far a tile's mesh may depart from the grid its source samples
+    /// ([`tuile_terrain::Simplification`]), handed to every grid source
+    /// built here — a survey read box by box, and elevation tiles read as
+    /// pictures. A quantized-mesh service's own mesh is already a network
+    /// and nothing here touches it.
+    pub(crate) simplify: tuile_terrain::Simplification,
 }
 
 impl CatalogueSources {
@@ -738,8 +747,9 @@ impl CatalogueSources {
         let images = self.pictures(source, source.reader.clone()).await?;
         // The steps along its tiles' sides, as the entry declares them:
         // the reader's default where it says nothing.
-        let terrain = RgbTerrainSource::new(images, encoding)
+        let mut terrain = RgbTerrainSource::new(images, encoding)
             .with_tile_steps(source.tile_steps.clone().unwrap_or_default());
+        terrain.simplify = self.simplify;
         Ok((terrain.layer(), Arc::new(terrain)))
     }
 
@@ -749,12 +759,13 @@ impl CatalogueSources {
     /// datum's grid.
     async fn survey(&self, source: &Source) -> Result<(LayerJson, Arc<dyn TerrainSource>), String> {
         let fetcher = self.fetcher_for(source)?;
-        let layer = survey_of(source, Arc::clone(&fetcher))?.layer();
+        let layer = survey_of(source, Arc::clone(&fetcher), self.simplify)?.layer();
         let datumed = Datumed {
             entry: source.clone(),
             fetcher,
             grids: self.fetchers.plain(),
             raised: tokio::sync::OnceCell::new(),
+            simplify: self.simplify,
         };
         Ok((layer, Arc::new(datumed)))
     }
@@ -1242,6 +1253,7 @@ credential = { name = "EXAMPLE_TOKEN" }
         for entry in declaring {
             let steps = entry.tile_steps.clone().expect("declared");
             let datumed = Datumed {
+                simplify: tuile_terrain::Simplification::default(),
                 entry: (*entry).clone(),
                 fetcher: Arc::new(NoFetches),
                 grids: Arc::new(NoFetches),

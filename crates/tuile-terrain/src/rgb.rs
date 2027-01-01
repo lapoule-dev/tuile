@@ -67,7 +67,7 @@ use tuile_core::raster::{
     ImageryCoord, ImageryProvider, RasterError, TilingScheme, MERCATOR_MAX_LAT,
 };
 
-use crate::heightfield::{HeightfieldSource, Heights, Outside, TileSteps};
+use crate::heightfield::{HeightfieldSource, Heights, Outside, Simplification, TileSteps};
 use crate::layer::LayerJson;
 use crate::source::{TerrainSource, TerrainSourceError};
 use crate::tiling::{GeoRect, GeographicTilingScheme, TileCoord};
@@ -209,6 +209,10 @@ pub struct RgbTerrainSource {
     /// The steps along a terrain tile's side, by level: the entry's
     /// declaration, the default where it says nothing.
     pub tile_steps: TileSteps,
+    /// How far a tile's mesh may depart from the grid it is sampled from,
+    /// handed to the [`HeightfieldSource`] that lays the tiles. A host sets
+    /// it; the default states each tile at its own geometric error.
+    pub simplify: Simplification,
 }
 
 impl RgbTerrainSource {
@@ -219,6 +223,7 @@ impl RgbTerrainSource {
             images,
             encoding,
             tile_steps: TileSteps::default(),
+            simplify: Simplification::default(),
         }
     }
 
@@ -276,6 +281,7 @@ impl RgbTerrainSource {
             heights: mosaic,
             max_level: self.max_level(),
             tile_steps: self.tile_steps.clone(),
+            simplify: self.simplify,
             outside: Outside::Ellipsoid,
             normal_reach_m: 0.0,
         }
@@ -345,8 +351,15 @@ impl TerrainSource for RgbTerrainSource {
     }
 
     fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
-        self.image_level(coord.level)
-            .map(|_| self.tile_steps.vertices_per_side(coord.level))
+        // The grid a tile is sampled at, which is what it is priced at:
+        // see `HeightfieldSource::vertices_per_side`.
+        self.image_level(coord.level).map(|_| {
+            crate::heightfield::sampled_vertices_per_side(
+                &self.tile_steps,
+                coord.level,
+                &self.simplify,
+            )
+        })
     }
 }
 
@@ -502,9 +515,30 @@ mod tests {
         assert_eq!(plain.image_level(3), Some(3));
         assert_eq!(dense.image_level(3), Some(4), "vertices twice as close");
         let c = TileCoord::new(4, 17, 10);
-        assert_eq!(tile(&plain, c).vertex_count(), 77 * 77);
-        assert_eq!(tile(&dense, c).vertex_count(), 153 * 153);
+        // The declaration is what the source answers and the budget prices
+        // at; the mesh is sampled at the next 2^k + 1 and cut to the tile's
+        // own error, its border kept whole.
         assert_eq!(dense.vertices_per_side(c), Some(153));
+        for (source, declared) in [(&plain, 77usize), (&dense, 153)] {
+            let mesh = tile(source, c);
+            let sampled = crate::heightfield::sampled_vertices_per_side(
+                &source.tile_steps,
+                c.level,
+                &source.simplify,
+            );
+            assert!(sampled >= declared, "sampled {sampled} under {declared}");
+            assert!(mesh.vertex_count() <= sampled * sampled);
+            assert!(mesh.vertex_count() >= 4 * (sampled - 1));
+            assert!(mesh.edges.iter().all(|e| e.len() == sampled));
+        }
+        // Off means off: the declared grid, every vertex of it.
+        let mut whole = RgbTerrainSource::new(
+            Arc::new(Images::new(256, 8)) as Arc<dyn ImageryProvider>,
+            RgbEncoding::Terrarium,
+        )
+        .with_tile_steps(TileSteps::uniform(152));
+        whole.simplify = crate::Simplification::off();
+        assert_eq!(tile(&whole, c).vertex_count(), 153 * 153);
         assert_eq!(
             dense.vertices_per_side(TileCoord::new(12, 0, 0)),
             None,

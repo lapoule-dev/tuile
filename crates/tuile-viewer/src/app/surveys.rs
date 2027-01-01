@@ -165,6 +165,31 @@ impl App {
         }
         self.draw_soon();
     }
+
+    /// Sets how far a tile's ground mesh may depart from the grid its
+    /// source samples, for the **next** session, and says so. See
+    /// [`crate::ground_mesh`] for why the next.
+    pub(super) fn ask_the_ground_mesh(&mut self, simplify: tuile_terrain::Simplification) {
+        let changed = simplify != self.ground_mesh;
+        self.ground_mesh = simplify;
+        // Kept even when unchanged, as the surveys are: a link that says
+        // what the person already has is still their choice.
+        if self.surveys.keeps {
+            crate::shell::keep_ground_mesh(&simplify);
+        }
+        if changed {
+            tracing::info!(
+                ground_mesh = crate::ground_mesh::name(&simplify),
+                "the ground mesh is set for the next session"
+            );
+            self.say(&format!(
+                "{} \u{2014} {}",
+                crate::ground_mesh::said(&simplify),
+                crate::ground_mesh::TAKES_EFFECT_NEXT_SESSION
+            ));
+        }
+        self.draw_soon();
+    }
 }
 
 #[cfg(test)]

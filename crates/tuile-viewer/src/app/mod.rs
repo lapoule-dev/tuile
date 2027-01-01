@@ -155,6 +155,12 @@ pub struct ViewerConfig {
     /// `crate::survey_terrain`. The globe was composed with this already;
     /// the menu shows it and switches it for the next session.
     pub(crate) survey_terrain: crate::survey_terrain::SurveyTerrain,
+    /// How far a tile's ground mesh may depart from the grid its source
+    /// samples: the person's choice (the LiDAR menu's last), else each tile
+    /// at its own geometric error, measured — see `crate::ground_mesh`. The
+    /// globe was built to this already; the menu marks it and sets it for
+    /// the next session.
+    pub(crate) ground_mesh: tuile_terrain::Simplification,
     /// Every survey the host offers — each a switch in the LiDAR menu, off
     /// unless `survey_terrain` names it. None where the host offers none,
     /// and then there is no LiDAR menu.
@@ -426,6 +432,10 @@ pub struct App {
     tilesets: tilesets::Tilesets,
     /// The host's survey terrains and which are switched on: see `surveys`.
     surveys: surveys::Surveys,
+    /// How far a tile's ground mesh may depart from the grid its source
+    /// samples (`crate::ground_mesh`). What the session was composed with;
+    /// a change is kept and takes hold with the next globe.
+    ground_mesh: tuile_terrain::Simplification,
     /// See [`ViewerConfig::tileset_filter`].
     tileset_filter: tuile_atmosphere::baked::BakedFilter,
     /// See [`ViewerConfig::steep_faces`].
@@ -706,6 +716,7 @@ impl App {
                 &config.survey_terrain,
                 config.keeps_choices,
             ),
+            ground_mesh: config.ground_mesh,
             tileset_filter: config.tileset_filter,
             steep_faces: config.steep_faces,
             launch: Some(launch),

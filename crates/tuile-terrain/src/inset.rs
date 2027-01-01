@@ -320,8 +320,10 @@ mod tests {
         let source = HeightfieldSource::new(inset(), 16);
         let [w, s, _, n] = fine_bounds();
         let scheme = crate::tiling::GeographicTilingScheme::default();
-        let n_side = crate::heightfield::DEFAULT_VERTICES_PER_SIDE as i64;
         for level in [13u32, 14, 15] {
+            // The grid the source samples at, which a declaration meant to
+            // be cut rounds up from: not the declared count.
+            let n_side = source.sampled_per_side(level) as i64;
             // The tile holding the blend, 100 m inside the west border, and
             // the line between tiles nearest the fine relief's middle — one
             // lies within it from level 13, tiles 0.022° tall.

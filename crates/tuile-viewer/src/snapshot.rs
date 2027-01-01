@@ -96,6 +96,10 @@ pub(crate) struct Snapshot {
     /// catalogue names — are laid over the globe, a bit each by their order
     /// (`crate::menu::State::surveys`, `crate::survey_terrain`).
     pub surveys: u32,
+    /// How far a tile's ground mesh may depart from the grid its source
+    /// samples (`crate::ground_mesh`): each tile at its own geometric
+    /// error, measured, as a session comes.
+    pub ground_mesh: tuile_terrain::Simplification,
 }
 
 impl Snapshot {
@@ -147,6 +151,7 @@ impl Snapshot {
             lighting: crate::lighting::Lighting::Off,
             sea: crate::sea::Sea::default(),
             surveys: 0,
+            ground_mesh: tuile_terrain::Simplification::default(),
         }
     }
 }

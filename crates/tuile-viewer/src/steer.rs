@@ -328,6 +328,10 @@ pub(crate) enum Command {
     /// LiDAR menu (`crate::survey_terrain`), kept for the next session,
     /// which is the one composed with them.
     Surveys(SurveyAsk),
+    /// How far a tile's ground mesh may depart from the grid its source
+    /// samples: the viewer's LiDAR menu (`crate::ground_mesh`), kept for
+    /// the next session, which is the one built to it.
+    GroundMesh(tuile_terrain::Simplification),
     /// How finely the ground is chosen, against the profile's own rule: 2 is
     /// each tile as from half as far. Only a page asks it
     /// (`WebViewer::detail`).

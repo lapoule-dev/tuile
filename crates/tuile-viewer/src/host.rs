@@ -355,6 +355,14 @@ pub(crate) fn survey_terrain_file(host: &dyn Host) -> Option<PathBuf> {
     Some(support_dir(host)?.join("survey-terrain"))
 }
 
+/// Where the ground mesh a person chose is kept for the next session: its
+/// name; none when it is the default, each tile at its own error measured
+/// ([`crate::ground_mesh`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn ground_mesh_file(host: &dyn Host) -> Option<PathBuf> {
+    Some(support_dir(host)?.join("ground-mesh"))
+}
+
 /// The file a token is read from, and the one a person is told to create.
 ///
 /// On a phone that is `Documents/token`: the one directory of an application

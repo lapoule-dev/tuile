@@ -33,6 +33,8 @@ use glam::DVec3;
 use tuile_core::fetch::Fetched;
 use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic, WGS84_A};
 pub use tuile_core::tile_steps::{TileSteps, DEFAULT_TILE_STEPS, MAX_TILE_STEPS};
+use tuile_simplify::Tin;
+pub use tuile_simplify::{Pass, Simplification, Tolerance};
 
 use crate::decode::{encode, Header};
 use crate::ellipsoid::{Ellipsoid, ELLIPSOID_LEVELS};
@@ -421,6 +423,68 @@ pub struct HeightfieldSource<H> {
     /// from one to the next. Over one distance the levels agree, down to
     /// the one whose spacing is that distance.
     pub normal_reach_m: f64,
+    /// How far a tile's mesh may depart from the grid it is sampled from.
+    ///
+    /// On by default and at the tile's own geometric error: the mesh then
+    /// says exactly what the selection assumed when it chose the tile, and
+    /// costs the triangles that takes and no more. A grid of 152 steps —
+    /// what a relevé lays — is 46 208 triangles whether the ground bends or
+    /// not, where the world's own relief carries about 290 over the same
+    /// ground.
+    ///
+    /// When this cuts, the relief is sampled on the nearest grid the
+    /// halving closes ([`tuile_simplify::grid_side_for`]): finer than the
+    /// level is priced at, which costs a service nothing and states the
+    /// ground better. [`Tolerance::Off`] samples and lays the declared grid
+    /// itself, vertex for vertex.
+    pub simplify: Simplification,
+}
+
+/// The samples along a side of a tile at `level` that a source declaring
+/// `tile_steps` reads the relief at: the grid it declares, or — for a
+/// source that declares how finely its data is sampled, and when `simplify`
+/// cuts — the nearest grid the halving closes, which is never narrower than
+/// the declared one until [`tuile_simplify::WIDEST_GRID`] and never finer
+/// than the declared spacing allows.
+///
+/// **Reading a source denser than it declares needs its permission.** A
+/// relevé that declares 152 steps and 0.5 m samples is telling us its
+/// service holds thousands of samples across a tile it describes with 152:
+/// reading 257 costs that service nothing and states the ground better. A
+/// source that declares no spacing is telling us the declaration *is* the
+/// data, and reading it denser buys nothing for 2.8 times the bytes — which
+/// is not free at all. Asked for 129 samples where it declares 77, the
+/// world's own relief made a 320x200 view churn for two minutes without
+/// ever settling, where it settles in under two seconds.
+///
+/// A grid that does not close under halving is therefore left alone and
+/// never cut: [`tuile_simplify::Grid`] is a 2^k + 1 grid, so a declaration
+/// of 77 is laid as the 77 it is.
+///
+/// One function, so that a reader asking a remote service for a box
+/// ([`crate::survey`]) and the mesh built from the answer agree on the
+/// samples to the pixel.
+pub fn sampled_vertices_per_side(
+    tile_steps: &TileSteps,
+    level: u32,
+    simplify: &Simplification,
+) -> usize {
+    let declared = tile_steps.vertices_per_side(level).max(2);
+    if !simplify.cuts() {
+        return declared;
+    }
+    let Some(held) = tile_steps.samples_held(level) else {
+        return declared;
+    };
+    let closes = tuile_simplify::grid_side_for(tile_steps.at(level));
+    // Only a whole closing grid the data actually holds: a declaration of
+    // 76 steps over 50 m samples has 97 across a tile at level 12, which is
+    // not the 129 the halving closes at, so that tile is read at the 77 it
+    // declares and laid whole. Half-way is no grid at all.
+    if closes as u64 <= u64::from(held) {
+        return closes.max(declared);
+    }
+    declared
 }
 
 /// A tile made from a relief ([`HeightfieldSource::relief`]).
@@ -444,17 +508,34 @@ impl<H: Heights> HeightfieldSource<H> {
             tile_steps: TileSteps::default(),
             outside: Outside::default(),
             normal_reach_m: 0.0,
+            simplify: Simplification::default(),
         }
     }
 
+    /// The samples a side this source reads tile `coord` at:
+    /// [`sampled_vertices_per_side`] of its declaration.
+    pub fn sampled_per_side(&self, level: u32) -> usize {
+        sampled_vertices_per_side(&self.tile_steps, level, &self.simplify)
+    }
+
     /// The vertices along a side of tile `coord`'s mesh, when this source
-    /// makes that tile: [`Self::tile_steps`] at its level, plus one. `None`
-    /// for a tile it does not serve.
+    /// makes that tile: [`Self::sampled_per_side`] at its level. `None` for
+    /// a tile it does not serve.
+    ///
+    /// **The grid the tile is sampled at, not the one its steps declare.**
+    /// What this answers is what the budget prices a tile at before it
+    /// lands, and a price has to be an upper bound: a cut tile's border is
+    /// kept whole ([`tuile_simplify`]), so a side really does carry this
+    /// many vertices, and the mesh as a whole never carries more than the
+    /// square of it. Answering the declared grid under-counted a tile
+    /// sampled finer than it is priced at — the budget then admitted more
+    /// than it could hold, and a view that should settle in two seconds
+    /// churned for two minutes without ever resting.
     pub fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
         let made = coord.level <= self.max_level
             && (self.covers(coord)
                 || (self.outside == Outside::Ellipsoid && coord.level <= ELLIPSOID_LEVELS));
-        made.then(|| self.tile_steps.vertices_per_side(coord.level))
+        made.then(|| self.sampled_per_side(coord.level))
     }
 
     /// Whether tile `coord` is one of the relief's own: no deeper than
@@ -546,8 +627,14 @@ impl<H: Heights> HeightfieldSource<H> {
         }
         let own = samples.range();
         let range = beneath.map_or(own, |(lo, hi)| (own.0.min(lo), own.1.max(hi)));
+        // The same mesh a session lays ([`Self::relief_tile`]): what a bake
+        // writes and what a viewer draws are one tile, not two.
+        let bytes = match self.cut(&samples, coord.level) {
+            Some(tin) => samples.encoded_tin(&tin, range, &normals),
+            None => samples.encoded(range, &normals),
+        };
         Some(ReliefTile {
-            bytes: samples.encoded(range, &normals),
+            bytes,
             range,
             coord,
             samples,
@@ -616,7 +703,7 @@ impl<H: Heights> HeightfieldSource<H> {
     /// The heights of tile `coord`'s vertices and of a ring of one more
     /// vertex around them, the neighbours its edge normals are taken from.
     pub(crate) fn samples(&self, coord: TileCoord) -> Samples {
-        let n = self.tile_steps.vertices_per_side(coord.level).max(2);
+        let n = self.sampled_per_side(coord.level);
         let steps = (n - 1) as u64;
         let scheme = GeographicTilingScheme::default();
         // The level's global vertex grid: a vertex's place is its index in
@@ -645,10 +732,32 @@ impl<H: Heights> HeightfieldSource<H> {
         }
     }
 
-    /// A tile of the relief: its grid of vertices, header, edges, normals.
+    /// A tile of the relief: its vertices, header, edges, normals — the
+    /// sampled grid cut to the tile's own error ([`Self::simplify`]), or the
+    /// grid itself where nothing is to be cut or the samples have a hole.
     fn relief_tile(&self, coord: TileCoord) -> Vec<u8> {
         let samples = self.samples(coord);
-        samples.encoded(samples.range(), &self.normals(&samples))
+        let normals = self.normals(&samples);
+        let range = samples.range();
+        match self.cut(&samples, coord.level) {
+            Some(tin) => samples.encoded_tin(&tin, range, &normals),
+            None => samples.encoded(range, &normals),
+        }
+    }
+
+    /// `samples` as a mesh stating the ground to the error a tile at
+    /// `level` is priced at, or `None` when [`Self::simplify`] cuts
+    /// nothing, the samples are no grid the halving closes, or any of them
+    /// is a hole — in which cases the grid itself is laid, which is never
+    /// less ground than was asked for.
+    fn cut(&self, samples: &Samples, level: u32) -> Option<Tin> {
+        self.simplify
+            .metres(self.tile_steps.geometric_error(level))?;
+        let heights = samples.heights();
+        let grid = tuile_simplify::Grid::new(samples.n, &heights).ok()?;
+        self.simplify
+            .mesh(&grid, self.tile_steps.geometric_error(level))
+            .filter(|tin| tin.triangle_count() < 2 * (samples.n - 1) * (samples.n - 1))
     }
 }
 
@@ -677,6 +786,16 @@ impl Samples {
     pub(crate) fn get(&self, i: i64, j: i64) -> (f64, f64, f64) {
         let side = (self.n + 2) as i64;
         self.points[((j + 1) * side + i + 1) as usize]
+    }
+
+    /// The tile's own vertices' heights, the ring left out, row-major from
+    /// the south-west: what a mesh is built to state.
+    fn heights(&self) -> Vec<f32> {
+        let n = self.n as i64;
+        (0..n)
+            .flat_map(|j| (0..n).map(move |i| (i, j)))
+            .map(|(i, j)| self.get(i, j).2 as f32)
+            .collect()
     }
 
     /// Whether no vertex is a hole.
@@ -725,43 +844,71 @@ impl Samples {
 
     /// The tile's quantized mesh, its header spanning `min_height..=max_height`
     /// (every vertex's height is within), `normals` a vertex, row-major.
-    fn encoded(&self, (min_height, max_height): (f32, f32), normals: &[[f32; 3]]) -> Vec<u8> {
+    fn encoded(&self, range: (f32, f32), normals: &[[f32; 3]]) -> Vec<u8> {
         let n = self.n;
-        let steps = (n - 1) as f64;
-        let count = n * n;
+        let points: Vec<(u32, u32)> = (0..n as u32)
+            .flat_map(|j| (0..n as u32).map(move |i| (i, j)))
+            .collect();
+        self.encode_points(&points, &GridTopology::new(n), range, normals)
+    }
+
+    /// The tile's quantized mesh holding `tin` — the sampled grid cut to a
+    /// tolerance — with each kept vertex's place, height and normal taken
+    /// from the samples it is a point of. The normal stays the grid's: the
+    /// ground is lit by the slope it really has, over triangles that say
+    /// where it is to the tolerance asked.
+    fn encoded_tin(&self, tin: &Tin, range: (f32, f32), normals: &[[f32; 3]]) -> Vec<u8> {
+        let kept: Vec<[f32; 3]> = tin
+            .points
+            .iter()
+            .map(|&(i, j)| normals[j as usize * self.n + i as usize])
+            .collect();
+        let topology = GridTopology::of_tin(self.n, tin);
+        self.encode_points(&tin.points, &topology, range, &kept)
+    }
+
+    /// `points` of the sampled grid, numbered and wound by `topology`, as a
+    /// quantized mesh whose header spans `min_height..=max_height` (every
+    /// vertex's height is within), `normals` one a point in the same order.
+    fn encode_points(
+        &self,
+        points: &[(u32, u32)],
+        topology: &GridTopology,
+        (min_height, max_height): (f32, f32),
+        normals: &[[f32; 3]],
+    ) -> Vec<u8> {
+        let steps = (self.n - 1) as f64;
+        let count = points.len();
         let range = f64::from(max_height) - f64::from(min_height);
 
         let mut u = Vec::with_capacity(count);
         let mut v = Vec::with_capacity(count);
         let mut height = Vec::with_capacity(count);
         let mut ecef = Vec::with_capacity(count);
-        for j in 0..n {
-            for i in 0..n {
-                let (lon, lat, h) = self.get(i as i64, j as i64);
-                u.push(i as f64 / steps);
-                v.push(j as f64 / steps);
-                height.push(if range > 0.0 {
-                    ((h - f64::from(min_height)) / range).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                });
-                ecef.push(geodetic_to_ecef(Geodetic {
-                    lon: lon.to_radians(),
-                    lat: lat.to_radians(),
-                    height: h,
-                }));
-            }
+        for &(i, j) in points {
+            let (lon, lat, h) = self.get(i64::from(i), i64::from(j));
+            u.push(f64::from(i) / steps);
+            v.push(f64::from(j) / steps);
+            height.push(if range > 0.0 {
+                ((h - f64::from(min_height)) / range).clamp(0.0, 1.0)
+            } else {
+                0.0
+            });
+            ecef.push(geodetic_to_ecef(Geodetic {
+                lon: lon.to_radians(),
+                lat: lat.to_radians(),
+                height: h,
+            }));
         }
         let header = Header::for_vertices(&ecef, min_height, max_height);
-        let grid = GridTopology::new(n);
         encode(
             &header,
-            &grid.reorder(&u),
-            &grid.reorder(&v),
-            &grid.reorder(&height),
-            &grid.indices,
-            Some(&grid.reorder(normals)),
-            &grid.edges,
+            &topology.reorder(&u),
+            &topology.reorder(&v),
+            &topology.reorder(&height),
+            &topology.indices,
+            Some(&topology.reorder(normals)),
+            &topology.edges,
         )
     }
 
@@ -825,7 +972,50 @@ impl GridTopology {
             line(&|k| k * n + steps),
             line(&|k| (n - 1) * n + k),
         ];
-        let mut order = vec![u32::MAX; n * n];
+        Self::numbered(indices, edges, n * n)
+    }
+
+    /// The triangles and edges of `tin` over an `n × n` grid of samples:
+    /// its own triangles, and along each side the points it kept there, in
+    /// order along that side.
+    ///
+    /// Two neighbours keep what each one's own ground asks for, so their
+    /// shared side is two different chains of points. That is what
+    /// `tuile_core::stitch` is for: it reads each drawn tile's real edge
+    /// chain off its vertices and gives a side a vertex wherever its
+    /// neighbour has one, whatever either side's count. A mesh here
+    /// therefore owes only that every vertex be a point of the grid, which
+    /// `tuile_simplify` guarantees.
+    pub fn of_tin(n: usize, tin: &Tin) -> Self {
+        let indices: Vec<u32> = tin.triangles.iter().flatten().copied().collect();
+        let last = (n - 1) as u32;
+        // West and east run south to north, south and north west to east —
+        // the order `GridTopology::new` lays them in.
+        let side = |on: &dyn Fn((u32, u32)) -> bool, along: &dyn Fn((u32, u32)) -> u32| {
+            let mut kept: Vec<u32> = tin
+                .points
+                .iter()
+                .enumerate()
+                .filter(|(_, &p)| on(p))
+                .map(|(k, _)| k as u32)
+                .collect();
+            kept.sort_by_key(|&k| along(tin.points[k as usize]));
+            kept
+        };
+        let edges = [
+            side(&|(i, _)| i == 0, &|(_, j)| j),
+            side(&|(_, j)| j == 0, &|(i, _)| i),
+            side(&|(i, _)| i == last, &|(_, j)| j),
+            side(&|(_, j)| j == last, &|(i, _)| i),
+        ];
+        Self::numbered(indices, edges, tin.points.len())
+    }
+
+    /// `indices` and `edges` over `vertices` vertices, renumbered in the
+    /// order the triangles first name them — the high-water-mark coding of
+    /// quantized-mesh indices requires it.
+    fn numbered(mut indices: Vec<u32>, edges: [Vec<u32>; 4], vertices: usize) -> Self {
+        let mut order = vec![u32::MAX; vertices];
         let mut next = 0u32;
         for i in &mut indices {
             let slot = &mut order[*i as usize];
@@ -944,11 +1134,24 @@ mod tests {
             let coord = inside(level);
             let bytes = source.tile(coord).expect("covered");
             let mesh = decode(&bytes).expect("decodes");
-            let n = DEFAULT_VERTICES_PER_SIDE;
-            assert_eq!(mesh.vertex_count(), n * n, "{coord:?}");
-            assert_eq!(mesh.indices.len(), (n - 1) * (n - 1) * 6);
-            assert!(mesh.edges.iter().all(|e| e.len() == n));
-            assert_eq!(mesh.normals.as_ref().map(Vec::len), Some(n * n));
+            let n = source.sampled_per_side(level);
+            // Cut to its own error, so not the grid it was sampled from —
+            // but **its border is**: every edge is still the whole chain,
+            // which is what lets a neighbour meet it without a crack
+            // (`tuile_simplify::border_set_apart`).
+            assert!(mesh.edges.iter().all(|e| e.len() == n), "{coord:?}");
+            assert!(mesh.vertex_count() <= n * n, "{coord:?}");
+            assert!(
+                mesh.vertex_count() >= 4 * (n - 1),
+                "{coord:?}: fewer vertices than its border has"
+            );
+            assert_eq!(mesh.indices.len() % 3, 0, "{coord:?}");
+            assert!(mesh.indices.len() <= (n - 1) * (n - 1) * 6, "{coord:?}");
+            assert_eq!(
+                mesh.normals.as_ref().map(Vec::len),
+                Some(mesh.vertex_count()),
+                "{coord:?}"
+            );
 
             let samples = source.samples(coord);
             let (lo, hi) = (mesh.header.min_height, mesh.header.max_height);
@@ -966,9 +1169,15 @@ mod tests {
                     }));
                 }
             }
-            // The south-west corner is vertex 0 in both orders.
+            // The south-west corner is in the tile, and at its own height.
+            // Found by where it is rather than by its number: a cut mesh is
+            // numbered by its topology, and which vertex comes first is the
+            // format's business, not a fact about the ground.
             let (_, _, h0) = samples.get(0, 0);
-            let decoded0 = f64::from(lo) + mesh.height[0] * f64::from(hi - lo);
+            let corner = (0..mesh.vertex_count())
+                .find(|&at| mesh.u[at] == 0.0 && mesh.v[at] == 0.0)
+                .expect("the south-west corner is kept");
+            let decoded0 = f64::from(lo) + mesh.height[corner] * f64::from(hi - lo);
             assert!((decoded0 - h0).abs() <= quantum, "{decoded0} vs {h0}");
 
             let centre = DVec3::from_array(mesh.header.bounding_sphere_center);
@@ -1042,8 +1251,11 @@ mod tests {
     #[test]
     fn neighbours_share_their_edge_bit_for_bit() {
         let source = source();
-        let n = DEFAULT_VERTICES_PER_SIDE as i64;
         for level in [2u32, 6, 9, 11, 13, 15] {
+            // The grid the source samples at, which is not the grid it
+            // declares: a tile meant to be cut is sampled at the next
+            // 2^k + 1 ([`sampled_vertices_per_side`]).
+            let n = source.sampled_per_side(level) as i64;
             // Just south of the equator: the edge it shares with its
             // northern neighbour crosses the footprint at every level.
             let a = tile_at(level, 0.07, -0.001);
@@ -1430,7 +1642,14 @@ mod tests {
     /// [`Outside::NoSuchTile`], nothing anywhere outside.
     #[test]
     fn outside_the_footprint_is_the_ellipsoid_then_nothing() {
-        let source = source();
+        // Declaring its sampling, so its tiles are cut: a source that
+        // declares none is read at the grid it declares and laid whole,
+        // which the second half of this test holds.
+        let plain = source();
+        let source = HeightfieldSource {
+            tile_steps: TileSteps::new(76, Vec::new(), Some(0.5)).expect("steps"),
+            ..source()
+        };
         let far = TileCoord::new(5, 3, 7);
         assert!(!source.covers(far));
         let far_deep = TileCoord::new(ELLIPSOID_LEVELS, 100, 200);
@@ -1441,7 +1660,18 @@ mod tests {
                 .normals
                 .as_ref()
                 .expect("the normals the layer promises");
-            assert_eq!(mesh.vertex_count(), DEFAULT_VERTICES_PER_SIDE.pow(2));
+            // The ellipsoid does not bend, so the cut takes all of the
+            // interior and leaves the rim — which is kept whole, so the
+            // tile still meets its neighbours along every sampled point.
+            let sampled = source.sampled_per_side(c.level);
+            assert!(mesh.edges.iter().all(|e| e.len() == sampled), "{c:?}");
+            assert!(mesh.vertex_count() >= 4 * (sampled - 1), "{c:?}");
+            assert!(
+                mesh.vertex_count() < sampled * sampled / 8,
+                "{c:?}: flat ground kept {} of {}",
+                mesh.vertex_count(),
+                sampled * sampled
+            );
             // Flat: every normal is the ellipsoid's up, to the oct encoding's
             // two bytes.
             let rect = GeographicTilingScheme::default().tile_rect(c);
@@ -1457,6 +1687,16 @@ mod tests {
                 let n = DVec3::new(f64::from(n[0]), f64::from(n[1]), f64::from(n[2]));
                 assert!(n.dot(up) > 0.999, "{c:?} vertex {k}: {n:?}");
             }
+        }
+        // The same ground from a source that says nothing of its sampling:
+        // read at the 77 it declares, and laid as the 77 it is. A grid that
+        // does not close under halving is no grid to cut, and reading it
+        // denser to make one is what churned a view for two minutes.
+        for c in [far, far_deep] {
+            let mesh = decode(&plain.tile(c).expect("ellipsoid")).expect("a mesh");
+            let n = plain.sampled_per_side(c.level);
+            assert_eq!(n, plain.tile_steps.vertices_per_side(c.level), "{c:?}");
+            assert_eq!(mesh.vertex_count(), n * n, "{c:?}");
         }
         let beyond = TileCoord::new(ELLIPSOID_LEVELS + 1, 100, 200);
         assert!(source.tile(beyond).expect_err("none").is_absence());
@@ -1531,9 +1771,9 @@ mod tests {
     #[test]
     fn a_tile_is_the_grid_its_source_declares_for_its_level() {
         use tuile_core::tile_steps::LevelSteps;
-        let source = HeightfieldSource {
+        let cut = HeightfieldSource {
             tile_steps: TileSteps::new(
-                40,
+                40, // a declared grid of 41 vertices a side
                 vec![LevelSteps {
                     from: 13,
                     to: 14,
@@ -1544,24 +1784,49 @@ mod tests {
             .expect("steps"),
             ..source()
         };
+        // Cut to the tile's own error, the default: the declared grid is
+        // what the source answers and what the budget prices at, while the
+        // mesh is sampled at the next 2^k + 1 and cut — border whole.
         for (level, n) in [(9u32, 41usize), (12, 41), (13, 129), (14, 129), (15, 41)] {
             let c = inside(level);
-            let mesh = decode(&source.tile(c).expect("covered")).expect("decodes");
-            assert_eq!(mesh.vertex_count(), n * n, "level {level}");
-            assert_eq!(mesh.indices.len(), (n - 1) * (n - 1) * 6, "level {level}");
-            assert!(mesh.edges.iter().all(|e| e.len() == n), "level {level}");
-            assert_eq!(source.vertices_per_side(c), Some(n), "level {level}");
+            let sampled = cut.sampled_per_side(level);
+            let mesh = decode(&cut.tile(c).expect("covered")).expect("decodes");
+            assert_eq!(cut.vertices_per_side(c), Some(n), "level {level}");
+            assert!(sampled >= n, "level {level}: sampled {sampled} under {n}");
+            assert!(mesh.vertex_count() <= sampled * sampled, "level {level}");
+            assert!(mesh.vertex_count() >= 4 * (sampled - 1), "level {level}");
+            assert!(
+                mesh.edges.iter().all(|e| e.len() == sampled),
+                "level {level}"
+            );
         }
-        assert_eq!(source.vertices_per_side(inside(16)), None, "past max_level");
+        // Off means off: the declared grid, every vertex of it, is the tile.
+        let plain = HeightfieldSource {
+            simplify: Simplification::off(),
+            tile_steps: cut.tile_steps.clone(),
+            ..source()
+        };
+        for (level, n) in [(9u32, 41usize), (12, 41), (13, 129), (14, 129), (15, 41)] {
+            let c = inside(level);
+            let mesh = decode(&plain.tile(c).expect("covered")).expect("decodes");
+            assert_eq!(mesh.vertex_count(), n * n, "off, level {level}");
+            assert_eq!(
+                mesh.indices.len(),
+                (n - 1) * (n - 1) * 6,
+                "off, level {level}"
+            );
+            assert!(
+                mesh.edges.iter().all(|e| e.len() == n),
+                "off, level {level}"
+            );
+            assert_eq!(plain.vertices_per_side(c), Some(n), "off, level {level}");
+        }
+        assert_eq!(cut.vertices_per_side(inside(16)), None, "past max_level");
         let far = TileCoord::new(5, 3, 7);
-        assert_eq!(
-            source.vertices_per_side(far),
-            Some(41),
-            "the ellipsoid around"
-        );
+        assert_eq!(cut.vertices_per_side(far), Some(41), "the ellipsoid around");
         let bare = HeightfieldSource {
             outside: Outside::NoSuchTile,
-            ..source
+            ..cut
         };
         assert_eq!(bare.vertices_per_side(far), None, "nothing around");
     }
@@ -1572,10 +1837,11 @@ mod tests {
     #[test]
     fn neighbours_of_a_declared_grid_share_their_edge_bit_for_bit() {
         let source = HeightfieldSource {
-            tile_steps: TileSteps::uniform(152),
+            // A relevé's declaration: 152 steps over data sampled every
+            // half metre, which is what lets a tile be read at 257.
+            tile_steps: TileSteps::new(152, Vec::new(), Some(0.5)).expect("steps"),
             ..source()
         };
-        let n = 153i64;
         for level in [6u32, 11, 15] {
             let a = tile_at(level, 0.07, -0.001);
             let east = TileCoord::new(level, a.x + 1, a.y);
@@ -1585,7 +1851,11 @@ mod tests {
                 source.samples(east),
                 source.samples(north),
             );
-            assert_eq!(sa.n, 153, "the declared grid, level {level}");
+            // 257: a declaration of 152 steps is sampled at the next
+            // 2^k + 1, the grid a cut needs, and every one of those points
+            // is shared with the neighbour that meets it.
+            let n = source.sampled_per_side(level) as i64;
+            assert_eq!(n, 257, "the grid sampled at, level {level}");
             for k in 0..n {
                 let (p, q) = (sa.get(n - 1, k), se.get(0, k));
                 assert_eq!(
@@ -1607,11 +1877,17 @@ mod tests {
     /// them, in 32 past: a tile 255 steps a side (65,536 vertices) and one
     /// of 256 (66,049) are both written and read whole, every index within
     /// its tile, at the most steps a declaration may give.
+    ///
+    /// **Cutting off**, deliberately. The width of an index is the
+    /// encoder's business over however many vertices it is handed, and a
+    /// cut tile never reaches 65,536 of them — left on, this would quietly
+    /// stop exercising the wide case it exists for.
     #[test]
     fn the_densest_grids_are_numbered_in_16_bits_and_past_them_in_32() {
         for (steps, wide) in [(255u32, false), (256, true)] {
             let source = HeightfieldSource {
                 tile_steps: TileSteps::uniform(steps),
+                simplify: Simplification::off(),
                 ..source()
             };
             let c = inside(12);
