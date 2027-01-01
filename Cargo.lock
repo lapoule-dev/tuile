@@ -11989,6 +11989,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-tile-api"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "bytes",
+ "dotenvy",
+ "futures-util",
+ "http-body-util",
+ "object_store",
+ "serde",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "tuile-tile-server",
+]
+
+[[package]]
 name = "tuile-tile-server"
 version = "0.22.0"
 dependencies = [
