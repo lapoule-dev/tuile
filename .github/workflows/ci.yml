@@ -234,6 +234,80 @@ jobs:
         with:
           archive: budget-archive
 
+  # What decoding a glTF tile costs, stage by stage, on every push to main,
+  # measured against main's own previous tip on the same runner. Never on a
+  # pull request: a branch that changes what decoding costs asks for it on
+  # demand (`gh workflow run gltf-bench.yml --ref <branch>`).
+  #
+  # The comparison is within one run because it has to be: measured across two
+  # runners, the stage that splits the container -- which no change to the
+  # decode can touch -- came out 43% faster and two other stages twice as
+  # slow. The hardware behind a hosted runner varies by more than anything
+  # worth optimising, so a figure is only ever read against a figure taken
+  # beside it.
+  gltf-bench:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # This revision and its parent are both measured in this job.
+          fetch-depth: 2
+      - uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: main's previous tip
+        run: |
+          base="$(git rev-parse HEAD^)"
+          echo "measuring against $base"
+          git checkout --detach "$base"
+          if ! cargo metadata --format-version 1 --no-deps \
+              | grep -q '"name":"gltf_decode"'; then
+            echo "the parent has no gltf_decode bench: nothing to compare against"
+            echo "NO_BASE=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          cargo bench -p tuile-core --bench gltf_decode -- \
+            --noplot --save-baseline base > /tmp/gltf-bench-base.log 2>&1
+      - name: this revision, against it
+        run: |
+          git checkout --detach '${{ github.sha }}'
+          if [ -z "${NO_BASE:-}" ]; then
+            cargo bench -p tuile-core --bench gltf_decode -- \
+              --noplot --baseline base > /tmp/gltf-bench.log 2>&1 || status=$?
+          else
+            cargo bench -p tuile-core --bench gltf_decode -- \
+              --noplot > /tmp/gltf-bench.log 2>&1 || status=$?
+          fi
+          # The log is the result whether or not the run succeeded: a bench
+          # that failed half way still says where.
+          grep -E '^(gltf|  *time:|  *thrpt:|  *change:|  *(Performance|No change))' \
+            /tmp/gltf-bench.log || true
+          exit "${status:-0}"
+      - name: the figures
+        if: always()
+        run: |
+          echo '### glTF decode, stage by stage' >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${NO_BASE:-}" ]; then
+            echo "main's previous tip carries no \`gltf_decode\` bench: this revision alone, no comparison." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(gltf|  *time:|  *thrpt:|  *change:|  *(Performance|No change))' \
+            /tmp/gltf-bench.log >> "$GITHUB_STEP_SUMMARY" \
+            || echo 'the bench produced no figures' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gltf-bench
+          path: |
+            /tmp/gltf-bench.log
+            /tmp/gltf-bench-base.log
+            target/criterion
+          retention-days: 14
+
   # On macOS, the tests whose outcome can depend on the platform, and only
   # those; everything else runs on Linux only. Kept here:
   #   - the GPU backends and what draws through them — every crate that links
