@@ -249,6 +249,7 @@ fn bake_poses(tiles: &Tiles, poses: &[tuile_tape::Frame], out: &std::path::Path)
         imagery_layer,
         night_layer: String::new(),
         substitute_layers: Vec::new(),
+        ..PackContent::embedded()
     };
     let mut session = Session::globe(config).expect("a globe");
     bake_frames(

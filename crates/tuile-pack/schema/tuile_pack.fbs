@@ -210,6 +210,22 @@ table Pack {
   /// reference whose level has the substitute bit (0x80) is a tile of
   /// `substitute_layers[(level >> 5) & 3]`, at `level & 0x1f`.
   substitute_layers: [string];
+  // ── added later; absent reads as none ────────────────────────────────
+  /// What relief this was baked with, named so that a render says what it
+  /// drew and a person bakes the same thing again: `asset:3956`, an entry
+  /// of a catalogue with the revision of the document it was read from
+  /// (`catalogue:<id>@<revision>`), or the address of a `layer.json`
+  /// without its query (`url:<address>`). Absent from every pack written
+  /// before this was said, and a reader must then say it does not know
+  /// rather than name a default.
+  ///
+  /// A layer's name is never a credential's value: an address's query is
+  /// dropped before it is written here, because a pack travels.
+  relief: string;
+  /// The reliefs surveyed from the air laid over `relief`, in the order
+  /// they are laid, named the same way. Absent: none was laid, which is
+  /// what every pack before them says.
+  surveyed: [string];
 }
 
 root_type Pack;

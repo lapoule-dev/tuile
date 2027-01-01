@@ -54,6 +54,67 @@ pub use fb::Content;
 /// Nothing else differs: same table, same blocks, same blob digest.
 pub const READABLE: std::ops::RangeInclusive<u32> = 1..=3;
 
+/// What relief a pack was baked with, in words.
+///
+/// A pack is a film's ground frozen. Which relief went into it was, until
+/// this, knowable only from the tile store's layer name — a number, and for
+/// a relief that is not an asset of a service a number worked out from a
+/// hash, which names nothing a person can read or bake again. A film that
+/// cannot say what it was baked with is not a film anybody can reproduce.
+///
+/// Each name is one of:
+///
+/// - `asset:3956` — an asset of the service the bake's token is for.
+/// - `catalogue:<id>@<revision>` — an entry of a catalogue document, with
+///   the revision of the document it was read from: the same id names
+///   another relief in a later document, so the id alone does not say it.
+/// - `url:<address>` — a relief named by the address of its `layer.json`,
+///   **without its query**. A pack travels, and a query may carry a
+///   credential; what is left still says which service and which layer.
+///
+/// Empty ([`Relief::unsaid`]) is what a pack written before this says, and
+/// what a bake that cannot name its relief writes. It is read as *unknown*,
+/// never as a default: naming a default here would be a pack claiming a
+/// relief it was not baked with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Relief {
+    /// The ground, named; empty when the pack does not say.
+    pub ground: String,
+    /// The reliefs surveyed from the air laid over `ground`, in the order
+    /// they are laid. Empty: none was laid.
+    pub surveyed: Vec<String>,
+}
+
+impl Relief {
+    /// A pack that does not say what relief it was baked with.
+    pub fn unsaid() -> Self {
+        Self::default()
+    }
+
+    /// Whether it says nothing.
+    pub fn is_unsaid(&self) -> bool {
+        self.ground.is_empty() && self.surveyed.is_empty()
+    }
+}
+
+impl std::fmt::Display for Relief {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_unsaid() {
+            return f.write_str("(the pack does not say)");
+        }
+        let ground = if self.ground.is_empty() {
+            "(unsaid)"
+        } else {
+            &self.ground
+        };
+        f.write_str(ground)?;
+        for survey in &self.surveyed {
+            write!(f, " + {survey}")?;
+        }
+        Ok(())
+    }
+}
+
 /// A tile of the store a pack refers to, and what its bytes digested to at
 /// the bake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,6 +449,9 @@ pub struct PackWriter {
     /// The store's layers of the imagery's substitutes, in order; empty for
     /// none.
     substitute_layers: Vec<String>,
+    /// What relief this was baked with ([`Relief`]); unsaid unless the bake
+    /// names it.
+    relief: Relief,
 }
 
 /// One tile, once its payloads are already in the blob.
@@ -619,6 +683,7 @@ impl PackWriter {
             imagery_layer: String::new(),
             night_layer: String::new(),
             substitute_layers: Vec::new(),
+            relief: Relief::unsaid(),
         }
     }
 
@@ -746,6 +811,18 @@ impl PackWriter {
     /// a pack of references only.
     pub fn with_substitute_layers(mut self, layers: &[String]) -> Self {
         self.substitute_layers = layers.to_vec();
+        self
+    }
+
+    /// Names what relief this is the bake of ([`Relief`]), so a render says
+    /// what it drew and a person bakes the same thing again.
+    ///
+    /// Kept by every pack, whether it embeds its tiles or refers to the
+    /// store: an embedded pack is exactly the one whose store layers say
+    /// nothing, and it is the one that most needs to say this. Left unsaid,
+    /// the pack is the pack it always was.
+    pub fn with_relief(mut self, relief: Relief) -> Self {
+        self.relief = relief;
         self
     }
 
@@ -1075,6 +1152,20 @@ impl PackWriter {
                 .collect();
             fbb.create_vector(&names)
         });
+        // What it was baked with, beside the tiles and whatever they carry:
+        // an embedded pack says it too, and is the one with no store layer
+        // to say it for it.
+        let relief =
+            (!self.relief.ground.is_empty()).then(|| fbb.create_string(&self.relief.ground));
+        let surveyed = (!self.relief.surveyed.is_empty()).then(|| {
+            let names: Vec<_> = self
+                .relief
+                .surveyed
+                .iter()
+                .map(|s| fbb.create_string(s))
+                .collect();
+            fbb.create_vector(&names)
+        });
         let first = self.frames.first().map_or(0, |(n, _, _)| *n);
         let last = self.frames.last().map_or(0, |(n, _, _)| *n);
         let mut b = fb::PackBuilder::new(&mut fbb);
@@ -1087,6 +1178,12 @@ impl PackWriter {
         b.add_culling(culling);
         b.add_tiles(tiles);
         b.add_frames(frames);
+        if let Some(ground) = relief {
+            b.add_relief(ground);
+        }
+        if let Some(names) = surveyed {
+            b.add_surveyed(names);
+        }
         if self.content != Content::Embedded {
             b.add_content(self.content);
             b.add_terrain_layer(terrain_layer);
@@ -1383,6 +1480,20 @@ impl<'a> Pack<'a> {
             return None;
         }
         Some((self.root.terrain_layer()?, self.root.imagery_layer()?))
+    }
+
+    /// What relief this was baked with ([`Relief`]). A pack written before
+    /// this was said reads as [`Relief::unsaid`] — *unknown*, and a reader
+    /// says so rather than naming a default it was not baked with.
+    pub fn relief(&self) -> Relief {
+        Relief {
+            ground: self.root.relief().unwrap_or_default().to_owned(),
+            surveyed: self
+                .root
+                .surveyed()
+                .map(|names| names.iter().map(str::to_owned).collect())
+                .unwrap_or_default(),
+        }
     }
 
     /// The tile store's layer of the night lights, `None` for a pack that
@@ -2254,6 +2365,53 @@ mod tests {
         assert!(!open.push_known(7, 101), "a redrape is not the same tile");
         assert!(open.push_known(7, 100), "the one that was stored");
         open.end();
+    }
+
+    /// **A pack says what relief it was baked with, in words.**
+    ///
+    /// Until it did, the only answer was the tile store's layer — a number,
+    /// and for a relief that is neither an asset nor an address a number
+    /// worked out from a hash. A film baked over a LiDAR survey and one
+    /// baked over the world's coarse relief were then told apart by
+    /// nothing a person could read, and neither could be baked again from
+    /// what the pack said.
+    ///
+    /// An **embedded** pack says it too, and is the one that most needs
+    /// to: it has no store layer at all to say it for it.
+    #[test]
+    fn a_pack_says_what_relief_it_was_baked_with() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let relief = Relief {
+            ground: "catalogue:a.relief@1f2e3d4c5b6a7988".into(),
+            surveyed: vec!["catalogue:a.survey@1f2e3d4c5b6a7988".into()],
+        };
+        let mut w = PackWriter::new("s", [0.0; 3], dir.path().join("blob"))
+            .expect("writer")
+            .with_relief(relief.clone());
+        w.frame(1, a_view(0.0), [a_tile(1, 9)]);
+        let path = dir.path().join("p.tuilepack");
+        w.finish_to(&path).expect("finish");
+        let bytes = std::fs::read(&path).expect("read");
+        let pack = Pack::open(&bytes).expect("open");
+        assert_eq!(pack.content(), Content::Embedded, "an embedded pack");
+        assert_eq!(pack.relief(), relief);
+        assert_eq!(
+            pack.relief().to_string(),
+            "catalogue:a.relief@1f2e3d4c5b6a7988 + catalogue:a.survey@1f2e3d4c5b6a7988"
+        );
+    }
+
+    /// **A pack that does not say reads as unknown, never as a default.**
+    /// Every pack written before this could say it is such a pack, and one
+    /// that answered "the world's relief" for them would be claiming a
+    /// relief it was not baked with.
+    #[test]
+    fn a_pack_that_does_not_say_its_relief_reads_as_unknown() {
+        let bytes = written_at(*READABLE.end(), &[1, 2, 3, 4]);
+        let relief = Pack::open(&bytes).expect("open").relief();
+        assert!(relief.is_unsaid(), "{relief:?}");
+        assert_eq!(relief, Relief::unsaid());
+        assert_eq!(relief.to_string(), "(the pack does not say)");
     }
 
     fn a_view(km_east: f64) -> BakedView {

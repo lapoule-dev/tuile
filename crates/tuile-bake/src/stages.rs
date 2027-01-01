@@ -74,6 +74,11 @@ pub struct PackContent {
     /// The store's layers of the imagery's substitutes, in order: empty
     /// for none ([`tuile_pack::StoreTile::substitute_index`]).
     pub substitute_layers: Vec<String>,
+    /// What relief the pack is the bake of, in words
+    /// ([`tuile_pack::Relief`]): kept by every pack, embedded or not,
+    /// because a store layer's number names nothing a person reads.
+    /// Unsaid where the caller does not name it.
+    pub relief: tuile_pack::Relief,
 }
 
 impl PackContent {
@@ -85,6 +90,7 @@ impl PackContent {
             imagery_layer: String::new(),
             night_layer: String::new(),
             substitute_layers: Vec::new(),
+            relief: tuile_pack::Relief::unsaid(),
         }
     }
 }
@@ -346,7 +352,8 @@ where
                             &content.imagery_layer,
                         )
                         .with_night_layer(&content.night_layer)
-                        .with_substitute_layers(&content.substitute_layers),
+                        .with_substitute_layers(&content.substitute_layers)
+                        .with_relief(content.relief.clone()),
                 )
             }
         };

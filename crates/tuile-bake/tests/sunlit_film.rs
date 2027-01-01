@@ -83,6 +83,7 @@ fn baked(sun: bool) -> Vec<Dressed> {
         imagery_layer: "imagery".into(),
         night_layer: String::new(),
         substitute_layers: Vec::new(),
+        ..PackContent::embedded()
     };
     let order = BakeFrames {
         first: 1,

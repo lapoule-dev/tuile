@@ -71,6 +71,19 @@ pub fn asset_of(id: &str) -> i64 {
     CATALOGUE_ASSETS - (hash >> 24) as i64
 }
 
+/// The entry of `catalogue` asked for by the number `asset`
+/// ([`asset_of`]), if it has one.
+///
+/// What a host needs to go back the other way: a pack, a log line or a
+/// report holds the number, and the number alone names nothing a person
+/// reads.
+pub fn entry_of(catalogue: &Catalogue, asset: i64) -> Option<&Source> {
+    catalogue
+        .sources()
+        .iter()
+        .find(|source| asset_of(&source.id) == asset)
+}
+
 /// How an entry is listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listing {
@@ -407,10 +420,7 @@ impl CatalogueSources {
     }
 
     fn entry_of(&self, asset: i64) -> Option<&Source> {
-        self.catalogue
-            .sources()
-            .iter()
-            .find(|s| asset_of(&s.id) == asset)
+        entry_of(&self.catalogue, asset)
     }
 
     fn fetcher_for(&self, source: &Source) -> Result<Arc<dyn TileFetcher>, String> {
