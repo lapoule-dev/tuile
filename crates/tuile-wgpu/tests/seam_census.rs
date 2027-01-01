@@ -45,6 +45,7 @@
 
 use super::support;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Vec3};
@@ -597,19 +598,56 @@ fn under_the_horizon(cam: &Camera, dir: DVec3) -> bool {
     dir.dot(cam.zenith) < -(dip + 1.0f64.to_radians()).sin()
 }
 
-/// The pixels of `pixels` under the horizon that no ground covers.
-fn open_pixels(pixels: &[u8], cam: &Camera) -> u64 {
+/// The box open pixels lie in: rows first to last, then columns first to
+/// last. A count alone cannot tell a line along a seam from a band at the
+/// horizon or a hole in the middle of a tile, and those want different
+/// fixes.
+type OpenBox = ((u32, u32), (u32, u32));
+
+/// Writes a frame to `target/test-renders/<name>.png`, which the gpu-tests
+/// run collects. A box of rows and columns says where ground is missing;
+/// only a picture says what it looks like, and a hole in the ground is
+/// exactly the thing no number stands in for.
+/// How many frames of one census are written at most.
+const MOST_SAVED: usize = 4;
+
+/// How many this run has written.
+static SAVED: AtomicUsize = AtomicUsize::new(0);
+
+fn save(pixels: &[u8], name: &str) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-renders");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join(format!("{name}.png"));
+    if let Some(image) = image::RgbaImage::from_raw(WIDTH, HEIGHT, pixels.to_vec()) {
+        if image.save(&path).is_ok() {
+            eprintln!("census frame written to {}", path.display());
+        }
+    }
+}
+
+/// The pixels of `pixels` under the horizon that no ground covers, and the
+/// [`OpenBox`] they lie in.
+fn open_pixels(pixels: &[u8], cam: &Camera) -> (u64, Option<OpenBox>) {
     let mut open = 0;
+    let mut box_of: Option<OpenBox> = None;
     for row in 0..HEIGHT {
         for col in 0..WIDTH {
             let i = ((row * WIDTH + col) * 4) as usize;
             let bare = pixels[i] < 8 && pixels[i + 1] < 8 && pixels[i + 2] < 8;
             if bare && under_the_horizon(cam, ray(cam, col, row)) {
                 open += 1;
+                box_of = Some(match box_of {
+                    None => ((row, row), (col, col)),
+                    Some(((r0, r1), (c0, c1))) => {
+                        ((r0.min(row), r1.max(row)), (c0.min(col), c1.max(col)))
+                    }
+                });
             }
         }
     }
-    open
+    (open, box_of)
 }
 
 /// What one frame drew, from the picture and from the pump.
@@ -674,7 +712,7 @@ fn frame(
         Micros(u64::from(k) * 1_000_000 / u64::from(HZ)),
     );
     let pixels = picture(gpu, renderer, &mut s.pump, look);
-    let open = open_pixels(&pixels, look);
+    let (open, where_open) = open_pixels(&pixels, look);
     let pump = &s.pump;
     let drawn = pump.drawn_tiles();
     let levels = drawn.iter().map(|t| pump.level(*t));
@@ -687,8 +725,18 @@ fn frame(
         .iter()
         .filter(|t| pump.band_morph(**t).is_some_and(|f| f < 1.0))
         .count();
+    // The frame itself, for the run's artifact, when ground both drew
+    // and left a gap — the case worth looking at, and at most a handful,
+    // so the artifact stays small. Before anything lands every pixel is
+    // open and a picture of an empty frame says nothing.
+    if open > 0 && !drawn.is_empty() && SAVED.fetch_add(1, Ordering::Relaxed) < MOST_SAVED {
+        save(
+            &pixels,
+            &format!("census-{}-{k:03}", label.replace(' ', "-")),
+        );
+    }
     println!(
-        "census {label} frame {k:3}: open {open:6} px, drawn {:3} at levels {levels:?}, wanted exact {} coarser {} lost {}, unsettled {}, pinned {pinned:3}, sliding {sliding:3}, overflowed {}",
+        "census {label} frame {k:3}: open {open:6} px, drawn {:3} at levels {levels:?}, wanted exact {} coarser {} lost {}, unsettled {}, pinned {pinned:3}, sliding {sliding:3}, overflowed {}, open in rows/cols {where_open:?}",
         drawn.len(),
         m.frame_exact.get(),
         m.frame_coarser.get(),
@@ -871,7 +919,9 @@ fn census_of_a_glide_over_relief_cut_to_its_error() {
     let mut landed = false;
     for k in 0..FRAMES + SETTLE_FRAMES {
         let pose = along((f64::from(k) / f64::from(FRAMES - 1)).min(1.0));
-        let label = if k < FRAMES { "glide" } else { "still" };
+        // Its own labels: the whole-ground census runs in the same log,
+        // and two sets of lines under one name cannot be read apart.
+        let label = if k < FRAMES { "cut glide" } else { "cut still" };
         let cam = camera(pose);
         let n = frame(&gpu, &renderer, &mut s, k, (&cam, &cam), label, &elapsed);
         landed |= n.drawn > 0;
