@@ -28,6 +28,11 @@ The players:
 - **Film (command)**: `tuile-film-produce`.
 - **Film (page)**: a film made in a browser (`tuile-film-web`).
 
+In a film made in a page the relief, the imagery and the picture are the
+page's to resolve from the scene and give: that film reads none of them and
+does not check that the page did, which is why they stand as **ignored** in its
+column.
+
 The players are the stock ones: none is built with a host's extension, and the
 one camera module they are offered is the test's. The host's asset service is
 the one a film knows.
@@ -40,49 +45,38 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 |---|---|---|
 | `AssetService.asset` |  | Film (page) |
 | `AssetService.service` | one the host has not | Film (page) |
-| `Direction.azimuth_deg` |  | Film (page) |
-| `Direction.elevation_deg` |  | Film (page) |
 | `Document.ground` |  | Film (page) |
 | `Document.layers` |  | Film (page) |
 | `Document.picture` |  | Film (page) |
 | `Encode.codec` |  | Film (page) |
 | `Encode.mbps` |  | Film (page) |
 | `Ground.from` |  | Film (page) |
-| `Ground.surveyed` |  | Viewer, Terminal, Film (page) |
-| `Layer.detail` |  | Film (page) |
+| `Ground.surveyed` |  | Film (page) |
 | `Layer.from` | an imagery layer | Film (page) |
-| `Layer.from` | a tileset | Film (page) |
 | `Layer.kind` |  | Film (page) |
 | `Layer.pictures` |  | Film (command), Film (page) |
 | `Layer.visible` | an imagery layer switched off | Film (page) |
-| `Layer.visible` | a tileset switched off | Film (page) |
 | `LayerKind=imagery` |  | Film (page) |
-| `LayerKind=tileset` |  | Film (page) |
 | `Picture.encode` |  | Film (page) |
-| `Picture.error_px` |  | Viewer, Terminal, Web page, Film (page) |
+| `Picture.error_px` |  | Film (page) |
 | `Picture.fps` |  | Film (page) |
 | `Picture.height_px` |  | Film (page) |
-| `Picture.samples` |  | Viewer, Terminal, Web page, Film (page) |
+| `Picture.samples` |  | Film (page) |
 | `Picture.width_px` |  | Film (page) |
 | `Pictures=photograph` |  | Film (command), Film (page) |
 | `Pictures=reflectance` |  | Film (command), Film (page) |
 | `Provider.asset-service` | the ground | Film (page) |
 | `Provider.asset-service` | an imagery layer | Film (page) |
-| `Provider.asset-service` | a tileset | Film (page) |
 | `Provider.catalogue` | the ground | Film (page) |
 | `Provider.catalogue` | an imagery layer | Film (page) |
 | `Provider.tiles` |  | Film (page) |
 | `Provider.url` | the ground | Film (page) |
 | `Scheme=geographic` |  | Film (page) |
 | `Scheme=webmercator` |  | Film (page) |
-| `Sky.sun` | set by hand | Film (page) |
-| `Surveyed.attribution` |  | Viewer, Terminal |
-| `Surveyed.credential` |  | Viewer, Terminal |
-| `Surveyed.from` |  | Viewer, Terminal, Film (page) |
+| `Surveyed.from` |  | Film (page) |
 | `Tiles.levels` |  | Film (page) |
 | `Tiles.scheme` |  | Film (page) |
 | `Tiles.template` |  | Film (page) |
-| `TilesetGround=replaced` |  | Film (page) |
 
 ## The matrix
 
@@ -136,9 +130,9 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `CourseArgs.of` |  | drawn | drawn | drawn | drawn | drawn |
 | `CourseArgs.over_m` |  | drawn | drawn | drawn | drawn | drawn |
 | `Daylight=daylight` |  | drawn | drawn | drawn | drawn | drawn |
-| `Direction.azimuth_deg` |  | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | **ignored** |
+| `Direction.azimuth_deg` |  | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | refused `/sky/sun` |
 | `Direction.azimuth_deg` | a Sun that moves by hand | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` |
-| `Direction.elevation_deg` |  | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | **ignored** |
+| `Direction.elevation_deg` |  | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | refused `/sky/sun` |
 | `Document.atmosphere` |  | drawn | drawn | drawn | drawn | drawn |
 | `Document.camera` |  | drawn | drawn | drawn | drawn | drawn |
 | `Document.define` |  | drawn | drawn | drawn | drawn | drawn |
@@ -174,7 +168,7 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `Ground.attribution` |  | refused `/ground/attribution` | refused `/ground/attribution` | refused `/ground/attribution` | refused `/ground/attribution` | refused `/ground/attribution` |
 | `Ground.credential` |  | refused `/ground/credential` | refused `/ground/credential` | refused `/ground/credential` | refused `/ground/credential` | refused `/ground/credential` |
 | `Ground.from` |  | drawn | drawn | refused `/ground` | drawn | **ignored** |
-| `Ground.surveyed` |  | **ignored** | **ignored** | refused `/ground` | drawn | **ignored** |
+| `Ground.surveyed` |  | refused `/ground/surveyed` | refused `/ground/surveyed` | refused `/ground/surveyed` | drawn | **ignored** |
 | `GroundLight=flat` |  | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` |
 | `GroundLight=lit` |  | drawn | drawn | drawn | drawn | drawn |
 | `Haze.density` |  | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` |
@@ -194,10 +188,10 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `Layer.colour` | a name | drawn | drawn | drawn | drawn | drawn |
 | `Layer.credential` | an imagery layer | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` |
 | `Layer.credential` | a tileset | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` |
-| `Layer.detail` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.detail` |  | drawn | drawn | refused `/layers` | drawn | refused `/layers` |
 | `Layer.from` | an imagery layer | drawn | drawn | refused `/layers` | drawn | **ignored** |
 | `Layer.from` | a second imagery layer | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` |
-| `Layer.from` | a tileset | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.from` | a tileset | drawn | drawn | refused `/layers` | drawn | refused `/layers` |
 | `Layer.from` | a second tileset | drawn | drawn | refused `/layers` | refused `/layers/1` | refused `/layers/1` |
 | `Layer.ground` |  | drawn | drawn | refused `/layers` | refused `/layers/0/ground` | refused `/layers/0/ground` |
 | `Layer.kind` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
@@ -211,13 +205,13 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `Layer.visible` | an imagery layer switched off | drawn | drawn | drawn | drawn | **ignored** |
 | `Layer.visible` | a second imagery layer switched off | drawn | drawn | refused `/layers` | drawn | drawn |
 | `Layer.visible` | a name shown for a time | drawn | drawn | drawn | drawn | drawn |
-| `Layer.visible` | a tileset switched off | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.visible` | a tileset switched off | drawn | drawn | refused `/layers` | drawn | drawn |
 | `Layer.width_ln` |  | drawn | drawn | drawn | drawn | drawn |
 | `Layer.with` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
 | `LayerKind=extension` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
 | `LayerKind=imagery` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
 | `LayerKind=text` |  | drawn | drawn | drawn | drawn | drawn |
-| `LayerKind=tileset` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `LayerKind=tileset` |  | drawn | drawn | refused `/layers` | drawn | refused `/layers` |
 | `LayerKind=trail` |  | drawn | drawn | drawn | drawn | drawn |
 | `Lerp.lerp` |  | drawn | drawn | drawn | drawn | drawn |
 | `Lerp2.lerp` |  | drawn | drawn | drawn | drawn | drawn |
@@ -284,10 +278,10 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `PhotoShade.sunlit_tint` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
 | `PhotoShade.terminator` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
 | `Picture.encode` |  | refused `/picture/encode` | refused `/picture/encode` | refused `/picture/encode` | drawn | **ignored** |
-| `Picture.error_px` |  | **ignored** | **ignored** | **ignored** | drawn | **ignored** |
+| `Picture.error_px` |  | refused `/picture/error_px` | refused `/picture/error_px` | refused `/picture/error_px` | drawn | **ignored** |
 | `Picture.fps` |  | refused `/picture/fps` | refused `/picture/fps` | refused `/picture/fps` | drawn | **ignored** |
 | `Picture.height_px` |  | refused `/picture/height_px` | refused `/picture/height_px` | refused `/picture/height_px` | drawn | **ignored** |
-| `Picture.samples` |  | **ignored** | **ignored** | **ignored** | drawn | **ignored** |
+| `Picture.samples` |  | refused `/picture/samples` | refused `/picture/samples` | refused `/picture/samples` | drawn | **ignored** |
 | `Picture.width_px` |  | refused `/picture/width_px` | refused `/picture/width_px` | refused `/picture/width_px` | drawn | **ignored** |
 | `Pictures=photograph` |  | drawn | drawn | refused `/layers` | **ignored** | **ignored** |
 | `Pictures=reflectance` |  | drawn | drawn | refused `/layers` | **ignored** | **ignored** |
@@ -302,7 +296,7 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `Preset=hazy` |  | drawn | drawn | drawn | drawn | drawn |
 | `Provider.asset-service` | the ground | drawn | drawn | refused `/ground` | drawn | **ignored** |
 | `Provider.asset-service` | an imagery layer | drawn | drawn | refused `/layers` | drawn | **ignored** |
-| `Provider.asset-service` | a tileset | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Provider.asset-service` | a tileset | drawn | drawn | refused `/layers` | drawn | refused `/layers` |
 | `Provider.catalogue` | the ground | drawn | drawn | refused `/ground` | drawn | **ignored** |
 | `Provider.catalogue` | an imagery layer | drawn | drawn | refused `/layers` | drawn | **ignored** |
 | `Provider.catalogue` | a tileset | refused `/layers/0/from/catalogue` | refused `/layers/0/from/catalogue` | refused `/layers/0/from/catalogue` | refused `/layers/0/from` | refused `/layers/0/from` |
@@ -318,13 +312,13 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `Sky.moon` |  | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` |
 | `Sky.stars` |  | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` |
 | `Sky.sun` | switched off | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` |
-| `Sky.sun` | set by hand | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | **ignored** |
+| `Sky.sun` | set by hand | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | refused `/sky/sun` |
 | `Stalk.length_ln` |  | drawn | drawn | drawn | drawn | drawn |
 | `Stalk.width_ln` |  | drawn | drawn | drawn | drawn | drawn |
 | `Subject=subject` |  | drawn | drawn | drawn | drawn | drawn |
-| `Surveyed.attribution` |  | **ignored** | **ignored** | refused `/ground` | refused `/ground/surveyed/0/attribution` | refused `/ground/surveyed/0/attribution` |
-| `Surveyed.credential` |  | **ignored** | **ignored** | refused `/ground` | refused `/ground/surveyed/0/credential` | refused `/ground/surveyed/0/credential` |
-| `Surveyed.from` |  | **ignored** | **ignored** | refused `/ground` | drawn | **ignored** |
+| `Surveyed.attribution` |  | refused `/ground/surveyed` | refused `/ground/surveyed` | refused `/ground/surveyed` | refused `/ground/surveyed/0/attribution` | refused `/ground/surveyed/0/attribution` |
+| `Surveyed.credential` |  | refused `/ground/surveyed` | refused `/ground/surveyed` | refused `/ground/surveyed` | refused `/ground/surveyed/0/credential` | refused `/ground/surveyed/0/credential` |
+| `Surveyed.from` |  | refused `/ground/surveyed` | refused `/ground/surveyed` | refused `/ground/surveyed` | drawn | **ignored** |
 | `Switch=off` |  | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` |
 | `Switch=on` |  | drawn | drawn | drawn | drawn | drawn |
 | `Tiles.levels` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
@@ -332,7 +326,7 @@ Every cell here is a defect: the scene is accepted and what it says does not hap
 | `Tiles.scheme` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
 | `Tiles.template` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
 | `TilesetGround=kept` |  | drawn | drawn | refused `/layers` | refused `/layers/0/ground` | refused `/layers/0/ground` |
-| `TilesetGround=replaced` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `TilesetGround=replaced` |  | drawn | drawn | refused `/layers` | drawn | refused `/layers` |
 | `Time.at` |  | drawn | drawn | drawn | drawn | drawn |
 | `Time.chapters` |  | drawn | drawn | drawn | drawn | drawn |
 | `Time.pace` |  | drawn | drawn | drawn | drawn | drawn |

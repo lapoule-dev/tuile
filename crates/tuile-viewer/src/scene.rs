@@ -244,7 +244,24 @@ pub fn opened_with(document: &Document, signals: &Signals) -> Result<Opened, Ref
     // This viewer draws into a window of its own, at the display's rate,
     // and keeps no picture: what the scene asks of the picture that a
     // window cannot give is refused at its node.
-    host::picture(document)?.drawn_into_a_window()?;
+    let picture = host::picture(document)?;
+    picture.drawn_into_a_window()?;
+    for (stated, at, why) in [
+        (
+            picture.samples.is_some(),
+            "/picture/samples",
+            "a supersampling: this viewer takes none from a scene",
+        ),
+        (
+            picture.error_px.is_some(),
+            "/picture/error_px",
+            "a screen-space error: this viewer keeps its own",
+        ),
+    ] {
+        if stated {
+            return refuse(at, why);
+        }
+    }
     let moving = moves(&scene)?;
     let keyed = matches!(scene.pace, ResolvedPace::Clock(_));
     extensions(document)?;
@@ -467,6 +484,12 @@ fn ground(document: &Document) -> Result<Option<GroundFrom>, Refusal> {
     };
     let at = "/ground";
     no_credential(&ground.credential, at)?;
+    if !ground.surveyed.is_empty() {
+        return refuse(
+            format!("{at}/surveyed"),
+            "surveyed reliefs: this viewer takes none from a scene, yet",
+        );
+    }
     if ground.attribution.is_some() {
         return refuse(
             format!("{at}/attribution"),
