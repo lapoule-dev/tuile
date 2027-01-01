@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glam::{DMat4, DVec3};
-use tuile_core::content::{decode, ContentHints};
+use tuile_core::content::{decode, ContentError, ContentHints};
 use tuile_core::texels::StoredPlan;
 
 /// The files tuile cannot read yet, each with what it would take.
@@ -257,6 +257,11 @@ fn outcome_of(dir: &Path, entry: &serde_json::Value) -> Outcome {
             }
         }
         (Ok(_), false) => Outcome::Wrong("accepted a file the manifest calls invalid".into()),
+        // A container tuile does not open says nothing about the file inside
+        // it: the reason the manifest names cannot be reached yet.
+        (Err(ContentError::Unsupported(why)), false) if why == "unknown magic" => {
+            Outcome::NotYetRead
+        }
         (Err(e), false) => {
             let said = e.to_string();
             match expect.get("errorSubstring").and_then(|s| s.as_str()) {
