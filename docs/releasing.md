@@ -24,6 +24,10 @@ names it, and what it would have produced is not attached anywhere. A run
 that would put a credential in a public build fails
 (`scripts/release/no-bundled-credential.sh`, below).
 
+> The viewer, its applications, their release workflow and `scripts/release/`
+> are in [`lapoule-dev/tuile-viewer`](https://github.com/lapoule-dev/tuile-viewer); the
+> commands below that build or sign an application run there.
+
 ## The viewer applications
 
 The point of these builds is that **anyone can download the viewer and try
@@ -226,7 +230,7 @@ tuile-core, tuile-extension
 tuile-atmosphere, tuile-bing, tuile-terrain, tuile-pack, tuile-metrics,
   tuile-camera, tuile-tile-server, tuile-storage-foyer, tuile-catalogue
 tuile-datasets, tuile-server
-tuile-planetary, tuile-tape, tuile-farm, tuile-ui, tuile-wgpu, tuile-telemetry
+tuile-planetary, tuile-tape, tuile-farm, tuile-wgpu, tuile-telemetry
 tuile-cesium-ion, tuile-usd
 tuile-native-fetchers, tuile-web, tuile-film, tuile-repository
 tuile-bake, tuile-film-gpu, tuile-bevy

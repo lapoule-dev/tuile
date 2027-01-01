@@ -24,6 +24,7 @@ cargo run --release -p tuile-wgpu-viewer -- \
   --lon 10.0 --lat 0.0 --altitude 3000 --pitch 35
 
 # Web: start the page, then open the URL the server printed
+# in a checkout of lapoule-dev/tuile-viewer
 scripts/try-viewer.sh web
 #   http://localhost:8091/examples/web-viewer/?terrain=…&imagery=…&scheme=geographic&maxLevel=15&…
 ```

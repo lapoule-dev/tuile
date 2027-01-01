@@ -29,8 +29,7 @@ workspace = true
 # archive name theirs that way).
 #
 # Not here, a binary of their own: a test with its own `#[global_allocator]`
-# (tuile-bake `bake_memory`, `bake_memory_sites`) or its own `main`
-# (tuile-terminal `start_failure`); tests that run the crate's executables
+# (tuile-bake `bake_memory`, `bake_memory_sites`); tests that run the crate's executables
 # (`CARGO_BIN_EXE_*`: tuile-bench, tuile-farm); tuile-film-native's, whose
 # binaries need the platform's video API; `required-features` targets the CI
 # builds apart (tuile-scene `types`, tuile-scene-python `stubs`).
@@ -77,9 +76,7 @@ glam = { workspace = true, features = ["serde"] }
 gltf = { workspace = true, features = ["KHR_materials_unlit"] }
 half = { workspace = true }
 image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
-kamadak-exif = { version = "^0.6.2" }
 libm = { workspace = true }
-libtest-mimic = { version = "^0.8" }
 mcap = { version = "^0.25", default-features = false }
 metrics = { version = "^0.24" }
 metrics-util = { version = "^0.20", default-features = false, features = ["debugging"] }
@@ -88,12 +85,9 @@ object_store = { version = "^0.14.2", default-features = false, features = ["aws
 parquet = { workspace = true, default-features = false, features = ["arrow", "snap"] }
 pmtiles = { version = "^0.24", default-features = false, features = ["iter-async", "mmap-async-tokio", "object-store", "write"] }
 pollster = { workspace = true }
-portable-pty = { version = "^0.9.0" }
 proptest = { workspace = true, default-features = false, features = ["std"] }
 prost-reflect = { version = "^0.16", features = ["serde"] }
 rand = { version = "^0.9" }
-ratatui = { version = "^0.30.2", default-features = false, features = ["crossterm", "unstable-backend-writer"] }
-ratatui-image = { version = "^11.1.0", default-features = false, features = ["crossterm"] }
 rayon = { version = "^1" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -139,13 +133,12 @@ tuile-scene = { path = "../tuile-scene" }
 tuile-sea = { path = "../tuile-sea", features = ["wgpu"] }
 tuile-star-catalogue = { path = "../tuile-star-catalogue" }
 tuile-tape = { path = "../tuile-tape" }
-tuile-terminal = { path = "../tuile-terminal" }
 tuile-terrain = { path = "../tuile-terrain" }
 tuile-tile-server = { path = "../tuile-tile-server" }
-tuile-viewer = { path = "../tuile-viewer", features = ["control", "offscreen"] }
+# What tuile-bench-run's tests drive: the viewer, from its own repository.
+tuile-viewer = { workspace = true, features = ["control", "offscreen"] }
 tuile-wgpu = { path = "../tuile-wgpu", features = ["test-support"] }
 url = { workspace = true }
-vt100 = { version = "^0.18.1" }
 wat = { version = "^1" }
 web-time = { workspace = true }
 wgpu = { workspace = true, features = ["counters"] }

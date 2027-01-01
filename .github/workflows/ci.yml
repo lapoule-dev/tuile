@@ -29,7 +29,6 @@ concurrency:
 #           ├── gpu-tests      (push to main only)
 #           └── budget-sim     (push to main only)
 #   wasm
-#   android                    (push to main only)
 #
 # The tests are compiled ONCE, in `build`, into a nextest archive that `test`
 # and `gpu-tests` run without compiling (`.github/actions/test-build` and
@@ -317,10 +316,9 @@ jobs:
   #   - the GPU backends and what draws through them — every crate that links
   #     wgpu or a GPU backend crate directly: tuile-wgpu, tuile-film-gpu,
   #     tuile-film-native, tuile-atmosphere, tuile-bevy and its viewer,
-  #     tuile-viewer, tuile-record, globe-bulk, orbit-probe (Metal here,
+  #     tuile-record, globe-bulk, orbit-probe (Metal here,
   #     lavapipe on Linux; naga writes MSL here, SPIR-V there);
-  #   - what has macOS code: tuile-viewer-bundle (the .app), tuile-record and
-  #     tuile-viewer (cfg(target_os = "macos") paths);
+  #   - what has macOS code: tuile-record (cfg(target_os = "macos") paths);
   #   - what reads the OS underneath: tuile-storage-foyer (foyer's disk
   #     engine), tuile-native-fetchers (disk cache, TLS through aws-lc),
   #     tuile-farm (processes, unix permissions), tuile-bake (memory read
@@ -339,7 +337,7 @@ jobs:
   #     MACOS_TESTS: >-
   #       package(tuile-wgpu) | package(tuile-film-gpu) | package(tuile-film-native)
   #       | package(tuile-atmosphere) | package(tuile-bevy) | package(tuile-bevy-viewer)
-  #       | package(tuile-viewer) | package(tuile-viewer-bundle) | package(tuile-record)
+  #       | package(tuile-record)
   #       | package(tuile-globe-bulk) | package(tuile-orbit-probe)
   #       | package(tuile-storage-foyer) | package(tuile-native-fetchers) | package(tuile-farm)
   #       | package(tuile-bake) | package(tuile-hydra)
@@ -357,7 +355,7 @@ jobs:
   #     - run: >-
   #         cargo test --doc
   #         -p tuile-wgpu -p tuile-film-gpu -p tuile-film-native -p tuile-atmosphere
-  #         -p tuile-bevy -p tuile-viewer -p tuile-record
+  #         -p tuile-bevy -p tuile-record
   #         -p tuile-storage-foyer -p tuile-native-fetchers -p tuile-farm
   #         -p tuile-bake -p tuile-hydra
 
@@ -406,7 +404,6 @@ jobs:
           -p tuile-scene-web
           -p tuile-film-gpu
           -p tuile-film-render
-          -p tuile-ui
           -p tuile-text
           -p tuile-film
           -p tuile-pack
@@ -417,9 +414,9 @@ jobs:
           -p tuile-bench-page
       # The bake's core, without the binary and the shell a machine has.
       - run: cargo check --target wasm32-unknown-unknown --lib -p tuile-bake
-      # The viewer's web shell, its transport and its renderer, as the
-      # browser builds them: no native build ever compiles that code.
-      - run: cargo clippy --target wasm32-unknown-unknown -p tuile-viewer -p tuile-web -p tuile-wgpu -p tuile-bevy -p tuile-scene-web -- -D warnings
+      # The web transport and the renderers, as the browser builds them: no
+      # native build ever compiles that code.
+      - run: cargo clippy --target wasm32-unknown-unknown -p tuile-web -p tuile-wgpu -p tuile-bevy -p tuile-scene-web -- -D warnings
       # The bench's comparison page, as the browser builds it: the crate is
       # entirely gated on wasm32, so no native build ever compiles it.
       - run: cargo clippy --target wasm32-unknown-unknown -p tuile-bench-page -- -D warnings
@@ -543,11 +540,6 @@ jobs:
         run: >-
           .github/headless/run.sh "$RUNNER_TEMP/headless"
           -p tuile-film-web --test workers
-      - run: packages/tuile-viewer/build.sh --dev
-      - working-directory: examples/web-viewer-vite
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
       # The scene package: its document types derived again from the Rust
       # model and found equal to the committed ones, its wasm build and the
       # JavaScript and declarations wasm-bindgen writes for the browser and
@@ -729,43 +721,3 @@ jobs:
           npx astro check
           npm test
           npx astro build
-
-  # The Android shell, as the device builds it (no host build compiles that
-  # code): the APK through the same script a developer runs. The hosted image
-  # carries the SDK and the NDK; `.github/actions/android-sdk` installs them
-  # on the self-hosted runner.
-  # On every push to main only: a pull request does not run it.
-  android:
-    if: github.event_name == 'push'
-    runs-on: tuile-linux
-    env:
-      # The runner pod has no UTF-8 locale by default; the hosted image has.
-      LANG: C.UTF-8
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/linux-host
-      - uses: ./.github/actions/android-sdk
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # sccache carries the compilation: no multi-GB target/ tarball, no
-          # executables from $CARGO_HOME/bin, and a red job still saves what it has.
-          cache-targets: false
-          cache-bin: false
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The hosted image's Temurin; on tuile-linux the android-sdk action installs
-      # OpenJDK 17 from the Ubuntu mirrors.
-      - if: runner.environment == 'github-hosted'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - if: env.TUILE_CI_IMAGE != '1'
-        run: cargo install cargo-ndk --locked
-      - name: the APK
-        run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" crates/tuile-viewer/android/build.sh
-      - if: always()
-        uses: ./.github/actions/sccache-stats

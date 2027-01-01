@@ -33,7 +33,6 @@
     "Globe and rendering": [
       "tuile-planetary",
       "tuile-camera",
-      "tuile-ui",
       "tuile-text",
       "tuile-atmosphere",
       "tuile-sea",
@@ -42,9 +41,6 @@
       "tuile-wgpu"
     ],
     "Viewers": [
-      "tuile-viewer",
-      "tuile-wgpu-viewer",
-      "tuile-terminal",
       "tuile-bevy"
     ],
     "Film": [

@@ -37,8 +37,6 @@ mod tuile_repository;
 mod tuile_scene;
 mod tuile_star_catalogue;
 mod tuile_tape;
-mod tuile_terminal;
 mod tuile_terrain;
 mod tuile_tile_server;
-mod tuile_viewer;
 mod tuile_wgpu;
