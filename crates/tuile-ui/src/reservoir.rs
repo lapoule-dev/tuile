@@ -337,7 +337,7 @@ pub fn tile_in_views(tile: (u32, u64, u64), views: &[tuile_core::traversal::View
         }),
         radius: half + RELIEF_M,
     });
-    views.iter().any(|v| v.sees(volume))
+    views.iter().any(|v| v.sees(&volume))
 }
 
 /// The outline of a picked tile for the main view, and its arrow when the
