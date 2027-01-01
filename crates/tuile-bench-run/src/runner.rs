@@ -507,7 +507,7 @@ pub fn what_was_read(requests: &[ServerRequest]) -> Value {
     let mut hash = Sha256::new();
     for line in &read {
         hash.update(line.as_bytes());
-        hash.update([b'\n']);
+        hash.update(*b"\n");
     }
     let digest: String = hash
         .finalize()
