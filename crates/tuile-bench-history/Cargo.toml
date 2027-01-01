@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+
+[package]
+name = "tuile-bench-history"
+description = "The flight bench's history: every run in the store, read and compared from one engine version to the next."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# The reading half: the store, the session's summary section, and the listing.
+# The page that shows them is rendered on the server and lands on top of this;
+# its web dependencies are declared when it does, not before.
+[dependencies]
+# The store, read by byte ranges: a listing with a delimiter, an object's size
+# and a byte range are the only three calls made, over any S3-compatible
+# endpoint. No hand-rolled request signing, and no write call anywhere.
+object_store = { version = "0.14", features = ["aws"] }
+mcap = { version = "0.25", default-features = false }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
