@@ -34,6 +34,7 @@ default = ["store"]
 store = [
     "dep:axum",
     "dep:chrono",
+    "dep:futures-util",
     "dep:hex",
     "dep:hmac",
     "dep:reqwest",
@@ -66,6 +67,7 @@ hmac = { version = "0.12", optional = true }
 # The sans-io readers: they ask for byte ranges and are handed them, which is
 # how a session of several gigabytes is read without being downloaded. `zstd`
 # because that is the chunk compression the session's writer uses.
+futures-util = { workspace = true, optional = true }
 mcap = { version = "0.25", default-features = false, features = [
     "zstd",
 ], optional = true }
