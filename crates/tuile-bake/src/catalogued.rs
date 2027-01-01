@@ -95,6 +95,23 @@ fn ground_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
     Ok(tuile_catalogue_sources::asset_of(id))
 }
 
+/// The number the drape named `id` is asked for: an entry of the
+/// catalogue, of the imagery kind.
+///
+/// A drape is the other half of a credential-free film. A relief named in
+/// the catalogue needs no credential when its entry names none; so must
+/// what is drawn over it, or the film still cannot be baked.
+pub fn drape_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
+    let entry = entry_named(catalogue, id)?;
+    if entry.kind != Kind::Imagery {
+        return Err(format!(
+            "the catalogue's {id:?} is no imagery: it is a {:?}, and what is draped over the              ground is an imagery",
+            entry.kind
+        ));
+    }
+    Ok(tuile_catalogue_sources::asset_of(id))
+}
+
 /// The number the survey named `id` is asked for: an entry of the
 /// catalogue, and a survey.
 fn survey_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
@@ -437,6 +454,31 @@ attribution = "(c) Keyed"
         assert!(why.contains("example.absent"), "{why}");
     }
 
+    /// **A bake drapes an imagery named in a catalogue.** Until this, the
+    /// drape could be named only by an asset number of one service, which
+    /// needs that service's credential — so a film of a national survey,
+    /// whose relief needs none since the relief could be named here, still
+    /// could not be baked without one. The two halves of a credential-free
+    /// film are the relief and what is draped over it.
+    #[test]
+    fn a_drape_is_named_in_the_catalogue() {
+        let catalogue = catalogue();
+        assert_eq!(
+            drape_number(&catalogue, "example.ortho").expect("an imagery of the catalogue"),
+            asset_of("example.ortho")
+        );
+        // A relief is no drape, and the refusal says so by name.
+        let why = drape_number(&catalogue, "example.relief")
+            .expect_err("a relief is no drape")
+            .to_string();
+        assert!(why.contains("no imagery"), "{why}");
+        // An id the catalogue does not hold is said by name.
+        let why = drape_number(&catalogue, "example.absent")
+            .expect_err("no such entry")
+            .to_string();
+        assert!(why.contains("example.absent"), "{why}");
+    }
+
     /// **An entry read with a credential is refused by the credential's
     /// name**, before a frame is selected and without its value: a bake
     /// runs where nobody is there to be asked for one, and a pack and a
@@ -448,6 +490,12 @@ attribution = "(c) Keyed"
             .to_string();
         assert!(why.contains("EXAMPLE_KEY"), "{why}");
         assert!(why.contains("example.keyed"), "{why}");
+        // A drape is refused the same way, by the same reading of the
+        // entry: the rule is the catalogue's, not the relief's.
+        let why = drape_number(&catalogue(), "example.keyed")
+            .expect_err("a bake carries no credential")
+            .to_string();
+        assert!(why.contains("EXAMPLE_KEY"), "{why}");
     }
 
     /// **A ground with a survey laid over it is other geometry than the
