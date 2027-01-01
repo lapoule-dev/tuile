@@ -23,6 +23,8 @@ Config (set by `up.sh` from the environment):
                      storeEndpoint for an S3-compatible one
   storeEndpoint      optional: the S3 endpoint of that bucket
   readbackBytesMax   the machine's bound on the readback buffer (§4)
+  tilesTokenVar      the variable a corridor reads its service's credential from
+  tilesTokenSecret   the secret that variable is filled from, by reference
 """
 
 import pulumi
@@ -67,6 +69,15 @@ envs = [
     env(name="BENCH_WORK", value="/work"),
     env(name="RUST_LOG", value="info"),
 ]
+# The credential a run's tile service takes, where it takes one: the corridor
+# names the variable it is read from (§3.1), and that variable is filled from
+# the platform's secret store, by reference. Neither the service nor the
+# secret is named in this repository, and no value of either is ever printed.
+tiles_token_var = config.get("tilesTokenVar")
+tiles_token_secret = config.get("tilesTokenSecret")
+if tiles_token_var and tiles_token_secret:
+    envs.append(secret(tiles_token_var, tiles_token_secret))
+
 if store_endpoint:
     envs += [
         env(name="TUILE_STORE_ENDPOINT", value=store_endpoint),

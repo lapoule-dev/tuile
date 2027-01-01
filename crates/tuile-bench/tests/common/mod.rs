@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use tuile_raster_bake::corridor::{digest_of, write_archive, Bounds, Layer, Role};
+use tuile_raster_bake::corridor::{digest_of, write_archive, Bounds, Layer, Role, Tiles};
 use tuile_terrain::{GeoRect, HeightfieldSource, Heights, TileCoord};
 
 /// The corridor's bounds: two degrees by two, which the relief covers.
@@ -155,8 +155,10 @@ pub fn build(root: &Path, name: &str, plans: &[Plan]) -> Built {
             min_level: plan.min,
             max_level: plan.max,
             bounds,
-            archive: format!("{}.pmtiles", plan.stem),
-            sha256: String::new(),
+            tiles: Tiles::Archive {
+                file: format!("{}.pmtiles", plan.stem),
+                sha256: String::new(),
+            },
         };
         let mut held: Vec<((u32, u64, u64), Vec<u8>)> = Vec::new();
         match plan.role {
@@ -186,7 +188,7 @@ pub fn build(root: &Path, name: &str, plans: &[Plan]) -> Built {
         for ((z, x, y), bytes) in &held {
             tiles.insert((plan.stem.to_owned(), *z, *x, *y), bytes.clone());
         }
-        let path = staging.join(&layer.archive);
+        let path = staging.join(layer.tiles.archive().unwrap_or_default());
         write_archive(&path, plan.role, plan.stem, held).expect("an archive");
         let sha = hex(&Sha256::digest(std::fs::read(&path).expect("archive")));
         text.push_str(&format!(
@@ -201,7 +203,7 @@ pub fn build(root: &Path, name: &str, plans: &[Plan]) -> Built {
         }
         text.push_str(&format!(
             "archive = {:?}\nsha256 = {sha:?}\n",
-            layer.archive
+            layer.tiles.archive().unwrap_or_default()
         ));
     }
     let digest = digest_of(text.as_bytes());

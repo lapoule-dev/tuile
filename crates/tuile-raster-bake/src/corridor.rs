@@ -139,10 +139,43 @@ pub struct Layer {
     pub max_level: u32,
     /// What the layer declares: its own, or the corridor's.
     pub bounds: Bounds,
-    /// The archive's file name, `<layer>.pmtiles`.
-    pub archive: String,
-    /// The archive's SHA-256, 64 hex digits.
-    pub sha256: String,
+    /// Where its tiles come from.
+    pub tiles: Tiles,
+}
+
+/// Where a layer's tiles come from: an archive the corridor holds, or a tile
+/// service read at run time and never copied (`docs/23-flight-bench.md` §3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tiles {
+    /// An archive beside `corridor.toml`, by file name and SHA-256.
+    Archive { file: String, sha256: String },
+    /// A tile service, by the address of one tile (`{z}`, `{x}`, `{y}`), and
+    /// the name of the environment variable holding the credential it takes,
+    /// with the header it is sent in. The address and those names are
+    /// configuration; the credential itself is never here.
+    Service {
+        address: String,
+        token_var: Option<String>,
+        token_header: Option<String>,
+    },
+}
+
+impl Tiles {
+    /// The archive's file name, when the layer has one.
+    pub fn archive(&self) -> Option<&str> {
+        match self {
+            Self::Archive { file, .. } => Some(file),
+            Self::Service { .. } => None,
+        }
+    }
+
+    /// The archive's SHA-256, when the layer has one.
+    pub fn sha256(&self) -> Option<&str> {
+        match self {
+            Self::Archive { sha256, .. } => Some(sha256),
+            Self::Service { .. } => None,
+        }
+    }
 }
 
 impl Layer {
@@ -211,8 +244,15 @@ struct LayerFile {
     min_level: u32,
     max_level: u32,
     bounds: Option<Bounds>,
-    archive: String,
-    sha256: String,
+    /// An archive the corridor holds: `<layer>.pmtiles`, with its `sha256`.
+    archive: Option<String>,
+    sha256: Option<String>,
+    /// A tile service: the layer's `name`, the `address` of one tile, and the
+    /// names (never the value) of the credential it takes.
+    name: Option<String>,
+    address: Option<String>,
+    token_var: Option<String>,
+    token_header: Option<String>,
 }
 
 /// Lower-case ASCII, digits and `-`: the rule of every key of §3.2.
@@ -247,18 +287,65 @@ impl Spec {
         file.bounds.check("corridor")?;
         let mut layers: Vec<Layer> = Vec::new();
         for l in file.layer {
-            let stem = l
-                .archive
-                .strip_suffix(".pmtiles")
-                .filter(|s| is_key(s))
-                .ok_or_else(|| {
-                    format!(
-                        "archive {:?} is `<layer>.pmtiles`, the layer lower-case ASCII, digits \
-                         and `-`",
-                        l.archive
+            let (stem, tiles) = match (&l.archive, &l.address) {
+                (Some(archive), None) => {
+                    let stem = archive
+                        .strip_suffix(".pmtiles")
+                        .filter(|s| is_key(s))
+                        .ok_or_else(|| {
+                            format!(
+                                "archive {archive:?} is `<layer>.pmtiles`, the layer lower-case \
+                                 ASCII, digits and `-`"
+                            )
+                        })?
+                        .to_owned();
+                    let sha256 = l
+                        .sha256
+                        .clone()
+                        .ok_or_else(|| format!("layer {stem}: an archive states its sha256"))?;
+                    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(format!("layer {stem}: sha256 is 64 hex digits"));
+                    }
+                    (
+                        stem,
+                        Tiles::Archive {
+                            file: archive.clone(),
+                            sha256: sha256.to_ascii_lowercase(),
+                        },
                     )
-                })?
-                .to_owned();
+                }
+                (None, Some(address)) => {
+                    let stem = l.name.clone().filter(|n| is_key(n)).ok_or(
+                        "a layer read from a service states its `name`, lower-case ASCII, \
+                                digits and `-`",
+                    )?;
+                    for part in ["{z}", "{x}", "{y}"] {
+                        if !address.contains(part) {
+                            return Err(format!("layer {stem}: the address states {part}"));
+                        }
+                    }
+                    if l.sha256.is_some() {
+                        return Err(format!(
+                            "layer {stem}: a layer read from a service has no sha256 — nothing of \
+                             it is kept"
+                        ));
+                    }
+                    (
+                        stem,
+                        Tiles::Service {
+                            address: address.clone(),
+                            token_var: l.token_var.clone(),
+                            token_header: l.token_header.clone(),
+                        },
+                    )
+                }
+                _ => {
+                    return Err(
+                        "a layer holds an `archive` or reads an `address`, one of the two"
+                            .to_owned(),
+                    )
+                }
+            };
             if layers.iter().any(|o| o.name == stem) {
                 return Err(format!("layer {stem} is stated twice"));
             }
@@ -267,9 +354,6 @@ impl Spec {
                     "layer {stem}: levels {}..={} are not within 0..={MAX_LEVEL} in order",
                     l.min_level, l.max_level
                 ));
-            }
-            if l.sha256.len() != 64 || !l.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(format!("layer {stem}: sha256 is 64 hex digits"));
             }
             for (what, text) in [
                 ("source", &l.source),
@@ -291,8 +375,7 @@ impl Spec {
                 min_level: l.min_level,
                 max_level: l.max_level,
                 bounds,
-                archive: l.archive,
-                sha256: l.sha256.to_ascii_lowercase(),
+                tiles,
             });
         }
         for role in [Role::Terrain, Role::Imagery] {

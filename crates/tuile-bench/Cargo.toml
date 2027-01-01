@@ -20,6 +20,9 @@ workspace = true
 [dependencies]
 tuile-tape = { version = "0.22.0", path = "../tuile-tape" }
 tuile-core = { version = "0.22.0", path = "../tuile-core", features = ["http"] }
+# A layer read from a tile service: the request, and the header the service
+# states its version in. The same client the engine fetches with.
+reqwest = { workspace = true }
 tuile-terrain = { version = "0.22.0", path = "../tuile-terrain" }
 glam = { workspace = true }
 serde = { workspace = true }

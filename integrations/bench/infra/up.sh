@@ -8,6 +8,10 @@
 #   TUILE_BENCH_STORE        the bench store: gs://<bucket>, or a bucket name
 #   TUILE_BENCH_STORE_ENDPOINT   optional, for an S3-compatible store
 #   TUILE_BENCH_READBACK_BYTES_MAX  optional, the machine's bound (§4)
+#   TUILE_BENCH_TILES_TOKEN_VAR, TUILE_BENCH_TILES_SECRET
+#       optional: the variable a corridor reads its tile service's credential
+#       from, and the secret it is filled from — the name of a secret, never a
+#       value. The service and the secret are named by the operator, not here.
 #
 # No key passes through here: where the store takes one, the job names
 # Secret Manager secrets (see __main__.py), so neither this program's config
@@ -35,6 +39,13 @@ if [ -n "${TUILE_BENCH_STORE_ENDPOINT:-}" ]; then
     pulumi config set storeEndpoint "$TUILE_BENCH_STORE_ENDPOINT"
 else
     pulumi config rm storeEndpoint 2>/dev/null || true
+fi
+if [ -n "${TUILE_BENCH_TILES_TOKEN_VAR:-}" ] && [ -n "${TUILE_BENCH_TILES_SECRET:-}" ]; then
+    pulumi config set tilesTokenVar "$TUILE_BENCH_TILES_TOKEN_VAR"
+    pulumi config set tilesTokenSecret "$TUILE_BENCH_TILES_SECRET"
+else
+    pulumi config rm tilesTokenVar 2>/dev/null || true
+    pulumi config rm tilesTokenSecret 2>/dev/null || true
 fi
 if [ -n "${TUILE_BENCH_READBACK_BYTES_MAX:-}" ]; then
     pulumi config set readbackBytesMax "$TUILE_BENCH_READBACK_BYTES_MAX"
