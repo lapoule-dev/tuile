@@ -200,7 +200,7 @@ fn one_splat_field(sh0: [f32; 3], degree: u8, coefficients: Vec<i8>) -> DecodedS
         scales: vec![[1.0, 1.0, 1.0]],
         opacities: vec![1.0],
         sh0: vec![sh0],
-        sh_rest: (degree > 0).then(|| SphericalHarmonics {
+        sh_rest: (degree > 0).then_some(SphericalHarmonics {
             degree,
             coefficients,
             frame: [0.0, 0.0, 0.0, 1.0],
