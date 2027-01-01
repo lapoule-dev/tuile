@@ -22,9 +22,16 @@ autotests = false
 [lints.rust]
 unsafe_code = "allow"
 
+# Opting out of `[lints] workspace = true` above drops the *whole* workspace
+# block, clippy's half included, so every lint it sets has to be repeated here
+# or it is silently lost. Keep this list equal to `[workspace.lints.clippy]`.
 [lints.clippy]
 unwrap_used = "warn"
 panic = "warn"
+# `#[async_trait]` puts `#[must_use]` on the boxed future it returns, which is
+# must_use already: the expansion's, not ours to remove. Without this line a
+# workspace clippy fails in `driver.rs` on code nobody wrote wrong.
+double_must_use = "allow"
 
 [[bin]]
 name = "tuile-bake"
