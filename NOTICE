@@ -24,6 +24,11 @@ implementation, which does not publish them in prose:
   SPZ, Niantic Spatial, MIT licence.
   https://github.com/nianticlabs/spz
   Read 2026-12-31: src/cc/load-spz.cc and src/cc/splat-utils.h.
+  Read 2027-01-01: README.md, which publishes the version 4 layout — its
+  32-byte header, its table of contents and its per-attribute Zstd streams —
+  in prose, and src/cc/load-spz.cc again for the clauses the prose leaves to
+  the reader: that an empty stream is omitted, that the streams end where the
+  file does, and that a stream's uncompressed size is its attribute's width.
 
 No line of it is reproduced here.
 

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! The reader: a gzip member in, plain numbers out.
+//! The reader: a file in, plain numbers out.
 //!
 //! The layout, which the format publishes and which a real asset confirmed to
-//! the byte: a 16-byte header, then six runs, each `n` elements long, in this
-//! order — positions, alphas, colours, scales, rotations, harmonics. Nothing
-//! is interleaved, so each run is found by adding up the ones before it.
+//! the byte: six runs, each `n` elements long, in this order — positions,
+//! alphas, colours, scales, rotations, harmonics. Nothing is interleaved, so
+//! each run is found by adding up the ones before it. Versions 1 to 3 put
+//! them in one gzip member after a 16-byte header, which is what this file
+//! reads; version 4 gives each run its own Zstd stream, which [`crate::v4`]
+//! reads and hands back here as the same six runs end to end.
 //!
 //! The quantisation constants (16 and 10 for the scales, 0.15 for the
 //! colours, 128 for the harmonics, 511 and 1/√2 for a version 3 rotation)
@@ -24,13 +27,20 @@ const MAGIC: u32 = 0x5053_474e;
 /// different things, so a reader can always tell which it holds.
 const HEADER: usize = 16;
 
+/// The header of a version 4 file, which carries a stream count and the offset
+/// of the table of contents on top of what a legacy header says.
+pub(crate) const HEADER_V4: usize = 32;
+
+/// The newest version this reads.
+const LATEST_VERSION: u32 = 4;
+
 /// Set when the cloud was fitted with the antialiased formulation — the
 /// renderer's business, carried through untouched.
 const FLAG_ANTIALIASED: u8 = 0x1;
 
 /// The highest degree of spherical harmonics this reads, which is the
 /// highest the format stores.
-pub const MAX_SH_DEGREE: u8 = 3;
+pub const MAX_SH_DEGREE: u8 = 4;
 
 /// The scale the colours' direct term is stored on. It is not `SH_C0`:
 /// the format's own note says it stores the term on a wider scale so that a
@@ -41,19 +51,21 @@ const COLOUR_SCALE: f32 = 0.15;
 /// How much a stream is allowed to inflate to. A tile of a tileset is small;
 /// this is here so that a malformed or hostile member cannot ask for all of
 /// memory before anything has looked at its header.
-const MAX_INFLATED: u64 = 1 << 30;
+pub(crate) const MAX_INFLATED: u64 = 1 << 30;
 
-/// The coefficients a degree has, counting none for degree 0: 3, 8, 15.
+/// The coefficients a degree has, counting none for degree 0: 3, 8, 15, 24.
 ///
 /// Degree 0 is the direct term alone, which the format keeps with the
-/// colours and not with the harmonics.
+/// colours and not with the harmonics. A degree the format does not store
+/// has no answer, and is given none rather than another degree's count.
 #[must_use]
 pub const fn dimensions_for_degree(degree: u8) -> usize {
     match degree {
-        0 => 0,
         1 => 3,
         2 => 8,
-        _ => 15,
+        3 => 15,
+        4 => 24,
+        _ => 0,
     }
 }
 
@@ -63,10 +75,8 @@ pub enum SpzError {
     /// The four bytes a stream opens with are not `NGSP`.
     #[error("not an SPZ stream: it opens on {0:#010x}, and an SPZ stream opens on NGSP")]
     NotSpz(u32),
-    /// A version this does not read. Version 4 keeps each attribute in its
-    /// own Zstd stream behind a table of contents — a different reader, not
-    /// a variation of this one.
-    #[error("SPZ version {0} is not read here; this reads 1, 2 and 3")]
+    /// A version this does not read.
+    #[error("SPZ version {0} is not read here; this reads 1 to {LATEST_VERSION}")]
     Version(u32),
     /// The header asks for more bytes than the stream holds.
     #[error(
@@ -92,6 +102,39 @@ pub enum SpzError {
     /// The gzip member inflates past the ceiling.
     #[error("the SPZ stream inflates past {MAX_INFLATED} bytes, which is as far as this reads")]
     TooBig,
+    /// A version 4 header puts its table of contents inside itself.
+    #[error("an SPZ table of contents at byte {0}, which is inside the {HEADER_V4}-byte header")]
+    TocInHeader(u32),
+    /// A version 4 header counts a different number of streams than the cloud
+    /// it describes has attributes to fill.
+    #[error("an SPZ file of {held} streams for a cloud whose attributes need {wanted}")]
+    StreamCount {
+        /// What the header said.
+        held: u8,
+        /// What the cloud's attributes, at its degree, come to.
+        wanted: u8,
+    },
+    /// A version 4 stream does not stand for the run its size claims.
+    #[error("SPZ stream {stream} inflates to {said} bytes where its attribute takes {wanted}")]
+    StreamSize {
+        /// Which stream, counting from the positions at zero.
+        stream: usize,
+        /// What its table entry said it inflates to.
+        said: u64,
+        /// What the attribute it stands for takes.
+        wanted: usize,
+    },
+    /// A version 4 file's streams do not end where the file does.
+    #[error("SPZ streams that end at byte {end} of a file of {held} bytes")]
+    StreamsDoNotFill {
+        /// Where the last stream ends, by the table's arithmetic.
+        end: u64,
+        /// How long the file is.
+        held: usize,
+    },
+    /// A version 4 stream would not decompress.
+    #[error("an SPZ stream did not decompress: {0}")]
+    Zstd(String),
 }
 
 /// A cloud of gaussian splats, as plain numbers in the frame the file was
@@ -140,9 +183,12 @@ impl SpzCloud {
     }
 }
 
-/// Reads a cloud from the bytes a file or a glTF buffer view holds: one gzip
-/// member, or the inflated bytes themselves when they already open on
-/// `NGSP`.
+/// Reads a cloud from the bytes a file or a glTF buffer view holds.
+///
+/// Which container it is is read off the first bytes and never guessed at by
+/// trying one reader and then another: versions 1 to 3 are one gzip member
+/// and open on gzip's two bytes, and a version 4 file is in the clear to its
+/// table of contents and opens on `NGSP` itself.
 ///
 /// # Errors
 ///
@@ -168,78 +214,157 @@ pub fn decode(bytes: &[u8]) -> Result<SpzCloud, SpzError> {
 ///
 /// [`SpzError`], which names what the stream said and what was expected.
 pub fn decode_plain(bytes: &[u8]) -> Result<SpzCloud, SpzError> {
-    let head = bytes.get(..HEADER).ok_or(SpzError::Truncated {
+    // The magic and the version, which every version puts in the same place
+    // and which say between them how long the header is and what follows it.
+    let head = bytes.get(..8).ok_or(SpzError::Truncated {
         claimed: 0,
-        needed: HEADER,
+        needed: 8,
         held: bytes.len(),
     })?;
     let magic = word(head, 0);
     if magic != MAGIC {
         return Err(SpzError::NotSpz(magic));
     }
-    let version = word(head, 4);
-    if !(1..=3).contains(&version) {
-        return Err(SpzError::Version(version));
+    match word(head, 4) {
+        version @ 1..=3 => legacy(bytes, version),
+        4 => crate::v4::decode(bytes),
+        other => Err(SpzError::Version(other)),
     }
-    let claimed = word(head, 8);
-    let degree = head[12];
-    if degree > MAX_SH_DEGREE {
-        return Err(SpzError::Degree(degree));
-    }
-    let fractional_bits = head[13];
-    let antialiased = head[14] & FLAG_ANTIALIASED != 0;
+}
 
-    let n = usize::try_from(claimed).map_err(|_| SpzError::TooMany(claimed, degree))?;
-    let dimensions = dimensions_for_degree(degree);
-    // Each run's width in bytes a splat. A version 1 stream holds its
-    // positions as half floats, and a version 3 stream its rotations as the
-    // three smallest components of the quaternion in one word.
-    let position_bytes = if version == 1 { 6 } else { 9 };
-    let rotation_bytes = if version >= 3 { 4 } else { 3 };
-    let stride = position_bytes + 1 + 3 + 3 + rotation_bytes + dimensions * 3;
-    let needed = n
-        .checked_mul(stride)
+/// Reads a version 1 to 3 cloud: a 16-byte header and then the six runs, one
+/// after another, with nothing between them.
+fn legacy(bytes: &[u8], version: u32) -> Result<SpzCloud, SpzError> {
+    let head = bytes.get(..HEADER).ok_or(SpzError::Truncated {
+        claimed: 0,
+        needed: HEADER,
+        held: bytes.len(),
+    })?;
+    let claimed = word(head, 8);
+    let shape = Shape::new(version, claimed, head[12], head[13], head[14])?;
+    let runs = shape
+        .runs()
+        .ok_or(SpzError::TooMany(claimed, shape.degree))?;
+    let needed = Shape::total(&runs)
+        .and_then(|b| usize::try_from(b).ok())
         .and_then(|b| b.checked_add(HEADER))
-        .ok_or(SpzError::TooMany(claimed, degree))?;
+        .ok_or(SpzError::TooMany(claimed, shape.degree))?;
     let body = bytes.get(HEADER..needed).ok_or(SpzError::Truncated {
         claimed,
         needed,
         held: bytes.len(),
     })?;
+    Ok(shape.read(body, &runs))
+}
 
-    // The runs, in the order they are written. Each `split_at` hands back
-    // exactly its own run, so a mistake in the arithmetic above is a
-    // mistake in the length of the last one and not a silent overlap.
-    let (positions, body) = body.split_at(n * position_bytes);
-    let (alphas, body) = body.split_at(n);
-    let (colours, body) = body.split_at(n * 3);
-    let (scales, body) = body.split_at(n * 3);
-    let (rotations, harmonics) = body.split_at(n * rotation_bytes);
+/// What a header says about the cloud it opens, in the words every version
+/// of the format shares.
+pub(crate) struct Shape {
+    /// Which version wrote it, which decides how wide two of the runs are.
+    version: u32,
+    /// How many splats, as a count this machine can index by.
+    splats: usize,
+    /// The highest band of harmonics the cloud carries.
+    pub(crate) degree: u8,
+    /// Where the point sits in a position's fixed-point number.
+    fractional_bits: u8,
+    /// Whether the cloud was fitted antialiased.
+    antialiased: bool,
+}
 
-    Ok(SpzCloud {
-        positions: read_positions(positions, version, fractional_bits, n),
-        scales: (0..n)
-            .map(|i| {
-                let s = &scales[i * 3..];
-                [exponential(s[0]), exponential(s[1]), exponential(s[2])]
-            })
-            .collect(),
-        rotations: read_rotations(rotations, version, n),
-        opacities: alphas.iter().map(|&a| f32::from(a) / 255.0).collect(),
-        sh0: (0..n)
-            .map(|i| {
-                let c = &colours[i * 3..];
-                [direct(c[0]), direct(c[1]), direct(c[2])]
-            })
-            .collect(),
-        sh_rest: harmonics.iter().map(|&q| band(q)).collect(),
-        sh_degree: degree,
-        antialiased,
-    })
+impl Shape {
+    /// Reads the part of a header that every version says the same way, and
+    /// refuses a degree or a count the format does not hold.
+    pub(crate) fn new(
+        version: u32,
+        claimed: u32,
+        degree: u8,
+        fractional_bits: u8,
+        flags: u8,
+    ) -> Result<Self, SpzError> {
+        if degree > MAX_SH_DEGREE {
+            return Err(SpzError::Degree(degree));
+        }
+        Ok(Self {
+            version,
+            splats: usize::try_from(claimed).map_err(|_| SpzError::TooMany(claimed, degree))?,
+            degree,
+            fractional_bits,
+            antialiased: flags & FLAG_ANTIALIASED != 0,
+        })
+    }
+
+    /// How many bytes each run takes, in the order the format writes them:
+    /// positions, alphas, colours, scales, rotations, harmonics.
+    ///
+    /// `None` when that many splats do not fit in this machine's addresses.
+    pub(crate) fn runs(&self) -> Option<[usize; 6]> {
+        // A version 1 stream holds its positions as half floats, and from
+        // version 3 a rotation is the three smallest components of the
+        // quaternion in one word rather than three bytes.
+        let widths = [
+            if self.version == 1 { 6 } else { 9 },
+            1,
+            3,
+            3,
+            if self.version >= 3 { 4 } else { 3 },
+            dimensions_for_degree(self.degree) * 3,
+        ];
+        let mut runs = [0usize; 6];
+        for (run, width) in runs.iter_mut().zip(widths) {
+            *run = self.splats.checked_mul(width)?;
+        }
+        Some(runs)
+    }
+
+    /// What the runs come to together, as a width no machine's addresses can
+    /// cut short.
+    pub(crate) fn total(runs: &[usize; 6]) -> Option<u64> {
+        runs.iter()
+            .try_fold(0u64, |sum, &run| sum.checked_add(run as u64))
+    }
+
+    /// Reads the cloud from its runs laid end to end, which is how version 1
+    /// to 3 hold them and what version 4's streams come to once decompressed.
+    ///
+    /// `body` is exactly [`Shape::total`] bytes long.
+    pub(crate) fn read(&self, body: &[u8], runs: &[usize; 6]) -> SpzCloud {
+        let n = self.splats;
+        let version = self.version;
+        // Each `split_at` hands back exactly its own run, so a mistake in the
+        // widths above is a mistake in the length of the last one and never a
+        // silent overlap between two.
+        let (positions, body) = body.split_at(runs[0]);
+        let (alphas, body) = body.split_at(runs[1]);
+        let (colours, body) = body.split_at(runs[2]);
+        let (scales, body) = body.split_at(runs[3]);
+        let (rotations, harmonics) = body.split_at(runs[4]);
+
+        SpzCloud {
+            positions: read_positions(positions, version, self.fractional_bits, n),
+            scales: (0..n)
+                .map(|i| {
+                    let s = &scales[i * 3..];
+                    [exponential(s[0]), exponential(s[1]), exponential(s[2])]
+                })
+                .collect(),
+            rotations: read_rotations(rotations, version, n),
+            opacities: alphas.iter().map(|&a| f32::from(a) / 255.0).collect(),
+            sh0: (0..n)
+                .map(|i| {
+                    let c = &colours[i * 3..];
+                    [direct(c[0]), direct(c[1]), direct(c[2])]
+                })
+                .collect(),
+            sh_rest: harmonics.iter().map(|&q| band(q)).collect(),
+            sh_degree: self.degree,
+            antialiased: self.antialiased,
+        }
+    }
 }
 
 /// A little-endian word of the header.
-fn word(head: &[u8], at: usize) -> u32 {
+pub(crate) fn word(head: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]])
 }
 

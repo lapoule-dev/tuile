@@ -476,6 +476,20 @@ impl GlobeCamera {
         (near, far)
     }
 
+    /// The world-to-camera matrix alone, about `render_origin`, in the
+    /// same right-handed convention the projection uses: the camera looks
+    /// down its own −z.
+    ///
+    /// Exposed because the view uniform carries only the product of this
+    /// and the projection, and a consumer that needs the *depth* of a point
+    /// in camera space — the Jacobian a gaussian splat is projected by —
+    /// cannot recover it from the product.
+    pub fn view_matrix(&self, render_origin: DVec3) -> [f32; 16] {
+        let eye = (self.position - render_origin).as_vec3();
+        let target = (self.position + self.direction - render_origin).as_vec3();
+        glam::camera::rh::view::look_at_mat4(eye, target, self.up.as_vec3()).to_cols_array()
+    }
+
     fn projection(&self, render_origin: DVec3, aspect: f32, clearance: f64) -> [f32; 16] {
         let eye = (self.position - render_origin).as_vec3();
         let target = (self.position + self.direction - render_origin).as_vec3();

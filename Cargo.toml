@@ -192,6 +192,12 @@ nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 nalgebra-sparse = "0.12"
 petgraph = { version = "0.8", default-features = false }
 flate2 = "1.1.9"
+# A Zstd decoder in pure Rust, for the wasm-bound crates that need one: an SPZ
+# version 4 cloud keeps each of its attributes in its own Zstd stream.
+ruzstd = "0.9.1"
+# The reference C Zstd, for tests and native tools only. Never in the tree of a
+# crate that compiles to wasm.
+zstd = "0.13.3"
 bytemuck = { version = "1", features = ["derive"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

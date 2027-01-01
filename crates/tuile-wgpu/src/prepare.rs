@@ -476,6 +476,9 @@ pub struct PreparedTile {
     /// uniform ([`crate::TileRenderer::render`]). Their bytes are in
     /// [`Self::gpu_bytes`].
     pub points: Vec<crate::points::PreparedPoints>,
+    /// The fields of gaussian splats hanging off those clouds, drawn after
+    /// every pass of the ground. Their bytes are in [`Self::gpu_bytes`].
+    pub splats: Vec<crate::splats::PreparedSplats>,
     pub tile_bg: wgpu::BindGroup,
     tile_buf: wgpu::Buffer,
     /// The tile's own rebasing origin (ECEF) and intrinsic transform, kept so
@@ -983,6 +986,36 @@ impl PreparedTile {
     /// ECEF metres.
     pub fn origin_ecef(&self) -> DVec3 {
         self.origin_ecef
+    }
+
+    /// Puts every field of gaussian splats this tile holds in order for an
+    /// eye at `eye_ecef`, and says whether any of them was reordered.
+    ///
+    /// A field is blended, so it is drawn back to front or it is drawn
+    /// wrong; and a field is not drawn at all until this has been called
+    /// once for it, because the one order that is certainly wrong over a
+    /// globe is the order the source happened to write.
+    ///
+    /// Each field decides for itself whether the eye has moved far enough
+    /// to matter ([`tuile_core::splat_order::order_still_holds`]), so
+    /// calling this every frame costs a comparison a field on the frames
+    /// where nothing moved.
+    pub fn reorder_splats(&mut self, queue: &wgpu::Queue, eye_ecef: DVec3) -> bool {
+        if self.splats.is_empty() {
+            return false;
+        }
+        // Into the frame the means are in: about the tile's origin, and
+        // before the residual transform the renderer applies.
+        let about = eye_ecef - self.origin_ecef;
+        let eye = self
+            .transform_local
+            .inverse()
+            .transform_point3(about.as_vec3());
+        let mut reordered = false;
+        for field in &mut self.splats {
+            reordered |= field.reorder(queue, eye);
+        }
+        reordered
     }
 
     /// Whether the tile's own mask says there is water on it: a sea stated
@@ -1563,12 +1596,17 @@ pub(crate) fn prepare_in(
         .map(|m| prepare_mesh(gpu, m, &textures, &passes, bound, derived, &mut gpu_bytes))
         .collect::<Vec<_>>();
     gpu_bytes += charged;
-    let points: Vec<crate::points::PreparedPoints> = content
+    let points: Vec<crate::points::PreparedPoints> =
+        crate::splats::drawn_as_points(&content.points)
+            .map(|p| crate::points::prepare_points(gpu, p))
+            .collect();
+    gpu_bytes += points.iter().map(|p| p.bytes).sum::<usize>();
+    let splats: Vec<crate::splats::PreparedSplats> = content
         .points
         .iter()
-        .map(|p| crate::points::prepare_points(gpu, p))
+        .filter_map(|p| crate::splats::prepare_splats(gpu, p))
         .collect();
-    gpu_bytes += points.iter().map(|p| p.bytes).sum::<usize>();
+    gpu_bytes += splats.iter().map(|s| s.bytes).sum::<usize>();
     let bounds = bounding_sphere(
         content.transform_local,
         &source,
@@ -1582,6 +1620,7 @@ pub(crate) fn prepare_in(
         copyright: content.copyright.clone(),
         meshes,
         points,
+        splats,
         tile_bg,
         tile_buf,
         edges,

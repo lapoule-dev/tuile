@@ -2222,6 +2222,24 @@ impl ContentPump {
         self.prepared.len()
     }
 
+    /// Puts every field of gaussian splats held, in every tile, in order
+    /// for an eye at `eye_ecef`; returns how many fields were reordered.
+    ///
+    /// Called once a frame, before the frame is painted: a field is blended
+    /// and so is drawn back to front or drawn wrong, and none is drawn at
+    /// all before its first order ([`PreparedTile::reorder_splats`]). On a
+    /// frame where nothing moved this costs one comparison a field and
+    /// writes nothing.
+    pub fn reorder_splats(&mut self, queue: &wgpu::Queue, eye_ecef: DVec3) -> usize {
+        let mut reordered = 0;
+        for tile in self.prepared.values_mut() {
+            if tile.reorder_splats(queue, eye_ecef) {
+                reordered += 1;
+            }
+        }
+        reordered
+    }
+
     /// Drapes on the GPU.
     pub fn drape_count(&self) -> usize {
         self.drapes.len()
