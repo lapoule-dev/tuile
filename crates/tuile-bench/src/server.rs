@@ -106,6 +106,11 @@ pub struct ServerRequest {
     pub queue_wait_us: u64,
     /// Time waiting for the shared link, summed over the body's chunks.
     pub link_wait_us: u64,
+    /// What the source says this tile is: the version a service states, or the
+    /// digest of the bytes it answered; `None` for a tile from an archive (the
+    /// archive's own digest is checked when it is staged) and for a miss. It is
+    /// what two runs are compared by now that the bench keeps no copy (§3.1).
+    pub identity: Option<String>,
 }
 
 /// Where the server hands its records. `record` is called on the thread that
@@ -349,6 +354,7 @@ async fn handle(State(shared): State<Arc<Shared>>, method: Method, uri: Uri) -> 
             latency_us: 0,
             queue_wait_us: 0,
             link_wait_us: 0,
+            identity: None,
         },
     };
     let route = if method == Method::GET {
@@ -376,8 +382,13 @@ async fn handle(State(shared): State<Arc<Shared>>, method: Method, uri: Uri) -> 
             r.y = Some(y);
             let key = format!("{}/{level}/{x}/{y}", role.route());
             let answer = match shared.corridor.lookup(role, level, x, y).await {
-                Lookup::Held { layer, bytes } => {
+                Lookup::Held {
+                    layer,
+                    bytes,
+                    identity,
+                } => {
                     tracker.record.layer = Some(shared.corridor.layers()[layer].layer.name.clone());
+                    tracker.record.identity = identity;
                     Answer {
                         status: 200,
                         body: bytes,

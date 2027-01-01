@@ -31,7 +31,7 @@ async fn a_corridor_opens_and_its_digest_and_size_are_reported() {
         .layers
         .iter()
         .map(|l| {
-            std::fs::metadata(built.dir.join(&l.archive))
+            std::fs::metadata(built.dir.join(l.tiles.archive().unwrap_or_default()))
                 .expect("meta")
                 .len()
         })
@@ -115,6 +115,71 @@ async fn staging_beyond_the_limit_is_refused_before_reading() {
     .err()
     .expect("refused");
     assert!(e.contains("allowed to stage"), "{e}");
+}
+
+/// A corridor whose terrain is read from a tile service: the bench keeps no
+/// tiles of it (`docs/23-flight-bench.md` §3.1), so the layer states an
+/// address and no archive, and nothing of it is staged.
+const SERVICE_TERRAIN: &str = r#"
+name = "read-through"
+bounds = { west = 0.0, south = 43.0, east = 2.0, north = 45.0 }
+
+[[layer]]
+role = "terrain"
+name = "world-terrain"
+source = "a tile service"
+licence = "the service's own"
+attribution = "the service's own"
+min_level = 0
+max_level = 13
+address = "http://127.0.0.1:1/terrain/{z}/{x}/{y}.terrain"
+
+[[layer]]
+role = "imagery"
+name = "world-imagery"
+source = "a tile service"
+licence = "the service's own"
+attribution = "the service's own"
+min_level = 0
+max_level = 17
+address = "http://127.0.0.1:1/imagery/{z}/{x}/{y}.jpg"
+"#;
+
+#[test]
+fn a_layer_read_from_a_service_states_an_address_and_keeps_nothing() {
+    let spec = Spec::parse(SERVICE_TERRAIN).expect("a corridor read through to a service");
+    let terrain: Vec<_> = spec.of(Role::Terrain).collect();
+    assert_eq!(terrain.len(), 1);
+    assert_eq!(terrain[0].name, "world-terrain");
+    // Nothing is kept: no archive, no checksum of one.
+    assert_eq!(terrain[0].tiles.archive(), None);
+    assert_eq!(terrain[0].tiles.sha256(), None);
+}
+
+#[test]
+fn what_cannot_be_a_service_layer_is_refused() {
+    let refused = [
+        // An address states where each tile is.
+        (
+            "address = \"http://127.0.0.1:1/terrain/{z}/{x}/{y}.terrain\"",
+            "address = \"http://127.0.0.1:1/terrain.terrain\"",
+        ),
+        // A layer read from a service keeps nothing, so it has no checksum.
+        (
+            "min_level = 0\nmax_level = 13",
+            "min_level = 0\nmax_level = 13\nsha256 = \"aa\"",
+        ),
+        // It takes its name from the file; without one it has none.
+        (
+            "name = \"world-terrain\"",
+            "archive = \"world-terrain.pmtiles\"",
+        ),
+    ];
+    for (from, to) in refused {
+        let text = SERVICE_TERRAIN.replacen(from, to, 1);
+        assert_ne!(text, SERVICE_TERRAIN, "{from} is in the file");
+        assert!(Spec::parse(&text).is_err(), "{from} -> {to} is refused");
+    }
 }
 
 fn spec_text(edit: impl Fn(String) -> String) -> String {
@@ -304,7 +369,7 @@ async fn a_tile_is_answered_by_the_first_layer_that_declares_and_holds_it() {
     let built = build(root.path(), "precedence", &plans);
     let corridor = open(&built).await;
     let (x, y) = mercator_tile(1.0, 44.0, 6);
-    let Lookup::Held { layer, bytes } = corridor.lookup(Role::Imagery, 6, x, y).await else {
+    let Lookup::Held { layer, bytes, .. } = corridor.lookup(Role::Imagery, 6, x, y).await else {
         panic!("held");
     };
     assert_eq!(corridor.layers()[layer].layer.name, "imagery-first");
@@ -314,7 +379,7 @@ async fn a_tile_is_answered_by_the_first_layer_that_declares_and_holds_it() {
     );
     // Level 8 is only the second layer's.
     let (x, y) = mercator_tile(1.0, 44.0, 8);
-    let Lookup::Held { layer, bytes } = corridor.lookup(Role::Imagery, 8, x, y).await else {
+    let Lookup::Held { layer, bytes, .. } = corridor.lookup(Role::Imagery, 8, x, y).await else {
         panic!("held");
     };
     assert_eq!(corridor.layers()[layer].layer.name, "imagery-second");

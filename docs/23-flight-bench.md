@@ -78,8 +78,10 @@ It is not:
 
 - **A device benchmark.** A run measures the engine on the bench's GPU class.
   Two runs compare only on the same class (§6), and the manifest names it.
-- **A test against anything in production.** A run reads only the frozen
-  corridor of §3.1, served by its own process.
+- **A test against anything in production.** A run writes nothing anywhere
+  but its own session, and asks a tile service for tiles exactly as a viewer
+  does — a read, at a viewer's rate, through the run's own process (§3.1).
+  It calls no other service, and nothing it reads is a service of its own.
 
 ## 2. Architecture
 
@@ -133,16 +135,41 @@ from the session's raw topics (§3.6).
 
 ### 3.1 Sources and the corridor
 
-A run reads frozen archives that its own process
-serves. It never reads a live tile service or a derived layer served by an API.
+**The bench keeps no tiles.** It reads them from a tile service, by address,
+as every other source in this engine is reached, and stores none of them: the
+relief a run flies is whichever the service is pointed at, and the copy a run
+would otherwise hold — of data that may be licensed to be served and not to be
+kept — does not exist. No licence of a source is relied on here, because
+nothing of a source is written.
 
-| Role | Source | Licence | Attribution shown |
-|---|---|---|---|
-| Terrain, every level | Copernicus DEM GLO-30, baked to quantized-mesh by `tuile_terrain::HeightfieldSource` | Copernicus DEM licence (free use and redistribution, with attribution) | "Copernicus DEM © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA" |
-| Imagery, French side | IGN BD ORTHO | Licence Ouverte Etalab 2.0 | "© IGN – BD ORTHO, Etalab 2.0" |
-| Imagery, Spanish side | PNOA orthophotography (IGN Spain / CNIG) | CC BY 4.0 | "PNOA cedido por © Instituto Geográfico Nacional" |
-| Imagery, coarse levels of the corridor | our own pyramid, averaged from the two above | as its sources | as its sources |
-| Imagery, outside the corridor | NASA Blue Marble | public domain | "NASA Earth Observatory" |
+That costs the one thing the copy bought, and it is bought back another way:
+
+- **A service has a lifecycle.** It may evict, refresh or re-cut a tile
+  between two runs. A corridor is therefore **no longer frozen by
+  construction**.
+- **A run proves what it read.** For every tile answered, the run records the
+  identity the service gave it — the version or entity tag it states, and
+  failing that the digest of the bytes themselves — in its own `session.mcap`,
+  on `/server/requests` (`identity` below), and the manifest carries the
+  digest of that whole set (§3.3).
+- **A comparison says so out loud.** Two runs compare on figures only when
+  their identity sets agree; where they differ, the page says which tiles
+  moved and does not pretend the difference is the engine's (§6). A service
+  that offers a pinned or versioned read is read that way and the pin is
+  recorded; the digest record is the floor, not the goal.
+
+| Role | Where a run reads it | Kept after the run |
+|---|---|---|
+| Terrain, every level | the tile service the run is pointed at, which serves quantized mesh with the `octvertexnormals` extension | nothing |
+| Imagery, every level | the same service, by its own address | nothing |
+| A relief of its own (a survey, tileset content) | the same service, another address — which is all a variant is (§3.2's `<relief>`) | nothing |
+
+The service's address is configuration, given to the run; the credential it
+takes, when it takes one, is read from the environment by the name the
+configuration states, is never written into an image, a log, a manifest or
+this repository, and is used for nothing but these reads. A run asks for a
+tile when the viewer asks for it, once: a tile answered is not asked for
+again within the run.
 
 **A corridor mirrored from tile services.** `tuile-bench mirror` fills a
 corridor from a description: terrain from an asset of the asset service
@@ -232,6 +259,7 @@ nothing: a record is handed over without a wait, from wherever the answer ends.
 | `latency_us` | the latency drawn for this request (§6), keyed by the seed, the route, the tile and how many times that tile has been asked: the same on every run of one build |
 | `queue_wait_us` | what it waited for one of the profile's requests in flight |
 | `link_wait_us` | what it waited for the link |
+| `identity` | what the service says this tile is — its version or entity tag, else the digest of the bytes answered; null for `layer.json` and for a miss. It is what makes two runs comparable (§6) now that no copy is kept |
 
 An imagery request serves every drape whose footprint it overlaps at that
 level; attributing it is the checker's work. A request the profile loses is
@@ -1129,8 +1157,13 @@ computed from the lifecycle read from the session's topics (§3.6).
   fair comparison — it says something false.
 - **One variant, always.** Two runs over different relief (`ground`, `lidar`,
   `tiles3d`) are not one comparison, and are refused the same way.
-- **Frozen sources.** Runs of one scenario digest read the same archives,
-  served by the run's own process.
+- **Sources proved, not frozen.** Runs of one scenario digest read the same
+  service, through the run's own process, and each records the identity of
+  every tile it was answered with (§3.1). Two runs compare on a figure only
+  where their identity sets agree; a figure that moved while the tiles moved
+  is reported as that, and never as the engine's doing. A run whose identities
+  are wholly another run's reads a different world and is not compared with
+  it — it is shown beside it, under that banner, as two GPU classes are.
 - **Shaped network.** The loopback server applies the scenario's profile with
   its seed: latency per request, one bandwidth shared by all connections, a
   bound on the requests answered at once, a loss share. Two runs see the same
@@ -1218,7 +1251,13 @@ this list says only what needs the owner's hand, once.
   - set a billing budget alert.
 - In the repository's CI settings, set the variables (not secrets) naming the
   identity provider, the service identity and the project.
-- Confirm the licences of §3.1 for the corridor's sources.
+- Name the tile service a run reads and, if it takes one, issue the read
+  credential for it: the address is configuration given to the job, the
+  credential is held in the platform's secret store and given to the job by
+  reference. Neither is in this repository, and the service is not named here.
+- Nothing of a source is stored by the bench, so no licence of a source needs
+  confirming for it (§3.1). What was stored while the bench kept copies is
+  deleted.
 - Confirm that the aux planes are topics of `session.mcap` (§3.5), not a
   file of their own: read from "one file", not stated in those words.
 
@@ -1236,6 +1275,7 @@ Each line says what must exist and where the repository reads it.
 | The history server | A small stateless service on a host's cluster: two replicas, no volume, no state of its own, read-only on the store | `crates/tuile-bench-history` | its store and its credential from the environment: `BENCH_STORE_ENDPOINT`, `BENCH_STORE_BUCKET`, `BENCH_STORE_REGION`, and a read-only `BENCH_STORE_ACCESS_KEY_ID` / `BENCH_STORE_SECRET_ACCESS_KEY` from a secret the deployment seeds. No endpoint, bucket or hostname is in this repository |
 | Its hostname | A name in front of the service, with a certificate, declared where that host declares its own | the deployment, not this repository | a value at deploy time. The repository names no host |
 | The access policy | Something in front of that hostname deciding who reaches it: the server checks no identity itself | — | the host's own. Nothing the server serves is a secret, but a run is the project's own measurement and is not published |
+| The tile service | An address a run reads tiles from, and a read credential where the service takes one | the run's own process, inside the job | the address is in the corridor's own file, in the store, beside the levels and bounds of the layer it serves (§3.1); the credential is a variable the corridor names and the job's definition fills from the platform's secret store, by reference. Neither the service nor the secret is named in this repository, and no value of either reaches a log, a record or a manifest |
 | The image | The runner's container image, built per commit by the GPU platform's image build service | the job | `integrations/bench/cloudbuild.yaml`, submitted with the commit and the engine version it states; the image carries them as `BENCH_COMMIT` and `BENCH_ENGINE_VERSION`, so a run cannot claim an engine it was not built from |
 | CI's identity | A federated identity pool and provider for this repository, and a service identity that may build the image and start the job (L10) | the launch workflow | repository **variables**, not secrets: the identity provider, the service identity, the project |
 | A spending bound | A billing budget alert on the GPU platform's project | the owner | the platform's console |

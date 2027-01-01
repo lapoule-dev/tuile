@@ -13,13 +13,14 @@
 //! size, which [`Corridor::staged_bytes`] reports and
 //! [`StageOptions::max_staged_bytes`] bounds before anything is read.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
 use pmtiles::Compression;
 use sha2::{Digest, Sha256};
 use tuile_raster_bake::corridor::{
-    archive_coord, digest_of, hex, open_reader, Layer, Reader, Role, Spec, CORRIDOR_FILE,
+    archive_coord, digest_of, hex, open_reader, Layer, Reader, Role, Spec, Tiles, CORRIDOR_FILE,
 };
 
 use crate::scenario::Scenario;
@@ -32,19 +33,125 @@ pub struct StageOptions {
     pub max_staged_bytes: Option<u64>,
 }
 
-/// One layer, staged.
+/// One layer, ready to answer: an archive staged in memory, or a service the
+/// run reads and keeps nothing of (§3.1).
 pub struct Staged {
     pub layer: Layer,
-    /// The archive's size, bytes.
+    /// The archive's size, bytes; zero for a layer read from a service, which
+    /// holds nothing before the first tile is asked for.
     pub bytes: u64,
-    reader: Reader,
+    source: Source,
+}
+
+enum Source {
+    Archive(Reader),
+    Service(Service),
+}
+
+/// A layer read from a tile service. The credential, when the layer names
+/// one, is read once from the environment and lives only here: it is in no
+/// record, no log and no manifest.
+struct Service {
+    address: String,
+    header: Option<(String, String)>,
+    http: reqwest::Client,
+    /// What has been answered already. A tile is asked of the service once in
+    /// a run, however many drapes and frames want it.
+    answered: tokio::sync::Mutex<HashMap<(u32, u64, u64), Option<(Bytes, String)>>>,
+}
+
+impl Service {
+    fn open(layer: &Layer) -> Result<Self, String> {
+        let Tiles::Service {
+            address,
+            token_var,
+            token_header,
+        } = &layer.tiles
+        else {
+            return Err(format!("layer {}: not read from a service", layer.name));
+        };
+        let header = match (token_var, token_header) {
+            (Some(var), Some(name)) => {
+                let value = std::env::var(var).map_err(|_| {
+                    format!(
+                        "layer {}: {var} is not set — the service's credential is given by the \
+                         environment, under the name the corridor states",
+                        layer.name
+                    )
+                })?;
+                Some((name.clone(), value))
+            }
+            (None, None) => None,
+            _ => {
+                return Err(format!(
+                    "layer {}: a credential states both its variable and its header",
+                    layer.name
+                ))
+            }
+        };
+        Ok(Self {
+            address: address.clone(),
+            header,
+            http: reqwest::Client::builder()
+                .build()
+                .map_err(|e| format!("layer {}: {e}", layer.name))?,
+            answered: tokio::sync::Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// The tile, and what the service says it is; `None` when the service
+    /// does not have it. Asked of the service once in a run.
+    async fn tile(&self, level: u32, x: u64, y: u64) -> Option<(Bytes, String)> {
+        let mut answered = self.answered.lock().await;
+        if let Some(held) = answered.get(&(level, x, y)) {
+            return held.clone();
+        }
+        let address = self
+            .address
+            .replace("{z}", &level.to_string())
+            .replace("{x}", &x.to_string())
+            .replace("{y}", &y.to_string());
+        let mut request = self.http.get(&address);
+        if let Some((name, value)) = &self.header {
+            request = request.header(name, value);
+        }
+        let held = match request.send().await {
+            Ok(response) if response.status().is_success() => {
+                let stated = response
+                    .headers()
+                    .get(reqwest::header::ETAG)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|v| v.trim_matches('"').to_owned());
+                match response.bytes().await {
+                    // What the service says this tile is: the version it
+                    // states, and failing that the digest of the bytes
+                    // themselves. It is what two runs are compared by.
+                    Ok(body) => {
+                        let identity = stated.unwrap_or_else(|| digest_of(&body));
+                        Some((body, identity))
+                    }
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
+        answered.insert((level, x, y), held.clone());
+        held
+    }
 }
 
 /// What looking a tile up found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
-    /// A layer declares the tile and holds it.
-    Held { layer: usize, bytes: Bytes },
+    /// A layer declares the tile and answered it, with what its source says
+    /// the tile is: an archive's layer says nothing (the archive's own digest
+    /// is checked when it is staged), a service's says its version or the
+    /// digest of the bytes (§3.1).
+    Held {
+        layer: usize,
+        bytes: Bytes,
+        identity: Option<String>,
+    },
     /// At least one layer declares the tile and none holds it: the corridor
     /// is defective.
     Incomplete,
@@ -99,7 +206,12 @@ impl Corridor {
         }
         let mut total = 0u64;
         for layer in &spec.layers {
-            let path = dir.join(&layer.archive);
+            let Some(archive) = layer.tiles.archive() else {
+                // A layer read from a service stages nothing: the bench keeps
+                // no tiles (§3.1).
+                continue;
+            };
+            let path = dir.join(archive);
             total += std::fs::metadata(&path)
                 .map_err(|e| format!("layer {}: {}: {e}", layer.name, path.display()))?
                 .len();
@@ -112,22 +224,31 @@ impl Corridor {
                 ));
             }
         }
-        let staging = spec.layers.iter().cloned().map(|layer| {
-            let path = dir.join(&layer.archive);
-            async move {
-                let staged = tokio::task::spawn_blocking(move || stage(layer, &path))
-                    .await
-                    .map_err(|e| e.to_string())??;
-                Ok::<_, String>(staged)
-            }
-        });
+        let staging = spec
+            .layers
+            .iter()
+            .filter(|l| l.tiles.archive().is_some())
+            .cloned()
+            .map(|layer| {
+                let path = dir.join(layer.tiles.archive().unwrap_or_default());
+                async move {
+                    let staged = tokio::task::spawn_blocking(move || stage(layer, &path))
+                        .await
+                        .map_err(|e| e.to_string())??;
+                    Ok::<_, String>(staged)
+                }
+            });
         let bytes = futures_util::future::try_join_all(staging).await?;
-        let mut layers = Vec::with_capacity(bytes.len());
+        let mut staged: HashMap<String, Staged> = HashMap::new();
         for (layer, data) in bytes {
             let size = data.len() as u64;
-            let reader = open_reader(data)
-                .await
-                .map_err(|e| format!("layer {}: {}: {e}", layer.name, layer.archive))?;
+            let reader = open_reader(data).await.map_err(|e| {
+                format!(
+                    "layer {}: {}: {e}",
+                    layer.name,
+                    layer.tiles.archive().unwrap_or_default()
+                )
+            })?;
             let header = reader.get_header();
             if header.tile_compression != Compression::None {
                 return Err(format!(
@@ -145,11 +266,28 @@ impl Corridor {
                     layer.role.tile_type()
                 ));
             }
-            layers.push(Staged {
-                layer,
-                bytes: size,
-                reader,
-            });
+            staged.insert(
+                layer.name.clone(),
+                Staged {
+                    layer,
+                    bytes: size,
+                    source: Source::Archive(reader),
+                },
+            );
+        }
+        // The file's order is the order of precedence (§3.1), services and
+        // archives alike.
+        let mut layers = Vec::with_capacity(spec.layers.len());
+        for layer in &spec.layers {
+            let one = match staged.remove(&layer.name) {
+                Some(one) => one,
+                None => Staged {
+                    layer: layer.clone(),
+                    bytes: 0,
+                    source: Source::Service(Service::open(layer)?),
+                },
+            };
+            layers.push(one);
         }
         Ok(Self {
             spec,
@@ -209,11 +347,25 @@ impl Corridor {
             let Some(coord) = archive_coord(role, level, x, y) else {
                 continue;
             };
-            if let Ok(Some(bytes)) = staged.reader.get_tile(coord).await {
-                return Lookup::Held {
-                    layer: index,
-                    bytes,
-                };
+            match &staged.source {
+                Source::Archive(reader) => {
+                    if let Ok(Some(bytes)) = reader.get_tile(coord).await {
+                        return Lookup::Held {
+                            layer: index,
+                            bytes,
+                            identity: None,
+                        };
+                    }
+                }
+                Source::Service(service) => {
+                    if let Some((bytes, identity)) = service.tile(level, x, y).await {
+                        return Lookup::Held {
+                            layer: index,
+                            bytes,
+                            identity: Some(identity),
+                        };
+                    }
+                }
             }
         }
         if declared {
@@ -229,10 +381,12 @@ fn stage(layer: Layer, path: &Path) -> Result<(Layer, Bytes), String> {
     let data = std::fs::read(path)
         .map_err(|e| format!("layer {}: {}: {e}", layer.name, path.display()))?;
     let got = hex(&Sha256::digest(&data));
-    if got != layer.sha256 {
+    let stated = layer.tiles.sha256().unwrap_or_default();
+    if got != stated {
         return Err(format!(
-            "layer {}: archive {} has sha256 {got}, corridor.toml says {}",
-            layer.name, layer.archive, layer.sha256
+            "layer {}: archive {} has sha256 {got}, corridor.toml says {stated}",
+            layer.name,
+            layer.tiles.archive().unwrap_or_default(),
         ));
     }
     Ok((layer, Bytes::from(data)))

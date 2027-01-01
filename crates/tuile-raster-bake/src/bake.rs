@@ -81,7 +81,7 @@ use tuile_terrain::{GeoRect, HeightfieldSource, Heights, TileCoord, TileSteps};
 
 use crate::corridor::{
     archive_coord, digest_of, mercator_range, write_archive_streaming, Bounds, Layer, Role, Spec,
-    CORRIDOR_FILE, MAX_LEVEL,
+    Tiles, CORRIDOR_FILE, MAX_LEVEL,
 };
 
 /// An imagery tile's side, pixels: the web-mercator grid's.
@@ -1084,8 +1084,11 @@ fn bake_into(
             min_level: l.min_level,
             max_level: l.max_level,
             bounds: l.bounds.unwrap_or(desc.bounds),
-            archive: format!("{}.pmtiles", l.name),
-            sha256: String::new(),
+            tiles: Tiles::Archive {
+                file: format!("{}.pmtiles", l.name),
+                // The archive is written below; its digest is taken then.
+                sha256: String::new(),
+            },
         };
         let mut limit = 0u64;
         let spool = SpoolFile::create(staging.join(format!(".{}.spool", l.name)))?;
@@ -1109,7 +1112,7 @@ fn bake_into(
                 files
             }
         };
-        let path = staging.join(&layer.archive);
+        let path = staging.join(layer.tiles.archive().unwrap_or_default());
         let tiles = spool.archive(l.role, &l.name, &path)?;
         let (sha, bytes) = sha256_file(&path)?;
         limit_total += limit;
