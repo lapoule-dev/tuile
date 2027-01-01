@@ -29,7 +29,7 @@ use crate::embed::ViewerHost;
 use crate::menu::handheld::{Line, Section, Shell, Table};
 use crate::steer::{Command, Goto, Request};
 
-pub use crate::lens::Lens;
+pub use crate::lens::{Lens, RACK_PER_NOTCH, RACK_PER_PRESS, STOPS};
 pub use crate::lighting::Lighting;
 pub use crate::sea::{Sea, SeaShown};
 pub use tuile_atmosphere::ClockSettings;
