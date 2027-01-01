@@ -1377,6 +1377,20 @@ mod tests {
             [(2, -13), (0, -11)],
             "the Austrian provider first, each switching the host's own place"
         );
+        // **Nothing about a next session.** A survey switched here is laid
+        // over the globe in front of the person, which is composed again
+        // around it (`crate::survey_terrain`); a menu that tells them to
+        // come back later is telling them something untrue.
+        for entry in &lidar {
+            let said = match entry {
+                Entry::Item { title, .. } | Entry::Note { title } => title.as_str(),
+                Entry::Separator => continue,
+            };
+            assert!(
+                !said.contains("next time") && !said.contains("next session"),
+                "the LiDAR menu still puts the switch off to another session: {said:?}"
+            );
+        }
         // Off until switched on, as a tileset is, and several at once.
         let off = State {
             layers: layers.len(),

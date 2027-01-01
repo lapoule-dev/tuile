@@ -286,4 +286,51 @@ mod tests {
         );
         assert!(one.asked(SurveyAsk::One { asset: 7, on: true }).is_err());
     }
+
+    /// **A survey switched off in the menu is kept as off** — the very
+    /// surveys the viewer ships with, by the ids and the asset numbers the
+    /// menu gives them, not the short names a unit test makes up.
+    ///
+    /// The one the person reported: the LiDAR menu's IGN entry switched off,
+    /// and `~/Library/Application Support/Tuile/survey-terrain` still naming
+    /// it. Whatever the globe does with the choice, the choice that is kept
+    /// is the choice that was made.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_built_in_survey_switched_off_is_kept_as_off() {
+        let built_in = crate::built_in_sources::catalogue().expect("the built-in catalogue");
+        let offered =
+            crate::catalogue::survey_listing(&built_in, &crate::catalogue::Provided::everything());
+        let ign = offered
+            .iter()
+            .find(|survey| survey.id == "fr.ign.lidar-hd-terrain")
+            .expect("the IGN LiDAR HD terrain is one of the built-in surveys");
+        assert_eq!(ign.note, None, "it is drawable with what is provided");
+        let asset = ign.terrain.asset;
+        let kept = SurveyTerrain::Chosen(vec!["fr.ign.lidar-hd-terrain".to_owned()]);
+        let surveys = Surveys::new(&offered, &kept, true);
+        assert_eq!(surveys.chosen(), kept, "the kept choice is the one shown");
+        assert_eq!(
+            surveys.asked(SurveyAsk::One { asset, on: false }),
+            Ok(SurveyTerrain::Off),
+            "the last survey switched off is off again"
+        );
+        // And the menu's own reading of it: the bit the switch shows must be
+        // the bit the click reads, or a click sends `on` again and nothing
+        // ever goes off.
+        let index = offered
+            .iter()
+            .position(|survey| survey.id == "fr.ign.lidar-hd-terrain")
+            .expect("its place in the list");
+        let state = crate::menu::State {
+            surveys: surveys.bits(),
+            ..crate::menu::State::default()
+        };
+        assert!(state.survey_on(index), "the menu shows it on");
+        assert_eq!(
+            crate::menu::Ask::ToggleSurvey { index, asset }.command(&state),
+            crate::steer::Command::Surveys(SurveyAsk::One { asset, on: false }),
+            "clicking the item switches it off"
+        );
+    }
 }
