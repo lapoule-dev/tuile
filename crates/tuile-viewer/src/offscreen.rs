@@ -29,7 +29,13 @@ use crate::embed::ViewerHost;
 use crate::menu::handheld::{Line, Section, Shell, Table};
 use crate::steer::{Command, Goto, Request};
 
-pub use crate::lens::{Lens, RACK_PER_NOTCH, RACK_PER_PRESS, STOPS};
+// `STOPS` is the focal-length ladder and `FIELD_STOPS` its fisheye twin: both
+// are ladders the same two keys walk, so both belong on the public surface.
+// `DEFAULT_FISHEYE_FOV_DEG` is the field a fisheye opens at, the counterpart of
+// a default focal length.
+pub use crate::lens::{
+    Lens, DEFAULT_FISHEYE_FOV_DEG, FIELD_STOPS, RACK_PER_NOTCH, RACK_PER_PRESS, STOPS,
+};
 pub use crate::lighting::Lighting;
 pub use crate::sea::{Sea, SeaShown};
 pub use tuile_atmosphere::ClockSettings;
