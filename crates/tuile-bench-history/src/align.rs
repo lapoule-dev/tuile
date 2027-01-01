@@ -118,6 +118,82 @@ pub fn flagged_frames(series: &[(&[f64], f64)]) -> Vec<bool> {
     out
 }
 
+/// One column of a strip: a slice of the tape axis, and the **worst** frame in
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Column {
+    pub start_s: f64,
+    pub end_s: f64,
+    /// The largest share of the screen any frame in this slice flagged.
+    pub worst: f64,
+    /// The frame that flagged it, when any did.
+    pub worst_frame: Option<u32>,
+    /// That frame's magnitude, in the detector's own unit.
+    pub magnitude: Option<f64>,
+    /// The most separate regions any frame in this slice flagged.
+    pub events: u32,
+}
+
+/// A detector's per-frame rows, reduced to `count` columns over `range`.
+///
+/// **The worst frame in a slice, never the mean.** A screen can be wrong for
+/// one frame out of a thousand and that is a bug worth a morning; an average
+/// over a thousand frames shows it as nothing at all. A strip that has been
+/// averaged is a strip that lies about exactly the thing the bench exists to
+/// find, so this takes the maximum and says which frame it was.
+///
+/// `count` of 0, or a range of no width, gives no columns.
+#[must_use]
+pub fn columns(
+    tape_s: &[f64],
+    frame: &[u32],
+    fraction: &[f64],
+    magnitude: &[Option<f64>],
+    events: &[u32],
+    range: (f64, f64),
+    count: usize,
+) -> Vec<Column> {
+    let (from, to) = range;
+    let width = to - from;
+    // A width that is zero, negative or not a number has no columns: the two
+    // runs shared no axis, and an axis invented here would be a lie about
+    // where they diverge.
+    if count == 0 || !width.is_finite() || width <= 0.0 {
+        return Vec::new();
+    }
+    let step = width / count as f64;
+    let mut out: Vec<Column> = (0..count)
+        .map(|i| Column {
+            start_s: from + step * i as f64,
+            end_s: from + step * (i + 1) as f64,
+            worst: 0.0,
+            worst_frame: None,
+            magnitude: None,
+            events: 0,
+        })
+        .collect();
+    for (i, t) in tape_s.iter().enumerate() {
+        let slot = ((*t - from) / step).floor();
+        if slot < 0.0 {
+            continue;
+        }
+        // The last column takes an instant exactly at the end of the range.
+        let slot = (slot as usize).min(count - 1);
+        let Some(column) = out.get_mut(slot) else {
+            continue;
+        };
+        let value = fraction.get(i).copied().unwrap_or(0.0);
+        let these = events.get(i).copied().unwrap_or(0);
+        column.events = column.events.max(these);
+        if value > column.worst || (column.worst_frame.is_none() && value > 0.0) {
+            column.worst = value;
+            column.worst_frame = frame.get(i).copied();
+            column.magnitude = magnitude.get(i).copied().flatten();
+        }
+    }
+    out
+}
+
 /// The tape instants at which an anomaly episode starts: a flagged frame whose
 /// predecessor is not flagged.
 ///
@@ -231,6 +307,66 @@ mod tests {
         assert_eq!(shared_range(None, b), b);
         assert_eq!(shared_range(None, None), None);
         assert_eq!(tape_range(&[], &[]), None);
+    }
+
+    /// The one test this module exists for. A screen wrong for a single frame
+    /// out of a thousand is a bug worth a morning; averaged into a column it
+    /// is nothing at all. The column takes the worst frame and names it.
+    #[test]
+    fn one_bad_frame_in_a_thousand_survives_the_strip() {
+        let n = 1000usize;
+        let tape: Vec<f64> = (0..n).map(|i| i as f64 / 60.0).collect();
+        let frame: Vec<u32> = (0..n as u32).collect();
+        let mut fraction = vec![0.0; n];
+        let mut magnitude = vec![None; n];
+        let events = vec![0u32; n];
+        fraction[617] = 0.4;
+        magnitude[617] = Some(123.0);
+        let range = (0.0, n as f64 / 60.0);
+        let columns = columns(&tape, &frame, &fraction, &magnitude, &events, range, 10);
+        assert_eq!(columns.len(), 10);
+        let worst = columns
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.worst.total_cmp(&b.1.worst))
+            .expect("a worst column");
+        assert_eq!(worst.0, 6, "the frame is at 617/1000 of the axis");
+        assert_eq!(worst.1.worst, 0.4, "the worst frame, not the mean of 100");
+        assert_eq!(worst.1.worst_frame, Some(617));
+        assert_eq!(worst.1.magnitude, Some(123.0));
+        // Every other column is clean, and says so.
+        assert!(columns
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 6)
+            .all(|(_, c)| c.worst == 0.0 && c.worst_frame.is_none()));
+    }
+
+    #[test]
+    fn a_strip_of_no_width_or_no_columns_has_none() {
+        let tape = [0.0, 1.0];
+        let frame = [0u32, 1];
+        let fraction = [0.5, 0.5];
+        let magnitude = [None, None];
+        let events = [1u32, 1];
+        assert!(columns(&tape, &frame, &fraction, &magnitude, &events, (0.0, 0.0), 4).is_empty());
+        assert!(columns(&tape, &frame, &fraction, &magnitude, &events, (0.0, 2.0), 0).is_empty());
+    }
+
+    /// An instant exactly at the end of the range belongs to the last column,
+    /// not to one past the end.
+    #[test]
+    fn the_last_instant_lands_in_the_last_column() {
+        let tape = [0.0, 1.0, 2.0];
+        let frame = [0u32, 1, 2];
+        let fraction = [0.0, 0.0, 0.75];
+        let magnitude = [None, None, None];
+        let events = [0u32, 0, 3];
+        let columns = columns(&tape, &frame, &fraction, &magnitude, &events, (0.0, 2.0), 2);
+        let last = columns.last().expect("a last column");
+        assert_eq!(last.worst, 0.75);
+        assert_eq!(last.worst_frame, Some(2));
+        assert_eq!(last.events, 3);
     }
 
     /// A hole that lasts twenty frames is one episode to go and look at.

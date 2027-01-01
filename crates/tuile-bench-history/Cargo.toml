@@ -82,9 +82,10 @@ tokio = { workspace = true, features = [
 tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
-# A real MCAP file, written by the crate's own writer, is what the summary
-# section's parsing is tested against.
-mcap = { version = "0.25", default-features = false }
+# A real MCAP file, written by the crate's own writer, is what the reading is
+# tested against — with the chunk compression a session is written with, so the
+# reader's own path through zstd is the one under test.
+mcap = { version = "0.25", default-features = false, features = ["zstd"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [[bin]]
