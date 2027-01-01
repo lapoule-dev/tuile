@@ -604,7 +604,6 @@ credential = { name = "EXAMPLE_TOKEN" }
     fn a_surveys_declared_grid_survives_its_wrappers() {
         use std::sync::Arc;
         use tuile_core::fetch::{FetchError, TileFetcher};
-        use tuile_terrain::TerrainSource;
 
         /// Nothing is fetched here: the answer comes from the declaration,
         /// which is the point of the test.
