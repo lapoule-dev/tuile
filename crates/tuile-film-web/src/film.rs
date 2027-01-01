@@ -260,6 +260,7 @@ async fn make(
 ) -> Result<Vec<u8>, String> {
     let hosted = crate::modules::hosted_with_modules(&job.document, hosted, &job.modules).await?;
     let film = SceneFilm::of_hosted(&job.document, job.fps, &hosted).map_err(|e| e.to_string())?;
+    film.made_in_a_page().map_err(|e| e.to_string())?;
     let (film, heights) = match film.ground_wanted() {
         Some(wanted) => {
             let (_, relief) = ground.sources.terrain(ground.terrain).await?;

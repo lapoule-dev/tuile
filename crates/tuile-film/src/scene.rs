@@ -234,6 +234,24 @@ impl SceneFilm {
         self.sun.map(|sun| (sun.azimuth_deg, sun.elevation_deg))
     }
 
+    /// Refuses what of the scene a film made in a page cannot draw: a
+    /// tileset, which a page has no way to give (its ground is a relief and
+    /// an imagery), and a Sun placed by hand, which such a film does not
+    /// hand its renderer. The relief and the imagery are the page's own to
+    /// resolve, and are not looked at here.
+    pub fn made_in_a_page(&self) -> Result<(), Refusal> {
+        if self.sources.tileset.is_some() {
+            return refuse("/layers", "a tileset: a film made in a page draws none");
+        }
+        if self.sun.is_some() {
+            return refuse(
+                "/sky/sun",
+                "a Sun placed by hand: a film made in a page places it from the date",
+            );
+        }
+        Ok(())
+    }
+
     pub fn fps(&self) -> f64 {
         self.fps
     }

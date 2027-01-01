@@ -483,6 +483,7 @@ fn bake() -> tuile_bake::tape::TapeBake {
 fn film_page(document: &Document) -> Outcome {
     let film =
         tuile_film::SceneFilm::of_hosted(document, 30.0, &hosted()).map_err(|e| e.path.clone())?;
+    film.made_in_a_page().map_err(|e| e.path.clone())?;
     let (wanted, ground) = heights(&film);
     let film = match ground {
         Some(ground) => film
@@ -650,6 +651,11 @@ The players:
 - **Film (command)**: `tuile-film-produce`.
 - **Film (page)**: a film made in a browser (`tuile-film-web`).
 
+In a film made in a page the relief, the imagery and the picture are the
+page's to resolve from the scene and give: that film reads none of them and
+does not check that the page did, which is why they stand as **ignored** in its
+column.
+
 The players are the stock ones: none is built with a host's extension, and the
 one camera module they are offered is the test's. The host's asset service is
 the one a film knows.
@@ -710,6 +716,87 @@ fn the_support_document_is_what_the_players_do() {
     }
 }
 
+/// What a player still accepts and does nothing with, and why it is not
+/// refused. Anything else ignored is a defect.
+const STILL_SILENT: [(Player, &[&str], &str); 2] = [
+    (
+        Player::FilmPage,
+        &[
+            "AssetService.asset",
+            "AssetService.service",
+            "Document.ground",
+            "Document.layers",
+            "Document.picture",
+            "Encode.codec",
+            "Encode.mbps",
+            "Ground.from",
+            "Ground.surveyed",
+            "Layer.from",
+            "Layer.kind",
+            "Layer.pictures",
+            "Layer.visible",
+            "LayerKind=imagery",
+            "Picture.encode",
+            "Picture.error_px",
+            "Picture.fps",
+            "Picture.height_px",
+            "Picture.samples",
+            "Picture.width_px",
+            "Pictures=photograph",
+            "Pictures=reflectance",
+            "Provider.asset-service",
+            "Provider.catalogue",
+            "Provider.tiles",
+            "Provider.url",
+            "Scheme=geographic",
+            "Scheme=webmercator",
+            "Surveyed.from",
+            "Tiles.levels",
+            "Tiles.scheme",
+            "Tiles.template",
+        ],
+        "the relief, the imagery and the picture are the page's to resolve \
+         and give (`Ground`, `Job`): refusing them would refuse every scene \
+         whose page does",
+    ),
+    (
+        Player::FilmCommand,
+        &[
+            "Layer.pictures",
+            "Pictures=photograph",
+            "Pictures=reflectance",
+        ],
+        "a film lights every imagery as a reflectance, and `photograph` is \
+         the language's default: to be decided in the language",
+    ),
+];
+
+/// **Nothing is accepted and ignored**, but what is listed with its reason.
+#[test]
+fn nothing_is_accepted_and_ignored_but_what_is_listed() {
+    let mut silent = BTreeSet::new();
+    for row in rows() {
+        for ((_, name), cell) in PLAYERS.iter().zip(&row.cells) {
+            if cell.state == State::Ignored {
+                silent.insert((*name, row.of));
+            }
+        }
+    }
+    let mut listed = BTreeSet::new();
+    for (player, constructs, why) in STILL_SILENT {
+        assert!(!why.is_empty());
+        let (_, name) = PLAYERS
+            .iter()
+            .find(|(p, _)| *p == player)
+            .expect("a player");
+        listed.extend(constructs.iter().map(|of| (*name, *of)));
+    }
+    let unlisted: Vec<_> = silent.difference(&listed).collect();
+    assert!(unlisted.is_empty(), "accepted and ignored: {unlisted:#?}");
+    let stale: Vec<_> = listed.difference(&silent).collect();
+    assert!(stale.is_empty(), "no longer ignored: {stale:#?}");
+}
+
 /// The page's film is built for a browser alone: [`film_page`] makes its calls
 /// on a scene's film by hand. It starts reading more of a scene the day one of
 /// these is written in it, and that column is then wrong.
@@ -723,7 +810,12 @@ fn the_film_of_a_page_reads_no_more_of_a_scene_than_this() {
             assert!(!source.contains(unread), "{unread}");
         }
     }
-    for read in ["film.tune(", "film.lit()", "ground_wanted()"] {
+    for read in [
+        "film.made_in_a_page()",
+        "film.tune(",
+        "film.lit()",
+        "ground_wanted()",
+    ] {
         assert!(film.contains(read), "{read}");
     }
     // The command film's `picture` is taken by the command itself.

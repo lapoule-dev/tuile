@@ -348,8 +348,9 @@ impl Picture {
 
 /// What the scene says is to be made of it. Nothing is refused here: a
 /// picture states only what it states, and each host says what of it it
-/// cannot set ([`Picture::drawn_into_a_window`] for one that draws into a
-/// window).
+/// cannot set ([`Picture::drawn_into_a_window`] for what no window sets; a
+/// host that draws into one and takes no samples or error either refuses
+/// those itself).
 pub fn picture(document: &Document) -> Result<Picture, Refusal> {
     let Some(stated) = &document.picture else {
         return Ok(Picture::default());
