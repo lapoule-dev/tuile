@@ -82,6 +82,14 @@ pub(crate) enum Ask {
     /// The clock a step slower, or faster, along [`RATES`].
     Slower,
     Faster,
+    /// The lens at this focal length, millimetres on the 35 mm still frame:
+    /// one of [`crate::lens::STOPS`], the ones the menu names.
+    Focal(f64),
+    /// The lens racked a named stop wider, or longer
+    /// ([`crate::lens::Lens::next_stop`]). Held down, the key repeats and
+    /// the rack is continuous.
+    Wider,
+    Longer,
     /// Paused, or running again.
     Pause,
     /// The session recorded — camera, clocks, atmosphere and the pictures
@@ -177,6 +185,10 @@ pub(crate) struct State {
     pub lit: bool,
     /// The procedural sea (`crate::sea`): off by default.
     pub sea: crate::sea::Sea,
+    /// The lens the camera is wearing (`crate::lens`): its focal length is
+    /// the field of view in other units (L-1), so this is read off the
+    /// camera and not stored twice.
+    pub lens: crate::lens::Lens,
     /// Which of the session's survey terrains are laid over the globe, a
     /// bit each by their order: bit 0 the first. None by default, and while
     /// one is off nothing of it is asked for (`crate::survey_terrain`).
@@ -210,6 +222,7 @@ impl State {
             compressed: snapshot.compression != tuile_wgpu::ImageryCompression::Off,
             lit: snapshot.lighting.is_on(),
             sea: snapshot.sea,
+            lens: crate::lens::Lens::of_fovy(snapshot.field_of_view.to_radians()),
             surveys: snapshot.surveys,
             ground_mesh: snapshot.ground_mesh,
         }
@@ -316,6 +329,9 @@ impl Ask {
                     rate: next.unwrap_or(rate),
                 }
             }
+            Self::Focal(mm) => Command::Lens(now.lens.at_focal_mm(mm)),
+            Self::Wider => Command::Lens(now.lens.next_stop(false)),
+            Self::Longer => Command::Lens(now.lens.next_stop(true)),
             Self::Pause => Command::Clock {
                 instant: now.clock.instant,
                 rate: if now.clock.rate == 0.0 {
@@ -350,6 +366,7 @@ impl Ask {
             Self::BudgetSpec(kind) => Some(now.budget_spec == kind),
             Self::Diagnostic(view) => Some(now.diagnostic == view),
             Self::Imagery(layer) => Some(now.layer == layer),
+            Self::Focal(mm) => Some(now.lens.at_stop(mm)),
             Self::Pause => Some(now.clock.rate == 0.0),
             Self::ToggleRecording => Some(now.recording),
             Self::ToggleTileset { index, .. } => Some(now.tileset_on(index)),
@@ -365,14 +382,16 @@ impl Ask {
             | Self::NextImagery
             | Self::Shift(_)
             | Self::Slower
-            | Self::Faster => None,
+            | Self::Faster
+            | Self::Wider
+            | Self::Longer => None,
         }
     }
 }
 
 /// The letter keys. Lower case; the window reads a key without regard to
 /// case.
-pub(crate) const KEYS: [(char, Ask); 18] = [
+pub(crate) const KEYS: [(char, Ask); 20] = [
     ('w', Ask::ToggleWireframe),
     ('f', Ask::ToggleFreeze),
     ('d', Ask::NextDiagnostic),
@@ -395,6 +414,12 @@ pub(crate) const KEYS: [(char, Ask); 18] = [
     ('t', Ask::Do(Command::ClockNow)),
     // O, as in "on the record": R was taken by the clock.
     ('o', Ask::ToggleRecording),
+    // The lens: G and H, side by side on every layout that has letters
+    // where these are, as J and K are. The field opens to the left and
+    // closes to the right. Held down, the window repeats them and the rack
+    // is continuous (`crate::lens`).
+    ('g', Ask::Wider),
+    ('h', Ask::Longer),
 ];
 
 /// What the key `c` asks for; `None` for a key that is not one of the
@@ -623,7 +648,23 @@ pub(crate) fn layout(
             )
         }),
     );
-    let mut sections = vec![("View", view), ("Go", go), ("Imagery", imagery)];
+    // The lens: the named focal lengths, with a mark beside the one in use,
+    // and the two racks. The menu names stops; the wheel under Alt, the URL,
+    // the flag and the scripting dictionary take any value between them
+    // (`crate::lens` says why the menu cannot hold a slider).
+    let mut lens: Vec<Entry> = crate::lens::STOPS
+        .iter()
+        .map(|mm| item(&format!("{mm:.0} mm"), Ask::Focal(*mm)))
+        .collect();
+    lens.push(Entry::Separator);
+    lens.push(item("Wider", Ask::Wider));
+    lens.push(item("Longer", Ask::Longer));
+    let mut sections = vec![
+        ("View", view),
+        ("Go", go),
+        ("Lens", lens),
+        ("Imagery", imagery),
+    ];
     // The survey terrain, beside the imagery: the two menus of what the
     // ground is made of, built the same way.
     if let Some(lidar) = lidar_section(surveys) {
@@ -975,6 +1016,7 @@ impl Default for State {
             diagnostic: 0,
             layer: 0,
             layers: 1,
+            lens: crate::lens::Lens::default(),
             clock: Clock {
                 instant: 0.0,
                 rate: 1.0,
@@ -1265,6 +1307,7 @@ mod tests {
     fn the_check_marks_are_the_state() {
         let layers = three();
         let now = State {
+            lens: crate::lens::Lens::default(),
             ground_mesh: tuile_terrain::Simplification::default(),
             wireframe: true,
             frozen: false,
@@ -1300,6 +1343,9 @@ mod tests {
                 "Procedural Sea",
                 "Wireframe",
                 "Diagnostic View: Coverage",
+                // The lens: the stop in use is marked, as the layer in use
+                // is. 38 mm is the globe's own field (L-1).
+                "38 mm",
                 "Aerial with labels",
                 "Compress Imagery",
                 "IGN LiDAR HD terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E",
@@ -1468,6 +1514,7 @@ mod tests {
     #[test]
     fn a_press_delivered_twice_asks_for_the_same_thing_twice() {
         let now = State {
+            lens: crate::lens::Lens::default(),
             ground_mesh: tuile_terrain::Simplification::default(),
             wireframe: false,
             frozen: true,

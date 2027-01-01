@@ -161,6 +161,9 @@ fn start_viewer_with(
     };
     // The procedural sea, in the same order.
     let sea = options.sea(|| super::system::sea_kept(&options.name));
+    // And the lens: nothing a page says yet, so what the person last racked
+    // to in this page's own storage, else the globe's own field.
+    let lens = crate::lens::chosen(None, super::system::lens_kept(&options.name));
     let handheld = options.profile == ProfileChoice::Handheld;
     let (profile, held) =
         Profile::for_a_page(handheld, options.device_memory, options.gpu_memory_mib);
@@ -257,6 +260,9 @@ fn start_viewer_with(
         imagery_encode_level: options.imagery_encode_level,
         lighting,
         sea,
+        // The lens the person last racked to in this page's own storage,
+        // else the globe's own field (`crate::lens`).
+        lens,
         // A page reads no catalogue yet, so it lists no survey terrain to
         // lay and shows no LiDAR menu (`crate::survey_terrain`). The host's
         // own list is read all the same, so a page given one has the menu.
@@ -474,6 +480,22 @@ impl WebViewer {
         let lighting = crate::lighting::Lighting::named(mode).map_err(|e| JsError::new(&e))?;
         if self.current() {
             crate::desktop::queue(Request::Do(Command::Lighting(lighting)));
+        }
+        self.wake(Wake::Poke(self.id))
+    }
+
+    /// Racks the camera's lens, from now on and for the next session — as
+    /// the Lens menu, `G`/`H` and Option with the wheel do a desktop's.
+    /// `focal=85` or a bare `85`: millimetres on the 35 mm still frame, the
+    /// same quantity as the field of view in the units a lens is named in
+    /// (`docs/24-camera-lens.md` L-1). Continuous: a page's own slider calls
+    /// this on every frame of a drag, and the tile count on screen does not
+    /// follow the focal length (L-3), so it costs a rack what it costs a
+    /// pan. Anything that is not a focal length is an error that says so.
+    pub fn lens(&self, lens: &str) -> Result<(), JsError> {
+        let lens = crate::lens::Lens::named(lens).map_err(|why| JsError::new(&why))?;
+        if self.current() {
+            crate::desktop::queue(Request::Do(Command::Lens(lens)));
         }
         self.wake(Wake::Poke(self.id))
     }

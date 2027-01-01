@@ -149,6 +149,12 @@ pub struct ViewerConfig {
     /// (`--sea`, a page's option, the phone's settings page, the
     /// menu's last choice) — see `crate::sea`. None in a headless run.
     pub(crate) sea: crate::sea::Sea,
+    /// The camera's lens: the person's choice, the globe's own field unless
+    /// they asked (`--lens`, `tuile://lens?focal=`, the phone's settings
+    /// page, the Lens menu's last choice) — see `crate::lens`. Its focal
+    /// length *is* the field of view (L-1), so it is applied to the
+    /// controller and stored nowhere else.
+    pub(crate) lens: crate::lens::Lens,
     /// Which of a catalogue's survey terrains — the national LiDAR models —
     /// were laid over the globe: the person's choice, none unless they
     /// asked (the LiDAR menu's last choice, the phone's settings page) — see
@@ -679,7 +685,14 @@ impl App {
             title_at: now,
             ended_by: None,
             remembers: config.remembers,
-            controller: config.controller.clone(),
+            controller: {
+                // The lens the session opens at: a focal length is a field
+                // of view (L-1), so wearing it is one assignment on the
+                // camera and nothing else has to be told.
+                let mut controller = config.controller.clone();
+                controller.set_fovy(config.lens.fovy());
+                controller
+            },
             layer_budget: Default::default(),
             title: config.title.clone(),
             resume_rate: if config.clock.rate != 0.0 {

@@ -29,6 +29,7 @@
 //! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=automatic\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` is `automatic` or `off`: `automatic` lays every national LiDAR terrain model a catalogue names over the relief where it reaches, `off` — the default — asks nothing of any of them, and nothing of them is resolved or selected either; taken at once, the globe composed again around it while the one on screen keeps drawing, and kept for the next session; the LiDAR menu switches them one at a time (`crate::survey_terrain`) |
 //! | `tuile://tileset?asset=<n>&show=on\|off` | one of the host's 3D Tiles tilesets drawn over the globe, or not |
 //! | `tuile://imagery?name=<key>` | drapes another of the host's imagery layers; `name=next` takes the one after the present |
+//! | `tuile://lens?focal=<millimetres>` | the camera's lens, from now on and for the next session: the focal length in millimetres on the 35 mm still frame, any value from 2 to 2000 and not only the ones the Lens menu names. A focal length **is** the field of view, in other units, so this is the one place it is said (`docs/24-camera-lens.md` L-1); the menu's stops, `G`/`H` and `Alt` with the wheel change the same thing (`crate::lens`) |
 //! | `tuile://compression?mode=off\|auto\|bc7\|astc` | how the imagery is held on the GPU, from now on and for the next session: `off` RGBA8, `auto` the best block format the device holds; every drape is prepared again in the new form, the old one drawn until its replacement is up |
 //! | `tuile://import?src=https://…` | fetches a configuration file and imports it, as opening it would (`crate::import`) |
 //! | `tuile://telemetry?metrics=on\|off&profiling=on\|off` | the performance numbers sent to the configured collector, or not: see `tuile_telemetry` (nothing happens where none is configured) |
@@ -323,6 +324,11 @@ pub(crate) enum Command {
     /// Draw the procedural sea, or the imagery's water: the viewer's setting
     /// (`crate::sea`), kept for the next session.
     Sea(crate::sea::Sea),
+    /// The camera's lens: the viewer's setting (`crate::lens`), kept for the
+    /// next session. Its focal length is the camera's field of view in other
+    /// units (`docs/24-camera-lens.md` L-1), so applying it sets `fovy` and
+    /// nothing else has to be propagated.
+    Lens(crate::lens::Lens),
     /// The survey terrains a catalogue names — the national LiDAR models —
     /// laid over the globe's relief, or not asked for at all: the viewer's
     /// LiDAR menu (`crate::survey_terrain`), kept for the next session and
@@ -674,6 +680,15 @@ pub(crate) fn parse_url_among(
                 (Some(asset), Some(on)) => Ok(vec![Command::Tileset { asset, on }]),
                 _ => Err("tileset takes asset= and show=on|off".to_owned()),
             }
+        }
+        "lens" => {
+            if pairs.is_empty() {
+                return Err("a lens changes nothing: give focal=".to_owned());
+            }
+            let said: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            Ok(vec![Command::Lens(crate::lens::Lens::named(
+                &said.join(","),
+            )?)])
         }
         "compression" => match pairs.as_slice() {
             [("mode", mode)] => Ok(vec![Command::Compression(tuile_wgpu::compression_named(
@@ -2147,6 +2162,44 @@ mod tests {
             "compression?mode=off&mode=auto",
             "compression?show=off",
         ] {
+            assert!(parse_url(&url(wrong)).is_err(), "{wrong}");
+        }
+    }
+
+    /// **A lens is named by its focal length, and any focal length at all.**
+    ///
+    /// The Lens menu names nine stops; a link names a number, because a link
+    /// is how a racked framing is reproduced and a rack lands between stops
+    /// (`docs/24-camera-lens.md` §5). Out of range is held at the end rather
+    /// than refused — a lens is a physical thing with two ends, not a
+    /// validated field.
+    #[test]
+    fn the_lens_is_racked_by_url() {
+        let url = |rest: &str| format!("{}://{rest}", scheme());
+        let lens = |rest: &str| match parse_url(&url(rest)) {
+            Ok(commands) => match commands.as_slice() {
+                [Command::Lens(lens)] => Ok(*lens),
+                other => Err(format!("{other:?}")),
+            },
+            Err(why) => Err(why),
+        };
+        for (query, mm) in [
+            ("lens?focal=85", 85.0),
+            ("lens?focal=137.5", 137.5),
+            ("lens?focal=14", 14.0),
+            // The ends are held, not refused.
+            ("lens?focal=100000", tuile_camera::optics::MAX_FOCAL_MM),
+            ("lens?focal=0.01", tuile_camera::optics::MIN_FOCAL_MM),
+        ] {
+            let got = lens(query).expect(query);
+            assert!(
+                (got.focal_mm - mm).abs() < 0.01,
+                "{query} gave {} mm",
+                got.focal_mm
+            );
+        }
+        // A link that says nothing changes nothing, and is told so.
+        for wrong in ["lens", "lens?focal=wide", "lens?aperture=2.8"] {
             assert!(parse_url(&url(wrong)).is_err(), "{wrong}");
         }
     }

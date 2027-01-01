@@ -121,6 +121,11 @@ pub(crate) const LIGHTING_KEY: &str = "lighting";
 /// boolean, off by default (`crate::sea`).
 pub(crate) const SEA_KEY: &str = "procedural_sea";
 
+/// The key the phone's settings page keeps the lens under: its name
+/// (`focal=85.00`), the camera's field of view in other units
+/// (`crate::lens`).
+pub(crate) const LENS_KEY: &str = "lens";
+
 /// The key of the phone's settings switch that lays a catalogue's survey
 /// terrains — the national LiDAR models — over the globe: a boolean, off by
 /// default (`crate::survey_terrain`).
@@ -345,6 +350,14 @@ pub(crate) fn lighting_file(host: &dyn Host) -> Option<PathBuf> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn sea_file(host: &dyn Host) -> Option<PathBuf> {
     Some(support_dir(host)?.join("sea"))
+}
+
+/// Where the lens a person racked to is kept for the next session: its name
+/// (`focal=85.00`); none when it is the default, the globe's own 38 mm
+/// ([`crate::lens`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn lens_file(host: &dyn Host) -> Option<PathBuf> {
+    Some(support_dir(host)?.join("lens"))
 }
 
 /// Where the survey terrain a person chose is kept for the next session: its

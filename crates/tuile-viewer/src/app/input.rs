@@ -30,6 +30,10 @@ pub(super) struct Pointer {
     /// Whether Command, Control or Option is held: a key pressed with one is
     /// not one of the application's bare keys.
     pub(super) chord: bool,
+    /// Whether Option alone is held: the wheel then racks the lens rather
+    /// than zooming the globe (`crate::lens`). Kept apart from `chord`,
+    /// which is any of the three and says only that a key is not a bare one.
+    pub(super) racking: bool,
 }
 
 /// The detail a page asks for (`Command::Detail`), as the views keep it:
@@ -131,6 +135,7 @@ impl App {
             WindowEvent::ModifiersChanged(modifiers) => {
                 let held = modifiers.state();
                 self.pointer.chord = held.super_key() || held.control_key() || held.alt_key();
+                self.pointer.racking = held.alt_key() && !held.super_key() && !held.control_key();
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.button(button, state == ElementState::Pressed);
@@ -143,7 +148,11 @@ impl App {
                     MouseScrollDelta::LineDelta(_, y) => y as f64,
                     MouseScrollDelta::PixelDelta(p) => p.y / 50.0,
                 };
-                self.wheel(amount);
+                if self.pointer.racking {
+                    self.rack_the_lens(amount);
+                } else {
+                    self.wheel(amount);
+                }
             }
             // The display slept, the window was minimized or another window
             // covers it; on a phone, the application left the front; in a
@@ -263,6 +272,30 @@ impl App {
 
     /// The wheel turned by `amount` lines, at the pointer: a zoom about the
     /// ground under it. A hand on the globe ends any glide.
+    /// Option with the wheel: the lens racked, not the globe zoomed.
+    ///
+    /// The one genuinely continuous control of the lens, and it is where a
+    /// lens is actually racked — under a hand, with the frame changing as it
+    /// moves. A ratio per notch, not a step, so it racks the same at 14 mm
+    /// and at 600 mm ([`crate::lens::RACK_PER_NOTCH`]); a flick of a
+    /// trackpad is a few dozen notches and therefore a smooth rack, and a
+    /// single notch of a wheel is a tenth of a stop.
+    ///
+    /// L-3 is what makes this affordable to put under a hand: the tile count
+    /// on screen does not follow the focal length, so a rack asks for
+    /// different tiles and not for more of them, and the coarse ancestors it
+    /// is refining away from are the ones still resident — the frame is
+    /// served while the finer cut arrives, and never by nothing.
+    pub(crate) fn rack_the_lens(&mut self, amount: f64) {
+        if amount == 0.0 {
+            return;
+        }
+        let was = crate::lens::Lens::of_fovy(self.controller.target().fovy);
+        self.apply(crate::steer::Command::Lens(
+            was.racked_by(crate::lens::RACK_PER_NOTCH.powf(amount)),
+        ));
+    }
+
     pub(crate) fn wheel(&mut self, amount: f64) {
         self.flight = None;
         // Instrumented on request: a view that turns under a zoom has

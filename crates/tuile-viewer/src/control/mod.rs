@@ -657,6 +657,9 @@ impl Headless {
                 lighting: crate::lighting::Lighting::On,
                 // And no sea of the viewer's own, for the same reason.
                 sea: crate::sea::Sea::default(),
+                // The globe's own field: a scenario frames what it frames,
+                // and a person's last rack is not a scenario's lens.
+                lens: crate::lens::Lens::default(),
                 // A stated instant, held unless a scene sets its pace: two
                 // runs of a scenario are lit alike.
                 clock: tuile_atmosphere::ClockSettings {

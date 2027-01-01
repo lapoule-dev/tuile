@@ -155,6 +155,33 @@ pub(crate) fn sea_kept() -> Option<crate::sea::Sea> {
     sea_kept_in(&host::sea_file(&host::Machine)?)
 }
 
+/// Keeps `lens`, the lens the person last racked to, for the next session:
+/// a file in the application's support directory, removed for the default
+/// (the globe's own 38 mm) — and, on a phone, its settings page, which the
+/// next launch reads first.
+pub(crate) fn keep_lens(lens: crate::lens::Lens) {
+    host::keep_word(host::LENS_KEY, &lens.name());
+    let Some(file) = host::lens_file(&host::Machine) else {
+        return;
+    };
+    if lens.is_default() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&file, format!("{}\n", lens.name()));
+}
+
+/// The lens the last session left, if it left one: a file that does not read
+/// as one is no choice at all.
+pub(crate) fn lens_kept() -> Option<crate::lens::Lens> {
+    host::lens_file(&host::Machine)
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| crate::lens::Lens::named(&text).ok())
+}
+
 /// Keeps `chosen`, whether the person asked for a catalogue's survey
 /// terrains to be laid over the globe, for the next session: a file in the
 /// application's support directory, removed for the default (off) — and, on
@@ -407,6 +434,7 @@ fn session(
         tilesets,
         lighting,
         sea,
+        lens,
         tileset_filter,
         steep_faces,
     ) = match invocation {
@@ -422,6 +450,7 @@ fn session(
             tilesets,
             lighting,
             sea,
+            lens,
             tileset_filter,
             steep_faces,
             ..
@@ -437,6 +466,7 @@ fn session(
             tilesets,
             lighting,
             sea,
+            lens,
             tileset_filter,
             steep_faces,
         ),
@@ -491,6 +521,7 @@ fn session(
             encode_level,
             lighting,
             sea,
+            lens,
             clock,
             scene: taken.opened.clone(),
         },
@@ -707,6 +738,7 @@ fn session(
         imagery_encode_level: encode_level,
         lighting,
         sea: scene.sea,
+        lens: scene.lens,
         // What the host was wrapped with in `main`, read the same way: the
         // globe was composed with it, the menu marks it, and switching it
         // is for the next session.

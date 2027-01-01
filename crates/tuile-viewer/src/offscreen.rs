@@ -155,6 +155,9 @@ pub struct OffscreenStart {
     pub lighting: Lighting,
     /// The procedural sea: off unless asked, as in every viewer.
     pub sea: Sea,
+    /// The camera's lens: the globe's own field unless asked, as in every
+    /// viewer (`crate::lens`).
+    pub lens: crate::lens::Lens,
     /// The instant the scene is lit for, and how it runs.
     pub clock: ClockSettings,
     pub imagery_compression: ImageryCompression,
@@ -410,6 +413,7 @@ pub fn from_command_line(
         clock,
         lighting,
         sea,
+        lens,
         ..
     } = invocation
     else {
@@ -435,6 +439,7 @@ pub fn from_command_line(
             encode_level,
             lighting,
             sea,
+            lens,
             clock,
             scene: taken.opened.clone(),
         },
@@ -476,6 +481,7 @@ pub fn from_command_line(
         adapter: AdapterChoice::Preferred,
         lighting: scene.lighting,
         sea: scene.sea,
+        lens: scene.lens,
         clock: scene.clock,
         imagery_compression: scene.compression,
         imagery_encode_level: scene.encode_level,
@@ -624,6 +630,7 @@ pub(crate) fn bring_up(bringing: Bringing) -> Result<Brought, Refused> {
         imagery_encode_level: start.imagery_encode_level,
         lighting: start.lighting,
         sea: start.sea,
+        lens: start.lens,
         // Read where the host was wrapped with it (`from_command_line`), and
         // read the same way: off unless the person turned it on. Only the
         // menu's mark is at stake here — the globe was composed already.

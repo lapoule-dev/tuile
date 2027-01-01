@@ -208,6 +208,28 @@ impl App {
                 }
             }
             Command::Sea(sea) => self.switch_the_sea(sea),
+            Command::Lens(lens) => {
+                // A focal length *is* the field of view (L-1), so racking
+                // the lens is one assignment and nothing else has to be
+                // told: the frustum, the screen-space error and the
+                // projection all follow `fovy`. `poke()` above has already
+                // asked for the next frame, and `ViewSends::due` sees the
+                // view differ from the last one sent, so the selection
+                // takes the new demand that same frame — the coarse
+                // ancestors a telephoto refines away from are the ones it
+                // still has resident, so the frame is served by the chain
+                // while the finer cut arrives (L-2, L-3).
+                let was = self.controller.target().fovy;
+                self.controller.set_fovy(lens.fovy());
+                if was != self.controller.target().fovy {
+                    tracing::info!(lens = lens.name(), "lens racked");
+                }
+                // Kept even when unchanged: a link that says what the
+                // person already sees is still their choice.
+                if self.keeps_choices {
+                    crate::shell::keep_lens(lens);
+                }
+            }
             Command::Surveys(ask) => self.ask_the_surveys(ask),
             Command::GroundMesh(simplify) => self.ask_the_ground_mesh(simplify),
             #[cfg(target_arch = "wasm32")]
@@ -361,6 +383,7 @@ impl App {
                 diagnostic: self.views.diagnostic,
                 layer: self.imagery.layer,
                 layers,
+                lens: crate::lens::Lens::of_fovy(self.controller.target().fovy),
                 clock: self.clock_state(),
                 recording: self.is_recording(),
                 tilesets: self.tilesets.bits(),

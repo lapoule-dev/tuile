@@ -76,6 +76,9 @@
       <property name="field of view" code="Vfov" type="real" access="r" description="Vertical field of view, degrees.">
         <cocoa key="fieldOfView"/>
       </property>
+      <property name="focal length" code="Vfoc" type="real" access="rw" description="The lens, millimetres on the 35 mm still frame: the same quantity as the field of view, in the units a lens is named in. Settable, from 2 to 2000; the field of view follows it.">
+        <cocoa key="focalLength"/>
+      </property>
       <property name="view width" code="Vwid" type="integer" access="r" description="Width of the drawable surface, device pixels.">
         <cocoa key="viewWidth"/>
       </property>

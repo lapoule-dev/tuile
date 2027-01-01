@@ -93,6 +93,12 @@ IMAGERY_LAYERS
                        Moon and draws the air over it — most of the GPU's
                        work at rest. Without it, the last choice of the
                        menu's View > Lighting holds
+    --lens <focal=mm>  the camera's lens: the focal length in millimetres on
+                       the 35 mm still frame, 2 to 2000 — the same quantity
+                       as the field of view, in the units a lens is named in.
+                       85 and focal=85 both read. Without it, the last choice
+                       of the Lens menu holds; in the session, the menu's
+                       stops, G/H and Alt with the wheel rack it live
     --sea <off|on>     whether a procedural sea is drawn where the terrain
                        says there is water: off (the default) leaves the
                        imagery's; on draws waves that move while they can be
@@ -158,6 +164,8 @@ KEYS:
     drag               move the globe under the cursor
     right-drag         tilt (vertical) and turn (horizontal)
     wheel              zoom toward the cursor
+    Option-wheel       rack the lens: the focal length, continuously, under
+                       the cursor (the Lens menu names the stops)
     N                  north up: turn the view about the point at its centre
                        (a click on the compass ring does the same)
     L                  centre on the current location, at the present altitude
@@ -180,6 +188,8 @@ KEYS:
     P                  pause the clock, or run it again
     T                  back to the present, in real time
     O                  record the session, the pictures drawn included, or stop
+    G                  the lens a stop wider (hold it: a continuous rack)
+    H                  the lens a stop longer
 ";
 
 /// What only an application that is its own window answers.
@@ -373,6 +383,9 @@ pub(crate) enum Invocation {
         /// `--sea`: the procedural sea, when the flag was given
         /// (`crate::sea`).
         sea: Option<crate::sea::Sea>,
+        /// `--lens`: the camera's lens, when the flag was given
+        /// (`crate::lens`).
+        lens: Option<crate::lens::Lens>,
         /// `--tileset-filter`: what the tilesets state of the filter on a
         /// surface whose material carries its light, the law's for the rest.
         tileset_filter: tuile_atmosphere::baked::BakedFilter,
@@ -584,7 +597,7 @@ where
     let mut here = false;
     let mut imagery: Option<String> = None;
     // The flags that take text: each at most once.
-    let mut texts: [(&str, Option<String>); 24] = [
+    let mut texts: [(&str, Option<String>); 25] = [
         ("--terrain-url", None),
         ("--imagery-template", None),
         ("--imagery-scheme", None),
@@ -609,6 +622,7 @@ where
         ("--catalogue", None),
         ("--steep-faces", None),
         ("--sea", None),
+        ("--lens", None),
     ];
     let mut compression: Option<tuile_wgpu::ImageryCompression> = None;
     let mut seen = [false; FLAGS.len()];
@@ -695,7 +709,7 @@ where
     if here && (seen[0] || seen[1]) {
         return Err("--here and --lon/--lat both say where to start; give one".to_owned());
     }
-    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, replay), (_, replay_period), (_, config), (_, tileset), (_, tileset_url), (_, encode_level), (_, lighting), (_, tileset_filter), (_, scene), (_, catalogue), (_, steep_faces), (_, sea)] =
+    let [(_, terrain), (_, template), (_, scheme), (_, max_level), (_, time), (_, offset), (_, rate), (_, ceiling), (_, record), (_, record_fps), (_, record_scale), (_, record_codec), (_, replay), (_, replay_period), (_, config), (_, tileset), (_, tileset_url), (_, encode_level), (_, lighting), (_, tileset_filter), (_, scene), (_, catalogue), (_, steep_faces), (_, sea), (_, lens)] =
         texts;
     let tileset_filter = tileset_filter
         .map(|text| tileset_filter_named(&text))
@@ -710,6 +724,9 @@ where
         .transpose()?;
     let sea = sea
         .map(|text| crate::sea::Sea::named(&text).map_err(|why| format!("--{why}")))
+        .transpose()?;
+    let lens = lens
+        .map(|text| crate::lens::Lens::named(&text).map_err(|why| format!("--lens: {why}")))
         .transpose()?;
     // Read as an altitude is, with the same bounds: it is one.
     let max_altitude = ceiling
@@ -759,6 +776,7 @@ where
         tilesets,
         lighting,
         sea,
+        lens,
         tileset_filter,
         steep_faces,
         record: crate::recording::RecordSettings {
@@ -1042,6 +1060,7 @@ mod tests {
             tilesets: None,
             lighting: None,
             sea: None,
+            lens: None,
             tileset_filter: _,
             steep_faces: _,
         }) = parsed
@@ -1628,6 +1647,7 @@ mod tests {
                 tilesets: None,
                 lighting: None,
                 sea: None,
+                lens: None,
                 tileset_filter: Default::default(),
                 steep_faces: Default::default(),
             })

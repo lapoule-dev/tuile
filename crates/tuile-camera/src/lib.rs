@@ -1089,6 +1089,27 @@ impl CameraController {
         self.lifted_from = None;
     }
 
+    /// The lens racked to a vertical field of view, radians — a focal
+    /// length in other units (L-1 of `docs/24-camera-lens.md`).
+    ///
+    /// Takes effect on the frame it is called in, on the live camera and on
+    /// the target alike: a field of view is not a place and there is nothing
+    /// to ease toward, so a rack under a person's hand follows the hand.
+    /// `update` copies the target's field onto the live camera anyway; this
+    /// is what makes it true of a driven camera too, which `update` leaves
+    /// alone.
+    ///
+    /// Nothing else is propagated: the frustum, the screen-space error and
+    /// the projection a renderer draws with are all derived from `fovy`
+    /// (L-2).
+    pub fn set_fovy(&mut self, fovy: f64) {
+        if !(fovy.is_finite() && fovy > 0.0 && fovy < std::f64::consts::PI) {
+            return;
+        }
+        self.camera.fovy = fovy;
+        self.target.fovy = fovy;
+    }
+
     /// Eases the live camera toward the gesture target — call once per frame
     /// for smooth motion. `k` in (0,1]; 1 = instant.
     /// The camera the gestures act on, before easing.
