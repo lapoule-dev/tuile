@@ -409,11 +409,15 @@ jobs:
           -p tuile-durable
           -p tuile-film-web
           -p tuile-mp4
+          -p tuile-bench-page
       # The bake's core, without the binary and the shell a machine has.
       - run: cargo check --target wasm32-unknown-unknown --lib -p tuile-bake
       # The viewer's web shell, its transport and its renderer, as the
       # browser builds them: no native build ever compiles that code.
       - run: cargo clippy --target wasm32-unknown-unknown -p tuile-viewer -p tuile-web -p tuile-wgpu -p tuile-bevy -p tuile-scene-web -- -D warnings
+      # The bench's comparison page, as the browser builds it: the crate is
+      # entirely gated on wasm32, so no native build ever compiles it.
+      - run: cargo clippy --target wasm32-unknown-unknown -p tuile-bench-page -- -D warnings
       # The Bevy viewer's page, in each of its two builds: Bevy compiles for
       # WebGPU or for WebGL2, never both.
       - run: cargo clippy --target wasm32-unknown-unknown -p tuile-bevy-viewer --features webgpu -- -D warnings

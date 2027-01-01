@@ -1,0 +1,244 @@
+/*
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ * Copyright (c) lapoule.dev
+ *
+ * Plain on purpose. The page answers one question in five seconds; nothing
+ * here is decoration, and the one colour that carries meaning is the strips'.
+ */
+
+:root {
+  --ink: #16181d;
+  --paper: #fbfbfc;
+  --rule: #d6d9e0;
+  --quiet: #5c6270;
+  /* A clean frame and a flagged one: the only colours that mean anything. */
+  --clean: #e9ecf2;
+  --flagged: #d2631e;
+  --bad: #b3261e;
+  --good: #1e6b3a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e8eaef;
+    --paper: #15171b;
+    --rule: #333843;
+    --quiet: #9aa1b1;
+    --clean: #232832;
+    --flagged: #f08a3c;
+    --bad: #f2766b;
+    --good: #6ed89a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 4rem;
+  max-width: 78rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.45rem;
+}
+
+h3 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+}
+
+.lede,
+footer p,
+.note {
+  color: var(--quiet);
+  max-width: 62ch;
+}
+
+section {
+  margin-top: 1.75rem;
+}
+
+select {
+  font: inherit;
+  padding: 0.3rem 0.4rem;
+  margin: 0.25rem 0.75rem 0.25rem 0.35rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+
+button {
+  font: inherit;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+button[disabled] {
+  color: var(--quiet);
+  cursor: not-allowed;
+}
+
+.versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin-top: 0.75rem;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+thead th {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--quiet);
+}
+
+.figures td {
+  font-variant-numeric: tabular-nums;
+}
+
+.unit {
+  color: var(--quiet);
+  font-weight: 400;
+  margin-left: 0.4rem;
+}
+
+.worse {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.better {
+  color: var(--good);
+  font-weight: 600;
+}
+
+tr.invalid td {
+  color: var(--quiet);
+}
+
+.run-tables {
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+}
+
+.refused,
+.side-by-side,
+.failed {
+  border-left: 3px solid var(--bad);
+  padding: 0.6rem 0.9rem;
+  margin-top: 1rem;
+  background: color-mix(in oklab, var(--bad) 8%, var(--paper));
+}
+
+.side-by-side {
+  border-left-color: var(--flagged);
+  background: color-mix(in oklab, var(--flagged) 8%, var(--paper));
+}
+
+.side-by-side ul,
+.notes {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.notes {
+  color: var(--quiet);
+  font-size: 0.9rem;
+}
+
+.waiting {
+  color: var(--quiet);
+}
+
+/* The strips. A column is the worst frame in it; the floor in the shade is
+ * what keeps one bad frame out of a thousand visible. */
+.stack {
+  margin-top: 1rem;
+}
+
+.strip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 2px;
+}
+
+.strip-label {
+  flex: 0 0 11rem;
+  font-size: 0.85rem;
+  color: var(--quiet);
+  text-align: right;
+}
+
+.strip {
+  position: relative;
+  flex: 1 1 auto;
+  height: 1.05rem;
+  background: var(--clean);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.strip.invalid {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 4px,
+    color-mix(in oklab, var(--bad) 35%, transparent) 4px 8px
+  );
+}
+
+.cell {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.strip.segments {
+  background: transparent;
+  height: 1.3rem;
+}
+
+.segment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--rule);
+  font-size: 0.72rem;
+  color: var(--quiet);
+  padding-left: 0.25rem;
+  overflow: hidden;
+  white-space: nowrap;
+}
