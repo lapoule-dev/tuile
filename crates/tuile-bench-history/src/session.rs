@@ -170,7 +170,7 @@ pub async fn topics(
     }
     // The chunks these topics live in, fetched together before the reader is
     // driven. Everything after this point is local work.
-    let held = chunks(store, key, summary, &present).await?;
+    let held = chunks(store, key, summary, &present, None).await?;
 
     let options = IndexedReaderOptions::new().include_topics(present);
     let mut reader = IndexedReader::new_with_options(summary, options)
@@ -222,11 +222,22 @@ pub async fn topics(
 ///
 /// # Errors
 /// Whatever the store answers.
+/// `slice` narrows the read to a fraction of those chunks, in order; `None`
+/// takes all of them. A picture wants thirty frames out of a session of
+/// thousands, and the index is what makes that cost thirty frames rather than
+/// the whole file — reading 21 MB to show one frame would be the same mistake
+/// as reading a whole session to answer a question about one figure.
+///
+/// The fraction is an estimate: the index carries times and byte offsets, not
+/// frame numbers. One chunk of slack is taken either side, and the caller
+/// checks what came back and widens if it fell short — so too wide costs bytes
+/// and too narrow costs a second read, and neither can return a wrong frame.
 async fn chunks(
     store: &Store,
     key: &str,
     summary: &mcap::Summary,
     topics: &[String],
+    slice: Option<(f64, f64)>,
 ) -> Result<std::collections::HashMap<u64, Vec<u8>>, Error> {
     use futures_util::StreamExt;
 
@@ -236,7 +247,7 @@ async fn chunks(
         .filter(|(_, c)| topics.contains(&c.topic))
         .map(|(id, _)| *id)
         .collect();
-    let wanted: Vec<(u64, u64)> = summary
+    let mut holding: Vec<(u64, u64)> = summary
         .chunk_indexes
         .iter()
         .filter(|index| {
@@ -247,6 +258,8 @@ async fn chunks(
         })
         .map(|index| (index.chunk_start_offset, index.chunk_length))
         .collect();
+    holding.sort_unstable();
+    let wanted = narrow(holding, slice);
 
     tracing::debug!(
         key,
@@ -265,6 +278,25 @@ async fn chunks(
     .buffer_unordered(CHUNK_READS_IN_FLIGHT);
 
     reads.collect::<Vec<_>>().await.into_iter().collect()
+}
+
+/// Keep the fraction of `holding` that `slice` names, with one chunk of slack
+/// either side. Pure, so the arithmetic that decides what is read is tested
+/// without a store.
+fn narrow(holding: Vec<(u64, u64)>, slice: Option<(f64, f64)>) -> Vec<(u64, u64)> {
+    let Some((from, to)) = slice else {
+        return holding;
+    };
+    let count = holding.len();
+    if count == 0 {
+        return holding;
+    }
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_sign_loss)]
+    let at = |f: f64| -> usize { (f.clamp(0.0, 1.0) * count as f64).floor() as usize };
+    let lo = at(from).saturating_sub(1);
+    let hi = (at(to) + 1).min(count - 1);
+    holding.get(lo..=hi).unwrap_or(&holding).to_vec()
 }
 
 fn mcap_error(key: &str, source: &mcap::McapError) -> Error {
@@ -422,9 +454,126 @@ pub fn assemble(
     out
 }
 
+/// One topic's messages, each with the drawn frame its MCAP header names.
+///
+/// `/video` carries the contract's keys in the message header rather than in
+/// the payload, because the established schema it uses has no field for them
+/// (§3.4): `sequence` is the drawn frame. [`topics`] throws the header away,
+/// which is right for every topic that carries its own keys and wrong for this
+/// one.
+///
+/// `slice` narrows the read to a fraction of the topic's own chunks, in
+/// order; `None` reads all of them. A picture wants thirty frames out of a
+/// session of thousands, and the chunk index is what makes that cost thirty
+/// frames rather than the whole file. The fraction is an estimate — the index
+/// carries times and byte offsets, not frame numbers — but the caller filters
+/// by `sequence` afterwards, so an estimate that is too wide costs bytes and
+/// one that is too narrow is caught by the caller and widened. Neither can
+/// put a different picture under a frame's number.
+///
+/// # Errors
+/// Whatever the store answers, and a file that does not read as MCAP.
+pub async fn sequenced(
+    store: &Store,
+    key: &str,
+    summary: &mcap::Summary,
+    topic: &str,
+    slice: Option<(f64, f64)>,
+) -> Result<Vec<(u64, serde_json::Value)>, Error> {
+    let present: Vec<String> = summary
+        .channels
+        .values()
+        .map(|c| c.topic.clone())
+        .filter(|t| t == topic)
+        .collect();
+    if present.is_empty() {
+        return Ok(Vec::new());
+    }
+    let held = chunks(store, key, summary, &present, slice).await?;
+    let options = IndexedReaderOptions::new().include_topics(present);
+    let mut reader = IndexedReader::new_with_options(summary, options)
+        .map_err(|source| mcap_error(key, &source))?;
+    let mut out = Vec::new();
+    loop {
+        let fetch = match reader.next_event() {
+            None => break,
+            Some(Err(source)) => return Err(mcap_error(key, &source)),
+            Some(Ok(IndexedReadEvent::ReadChunkRequest { offset, length })) => {
+                Some((offset, length))
+            }
+            Some(Ok(IndexedReadEvent::Message { header, data })) => {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) {
+                    out.push((u64::from(header.sequence), value));
+                }
+                None
+            }
+        };
+        if let Some((offset, length)) = fetch {
+            let bytes = match held.get(&offset) {
+                Some(bytes) => bytes.clone(),
+                None => {
+                    let end = offset.saturating_add(length as u64);
+                    store
+                        .range(key, offset..end)
+                        .await?
+                        .ok_or_else(|| Error::Refused(format!("{key} is no longer in the store")))?
+                }
+            };
+            reader
+                .insert_chunk_record_data(offset, &bytes)
+                .map_err(|source| mcap_error(key, &source))?;
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spread(count: usize) -> Vec<(u64, u64)> {
+        (0..count as u64).map(|n| (n * 1000, 1000)).collect()
+    }
+
+    /// A picture asks for thirty frames of a session that holds thousands.
+    /// The index is what makes that cost thirty frames, and the slice is how
+    /// this reader uses it: no slice reads everything, a slice reads a
+    /// fraction, and the fraction carries a chunk of slack either side
+    /// because it is an estimate of where a frame sits.
+    #[test]
+    fn a_slice_reads_a_fraction_of_the_chunks_not_all_of_them() {
+        let all = spread(100);
+        assert_eq!(
+            narrow(all.clone(), None).len(),
+            100,
+            "no slice reads it all"
+        );
+
+        let middle = narrow(all.clone(), Some((0.50, 0.55)));
+        assert!(
+            middle.len() < 10,
+            "a twentieth of a session is not most of it: {}",
+            middle.len()
+        );
+        assert!(
+            middle.contains(&(50_000, 1000)) && middle.contains(&(55_000, 1000)),
+            "the slice holds what was asked for: {middle:?}"
+        );
+        // A chunk of slack either side, because the fraction is an estimate.
+        assert!(middle.contains(&(49_000, 1000)), "{middle:?}");
+        assert!(middle.contains(&(56_000, 1000)), "{middle:?}");
+    }
+
+    /// The ends are ends, not panics: a frame at the very start or the very
+    /// end of a run is the ordinary case for a run that failed early.
+    #[test]
+    fn a_slice_at_either_end_stays_inside_the_chunks() {
+        let all = spread(10);
+        assert!(!narrow(all.clone(), Some((0.0, 0.05))).is_empty());
+        assert!(!narrow(all.clone(), Some((0.95, 1.0))).is_empty());
+        assert!(!narrow(all.clone(), Some((-5.0, 9.0))).is_empty());
+        assert!(narrow(Vec::new(), Some((0.1, 0.2))).is_empty());
+    }
     use serde_json::json;
 
     fn row(frame: u64, detector: &str, fraction: f64, events: u64) -> serde_json::Value {

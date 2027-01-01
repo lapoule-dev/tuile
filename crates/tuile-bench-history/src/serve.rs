@@ -227,6 +227,7 @@ pub fn router(history: Arc<History>) -> Router {
         .route("/flights", get(flights))
         .route("/runs/{*flight}", get(flight_runs))
         .route("/strips/{*run}", get(strips))
+        .route("/picture/{*run}", get(one_picture))
         .route("/compare", get(compare_versions))
         // Anything else under the API root is a refusal, not the page.
         //
@@ -244,6 +245,36 @@ pub fn router(history: Arc<History>) -> Router {
         .nest(API_ROOT, api)
         .fallback(get(page))
         .with_state(history)
+}
+
+/// The units needed to show one drawn frame of a run.
+///
+/// The frame shown is the frame asked for: the units run from the key frame
+/// at or before it through it, and the reader decodes exactly those. No
+/// seeking, so no landing on a neighbour and calling it frame 150.
+async fn one_picture(
+    State(history): State<Arc<History>>,
+    UrlPath(run): UrlPath<String>,
+    Query(asked): Query<PictureAsked>,
+) -> Result<Json<crate::wire::Picture>, Answered> {
+    let key = RunKey::parse(&run)
+        .ok_or_else(|| Answered::Missing(format!("{run} is not a run's key")))?;
+    let size = history
+        .store
+        .size(&key.session())
+        .await
+        .map_err(Answered::from)?
+        .ok_or_else(|| Answered::Missing(format!("{run} has no session in the store")))?;
+    let picture = crate::picture::picture(&history.store, &key, size, asked.frame.unwrap_or(0))
+        .await
+        .map_err(Answered::from)?;
+    Ok(Json(picture))
+}
+
+/// Which frame a reader wants to see.
+#[derive(Debug, serde::Deserialize)]
+struct PictureAsked {
+    frame: Option<u64>,
 }
 
 /// An API path that names nothing. Says so, rather than handing back a page.

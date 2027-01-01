@@ -429,3 +429,48 @@ footer details summary {
 footer details p {
     max-width: 52rem;
 }
+
+/* The picture the run drew at one frame. */
+.picture {
+    margin: 0 0 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+.picture canvas {
+    width: 100%;
+    max-width: 52rem;
+    aspect-ratio: 16 / 9;
+    background: color-mix(in oklab, var(--rule) 40%, transparent);
+    border-radius: 4px;
+}
+/* The frame the picture IS, never the frame that was asked for. */
+.picture .shot {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9rem;
+}
+.picture .shot.working {
+    opacity: 0.6;
+}
+.picture .scrub {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    max-width: 52rem;
+}
+.picture .scrub input {
+    flex: 1;
+}
+.picture .scrub .of {
+    font-size: 0.8rem;
+    opacity: 0.65;
+}
+/* A column that flagged something can be clicked to see that moment. */
+.cell.pickable {
+    cursor: pointer;
+}
+.cell.pickable:hover {
+    outline: 1px solid var(--text);
+}
