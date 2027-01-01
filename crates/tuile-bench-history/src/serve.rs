@@ -223,10 +223,22 @@ impl IntoResponse for Answered {
 #[must_use]
 pub fn router(history: Arc<History>) -> Router {
     let api = Router::new()
+        .route("/latest", get(latest_runs))
         .route("/flights", get(flights))
         .route("/runs/{*flight}", get(flight_runs))
         .route("/strips/{*run}", get(strips))
+        .route("/picture/{*run}", get(one_picture))
         .route("/compare", get(compare_versions))
+        // Anything else under the API root is a refusal, not the page.
+        //
+        // Without this, an unknown path fell through to the page fallback and
+        // answered 200 with HTML. A fetch expecting JSON got a document, and
+        // the page showed nothing rather than saying what went wrong — the
+        // silent-failure shape this project refuses everywhere else. Worse:
+        // while it stood, **every route not yet written looked like it
+        // worked**, and so did every route whose name was spelt wrong, so a
+        // missing route and a broken one could not be told apart.
+        .fallback(get(no_such_route))
         .with_state(Arc::clone(&history));
     Router::new()
         .route("/healthz", get(healthz))
@@ -235,11 +247,77 @@ pub fn router(history: Arc<History>) -> Router {
         .with_state(history)
 }
 
+/// The units needed to show one drawn frame of a run.
+///
+/// The frame shown is the frame asked for: the units run from the key frame
+/// at or before it through it, and the reader decodes exactly those. No
+/// seeking, so no landing on a neighbour and calling it frame 150.
+async fn one_picture(
+    State(history): State<Arc<History>>,
+    UrlPath(run): UrlPath<String>,
+    Query(asked): Query<PictureAsked>,
+) -> Result<Json<crate::wire::Picture>, Answered> {
+    let key = RunKey::parse(&run)
+        .ok_or_else(|| Answered::Missing(format!("{run} is not a run's key")))?;
+    let size = history
+        .store
+        .size(&key.session())
+        .await
+        .map_err(Answered::from)?
+        .ok_or_else(|| Answered::Missing(format!("{run} has no session in the store")))?;
+    let picture = crate::picture::picture(&history.store, &key, size, asked.frame.unwrap_or(0))
+        .await
+        .map_err(Answered::from)?;
+    Ok(Json(picture))
+}
+
+/// Which frame a reader wants to see.
+#[derive(Debug, serde::Deserialize)]
+struct PictureAsked {
+    frame: Option<u64>,
+}
+
+/// An API path that names nothing. Says so, rather than handing back a page.
+async fn no_such_route(uri: axum::http::Uri) -> Answered {
+    Answered::Missing(format!(
+        "{API_ROOT}{} names no route of this API",
+        uri.path()
+    ))
+}
+
 /// Whether this replica is up. It says nothing about the store: a replica that
 /// cannot reach the store is still the one to ask, and the route that needs
 /// the store says so itself.
 async fn healthz() -> &'static str {
     "ok"
+}
+
+/// The latest runs across every flight, newest first: the way in.
+///
+/// Not cached: the list gains runs, and a list held in memory would hide the
+/// run somebody is waiting for. What it costs is a prefix listing per level
+/// plus one short read per row it shows, never per run the store holds.
+async fn latest_runs(
+    State(history): State<Arc<History>>,
+    Query(asked): Query<LatestAsked>,
+) -> Result<Json<crate::wire::LatestRuns>, Answered> {
+    let page = crate::latest::latest(
+        &history.store,
+        asked.bound.unwrap_or(crate::latest::PAGE),
+        asked.after.as_deref(),
+    )
+    .await?;
+    Ok(Json(page))
+}
+
+/// What a request for a page of the list may ask for.
+#[derive(Debug, serde::Deserialize)]
+struct LatestAsked {
+    /// How many rows. Clamped by the server; a caller cannot ask for the store.
+    bound: Option<usize>,
+    /// The run id the previous page ended on: this page holds runs older than
+    /// it.
+    after: Option<String>,
 }
 
 /// What the store holds runs of, one prefix listing per level of the key.

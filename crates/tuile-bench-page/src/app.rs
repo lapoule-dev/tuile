@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! The page: a flight, two engine versions, and what can honestly be said.
+//! The page.
+//!
+//! Three views over one address bar:
+//!
+//! - **home**, the bare URL: the latest runs across every flight, newest
+//!   first, paginated by the API. Nothing to pick first.
+//! - **a run** (`?r=…`): that run's frames.
+//! - **a comparison** (`?f=…&b=…&n=…`): two engine versions of one flight.
+//!
+//! The title is the way home, and home is the bare URL rather than a state the
+//! page remembers — so the browser's back button and the title agree instead
+//! of fighting, and a reader who lands deep from a shared link and clicks the
+//! title ends on the list with the query cleared.
 
 use leptos::prelude::*;
 use serde::de::DeserializeOwned;
@@ -10,7 +22,14 @@ use tuile_bench_history::wire::{
     Comparison, FlightRuns, Flights, Refusal, RunEntry, Strips, API_ROOT,
 };
 
+use tuile_bench_history::wire::LatestRuns;
+
+use crate::home::List;
 use crate::strips::{range_of, worst, Segments, Strip, COLUMNS};
+
+/// The site's name: its heading, its document title, and what it calls itself
+/// anywhere else.
+pub const NAME: &str = "Tuile runs";
 
 /// What a route answered.
 #[derive(Debug, Clone)]
@@ -77,6 +96,16 @@ fn to_address(parts: &[(&str, Option<String>)]) {
     }
 }
 
+/// Clear the address bar: back to the list, with nothing selected.
+fn go_home() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let Ok(history) = window.history() {
+        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("?"));
+    }
+}
+
 /// The page.
 #[component]
 pub fn App() -> impl IntoView {
@@ -85,9 +114,28 @@ pub fn App() -> impl IntoView {
     let next = RwSignal::new(from_address("n"));
     let before_run = RwSignal::new(from_address("br"));
     let next_run = RwSignal::new(from_address("nr"));
+    // The run opened from the list. Its own parameter, so a link to a run is a
+    // link to that run and not to a comparison that happens to contain it.
+    let opened = RwSignal::new(from_address("r"));
+    // The row the run was opened from, when it was opened from the list: it
+    // already carries the run's name, its verdict and how many frames it drew,
+    // so the run view can say "reading 161 frames" instead of spinning, and
+    // can be titled by what it is rather than by where it is stored. A run
+    // reached by a link has no row, and then the view says less rather than
+    // inventing more.
+    let opened_row: RwSignal<Option<tuile_bench_history::wire::LatestRun>> = RwSignal::new(None);
+    // Which frame the picture is showing. Clicking a flagged column sets it,
+    // which is the whole point: the reader sees what the screen looked like
+    // at the moment the detector complained, not a number about it.
+    let shown_frame: RwSignal<u64> = RwSignal::new(0);
+    // Where the list is: the cursors walked through so far. A stack rather
+    // than a number, because a page is "older than this run" and walking back
+    // means putting a cursor down, not subtracting one.
+    let cursors: RwSignal<Vec<String>> = RwSignal::new(Vec::new());
 
     Effect::new(move |_| {
         to_address(&[
+            ("r", opened.get()),
             ("f", flight.get()),
             ("b", before.get()),
             ("n", next.get()),
@@ -95,6 +143,149 @@ pub fn App() -> impl IntoView {
             ("nr", next_run.get()),
         ]);
     });
+
+    // The landing list. Asked for again whenever the cursor moves; never
+    // cached here, because the list gains runs and a list held in the page
+    // would hide the run somebody is waiting for.
+    let list = LocalResource::new(move || {
+        let after = cursors.get().last().cloned();
+        async move {
+            let url = match after {
+                Some(after) => format!("{API_ROOT}/latest?after={after}"),
+                None => format!("{API_ROOT}/latest"),
+            };
+            get::<LatestRuns>(url).await
+        }
+    });
+
+    // Opening a run, and the two ways back out of it.
+    let open = Callback::new(move |row: tuile_bench_history::wire::LatestRun| {
+        opened.set(Some(row.path.clone()));
+        opened_row.set(Some(row));
+        shown_frame.set(0);
+        flight.set(None);
+        before.set(None);
+        next.set(None);
+        before_run.set(None);
+        next_run.set(None);
+    });
+    let older = Callback::new(move |after: String| {
+        cursors.update(|c| c.push(after));
+    });
+    let newer = Callback::new(move |()| {
+        cursors.update(|c| {
+            c.pop();
+        });
+    });
+
+    // The run opened from the list: its own frames, read by the strips route.
+    let opened_strips = LocalResource::new(move || {
+        let chosen = opened.get();
+        async move {
+            match chosen {
+                Some(path) => Some(get::<Strips>(format!("{API_ROOT}/strips/{path}")).await),
+                None => None,
+            }
+        }
+    });
+
+    let home = move || match list.get() {
+        None => view! { <p class="waiting">"Reading the store…"</p> }.into_any(),
+        Some(Answer::Failed(why)) => view! { <p class="failed">{why}</p> }.into_any(),
+        Some(Answer::Refused(r)) => view! { <p class="refused">{r.statement}</p> }.into_any(),
+        Some(Answer::Got(page)) if page.runs.is_empty() && cursors.get().is_empty() => view! {
+            <p class="waiting">
+                "The store holds no finished run yet. A run appears here once its \
+                 session is closed and carries its manifest: a run still being \
+                 written is passed over, never shown as an empty row."
+            </p>
+        }
+        .into_any(),
+        Some(Answer::Got(page)) => {
+            let depth = cursors.get().len();
+            view! { <List page=page open=open older=older back=newer depth=depth /> }.into_any()
+        }
+    };
+
+    let opened_view = move || {
+        let Some(path) = opened.get() else {
+            return ().into_any();
+        };
+        let row = opened_row.get();
+        let at = shown_frame;
+        let title = row.as_ref().map_or_else(
+            || tuile_bench_history::words::title_of_key(&path),
+            tuile_bench_history::words::title,
+        );
+        // How many frames there are to read, when the row said. A count that
+        // moves is better than a spinner; a spinner with no quantity cannot be
+        // told apart from a hang.
+        let reading = row.as_ref().and_then(|r| r.frames).map_or_else(
+            || "Reading this run…".to_owned(),
+            |n| format!("Reading {n} frames…"),
+        );
+        let answer = row.as_ref().map(tuile_bench_history::words::answer);
+        let head = view! {
+            <div class="run-head">
+                <h2>{title}</h2>
+                {answer.map(|said| view! { <p class="answer">{said}</p> })}
+                <p class="key"><code>{path.clone()}</code></p>
+            </div>
+        };
+        match opened_strips.get().flatten() {
+            None => view! {
+                <div class="run">{head}<p class="waiting">{reading}</p></div>
+            }
+            .into_any(),
+            // A failure is said, not spun. A message that never resolves is
+            // the same thing as a lie about what is happening.
+            Some(Answer::Failed(why)) => view! {
+                <div class="run">{head}<p class="failed">{why}</p></div>
+            }
+            .into_any(),
+            Some(Answer::Refused(r)) => view! {
+                <div class="run">{head}<p class="refused">{r.statement}</p></div>
+            }
+            .into_any(),
+            Some(Answer::Got(run)) => {
+                let frames = run.frames();
+                let range = range_of(&run).unwrap_or((0.0, 1.0));
+                let scales: Vec<f64> = tuile_bench_history::compare::FIGURES
+                    .iter()
+                    .map(|f| worst(&run, f.id))
+                    .collect();
+                let said: Vec<_> = row
+                    .as_ref()
+                    .map(|r| {
+                        r.figures
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| {
+                                let ran = r.measured.get(i).copied().unwrap_or(false);
+                                view! { <li>{tuile_bench_history::words::figure(i, *v, ran)}</li> }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let pick = Callback::new(move |frame: u32| at.set(u64::from(frame)));
+                view! {
+                    <div class="run">
+                        {head}
+                        {(!said.is_empty()).then(|| view! { <ul class="said">{said}</ul> })}
+                        <Frame path=path.clone() at=at frames=frames />
+                        <StripStack
+                            title=""
+                            run=Some(run)
+                            range=range
+                            scales=scales
+                            pick=Some(pick)
+                        />
+                    </div>
+                }
+                .into_any()
+            }
+        }
+    };
 
     let flights = LocalResource::new(move || get::<Flights>(format!("{API_ROOT}/flights")));
 
@@ -328,23 +519,70 @@ pub fn App() -> impl IntoView {
         .into_any()
     };
 
+    // Which of the three views is showing. One address, one view: a run is a
+    // run, a comparison is a comparison, and the bare URL is the list.
+    let showing_run = move || opened.get().is_some();
+    let comparing = move || opened.get().is_none() && flight.get().is_some();
+    let at_home = move || opened.get().is_none() && flight.get().is_none();
+
     view! {
         <header>
-            <h1>"Flight bench — history"</h1>
-            <p class="lede">
-                "Did this change make it slower, and where? Figures from the runs in the \
-                 store: nothing here is computed, every number is one a run wrote."
-            </p>
+            <h1>
+                <button
+                    class="home"
+                    title="Back to the latest runs"
+                    on:click=move |_| {
+                        opened.set(None);
+                        flight.set(None);
+                        before.set(None);
+                        next.set(None);
+                        before_run.set(None);
+                        next_run.set(None);
+                        cursors.set(Vec::new());
+                        go_home();
+                    }
+                >
+                    {NAME}
+                </button>
+            </h1>
+            <p class="lede">"The latest runs of the flight bench."</p>
         </header>
-        <section class="choose">{flight_choices}{version_choices}</section>
-        <section class="compare">{figures}</section>
-        <section class="where">{both_strips}</section>
+        <main>
+            {move || at_home().then(home)}
+            {move || showing_run().then(opened_view)}
+            {move || {
+                comparing()
+                    .then(|| {
+                        view! {
+                            <section class="choose">{flight_choices}{version_choices}</section>
+                            <section class="compare">{figures}</section>
+                            <section class="where">{both_strips}</section>
+                        }
+                    })
+            }}
+        </main>
         <footer>
-            <p>
-                "A figure is the median of a version's valid repetitions, with its spread. \
-                 Two versions differ on a figure only when their ranges do not overlap. \
-                 An invalid run is listed with its reasons and never counted."
-            </p>
+            // The method, for whoever wants to check it, and out of the way of
+            // whoever wants to read a number.
+            <details>
+                <summary>"How these numbers are made"</summary>
+                <p>
+                    "Each run is flown three times. A figure is the middle of a version's \
+                     runs, and the page calls a version slower or faster only when the two \
+                     sets of runs do not overlap at all — so a difference here is not the \
+                     machine having a bad minute."
+                </p>
+                <p>
+                    "A run the bench did not accept is shown with what went wrong, and its \
+                     figures are never counted towards a version. Where a run measured \
+                     nothing, the page says so rather than showing a zero."
+                </p>
+                <p>
+                    "The strips are the run's own frames. Each column is the worst frame in \
+                     it, never the average: a screen can be wrong for one frame in a \
+                     thousand, and an average hides exactly that."
+                </p>
+            </details>
         </footer>
     }
 }
@@ -383,6 +621,10 @@ fn StripStack(
     run: Option<Strips>,
     range: (f64, f64),
     scales: Vec<f64>,
+    /// Called with a frame when a column is clicked, so the picture can move
+    /// to it.
+    #[prop(default = None)]
+    pick: Option<Callback<u32>>,
 ) -> impl IntoView {
     let Some(run) = run else {
         return ().into_any();
@@ -408,6 +650,7 @@ fn StripStack(
                     range=range
                     scale=scale
                     invalid=invalid
+                    pick=pick
                 />
             })
         })
@@ -516,5 +759,93 @@ fn run_row(entry: &RunEntry, chosen: RwSignal<Option<String>>) -> impl IntoView 
                 </button>
             </td>
         </tr>
+    }
+}
+
+/// The picture a run drew at one frame, with the frame it is showing said
+/// plainly beside it.
+///
+/// The number under the picture is the frame that was **decoded**, not the one
+/// that was asked for. They are the same whenever the run drew the frame, and
+/// when they differ saying so is the entire value of this view: a picture
+/// labelled with a frame it is not is the failure mode that makes an anomaly
+/// viewer worse than no viewer at all.
+#[component]
+fn Frame(path: String, at: RwSignal<u64>, frames: usize) -> impl IntoView {
+    use crate::picture::Shown;
+
+    let canvas: NodeRef<leptos::html::Canvas> = NodeRef::new();
+    let said = RwSignal::new(String::new());
+    let working = RwSignal::new(false);
+
+    let wanted = LocalResource::new(move || {
+        let path = path.clone();
+        let frame = at.get();
+        async move {
+            get::<tuile_bench_history::wire::Picture>(format!(
+                "{API_ROOT}/picture/{path}?frame={frame}"
+            ))
+            .await
+        }
+    });
+
+    Effect::new(move |_| {
+        let Some(answer) = wanted.get() else {
+            working.set(true);
+            said.set(format!("Reading frame {}…", at.get()));
+            return;
+        };
+        let Some(element) = canvas.get() else {
+            return;
+        };
+        match answer {
+            Answer::Failed(why) => {
+                working.set(false);
+                said.set(why);
+            }
+            Answer::Refused(r) => {
+                working.set(false);
+                said.set(r.statement);
+            }
+            Answer::Got(picture) => {
+                for note in &picture.notes {
+                    said.set(note.clone());
+                }
+                working.set(true);
+                let ready = Callback::new(move |shown: Shown| {
+                    working.set(false);
+                    said.set(match shown {
+                        Shown::Frame(n) => format!("Frame {n}"),
+                        Shown::Nothing(why) => why,
+                    });
+                });
+                crate::picture::draw(picture, element, ready);
+            }
+        }
+    });
+
+    view! {
+        <div class="picture">
+            <canvas node_ref=canvas></canvas>
+            <p class=move || if working.get() { "shot working" } else { "shot" }>
+                {move || said.get()}
+            </p>
+            <p class="scrub">
+                <input
+                    type="range"
+                    min="0"
+                    max=frames.saturating_sub(1).to_string()
+                    prop:value=move || at.get().to_string()
+                    on:input=move |event| {
+                        if let Ok(n) = event_target_value(&event).parse::<u64>() {
+                            at.set(n);
+                        }
+                    }
+                />
+                <span class="of">
+                    {format!("of {frames} frames — click a flagged column to jump to it")}
+                </span>
+            </p>
+        </div>
     }
 }

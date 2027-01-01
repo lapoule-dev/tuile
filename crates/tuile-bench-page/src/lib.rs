@@ -25,6 +25,8 @@
 #![cfg(target_arch = "wasm32")]
 
 mod app;
+mod home;
+mod picture;
 mod strips;
 
 use wasm_bindgen::prelude::wasm_bindgen;
