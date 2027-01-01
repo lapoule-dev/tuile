@@ -68,7 +68,9 @@ pub enum SplatColourSpace {
 /// three colour channels adjacent — the order the extension states and the
 /// order every compressed stream uses, so no transposition is needed on the
 /// way in or out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+// `PartialEq` without `Eq`, as `DecodedSplats` is and for the same reason:
+// the turn below is four floats, and a float has no total equality.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SphericalHarmonics {
     /// 1, 2 or 3. A degree is all or nothing, and every lower degree is
     /// present: the extension forbids a partial one.
@@ -76,6 +78,18 @@ pub struct SphericalHarmonics {
     /// `coefficients_per_splat(degree) * 3` values a splat, splat after
     /// splat.
     pub coefficients: Vec<i8>,
+    /// The turn that carries the frame these coefficients were written in
+    /// into the frame the means and the rotations are in, as a unit
+    /// quaternion `(x, y, z, w)`. Identity when the two are the same frame.
+    ///
+    /// The extension says the coefficients "SHOULD be transformed by the
+    /// rotation component of the global transformation matrix of the glTF
+    /// node". Turning a band of real spherical harmonics is a Wigner
+    /// rotation — a 3×3, a 5×5 and a 7×7 built per field — and turning the
+    /// *direction* the other way gives the same colour for one quaternion
+    /// conjugation a splat. So the coefficients are left as written and the
+    /// turn is carried here, to be undone where they are read.
+    pub frame: [f32; 4],
 }
 
 impl SphericalHarmonics {
@@ -173,6 +187,75 @@ impl DecodedSplats {
     /// and the whole of it when no higher degree is carried.
     pub fn diffuse_colour(&self, splat: usize) -> [f32; 3] {
         self.sh0[splat].map(|c| (c * SH_C0 + SH_BIAS).clamp(0.0, 1.0))
+    }
+
+    /// The colour one splat shows along `direction`, the vector **from the
+    /// eye to the splat's mean** as the extension defines it, in the frame
+    /// the means are in.
+    ///
+    /// The degree-0 term is the diffuse part and the bands above it are the
+    /// view-dependent part; together they are the colour, biased by 0.5 and
+    /// clamped once at the end. Clamping at the end rather than at the
+    /// degree-0 term is the whole point: a trained cloud's degree-0 term is
+    /// wider than the screen on purpose, and the bands are what bring it
+    /// back for the direction the splat was fitted along.
+    ///
+    /// `direction` need not be normalised. A direction of no length — a
+    /// splat at the eye — has no band to evaluate and is given the diffuse
+    /// colour, because a splat that came out `NaN` is a hole in the picture.
+    pub fn colour_towards(&self, splat: usize, direction: [f32; 3]) -> [f32; 3] {
+        let Some(sh) = self.sh_rest.as_ref().filter(|sh| splat < sh.len()) else {
+            // No bands, or fewer splats' worth of them than the field has
+            // means: the diffuse colour, never an index past the end.
+            return self.diffuse_colour(splat);
+        };
+        let Some(towards) = Vec3::from_array(direction).try_normalize() else {
+            return self.diffuse_colour(splat);
+        };
+        // Into the frame the coefficients were written in, by undoing the
+        // turn that carried the means out of it.
+        let frame = glam::Quat::from_array(sh.frame);
+        let d = frame.inverse() * towards;
+
+        let mut colour = Vec3::from_array(self.sh0[splat]) * SH_C0;
+        let band = |k: usize| -> Vec3 {
+            let at = splat * sh.values_per_splat() + k * 3;
+            Vec3::new(
+                f32::from(sh.coefficients[at]),
+                f32::from(sh.coefficients[at + 1]),
+                f32::from(sh.coefficients[at + 2]),
+            ) / 128.0
+        };
+
+        // The real spherical harmonics with the Condon–Shortley phase, as
+        // `KHR_gaussian_splatting` tabulates them in its Appendix A. The
+        // coefficients come lowest degree first, order ascending within a
+        // degree, which is the order they are written in.
+        let (x, y, z) = (d.x, d.y, d.z);
+        colour += band(0) * (-0.488_602_51 * y);
+        colour += band(1) * (0.488_602_51 * z);
+        colour += band(2) * (-0.488_602_51 * x);
+
+        if sh.degree >= 2 {
+            let (xx, yy, zz) = (x * x, y * y, z * z);
+            colour += band(3) * (1.092_548_4 * x * y);
+            colour += band(4) * (-1.092_548_4 * y * z);
+            colour += band(5) * (0.315_391_57 * (2.0 * zz - xx - yy));
+            colour += band(6) * (-1.092_548_4 * x * z);
+            colour += band(7) * (0.546_274_2 * (xx - yy));
+
+            if sh.degree >= 3 {
+                colour += band(8) * (-0.590_043_6 * y * (3.0 * xx - yy));
+                colour += band(9) * (2.890_611_4 * x * y * z);
+                colour += band(10) * (-0.457_045_8 * y * (4.0 * zz - xx - yy));
+                colour += band(11) * (0.373_176_33 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy));
+                colour += band(12) * (-0.457_045_8 * x * (4.0 * zz - xx - yy));
+                colour += band(13) * (1.445_305_7 * z * (xx - yy));
+                colour += band(14) * (-0.590_043_6 * x * (xx - 3.0 * yy));
+            }
+        }
+
+        colour.to_array().map(|c| (c + SH_BIAS).clamp(0.0, 1.0))
     }
 
     /// Builds the point cloud a field degrades to: one point a splat, at its

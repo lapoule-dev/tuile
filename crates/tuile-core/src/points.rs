@@ -896,6 +896,11 @@ fn spz_field(
             .iter()
             .map(|c| (c * 128.0).round().clamp(-128.0, 127.0) as i8)
             .collect(),
+        // The means and the rotations above were turned into the tile's
+        // frame; the coefficients were not, because turning a band is a
+        // Wigner rotation. The turn is carried so that the direction a
+        // colour is read along can be brought back through it.
+        frame: turn.to_array(),
     });
     let (centre, radius, extent) = DecodedSplats::bounds_of(&means, &scales);
     // Every field this reads is display-referred sRGB: the ratified

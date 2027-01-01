@@ -51,6 +51,7 @@ mod shadows;
 mod sky;
 mod sky_flicker;
 mod smooth_shading;
+mod splat_picture;
 mod tile_outlines;
 mod upload_bench;
 mod world_overlay;

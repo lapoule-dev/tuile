@@ -1184,6 +1184,13 @@ impl Writer {
                 // byte read the other way.
                 let raw: Vec<u8> = sh.coefficients.iter().map(|c| *c as u8).collect();
                 self.bytes(&raw);
+                // The turn the coefficients' own frame sits at, which a
+                // reader needs to read a colour along a direction. Four
+                // floats, with no count in front of them: a quaternion is
+                // always four.
+                for v in sh.frame {
+                    self.f32(v);
+                }
             }
             None => self.u8(0),
         }
@@ -1675,6 +1682,7 @@ impl<'a> Reader<'a> {
             degree @ 1..=3 => Some(SphericalHarmonics {
                 degree,
                 coefficients: self.bytes()?.iter().map(|b| *b as i8).collect(),
+                frame: [self.f32()?, self.f32()?, self.f32()?, self.f32()?],
             }),
             tag => {
                 return Err(WireError::Tag {
@@ -1757,6 +1765,7 @@ mod tests {
                 coefficients: vec![
                     -128, -1, 0, 1, 127, 64, -64, 2, 3, 4, 5, 6, 7, 8, 9, -9, -8, -7,
                 ],
+                frame: [0.5, -0.5, 0.5, 0.5],
             }),
             colour_space: SplatColourSpace::LinRec709Display,
             centre,
