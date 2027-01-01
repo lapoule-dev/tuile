@@ -7,6 +7,7 @@
 //! tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <layer.json URL> [--terrain-level N]
 //! tuile-bench corridor <description.toml> <out-dir> [--jobs N] [--memory-bytes N]
 //!                      [--max-supersample N] [--jpeg-quality N]
+//! tuile-bench mirror <description.toml> <out-dir> [--jobs N]
 //! tuile-bench point <lon> <lat> <bearing-deg> <distance-m>
 //! tuile-bench serve <corridor-dir> [--network <file>] [--scenario <scenario.toml>] [--seed N]
 //!                   [--port N] [--max-staged-bytes N] [--log <file>]
@@ -28,6 +29,9 @@
 //! `<out-dir>/corridors/<name>/<digest>/`, within `--memory-bytes` (1 GiB when
 //! not given) on `--jobs` workers (the machine's cores), and prints the
 //! digest and what each layer made and cost.
+//! `mirror` fills a corridor from the tile services its description names
+//! ([`tuile_bench::mirror`]) and writes it the same way. A terrain layer of
+//! the asset service reads its token from `CESIUM_ION_TOKEN`.
 //! `point` prints where a bearing and a distance from a place lead, as an
 //! orbit's circle is laid, so that a path can end on it.
 
@@ -47,6 +51,7 @@ fn main() -> ExitCode {
         Some("point") => point(&args[1..]),
         Some("serve") => serve(&args[1..]),
         Some("corridor") => corridor(&args[1..]),
+        Some("mirror") => mirror(&args[1..]),
         _ => Err(
             "usage: tuile-bench scenario <scenario.toml> <out-dir> --terrain-url <url> \
              [--terrain-level N]\n       tuile-bench point <lon> <lat> <bearing-deg> <distance-m>"
@@ -166,6 +171,37 @@ fn corridor(args: &[String]) -> Result<(), String> {
         report.cache_limit_bytes,
         started.elapsed().as_secs_f64()
     );
+    Ok(())
+}
+
+fn mirror(args: &[String]) -> Result<(), String> {
+    use tuile_cesium_ion::{ReqwestHttp, TOKEN_VARIABLE};
+
+    let [description, out_dir, ..] = args else {
+        return Err("mirror takes a description file and an output directory".to_owned());
+    };
+    let jobs = number::<usize>(args, "--jobs")?.unwrap_or(tuile_bench::mirror::DEFAULT_JOBS);
+    let text = std::fs::read_to_string(description).map_err(|e| format!("{description}: {e}"))?;
+    let token = std::env::var(TOKEN_VARIABLE).ok();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let report = runtime.block_on(tuile_bench::mirror::mirror(
+        &text,
+        std::path::Path::new(out_dir),
+        std::sync::Arc::new(ReqwestHttp::default()),
+        token,
+        jobs,
+    ))?;
+    println!("corridor {}", report.digest);
+    println!("directory {}", report.dir.display());
+    for l in &report.layers {
+        println!(
+            "layer {} tiles {} bytes {} sha256 {}",
+            l.name, l.tiles, l.archive_bytes, l.sha256
+        );
+    }
     Ok(())
 }
 

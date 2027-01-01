@@ -1,0 +1,89 @@
+# The small "ground" corridor: the col du Tourmalet and what is seen from it.
+# Baked by `tuile-bench mirror`; the asset service's token is read at bake
+# time from CESIUM_ION_TOKEN and is not part of what is written.
+#
+# Finest layers first: that is the order the server tries them in.
+
+name = "pyrenees-ground"
+
+[bounds]
+west = 0.08
+south = 42.86
+east = 0.22
+north = 42.97
+
+[[layer]]
+name = "terrain-fine"
+role = "terrain"
+ion_asset = 1
+source = "mesh/ion/cwt (Cesium World Terrain, quantized-mesh)"
+licence = "Cesium ion terms of service"
+attribution = "Cesium ion - Cesium World Terrain"
+min_level = 11
+max_level = 13
+bounds = { west = 0.06, south = 42.84, east = 0.24, north = 42.99 }
+
+[[layer]]
+name = "terrain-region"
+role = "terrain"
+ion_asset = 1
+source = "mesh/ion/cwt (Cesium World Terrain, quantized-mesh)"
+licence = "Cesium ion terms of service"
+attribution = "Cesium ion - Cesium World Terrain"
+min_level = 6
+max_level = 10
+bounds = { west = -1.5, south = 42.0, east = 2.0, north = 44.0 }
+
+[[layer]]
+name = "terrain-globe"
+role = "terrain"
+ion_asset = 1
+source = "mesh/ion/cwt (Cesium World Terrain, quantized-mesh)"
+licence = "Cesium ion terms of service"
+attribution = "Cesium ion - Cesium World Terrain"
+min_level = 0
+max_level = 5
+bounds = { west = -180.0, south = -90.0, east = 180.0, north = 90.0 }
+
+[[layer]]
+name = "imagery-fine"
+role = "imagery"
+template = "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM_0_19&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg"
+source = "IGN BD ORTHO"
+licence = "Licence Ouverte Etalab 2.0"
+attribution = "© IGN - BD ORTHO, Etalab 2.0"
+min_level = 14
+max_level = 17
+
+[[layer]]
+name = "imagery-region"
+role = "imagery"
+template = "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM_0_19&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg"
+source = "IGN BD ORTHO"
+licence = "Licence Ouverte Etalab 2.0"
+attribution = "© IGN - BD ORTHO, Etalab 2.0"
+min_level = 9
+max_level = 13
+bounds = { west = -0.3, south = 42.75, east = 0.6, north = 43.25 }
+
+[[layer]]
+name = "imagery-wide"
+role = "imagery"
+template = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg"
+source = "NASA Blue Marble (GIBS)"
+licence = "public domain"
+attribution = "NASA Earth Observatory"
+min_level = 7
+max_level = 8
+bounds = { west = -6.0, south = 40.0, east = 6.0, north = 47.0 }
+
+[[layer]]
+name = "imagery-globe"
+role = "imagery"
+template = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg"
+source = "NASA Blue Marble (GIBS)"
+licence = "public domain"
+attribution = "NASA Earth Observatory"
+min_level = 0
+max_level = 6
+bounds = { west = -180.0, south = -85.0, east = 180.0, north = 85.0 }
