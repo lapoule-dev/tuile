@@ -89,19 +89,22 @@ pub struct Mirrored {
     pub layers: Vec<MirroredLayer>,
 }
 
+/// A terrain layer's service: the asset, where its tiles are, what it says
+/// it serves, and the access token of the moment. Boxed in [`Source`] — it is
+/// several hundred bytes, and the source is carried by value through the
+/// mirroring loop.
+struct TerrainService<H: IonHttp> {
+    client: Arc<IonClient<H>>,
+    asset: u64,
+    base: Url,
+    layer: LayerJson,
+    token: tokio::sync::RwLock<String>,
+}
+
 /// Where a layer's tiles are asked for.
 enum Source<H: IonHttp> {
-    Terrain {
-        client: Arc<IonClient<H>>,
-        asset: u64,
-        base: Url,
-        layer: LayerJson,
-        token: tokio::sync::RwLock<String>,
-    },
-    Imagery {
-        http: Arc<H>,
-        template: String,
-    },
+    Terrain(Box<TerrainService<H>>),
+    Imagery { http: Arc<H>, template: String },
 }
 
 impl<H: IonHttp> Source<H> {
@@ -127,25 +130,26 @@ impl<H: IonHttp> Source<H> {
             return Err(format!("asset {asset} serves no {EXTENSION}"));
         }
         layer.extensions = vec![EXTENSION.to_owned()];
-        Ok(Self::Terrain {
+        Ok(Self::Terrain(Box::new(TerrainService {
             client,
             asset,
             base: endpoint.url,
             layer,
             token: tokio::sync::RwLock::new(endpoint.access_token),
-        })
+        })))
     }
 
     /// One request for a tile at its client address.
     async fn ask(&self, level: u32, x: u64, y: u64) -> Result<(u16, Bytes), String> {
         match self {
-            Self::Terrain {
-                client,
-                asset,
-                base,
-                layer,
-                token,
-            } => {
+            Self::Terrain(terrain) => {
+                let TerrainService {
+                    client,
+                    asset,
+                    base,
+                    layer,
+                    token,
+                } = terrain.as_ref();
                 let url = layer
                     .tile_request_url(base, TileCoord::new(level, x, y))
                     .map_err(|e| e.to_string())?;
@@ -204,7 +208,7 @@ impl<H: IonHttp> Source<H> {
 
     fn check(&self, body: &[u8]) -> Result<(), String> {
         match self {
-            Self::Terrain { .. } => tuile_terrain::decode(body)
+            Self::Terrain(_) => tuile_terrain::decode(body)
                 .map(drop)
                 .map_err(|e| format!("not a quantized mesh: {e}")),
             Self::Imagery { .. } => body
@@ -280,7 +284,7 @@ async fn mirror_layer<H: IonHttp>(
             break;
         }
         done += 1;
-        if done % 1000 == 0 {
+        if done.is_multiple_of(1000) {
             tracing::info!("layer {}: {done}/{count} tiles", layer.name);
             eprintln!("layer {}: {done}/{count} tiles", layer.name);
         }
