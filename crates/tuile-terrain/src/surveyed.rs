@@ -78,7 +78,7 @@ impl Surveyed {
     /// whose `layer.json` is `world_layer`.
     ///
     /// Who each credits is read off its own `layer.json`, so nothing here
-    /// has to be told: see [`credit_of`] and [`Surveyed::credits_for`].
+    /// has to be told: see `credit_of` and [`TerrainSource::credits_for`].
     pub fn new(
         world: Arc<dyn TerrainSource>,
         world_layer: LayerJson,

@@ -149,7 +149,7 @@ pub struct LayerJson {
     #[serde(default)]
     pub available: Vec<Vec<AvailabilityRange>>,
     /// Who the relief belongs to, kept on screen while its tiles are drawn
-    /// ([`crate::Surveyed::credits_for`]). Blank or absent: the relief
+    /// ([`crate::TerrainSource::credits_for`]). Blank or absent: the relief
     /// states no credit and adds no line — which is how the standard's own
     /// documents spell "none".
     ///
