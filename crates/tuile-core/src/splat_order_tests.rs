@@ -16,13 +16,6 @@ fn field(means: Vec<[f32; 3]>, scale: f32) -> DecodedSplats {
     let sh0 = vec![[0.0; 3]; n];
     let opacities = vec![1.0; n];
     let (centre, radius, extent) = DecodedSplats::bounds_of(&means, &scales);
-    let fallback = DecodedSplats::point_cloud(
-        &means,
-        &sh0,
-        &opacities,
-        SplatColourSpace::SrgbRec709Display,
-        1.0,
-    );
     DecodedSplats {
         means,
         rotations: vec![[0.0, 0.0, 0.0, 1.0]; n],
@@ -31,7 +24,6 @@ fn field(means: Vec<[f32; 3]>, scale: f32) -> DecodedSplats {
         sh0,
         sh_rest: None,
         colour_space: SplatColourSpace::SrgbRec709Display,
-        fallback,
         centre,
         radius,
         extent,

@@ -17,7 +17,6 @@ fn field(
     let n = means.len();
     let opacities = vec![1.0; n];
     let (centre, radius, extent) = DecodedSplats::bounds_of(&means, &scales);
-    let fallback = DecodedSplats::point_cloud(&means, &sh0, &opacities, colour_space, 1.0);
     DecodedSplats {
         means,
         rotations: vec![[0.0, 0.0, 0.0, 1.0]; n],
@@ -26,7 +25,6 @@ fn field(
         sh0,
         sh_rest: None,
         colour_space,
-        fallback,
         centre,
         radius,
         extent,
@@ -89,14 +87,15 @@ fn a_linear_field_is_encoded_into_the_fallback_cloud_and_an_srgb_one_is_not() {
 /// field is supposed to show through.
 #[test]
 fn the_fallback_cloud_is_translucent_and_carries_the_opacity() {
-    let f = field(
-        vec![[0.0; 3]; 2],
-        vec![[1.0; 3]; 2],
-        vec![[0.0; 3]; 2],
+    let cloud = DecodedSplats::point_cloud(
+        &[[0.0; 3]; 2],
+        &[[0.0; 3]; 2],
+        &[1.0; 2],
         SplatColourSpace::SrgbRec709Display,
+        1.0,
     );
-    assert!(f.fallback.translucent);
-    let colours = f.fallback.colours.as_ref().expect("coloured");
+    assert!(cloud.translucent);
+    let colours = cloud.colours.as_ref().expect("coloured");
     assert_eq!(colours[0][3], 255, "opacity 1.0 is opaque");
     let half = DecodedSplats::point_cloud(
         &[[0.0; 3]],
@@ -108,20 +107,30 @@ fn the_fallback_cloud_is_translucent_and_carries_the_opacity() {
     assert_eq!(half.colours.expect("coloured")[0][3], 128);
 }
 
-/// The fallback is held with the field, so it is charged with the field: a
-/// consumer that asks what a tile costs is told the whole of it, once.
+/// The field hangs off the cloud, and the cloud charges the pair: a consumer
+/// that asks what a tile costs is told the whole of it, once, and is never
+/// told it twice.
 #[test]
-fn a_field_charges_its_fallback_cloud_with_it() {
+fn a_cloud_charges_the_field_that_hangs_off_it() {
     let f = field(
         vec![[0.0; 3]; 10],
         vec![[1.0; 3]; 10],
         vec![[0.0; 3]; 10],
         SplatColourSpace::SrgbRec709Display,
     );
-    // means 12 + rotations 16 + scales 12 + opacity 4 + sh0 12 = 56 a splat,
-    // and the cloud's 12 + 4 = 16 on top.
-    assert_eq!(f.byte_size(), 10 * (56 + 16));
-    assert_eq!(f.fallback.byte_size(), 10 * 16);
+    // means 12 + rotations 16 + scales 12 + opacity 4 + sh0 12 = 56 a splat.
+    assert_eq!(f.byte_size(), 10 * 56);
+    let mut cloud = DecodedSplats::point_cloud(
+        &[[0.0; 3]; 10],
+        &[[0.0; 3]; 10],
+        &[1.0; 10],
+        SplatColourSpace::SrgbRec709Display,
+        1.0,
+    );
+    // The cloud alone is a position and a colour a point.
+    assert_eq!(cloud.byte_size(), 10 * 16);
+    cloud.splats = Some(std::sync::Arc::new(f));
+    assert_eq!(cloud.byte_size(), 10 * (16 + 56));
 }
 
 /// A field's centre, radius and extent are read off its own means and scales.

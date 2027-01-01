@@ -11,12 +11,15 @@
 //!
 //! Three things in here are worth reading before the code.
 //!
-//! **The point cloud is a field, not a code path.** Every field carries the
-//! [`DecodedPoints`] it degrades to ([`DecodedSplats::fallback`]), built once,
-//! here. A consumer that cannot draw ellipses — a terminal, a device without
-//! the capability, a frame before this field's first order has been
-//! computed — draws the fallback and draws *something*. No branch anywhere
-//! can produce nothing, which is what the extension itself asks for:
+//! **The point cloud is a field, not a code path.** A field does not sit
+//! beside the cloud it degrades to: it *hangs off* it. The content a tile
+//! hands over carries a [`DecodedPoints`] as it always did, and that cloud
+//! carries the field ([`DecodedPoints::splats`]) for a consumer that knows
+//! what to do with it. A consumer that cannot draw ellipses — a terminal, a
+//! device without the capability, a frame before this field's first order
+//! has been computed — reads the cloud it already understands and draws
+//! *something*. No branch anywhere can produce nothing, which is what the
+//! extension itself asks for:
 //!
 //! > If this extension is not supported, implementations are expected to
 //! > follow the base glTF specification and thus render the splat primitive
@@ -55,7 +58,11 @@ pub enum SplatColourSpace {
 }
 
 /// The spherical-harmonic coefficients above degree 0, as a compressed source
-/// stores them: one signed byte a channel, dequantised by `(b - 128) / 128`.
+/// stores them: one signed byte a channel, dequantised by `b / 128`.
+///
+/// A compressed source writes the same number unsigned and centred on 128;
+/// the two are the same byte read two ways, and the signed reading is the one
+/// that needs no constant at the point of use.
 ///
 /// Laid out lowest degree first, order `m` ascending within a degree, and the
 /// three colour channels adjacent — the order the extension states and the
@@ -125,8 +132,6 @@ pub struct DecodedSplats {
     pub sh_rest: Option<SphericalHarmonics>,
     /// What the reconstructed colours are in.
     pub colour_space: SplatColourSpace,
-    /// The point cloud this field degrades to. Always present.
-    pub fallback: DecodedPoints,
     /// The centre of the means' own bounds, local frame.
     pub centre: [f32; 3],
     /// The distance from [`Self::centre`] to the furthest mean, metres. Zero
@@ -150,8 +155,9 @@ impl DecodedSplats {
         self.means.is_empty()
     }
 
-    /// What the decoded copy holds in memory, bytes — the fallback cloud
-    /// included, because it is held with the field and charged with it.
+    /// What the decoded copy holds in memory, bytes. The cloud this field
+    /// hangs off charges itself: see [`DecodedPoints::byte_size`], which adds
+    /// this to its own.
     pub fn byte_size(&self) -> usize {
         self.means.len() * 12
             + self.rotations.len() * 16
@@ -159,7 +165,6 @@ impl DecodedSplats {
             + self.opacities.len() * 4
             + self.sh0.len() * 12
             + self.sh_rest.as_ref().map_or(0, |s| s.coefficients.len())
-            + self.fallback.byte_size()
     }
 
     /// The colour one splat reconstructs to from its degree-0 coefficients
@@ -214,6 +219,8 @@ impl DecodedSplats {
             spacing,
             // A splat's opacity is meant to be blended, always.
             translucent: true,
+            // Filled by the caller, which holds the field this stands for.
+            splats: None,
         }
     }
 

@@ -70,6 +70,7 @@ fn cloud(points: &[([f32; 3], [u8; 4])]) -> DecodedPoints {
         columns: Vec::new(),
         spacing: 1.0,
         translucent: false,
+        splats: None,
     }
 }
 

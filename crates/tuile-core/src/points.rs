@@ -48,6 +48,22 @@ pub struct DecodedPoints {
     /// Whether the colours carry an alpha meant to be blended (`RGBA`,
     /// `CONSTANT_RGBA`, a glTF `COLOR_0` of four components).
     pub translucent: bool,
+    /// The field of gaussian splats this cloud is the degraded form of, when
+    /// the primitive carried `KHR_gaussian_splatting`.
+    ///
+    /// The field hangs off the cloud rather than sitting beside it because
+    /// that is what the extension describes: a splat primitive **is** a
+    /// `POINTS` primitive, and a renderer that does not know the extension
+    /// is expected to draw it as the point cloud it is. So every consumer
+    /// already has something to draw, and one that knows better reads this.
+    ///
+    /// `None` for every cloud that came from anywhere else — a pnts tile, a
+    /// plain glTF point primitive.
+    ///
+    /// Shared, not owned: the field is the large part of a splat tile, and
+    /// a consumer that hands the cloud on (a worker, a wire's decoded side)
+    /// must not copy it to do so.
+    pub splats: Option<Arc<crate::splats::DecodedSplats>>,
 }
 
 /// One per-point property, typed as its source wrote it.
@@ -101,6 +117,7 @@ impl DecodedPoints {
             + self.colours.as_ref().map_or(0, |c| c.len() * 4)
             + self.normals.as_ref().map_or(0, |n| n.len() * 12)
             + columns
+            + self.splats.as_ref().map_or(0, |s| s.byte_size())
     }
 
     /// The column called `name`, if the cloud carries one.
@@ -277,6 +294,9 @@ pub(crate) fn decode_pnts(
         normals,
         columns,
         translucent: pnts.colours.translucent(),
+        // A pnts tile is points and nothing else: the splat extension is a
+        // glTF one.
+        splats: None,
     })
 }
 
@@ -343,6 +363,19 @@ const UNREAD_POINT_EXTENSIONS: [&str; 2] = ["EXT_meshopt_compression", "KHR_mesh
 /// of a buffer view: decoded ([`tuile_pnts::compressed`]).
 pub(crate) const COMPRESSION_EXTENSION: &str = "KHR_draco_mesh_compression";
 
+/// The ratified extension that makes a `POINTS` primitive a field of
+/// gaussian splats.
+pub(crate) const SPLAT_EXTENSION: &str = "KHR_gaussian_splatting";
+
+/// The extension, nested inside that one, that puts every splat attribute
+/// into a single SPZ stream and leaves the accessors as placeholders.
+///
+/// Still a draft at Khronos, and the only compression a real splat asset is
+/// actually written with today — every public splat tileset found requires
+/// it alongside the ratified extension. A reader that refuses it reads no
+/// splats at all.
+pub(crate) const SPLAT_SPZ_EXTENSION: &str = "KHR_gaussian_splatting_compression_spz_2";
+
 /// What the glTF JSON says of its POINTS primitives that the typed document
 /// does not show: their custom attributes (`_INTENSITY`, `_FEATURE_ID_0`,
 /// …), and any extension that compresses them.
@@ -355,8 +388,21 @@ pub(crate) struct RawPoints {
     custom: Vec<((usize, usize), CustomAttributes)>,
     /// `(mesh, primitive)` → its compressed stream, for those compressed.
     compressed: Vec<((usize, usize), Compressed)>,
+    /// `(mesh, primitive)` → what its splat extension says, for those that
+    /// are fields of gaussian splats.
+    splats: Vec<((usize, usize), SplatPrimitive)>,
     /// The first unread extension a point primitive uses.
     pub(crate) refused: Option<String>,
+}
+
+/// What a primitive's `KHR_gaussian_splatting` object says that the typed
+/// document does not show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SplatPrimitive {
+    /// The buffer view holding the whole field as one SPZ stream, when the
+    /// primitive is compressed that way. `None` for a field whose
+    /// attributes sit in accessors of their own.
+    pub(crate) spz: Option<usize>,
 }
 
 impl RawPoints {
@@ -392,6 +438,9 @@ impl RawPoints {
                 }
                 raw.refused = raw.refused.take().or_else(|| refused_in(json, prim));
                 raw.custom.push(((m, p), custom_attributes(prim)));
+                if let Some(field) = splat_primitive(prim) {
+                    raw.splats.push(((m, p), field));
+                }
             }
         }
         raw
@@ -404,6 +453,15 @@ impl RawPoints {
             .iter()
             .find(|(at, _)| *at == (mesh, primitive))
             .map(|(_, c)| c)
+    }
+
+    /// What the splat extension says of primitive `primitive` of mesh
+    /// `mesh`, if it carries one.
+    pub(crate) fn splats(&self, mesh: usize, primitive: usize) -> Option<SplatPrimitive> {
+        self.splats
+            .iter()
+            .find(|(at, _)| *at == (mesh, primitive))
+            .map(|(_, f)| *f)
     }
 
     /// The custom attributes of primitive `primitive` of mesh `mesh`.
@@ -435,6 +493,17 @@ fn refused_in(json: &serde_json::Value, prim: &serde_json::Value) -> Option<Stri
         extension_named(&json["bufferViews"][view])
             .map(|name| format!("{name} on a point attribute"))
     })
+}
+
+/// What a primitive's splat extension says, if it carries one. The
+/// compression sits *inside* the ratified extension's object, not beside it:
+/// `extensions.KHR_gaussian_splatting.extensions.…_spz_2.bufferView`.
+fn splat_primitive(prim: &serde_json::Value) -> Option<SplatPrimitive> {
+    let splatting = prim["extensions"].as_object()?.get(SPLAT_EXTENSION)?;
+    let spz = splatting["extensions"][SPLAT_SPZ_EXTENSION]["bufferView"]
+        .as_u64()
+        .and_then(|v| usize::try_from(v).ok());
+    Some(SplatPrimitive { spz })
 }
 
 fn custom_attributes(prim: &serde_json::Value) -> Vec<(Arc<str>, usize)> {
@@ -695,6 +764,15 @@ pub(crate) fn compressed_triangles(
     }))
 }
 
+/// What a POINTS primitive's file says about it beyond its own accessors:
+/// its custom attributes, its compressed stream where it has one, and its
+/// splat extension where it is a field of gaussian splats.
+pub(crate) type PrimitiveExtras<'a> = (
+    &'a [(Arc<str>, usize)],
+    Option<&'a Compressed>,
+    Option<SplatPrimitive>,
+);
+
 /// A glTF POINTS primitive's points, its node's `world` composed above it.
 /// `None` for a primitive without positions.
 pub(crate) fn gltf_points(
@@ -702,10 +780,16 @@ pub(crate) fn gltf_points(
     world: DMat4,
     hints: &ContentHints,
     buffers: &[gltf::buffer::Data],
-    raw: (&[(Arc<str>, usize)], Option<&Compressed>),
+    raw: PrimitiveExtras<'_>,
     doc: &gltf::Document,
 ) -> Result<Option<DecodedPoints>, ContentError> {
-    let (custom, compressed) = raw;
+    let (custom, compressed, field) = raw;
+    // A field compressed into one SPZ stream carries every number there, and
+    // leaves its accessors as placeholders with no buffer view at all. Read
+    // the stream, or read zeros.
+    if let Some(view) = field.and_then(|f| f.spz) {
+        return spz_field(view, world, hints, buffers, doc).map(Some);
+    }
     let Some(position) = prim.get(&gltf::Semantic::Positions) else {
         return Ok(None);
     };
@@ -748,7 +832,91 @@ pub(crate) fn gltf_points(
         normals,
         columns,
         translucent,
+        splats: None,
     }))
+}
+
+/// A field of gaussian splats held as one SPZ stream in buffer view `view`,
+/// read into the cloud it degrades to with the field hanging off it.
+///
+/// The stream's numbers are in the primitive's own frame; `world` carries
+/// them to the tile's, means and rotations alike. A 3D Tiles transform is a
+/// rotation, a translation and at most a scale, so each splat's own spread
+/// is multiplied by that scale: a transform that sheared would need the
+/// covariance built here instead, and none does.
+fn spz_field(
+    view: usize,
+    world: DMat4,
+    hints: &ContentHints,
+    buffers: &[gltf::buffer::Data],
+    doc: &gltf::Document,
+) -> Result<DecodedPoints, ContentError> {
+    use crate::splats::{DecodedSplats, SphericalHarmonics, SplatColourSpace};
+
+    const MISSING: ContentError =
+        ContentError::Malformed("a splat primitive names no SPZ buffer view");
+    let view = doc.views().nth(view).ok_or(MISSING)?;
+    let buffer = buffers.get(view.buffer().index()).ok_or(MISSING)?;
+    let bytes = buffer
+        .0
+        .get(view.offset()..view.offset().saturating_add(view.length()))
+        .ok_or(ContentError::Malformed(
+            "a splat primitive's SPZ view runs past its buffer",
+        ))?;
+    let cloud = tuile_spz::decode(bytes)?;
+
+    let place = Placement::new(world, hints.origin_ecef);
+    let (stretch, turn, _) = world.to_scale_rotation_translation();
+    // One number for the spread: the three are equal for every transform a
+    // tileset writes, and the largest is the one that must not under-cover.
+    let stretch = stretch.x.abs().max(stretch.y.abs()).max(stretch.z.abs()) as f32;
+    let turn = turn.as_quat();
+
+    let means: Vec<[f32; 3]> = cloud
+        .positions
+        .iter()
+        .map(|p| place.position(DVec3::from_array(p.map(f64::from))))
+        .collect();
+    let rotations = cloud
+        .rotations
+        .iter()
+        .map(|q| (turn * glam::Quat::from_array(*q)).normalize().to_array())
+        .collect();
+    let scales: Vec<[f32; 3]> = cloud
+        .scales
+        .iter()
+        .map(|s| s.map(|v| v * stretch))
+        .collect();
+    let sh_rest = (cloud.sh_degree > 0).then(|| SphericalHarmonics {
+        degree: cloud.sh_degree,
+        // Back to the signed bytes the field is carried as: a coefficient
+        // is a sheen, and nine times the rest of a splat as f32.
+        coefficients: cloud
+            .sh_rest
+            .iter()
+            .map(|c| (c * 128.0).round().clamp(-128.0, 127.0) as i8)
+            .collect(),
+    });
+    let (centre, radius, extent) = DecodedSplats::bounds_of(&means, &scales);
+    // Every field this reads is display-referred sRGB: the ratified
+    // extension's own default, and what a stream that states nothing is.
+    let colour_space = SplatColourSpace::SrgbRec709Display;
+    let spacing = spacing_of(hints.geometric_error, &means);
+    let mut points =
+        DecodedSplats::point_cloud(&means, &cloud.sh0, &cloud.opacities, colour_space, spacing);
+    points.splats = Some(Arc::new(DecodedSplats {
+        means,
+        rotations,
+        scales,
+        opacities: cloud.opacities,
+        sh0: cloud.sh0,
+        sh_rest,
+        colour_space,
+        centre,
+        radius,
+        extent,
+    }));
+    Ok(points)
 }
 
 /// An accessor's elements, packed: a compressed attribute's decoded values,

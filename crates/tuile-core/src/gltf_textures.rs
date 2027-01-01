@@ -63,17 +63,22 @@ pub const SUPPORTED_REQUIRED: &[&str] = &[
     // promotes this one into the core, so the same encodings arrive with no
     // extension named at all.
     "KHR_mesh_quantization",
-    // Not drawn as splats yet, and the extension says what to draw instead:
+    // Read: a field of gaussian splats (`points`, `splats`). The extension
+    // also says what a reader that stops short of the ellipses must draw:
     // "If this extension is not supported, implementations are expected to
     // follow the base glTF specification and thus render the splat primitive
-    // as a point cloud", coloured by `COLOR_0`. That is what `points` already
-    // does with the primitive, so the absence of splat support costs the tile
-    // its ellipses and never its existence. Its compression extensions are
-    // **not** here: they are drafts whose bytes this crate cannot read, and in
-    // a compressed asset every accessor but the compressed blob's carries no
-    // buffer view — accepting one would draw a field of black splats at the
-    // origin instead of saying what could not be read.
+    // as a point cloud". The field hangs off exactly that cloud, so a
+    // consumer that draws no ellipses still draws the tile.
     "KHR_gaussian_splatting",
+    // Read: the whole field as one SPZ stream (`tuile_spz`). Still a draft
+    // at Khronos, and the only compression a real splat asset is written
+    // with today — a reader that refuses it reads no splats at all. The
+    // other drafts in flight (`…_lgsc`, the MPEG one) are deliberately
+    // absent: their bytes are not read, and in a compressed asset every
+    // accessor carries no buffer view at all, so accepting one would draw a
+    // field of black splats at the origin instead of saying what could not
+    // be read.
+    "KHR_gaussian_splatting_compression_spz_2",
 ];
 
 /// Why one texture could not be read.

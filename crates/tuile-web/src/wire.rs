@@ -1088,6 +1088,7 @@ impl Writer {
             columns,
             spacing,
             translucent,
+            splats,
         } = p;
         self.floats(positions.as_flattened());
         match colours {
@@ -1112,6 +1113,51 @@ impl Writer {
         }
         self.f32(*spacing);
         self.u8(u8::from(*translucent));
+        match splats {
+            Some(f) => {
+                self.u8(1);
+                self.splats(f);
+            }
+            None => self.u8(0),
+        }
+    }
+    /// A field of gaussian splats, hanging off the cloud it degrades to.
+    ///
+    /// Its centre, radius and extent are not written: they are derived from
+    /// the means and the scales, and are recomputed on the way out, so the
+    /// two sides cannot come to disagree about them.
+    fn splats(&mut self, f: &tuile_core::splats::DecodedSplats) {
+        let tuile_core::splats::DecodedSplats {
+            means,
+            rotations,
+            scales,
+            opacities,
+            sh0,
+            sh_rest,
+            colour_space,
+            centre: _,
+            radius: _,
+            extent: _,
+        } = f;
+        self.floats(means.as_flattened());
+        self.floats(rotations.as_flattened());
+        self.floats(scales.as_flattened());
+        self.floats(opacities);
+        self.floats(sh0.as_flattened());
+        self.u8(match colour_space {
+            tuile_core::splats::SplatColourSpace::SrgbRec709Display => 0,
+            tuile_core::splats::SplatColourSpace::LinRec709Display => 1,
+        });
+        match sh_rest {
+            Some(sh) => {
+                self.u8(sh.degree);
+                // Signed bytes, as they are carried: the cast is the same
+                // byte read the other way.
+                let raw: Vec<u8> = sh.coefficients.iter().map(|c| *c as u8).collect();
+                self.bytes(&raw);
+            }
+            None => self.u8(0),
+        }
     }
     /// A typed column: its type's tag, then its values' little-endian bytes.
     fn column(&mut self, values: &Values) {
@@ -1554,13 +1600,72 @@ impl<'a> Reader<'a> {
                 values: self.column()?,
             });
         }
+        let spacing = self.f32()?;
+        let translucent = self.flag()?;
+        let splats = match self.u8()? {
+            0 => None,
+            1 => Some(std::sync::Arc::new(self.splats()?)),
+            tag => {
+                return Err(WireError::Tag {
+                    what: "a splat field",
+                    tag,
+                })
+            }
+        };
         Ok(DecodedPoints {
             positions,
             colours,
             normals,
             columns,
-            spacing: self.f32()?,
-            translucent: self.flag()?,
+            spacing,
+            translucent,
+            splats,
+        })
+    }
+    /// A field of gaussian splats. Its bounds are recomputed rather than
+    /// read: see the writer.
+    fn splats(&mut self) -> Result<tuile_core::splats::DecodedSplats, WireError> {
+        use tuile_core::splats::{DecodedSplats, SphericalHarmonics, SplatColourSpace};
+        let means = self.vec3s()?;
+        let rotations = self.floats()?.as_chunks::<4>().0.to_vec();
+        let scales = self.vec3s()?;
+        let opacities = self.floats()?;
+        let sh0 = self.vec3s()?;
+        let colour_space = match self.u8()? {
+            0 => SplatColourSpace::SrgbRec709Display,
+            1 => SplatColourSpace::LinRec709Display,
+            tag => {
+                return Err(WireError::Tag {
+                    what: "a splat colour space",
+                    tag,
+                })
+            }
+        };
+        let sh_rest = match self.u8()? {
+            0 => None,
+            degree @ 1..=3 => Some(SphericalHarmonics {
+                degree,
+                coefficients: self.bytes()?.iter().map(|b| *b as i8).collect(),
+            }),
+            tag => {
+                return Err(WireError::Tag {
+                    what: "a spherical harmonic degree",
+                    tag,
+                })
+            }
+        };
+        let (centre, radius, extent) = DecodedSplats::bounds_of(&means, &scales);
+        Ok(DecodedSplats {
+            means,
+            rotations,
+            scales,
+            opacities,
+            sh0,
+            sh_rest,
+            colour_space,
+            centre,
+            radius,
+            extent,
         })
     }
     fn column(&mut self) -> Result<Values, WireError> {
@@ -1603,6 +1708,34 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    /// A field of two splats, every part of it different from every other,
+    /// so that a transposition on the wire shows up as a difference and not
+    /// as a coincidence.
+    fn field() -> tuile_core::splats::DecodedSplats {
+        use tuile_core::splats::{DecodedSplats, SphericalHarmonics, SplatColourSpace};
+        let means = vec![[1.0, -2.0, 3.0], [-4.0, 5.0, -6.0]];
+        let scales = vec![[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]];
+        let (centre, radius, extent) = DecodedSplats::bounds_of(&means, &scales);
+        DecodedSplats {
+            means,
+            scales,
+            rotations: vec![[0.0, 0.0, 0.0, 1.0], [0.5, -0.5, 0.5, 0.5]],
+            opacities: vec![0.25, 1.0],
+            sh0: vec![[1.5, -0.5, 0.0], [0.0, 2.0, -2.0]],
+            sh_rest: Some(SphericalHarmonics {
+                degree: 1,
+                // Three coefficients, three channels, two splats.
+                coefficients: vec![
+                    -128, -1, 0, 1, 127, 64, -64, 2, 3, 4, 5, 6, 7, 8, 9, -9, -8, -7,
+                ],
+            }),
+            colour_space: SplatColourSpace::LinRec709Display,
+            centre,
+            radius,
+            extent,
+        }
+    }
+
     fn content() -> DecodedTileContent {
         DecodedTileContent {
             points: vec![
@@ -1629,6 +1762,7 @@ mod tests {
                     ],
                     spacing: 0.25,
                     translucent: true,
+                    splats: None,
                 },
                 DecodedPoints {
                     positions: vec![[1.0, 1.0, 1.0]],
@@ -1637,6 +1771,7 @@ mod tests {
                     columns: Vec::new(),
                     spacing: 0.0,
                     translucent: false,
+                    splats: Some(std::sync::Arc::new(field())),
                 },
             ],
             meshes: vec![DecodedMesh {
