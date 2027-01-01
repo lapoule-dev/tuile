@@ -46,8 +46,6 @@ tuile-core = { version = "0.22.0", path = "../tuile-core", features = ["http"] }
 # service resolved over a transport with no cache, its source and its credits.
 tuile-cesium-ion = { version = "0.22.0", path = "../tuile-cesium-ion", features = ["reqwest"] }
 tuile-planetary = { version = "0.22.0", path = "../tuile-planetary" }
-# The credits' line, in the viewer's font (`credits`).
-tuile-ui = { version = "0.22.0", path = "../tuile-ui" }
 url = { workspace = true }
 bytemuck = { workspace = true }
 # The sun of a frame's instant, when a clock is given (`Order::clock`).

@@ -12060,7 +12060,6 @@ dependencies = [
  "tuile-tape",
  "tuile-terrain",
  "tuile-tile-server",
- "tuile-ui",
  "url",
  "wat",
  "wgpu",
