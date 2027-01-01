@@ -549,6 +549,7 @@ impl CatalogueSources {
         // the reader's default where it says nothing.
         let mut terrain = RgbTerrainSource::new(images, encoding)
             .with_tile_steps(source.tile_steps.clone().unwrap_or_default());
+        terrain.simplify = self.simplify;
         Ok((terrain.layer(), Arc::new(terrain)))
     }
 
