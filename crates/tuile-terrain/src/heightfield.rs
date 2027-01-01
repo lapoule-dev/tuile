@@ -31,7 +31,7 @@
 
 use glam::DVec3;
 use tuile_core::fetch::Fetched;
-use tuile_core::geo::{enu_frame, geodetic_to_ecef, Geodetic, WGS84_A};
+use tuile_core::geo::{ecef_to_geodetic, enu_frame, geodetic_to_ecef, Geodetic, WGS84_A, WGS84_B};
 pub use tuile_core::tile_steps::{TileSteps, DEFAULT_TILE_STEPS, MAX_TILE_STEPS};
 use tuile_simplify::Tin;
 pub use tuile_simplify::{Pass, Simplification, Tolerance};
@@ -498,6 +498,30 @@ pub struct ReliefTile {
     samples: Samples,
 }
 
+impl ReliefTile {
+    /// The sample at `(i, j)` of the grid the tile was cut from, counted
+    /// from its south-west corner: `(lon°, lat°, height m)`.
+    ///
+    /// This is the ground the mesh inside states, and what the mesh is held
+    /// to: no sample of it stands above the surface the cut laid over it
+    /// (`tests/cut_on_the_globe.rs`). A baker checks that on the CPU, with
+    /// no camera in it.
+    ///
+    /// # Panics
+    ///
+    /// If `(i, j)` is past the grid's side
+    /// ([`HeightfieldSource::sampled_per_side`]).
+    #[must_use]
+    pub fn sample(&self, i: usize, j: usize) -> (f64, f64, f64) {
+        assert!(
+            i < self.samples.n && j < self.samples.n,
+            "({i}, {j}) is not a sample of a grid {} a side",
+            self.samples.n
+        );
+        self.samples.get(i as i64, j as i64)
+    }
+}
+
 impl<H: Heights> HeightfieldSource<H> {
     /// `heights` down to `max_level`, [`DEFAULT_VERTICES_PER_SIDE`] a side,
     /// the ellipsoid around it.
@@ -625,12 +649,13 @@ impl<H: Heights> HeightfieldSource<H> {
         if !whole {
             return None;
         }
-        let own = samples.range();
-        let range = beneath.map_or(own, |(lo, hi)| (own.0.min(lo), own.1.max(hi)));
         // The same mesh a session lays ([`Self::relief_tile`]): what a bake
         // writes and what a viewer draws are one tile, not two.
-        let bytes = match self.cut(&samples, coord.level) {
-            Some(tin) => samples.encoded_tin(&tin, range, &normals),
+        let cut = self.cut(&samples, coord.level);
+        let own = raised(samples.range(), cut.as_ref());
+        let range = beneath.map_or(own, |(lo, hi)| (own.0.min(lo), own.1.max(hi)));
+        let bytes = match &cut {
+            Some(cut) => samples.encoded_tin(cut, range, &normals),
             None => samples.encoded(range, &normals),
         };
         Some(ReliefTile {
@@ -738,29 +763,66 @@ impl<H: Heights> HeightfieldSource<H> {
     fn relief_tile(&self, coord: TileCoord) -> Vec<u8> {
         let samples = self.samples(coord);
         let normals = self.normals(&samples);
-        let range = samples.range();
-        match self.cut(&samples, coord.level) {
-            Some(tin) => samples.encoded_tin(&tin, range, &normals),
+        let cut = self.cut(&samples, coord.level);
+        let range = raised(samples.range(), cut.as_ref());
+        match &cut {
+            Some(cut) => samples.encoded_tin(cut, range, &normals),
             None => samples.encoded(range, &normals),
         }
     }
 
     /// `samples` as a mesh stating the ground to the error a tile at
-    /// `level` is priced at, or `None` when [`Self::simplify`] cuts
-    /// nothing, the samples are no grid the halving closes, or any of them
-    /// is a hole — in which cases the grid itself is laid, which is never
-    /// less ground than was asked for.
-    fn cut(&self, samples: &Samples, level: u32) -> Option<Tin> {
+    /// `level` is priced at, with the lift each of its vertices takes to
+    /// keep the mesh on the globe ([`tuile_simplify::Grid::support`]) — or
+    /// `None` when [`Self::simplify`] cuts nothing, the samples are no grid
+    /// the halving closes, or any of them is a hole — in which cases the
+    /// grid itself is laid, which is never less ground than was asked for.
+    fn cut(&self, samples: &Samples, level: u32) -> Option<Cut> {
         self.simplify
             .metres(self.tile_steps.geometric_error(level))?;
         let heights = samples.heights();
         let grid = tuile_simplify::Grid::new(samples.n, &heights)
             .ok()?
             .laid_on(samples);
-        self.simplify
+        let tin = self
+            .simplify
             .mesh(&grid, self.tile_steps.geometric_error(level))
-            .filter(|tin| tin.triangle_count() < 2 * (samples.n - 1) * (samples.n - 1))
+            .filter(|tin| tin.triangle_count() < 2 * (samples.n - 1) * (samples.n - 1))?;
+        let mut lift = grid.support(&tin);
+        samples.level_the_poles(&tin.points, &mut lift);
+        Some(Cut { tin, lift })
     }
+}
+
+/// A cut tile's mesh and, one a vertex of it, how far that vertex rises for
+/// the mesh to stay on the globe rather than cut under it.
+pub(crate) struct Cut {
+    tin: Tin,
+    lift: Vec<f32>,
+}
+
+impl Cut {
+    /// The greatest lift any of its vertices takes: what the tile's header
+    /// widens by, since a lift is never downwards.
+    fn highest_lift(&self) -> f32 {
+        self.lift.iter().copied().fold(0.0, f32::max)
+    }
+}
+
+/// The samples' own height range widened to hold a cut's lifted vertices:
+/// a lift only ever raises, so only the top of the range moves, and it is
+/// rounded up so that the header really does hold every vertex.
+fn raised((low, high): (f32, f32), cut: Option<&Cut>) -> (f32, f32) {
+    let lift = cut.map_or(0.0, Cut::highest_lift);
+    if lift <= 0.0 {
+        return (low, high);
+    }
+    let exact = f64::from(high) + f64::from(lift);
+    let mut top = exact as f32;
+    if f64::from(top) < exact {
+        top = top.next_up();
+    }
+    (low, top)
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
@@ -784,25 +846,156 @@ pub(crate) struct Samples {
     span_lat: f64,
 }
 
-/// The samples stand on the ellipsoid: a triangle between them is a chord
-/// of it, under the ground it states by the middle of its longest side.
+/// The samples stand on the ellipsoid: a facet between three of them is a
+/// chord of it, under the ground it states — so its corners rise for it to
+/// clear the ellipsoid instead.
+///
+/// **Where the body stands highest over the facet.** Not the middle of the
+/// hypotenuse, which is what a right-angled isoceles triangle of the grid
+/// would suggest: a grid of degrees is squeezed along the parallels by the
+/// cosine of the latitude and not at all along the meridians, so the facet
+/// is neither right-angled nor isoceles once it is on the body, and at the
+/// root of the globe the difference is nine kilometres.
+///
+/// It is found in the frame where the ellipsoid is the **unit sphere** —
+/// each axis divided by its own radius, which carries the ellipsoid's
+/// surface onto that sphere exactly. On a sphere the departure along a
+/// radius falls off with nothing but the angle from the point of the plane
+/// nearest the centre, so that point, clamped to the facet, is where the
+/// body stands highest. The scaling is what makes it a sphere question: the
+/// ellipsoid's own radius runs 21 km from equator to pole, which tilts a
+/// facet's plane against `|x|` far more than the facet's own sag, and the
+/// nearest point of the plane then slides tens of kilometres off the facet
+/// — at the tenth level it leaves it altogether and the lift comes out
+/// nought.
+///
+/// **How far the corners rise for it.** Exactly and in closed form, back in
+/// metres, because a geodetic height is measured along the ellipsoid's own
+/// normal: a point `L` metres up from `p` is `ecef(p) + L · up(p)`, with no
+/// approximation. Raise all three corners by `L` and the plane at a place
+/// of barycentric weights `w` rises by `L · (Σ wₖ · up(cornerₖ)) ·
+/// up(place)` — three verticals that lean apart, weighted as the plane
+/// weights them and projected on the vertical the departure is measured
+/// along. So the lift is that departure divided by that factor.
 impl tuile_simplify::LaidOn for Samples {
-    fn chord_departure_m(&self, a: (u32, u32), b: (u32, u32)) -> f32 {
-        let place = |i: u32, j: u32| {
-            let (lon, lat, _) = self.get(i64::from(i), i64::from(j));
+    fn facet_support_m(&self, corners: [(u32, u32); 3]) -> f32 {
+        let place = |p: (u32, u32)| {
+            let (lon, lat, _) = self.get(i64::from(p.0), i64::from(p.1));
             Geodetic {
                 lon: lon.to_radians(),
                 lat: lat.to_radians(),
                 height: 0.0,
             }
         };
-        let middle = place((a.0 + b.0) / 2, (a.1 + b.1) / 2);
-        let chord = 0.5 * (geodetic_to_ecef(place(a.0, a.1)) + geodetic_to_ecef(place(b.0, b.1)));
-        // Along the vertical there: what the chord is off sideways moves no
-        // ground up or down.
-        let up = enu_frame(middle).z_axis;
-        (geodetic_to_ecef(middle) - chord).dot(up).abs() as f32
+        let places = corners.map(place);
+        let on_body = places.map(geodetic_to_ecef);
+        let (leg, other) = (on_body[1] - on_body[0], on_body[2] - on_body[0]);
+        if leg.cross(other).length() <= 1e-9 * leg.length() * other.length() {
+            // Two corners at one place of the body — the fan the tiling's
+            // polar row makes — leave no plane to clear and no area to
+            // cover.
+            return 0.0;
+        }
+        let weights = crest_of(on_body);
+        let over = ecef_to_geodetic((0..3).map(|k| weights[k] * on_body[k]).sum());
+        let crest = Geodetic {
+            lon: over.lon,
+            lat: over.lat,
+            height: 0.0,
+        };
+        // The facet's plane, as `x · normal = from_centre`, facing outwards
+        // whichever way the facet was wound: the cut hands over triangles
+        // of both windings.
+        let normal = leg.cross(other);
+        let normal = normal.normalize() * on_body[0].dot(normal).signum();
+        let from_centre = on_body[0].dot(normal);
+        let up = enu_frame(crest).z_axis;
+        let leaning = up.dot(normal);
+        if leaning <= 0.0 {
+            // The facet stands on edge to the vertical where the body is
+            // highest over it: nothing lifts it clear there.
+            return f32::INFINITY;
+        }
+        // How far the body stands over that plane, along the vertical where
+        // it stands highest over it.
+        let departure = (geodetic_to_ecef(crest).dot(normal) - from_centre) / leaning;
+        if departure <= 0.0 {
+            return 0.0;
+        }
+        let rise: DVec3 = (0..3)
+            .map(|k| weights[k] * enu_frame(places[k]).z_axis)
+            .sum();
+        let rise = rise.dot(up);
+        if rise <= 0.0 {
+            // The corners' verticals lean a right angle or more from the
+            // one the departure is measured along: the inside of the facet
+            // does not rise at all, whatever the corners do.
+            return f32::INFINITY;
+        }
+        (departure / rise) as f32
     }
+}
+
+/// The barycentric weights of the place where the ellipsoid stands highest
+/// over the facet whose corners are `on_body`, each on the ellipsoid.
+///
+/// Worked in the frame where the ellipsoid is the unit sphere, where that
+/// place is the point of the facet's plane nearest the centre, clamped to
+/// the facet. Weights carry between the two frames unchanged, a scaling of
+/// the axes being linear.
+fn crest_of(on_body: [DVec3; 3]) -> [f64; 3] {
+    let radii = DVec3::new(WGS84_A, WGS84_A, WGS84_B);
+    let round = on_body.map(|p| p / radii);
+    let normal = (round[1] - round[0]).cross(round[2] - round[0]);
+    let normal = normal.normalize() * round[0].dot(normal).signum();
+    weights_in_triangle(round, normal * round[0].dot(normal))
+}
+
+/// The barycentric weights of the point of triangle `t` nearest `p`, with
+/// `p` in the triangle's own plane: `p`'s own weights where they are all
+/// positive, and otherwise those of the nearest point of the nearest edge or
+/// corner.
+///
+/// Ericson's regions, written over the weights themselves so that a caller
+/// can weigh what it likes by them — here the corners' places and their
+/// verticals both.
+fn weights_in_triangle(t: [DVec3; 3], p: DVec3) -> [f64; 3] {
+    let (ab, ac, ap) = (t[1] - t[0], t[2] - t[0], p - t[0]);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return [1.0, 0.0, 0.0];
+    }
+    let bp = p - t[1];
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return [0.0, 1.0, 0.0];
+    }
+    let cp = p - t[2];
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return [0.0, 0.0, 1.0];
+    }
+    let along = |weight: f64, at: usize| {
+        let mut w = [0.0; 3];
+        w[0] = 1.0 - weight;
+        w[at] = weight;
+        w
+    };
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return along(d1 / (d1 - d3), 1);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return along(d2 / (d2 - d6), 2);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return [0.0, 1.0 - w, w];
+    }
+    let total = va + vb + vc;
+    [va / total, vb / total, vc / total]
 }
 
 impl std::fmt::Debug for Samples {
@@ -827,6 +1020,31 @@ impl Samples {
             .flat_map(|j| (0..n).map(move |i| (i, j)))
             .map(|(i, j)| self.get(i, j).2 as f32)
             .collect()
+    }
+
+    /// Raise every lift along a row of the poles to the greatest one there.
+    ///
+    /// A tile whose north or south side is a pole has a whole row of
+    /// samples at one single place of the body — the tiling's own doing,
+    /// whether a tile is cut or laid whole. Give two of them different
+    /// heights and the fan of facets that covers the cap stands up into a
+    /// spike, as tall as the lifts differ; and two lifts of that row do
+    /// differ, because they come from facets on either side of the pole
+    /// that were cut differently. One height for the row leaves the cap as
+    /// flat as it was, and taking the greatest of them takes support from
+    /// none of the facets that meet there.
+    fn level_the_poles(&self, points: &[(u32, u32)], lift: &mut [f32]) {
+        for row in [0, self.n as u32 - 1] {
+            let polar = |k: &usize| {
+                points[*k].1 == row
+                    && self.get(i64::from(points[*k].0), i64::from(row)).1.abs() == 90.0
+            };
+            let along: Vec<usize> = (0..points.len()).filter(polar).collect();
+            let highest = along.iter().fold(0.0f32, |most, &k| most.max(lift[k]));
+            for k in along {
+                lift[k] = highest;
+            }
+        }
     }
 
     /// Whether no vertex is a hole.
@@ -880,33 +1098,38 @@ impl Samples {
         let points: Vec<(u32, u32)> = (0..n as u32)
             .flat_map(|j| (0..n as u32).map(move |i| (i, j)))
             .collect();
-        self.encode_points(&points, &GridTopology::new(n), range, normals)
+        self.encode_points(&points, &GridTopology::new(n), range, normals, &[])
     }
 
-    /// The tile's quantized mesh holding `tin` — the sampled grid cut to a
-    /// tolerance — with each kept vertex's place, height and normal taken
-    /// from the samples it is a point of. The normal stays the grid's: the
-    /// ground is lit by the slope it really has, over triangles that say
-    /// where it is to the tolerance asked.
-    fn encoded_tin(&self, tin: &Tin, range: (f32, f32), normals: &[[f32; 3]]) -> Vec<u8> {
-        let kept: Vec<[f32; 3]> = tin
+    /// The tile's quantized mesh holding `cut` — the sampled grid cut to a
+    /// tolerance — with each kept vertex's place and normal taken from the
+    /// samples it is a point of, and its height that sample's height plus
+    /// the lift that keeps the facets it carries on the globe. The normal
+    /// stays the grid's: the ground is lit by the slope it really has, over
+    /// triangles that say where it is to the tolerance asked.
+    fn encoded_tin(&self, cut: &Cut, range: (f32, f32), normals: &[[f32; 3]]) -> Vec<u8> {
+        let kept: Vec<[f32; 3]> = cut
+            .tin
             .points
             .iter()
             .map(|&(i, j)| normals[j as usize * self.n + i as usize])
             .collect();
-        let topology = GridTopology::of_tin(self.n, tin);
-        self.encode_points(&tin.points, &topology, range, &kept)
+        let topology = GridTopology::of_tin(self.n, &cut.tin);
+        self.encode_points(&cut.tin.points, &topology, range, &kept, &cut.lift)
     }
 
     /// `points` of the sampled grid, numbered and wound by `topology`, as a
     /// quantized mesh whose header spans `min_height..=max_height` (every
-    /// vertex's height is within), `normals` one a point in the same order.
+    /// vertex's height is within), `normals` one a point in the same order,
+    /// and `lift` metres added to a point's own height — empty for a mesh
+    /// that is laid as the grid states it.
     fn encode_points(
         &self,
         points: &[(u32, u32)],
         topology: &GridTopology,
         (min_height, max_height): (f32, f32),
         normals: &[[f32; 3]],
+        lift: &[f32],
     ) -> Vec<u8> {
         let steps = (self.n - 1) as f64;
         let count = points.len();
@@ -916,15 +1139,25 @@ impl Samples {
         let mut v = Vec::with_capacity(count);
         let mut height = Vec::with_capacity(count);
         let mut ecef = Vec::with_capacity(count);
-        for &(i, j) in points {
+        for (k, &(i, j)) in points.iter().enumerate() {
             let (lon, lat, h) = self.get(i64::from(i), i64::from(j));
+            let raise = f64::from(lift.get(k).copied().unwrap_or(0.0));
+            let h = h + raise;
             u.push(f64::from(i) / steps);
             v.push(f64::from(j) / steps);
-            height.push(if range > 0.0 {
+            let mut fraction = if range > 0.0 {
                 ((h - f64::from(min_height)) / range).clamp(0.0, 1.0)
             } else {
                 0.0
-            });
+            };
+            if raise > 0.0 {
+                // A lift is a promise, and a height is kept in fifteen bits
+                // of the tile's range: round a lifted vertex **up** to the
+                // step it will be stored at, so that quantization can only
+                // ever add to the bulge and never take the support back.
+                fraction = (fraction * 32767.0).ceil() / 32767.0;
+            }
+            height.push(fraction);
             ecef.push(geodetic_to_ecef(Geodetic {
                 lon: lon.to_radians(),
                 lat: lat.to_radians(),
@@ -1078,7 +1311,6 @@ impl GridTopology {
 mod tests {
     use super::*;
     use crate::decode::{decode, QuantizedMesh};
-    use tuile_core::geo::WGS84_B;
 
     /// 16 km on the equator, east of the prime meridian.
     fn footprint() -> GeoRect {
@@ -1111,6 +1343,117 @@ mod tests {
     /// A tile of `level` inside the footprint, away from its edges.
     fn inside(level: u32) -> TileCoord {
         tile_at(level, 0.07, 0.01)
+    }
+
+    /// **A facet's lift really does carry it clear of the ellipsoid**, at
+    /// every sample the facet covers — against a scan of the facet rather
+    /// than the closed form that computed it
+    /// ([`tuile_simplify::LaidOn::facet_support_m`]).
+    ///
+    /// The scan is the thing the closed form stands in for: for every
+    /// sample under the facet, how far the ellipsoid stands over the
+    /// facet's plane along the vertical there, divided by how far that
+    /// place rises when the three corners rise by one metre. The greatest
+    /// of those is the lift, and the closed form must be at least it.
+    #[test]
+    fn a_facets_lift_clears_the_ellipsoid_at_every_sample_it_covers() {
+        use tuile_simplify::LaidOn;
+        for level in [2u32, 5, 7, 10] {
+            // A source that declares its sampling, so the grid is one the
+            // halving closes (129 a side) and the facets below are facets
+            // the cut really hands over.
+            let declared = HeightfieldSource {
+                tile_steps: TileSteps::new(76, Vec::new(), Some(0.5)).expect("a declaration"),
+                ..HeightfieldSource::new(relief(), 15)
+            };
+            let samples = declared.samples(tile_at(level, 0.07, 40.0));
+            let last = samples.n as u32 - 1;
+            assert_eq!(last, 128, "a grid the halving closes");
+            // A right facet of the cut's own hierarchy, and a lopsided one
+            // whose worst place is on an edge and not inside.
+            for corners in [
+                [(64, 64), (64, 32), (96, 32)],
+                [(0, 0), (last, last), (last, 0)],
+                [(32, 32), (64, 32), (64, 64)],
+                [(last, 0), (0, 0), (0, last)],
+            ] {
+                let stated = samples.facet_support_m(corners);
+                let scanned = scan_for_the_lift(&samples, corners);
+                // The closed form answers the continuous facet and the scan
+                // only the samples under it, so the two agree to a
+                // thousandth and not exactly.
+                assert!(
+                    f64::from(stated) >= scanned * 0.999 - 1e-6,
+                    "level {level}, facet {corners:?}: states a lift of \
+                     {stated} m where a scan of it asks {scanned} m"
+                );
+                assert!(
+                    f64::from(stated) <= scanned * 1.001 + 1e-6,
+                    "level {level}, facet {corners:?}: states a lift of \
+                     {stated} m where a scan of it asks only {scanned} m"
+                );
+            }
+        }
+    }
+
+    /// The greatest lift any sample under the facet asks of its corners,
+    /// found by walking the samples: what the closed form answers in one
+    /// step.
+    fn scan_for_the_lift(samples: &Samples, corners: [(u32, u32); 3]) -> f64 {
+        let place = |p: (u32, u32)| {
+            let (lon, lat, _) = samples.get(i64::from(p.0), i64::from(p.1));
+            Geodetic {
+                lon: lon.to_radians(),
+                lat: lat.to_radians(),
+                height: 0.0,
+            }
+        };
+        let on_body = corners.map(|p| geodetic_to_ecef(place(p)));
+        let ups = corners.map(|p| enu_frame(place(p)).z_axis);
+        let normal = (on_body[1] - on_body[0]).cross(on_body[2] - on_body[0]);
+        let normal = normal.normalize() * on_body[0].dot(normal).signum();
+        let from_centre = on_body[0].dot(normal);
+        let area = twice_the_area(corners);
+        let (lo_x, hi_x) = (
+            corners.iter().map(|p| p.0).min().expect("a corner"),
+            corners.iter().map(|p| p.0).max().expect("a corner"),
+        );
+        let (lo_y, hi_y) = (
+            corners.iter().map(|p| p.1).min().expect("a corner"),
+            corners.iter().map(|p| p.1).max().expect("a corner"),
+        );
+        let mut most = 0.0f64;
+        for j in lo_y..=hi_y {
+            for i in lo_x..=hi_x {
+                let weights = [
+                    twice_the_area([(i, j), corners[1], corners[2]]) as f64 / area as f64,
+                    twice_the_area([corners[0], (i, j), corners[2]]) as f64 / area as f64,
+                    twice_the_area([corners[0], corners[1], (i, j)]) as f64 / area as f64,
+                ];
+                if weights.iter().any(|w| *w < 0.0) {
+                    continue;
+                }
+                let here = place((i, j));
+                let up = enu_frame(here).z_axis;
+                let leaning = up.dot(normal);
+                if leaning <= 1e-9 {
+                    continue;
+                }
+                let departure = (geodetic_to_ecef(here).dot(normal) - from_centre) / leaning;
+                let rise: DVec3 = (0..3).map(|k| weights[k] * ups[k]).sum();
+                let rise = rise.dot(up);
+                if departure > 0.0 && rise > 0.0 {
+                    most = most.max(departure / rise);
+                }
+            }
+        }
+        most
+    }
+
+    /// Twice the signed area of a triangle of grid points.
+    fn twice_the_area(t: [(u32, u32); 3]) -> i64 {
+        let p = t.map(|(x, y)| (i64::from(x), i64::from(y)));
+        (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[1].1 - p[0].1) * (p[2].0 - p[0].0)
     }
 
     /// The tile of `level` holding a point (degrees).
@@ -1686,7 +2029,16 @@ mod tests {
         let far_deep = TileCoord::new(ELLIPSOID_LEVELS, 100, 200);
         for c in [far, far_deep] {
             let mesh = decode(&source.tile(c).expect("ellipsoid")).expect("a mesh");
-            assert_eq!((mesh.header.min_height, mesh.header.max_height), (0.0, 0.0));
+            // The ellipsoid itself, and a cut of it that does not sink
+            // under it: the facets the cut keeps are laid as supporting
+            // planes, so they stand over the body rather than cutting
+            // under it, and the header holds that bulge
+            // (`tests/cut_on_the_globe.rs`).
+            assert_eq!(mesh.header.min_height, 0.0, "{c:?}");
+            assert!(
+                mesh.header.max_height > 0.0,
+                "{c:?}: a cut of the ellipsoid that sinks under it"
+            );
             let normals = mesh
                 .normals
                 .as_ref()
