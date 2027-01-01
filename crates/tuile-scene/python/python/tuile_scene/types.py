@@ -1114,10 +1114,25 @@ naming the thing.
 """
 
 
+Surveyed = TypedDict(
+    'Surveyed',
+    {
+        'from': 'Provider',
+        'credential': 'NotRequired[str]',
+        'attribution': 'NotRequired[str]',
+    },
+    closed=True,
+)
+"""
+One surveyed relief laid over the ground ([`Ground::surveyed`]).
+"""
+
+
 Ground = TypedDict(
     'Ground',
     {
         'from': 'Provider',
+        'surveyed': 'NotRequired[list[Surveyed]]',
         'credential': 'NotRequired[str]',
         'attribution': 'NotRequired[str]',
     },

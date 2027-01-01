@@ -697,6 +697,24 @@ export type Get = {
 export type Ground = {
   from: Provider;
   /**
+   * Reliefs surveyed from the air — a region's heights at a metre or
+   * less a sample — **laid over** `from`, in order, the first that has
+   * a tile serving it.
+   *
+   * Empty or left out, and nothing is laid: a scene asks for a survey
+   * or goes without. None is ever laid unasked, because each is read a
+   * box at a time from a service of its own and the ones that cover a
+   * place answer many times over for a view that spans it.
+   *
+   * A survey is never the ground itself. It has no tile at all below
+   * the level it begins at — level 12 for most, which is a few hundred
+   * metres a tile — so a globe whose relief were a survey would have no
+   * ground to draw anywhere outside its box and nothing coarse to draw
+   * inside it: black, everywhere. Over the world's relief it is the
+   * finer ground where it reaches, and the world's where it stops.
+   */
+  surveyed?: Surveyed[];
+  /**
    * The name of the credential the host resolves for this source.
    */
   credential?: string;
@@ -1669,6 +1687,21 @@ export type Sun =
    * Set by hand: a direction that does not follow the date.
    */
   | Direction;
+
+/**
+ * One surveyed relief laid over the ground ([`Ground::surveyed`]).
+ */
+export type Surveyed = {
+  from: Provider;
+  /**
+   * The name of the credential the host resolves for this source.
+   */
+  credential?: string;
+  /**
+   * Whose relief, as the picture must credit it.
+   */
+  attribution?: string;
+};
 
 /**
  * `on` or `off`. Written as the words: the profile reads `on` and `off`

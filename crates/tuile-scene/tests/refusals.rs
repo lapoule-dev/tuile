@@ -818,3 +818,63 @@ fn the_algebra_refused_where_it_cannot_stand() {
         "{e}"
     );
 }
+
+/// **A scene asks for a surveyed relief or goes without.** None is laid
+/// unasked: each is read a box at a time from a service of its own, and
+/// the ones that cover a place answer many times over for a view that
+/// spans it. What is asked for is read where it is named, and a scene
+/// that says nothing lays nothing.
+#[test]
+fn a_surveyed_relief_is_asked_for_or_not_laid() {
+    let document =
+        tuile_scene::from_json(r#"{"scene":0,"ground":{"from":{"catalogue":"world.relief"}}}"#)
+            .expect("a ground");
+    assert!(
+        document.ground.expect("the ground").surveyed.is_empty(),
+        "a scene that asks for no survey lays none"
+    );
+    let document = tuile_scene::from_json(
+        r#"{"scene":0,"ground":{"from":{"catalogue":"world.relief"},
+            "surveyed":[{"from":{"catalogue":"a.survey"}},{"from":{"catalogue":"b.survey"}}]}}"#,
+    )
+    .expect("a ground with its surveys");
+    let ground = document.ground.expect("the ground");
+    assert_eq!(ground.surveyed.len(), 2, "both, in the order it names them");
+    // A survey is a relief: what gives an imagery is refused where one is
+    // read, at the node that names it.
+    let e = json(
+        r#"{"scene":0,"ground":{"from":{"catalogue":"world.relief"},
+            "surveyed":[{"from":{"tiles":{"template":"https://a.example/{z}/{x}/{y}.png"}}}]}}"#,
+    );
+    assert_eq!(e.path.pointer(), "/ground/surveyed/0/from/tiles");
+    // And a credential is a host's to hold, never a scene's.
+    let e = json(
+        r#"{"scene":0,"ground":{"from":{"catalogue":"world.relief"},
+            "surveyed":[{"from":{"catalogue":"a.survey"},"credential":"not a name"}]}}"#,
+    );
+    assert_eq!(e.path.pointer(), "/ground/surveyed/0/credential");
+}
+
+/// **New content is named before it is read.** A scene that asks for a
+/// model of its own or a cloud of Gaussian splats is told the language has
+/// the kind and this version does not draw it — not that it misspelled
+/// something. The engine work each waits on is named in the design
+/// (`source::LATER_KINDS`).
+#[test]
+fn new_content_is_refused_by_capability_not_as_a_misspelling() {
+    for kind in ["model", "splats"] {
+        let e = json(&format!(
+            r#"{{"scene":0,"layers":[{{"name":"a","kind":"{kind}",
+                "from":{{"url":"https://a.example/a.glb"}}}}]}}"#
+        ));
+        assert_eq!(e.path.pointer(), "/layers/0/kind");
+        assert!(
+            matches!(e.kind, ErrorKind::NotInThisVersion { ref what } if what.contains(kind)),
+            "{e}"
+        );
+    }
+    // One that is neither in the language nor in this version is still a
+    // misspelling, and says the kinds there are.
+    let e = json(r#"{"scene":0,"layers":[{"name":"a","kind":"splat"}]}"#);
+    assert_eq!(e.path.pointer(), "/layers/0/kind");
+}

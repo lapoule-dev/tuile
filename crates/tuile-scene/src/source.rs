@@ -378,12 +378,53 @@ pub(crate) fn check_identifier(name: &str, path: &Path) -> Result<()> {
 #[serde(deny_unknown_fields)]
 pub struct Ground {
     pub from: Provider,
+    /// Reliefs surveyed from the air — a region's heights at a metre or
+    /// less a sample — **laid over** `from`, in order, the first that has
+    /// a tile serving it.
+    ///
+    /// Empty or left out, and nothing is laid: a scene asks for a survey
+    /// or goes without. None is ever laid unasked, because each is read a
+    /// box at a time from a service of its own and the ones that cover a
+    /// place answer many times over for a view that spans it.
+    ///
+    /// A survey is never the ground itself. It has no tile at all below
+    /// the level it begins at — level 12 for most, which is a few hundred
+    /// metres a tile — so a globe whose relief were a survey would have no
+    /// ground to draw anywhere outside its box and nothing coarse to draw
+    /// inside it: black, everywhere. Over the world's relief it is the
+    /// finer ground where it reaches, and the world's where it stops.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surveyed: Vec<Surveyed>,
     /// The name of the credential the host resolves for this source.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
     /// Whose relief, as the picture must credit it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attribution: Option<String>,
+}
+
+/// One surveyed relief laid over the ground ([`Ground::surveyed`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "types", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct Surveyed {
+    pub from: Provider,
+    /// The name of the credential the host resolves for this source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    /// Whose relief, as the picture must credit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<String>,
+}
+
+impl Surveyed {
+    pub(crate) fn check(&self, path: &Path) -> Result<()> {
+        self.from.check(&path.key("from"), Gives::Terrain)?;
+        if let Some(credential) = &self.credential {
+            check_credential(credential, &path.key("credential"))?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) const GROUND_LATER: &[(&str, &str)] = &[
@@ -397,6 +438,10 @@ pub(crate) const GROUND_LATER: &[(&str, &str)] = &[
 impl Ground {
     pub(crate) fn check(&self, path: &Path) -> Result<()> {
         self.from.check(&path.key("from"), Gives::Terrain)?;
+        let at = path.key("surveyed");
+        for (i, survey) in self.surveyed.iter().enumerate() {
+            survey.check(&at.index(i))?;
+        }
         if let Some(credential) = &self.credential {
             check_credential(credential, &path.key("credential"))?;
         }
@@ -668,9 +713,34 @@ pub(crate) fn check_kind(value: &Value, path: &Path) -> Result<()> {
 }
 
 /// Layer kinds of the design that this version does not read.
+///
+/// Two of them are what new content arrives as, and both are named here
+/// rather than left to be read as a misspelling:
+///
+/// - **`model`** — one asset placed in the world, a glTF or a GLB of its
+///   own rather than content inside a tileset's tiles. glTF 2.1 is what
+///   makes it worth having: a model may name **external files**, so one
+///   address brings a whole scene of them, and a node of it may be hidden
+///   or shown. A `model` layer therefore needs `from` (an address or a
+///   catalogue entry), where it stands, how it is turned, and what of it
+///   is drawn — and `visible`, which every layer already has, times it.
+///   What it waits on: an engine that draws an asset outside a tileset's
+///   traversal, and the glTF 2.1 reader.
+/// - **`splats`** — a cloud of Gaussian splats, which is neither a mesh
+///   nor a point cloud: each splat is an oriented ellipsoid with a colour
+///   that changes with the direction it is seen from. A `splats` layer
+///   needs `from`, where it stands, and the two things that decide what it
+///   costs: how many degrees of its spherical harmonics are drawn (0 is a
+///   flat colour, 3 is every one of them, and the difference is most of
+///   the memory) and how much of the cloud is drawn at all. What it waits
+///   on: everything — nothing in this workspace reads or draws a splat
+///   yet.
+///
+/// Both are drawn in the world, so both take the same `visible` as any
+/// layer; neither is a reason for a surface of its own beside `layers`.
 const LATER_KINDS: &[&str] = &[
-    "path", "scatter", "icon", "polygon", "mesh", "column", "arc", "grid", "model", "picture",
-    "card", "sea",
+    "path", "scatter", "icon", "polygon", "mesh", "column", "arc", "grid", "model", "splats",
+    "picture", "card", "sea",
 ];
 
 /// One layer of `layers`.

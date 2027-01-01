@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! An entry read by a connector this application has is drawn by it, with
-//! the credential the entry names; any other connector's entry stays not yet
-//! drawable.
-
-use std::sync::{Arc, Mutex};
+//! How a connector's entries are listed in the menus: waiting for the
+//! credential the entry names, or greyed with the reason they cannot be
+//! drawn. What answers them is the sources' own
+//! ([`tuile_catalogue_sources`]).
 
 use tuile_catalogue::Catalogue;
-use tuile_core::fetch::{Credential, FsFetcher, TileFetcher};
-use tuile_core::raster::ImageryProvider;
-use tuile_planetary::{Sources, TilesetSource};
-use tuile_terrain::{LayerJson, TerrainSource};
 
-use super::{asset_of, layers, tilesets, CatalogueSources, Fetchers, HostToken, Provided};
+use super::{asset_of, layers, tilesets, HostToken, Provided};
 
 const CONNECTOR: &str = tuile_cesium_ion::CONNECTOR;
 
@@ -106,111 +101,4 @@ fn a_connector_entry_is_listed_by_what_it_lacks() {
     );
     assert_eq!(tilesets.len(), 1);
     assert_eq!(tilesets[0].asset, asset_of("t.mesh"));
-}
-
-/// The connector's sources, recording what it is asked.
-struct Recorded {
-    asked: Arc<Mutex<Vec<String>>>,
-}
-
-#[async_trait::async_trait]
-impl Sources for Recorded {
-    async fn terrain(&self, asset: i64) -> Result<(LayerJson, Arc<dyn TerrainSource>), String> {
-        self.asked
-            .lock()
-            .expect("lock")
-            .push(format!("terrain {asset}"));
-        Err("recorded".to_owned())
-    }
-
-    async fn imagery(&self, asset: i64) -> Result<Arc<dyn ImageryProvider>, String> {
-        self.asked
-            .lock()
-            .expect("lock")
-            .push(format!("imagery {asset}"));
-        Err("recorded".to_owned())
-    }
-
-    async fn tileset(&self, asset: i64) -> Result<TilesetSource, String> {
-        self.asked
-            .lock()
-            .expect("lock")
-            .push(format!("tileset {asset}"));
-        Ok(TilesetSource {
-            url: url::Url::parse(&format!("https://t.example.org/{asset}/tileset.json"))
-                .expect("url"),
-            fetcher: Arc::new(FsFetcher),
-            credits: Vec::new(),
-        })
-    }
-}
-
-/// The credential `SERVICE_TOKEN`, and the one connector.
-struct Connected {
-    asked: Arc<Mutex<Vec<String>>>,
-}
-
-impl Fetchers for Connected {
-    fn plain(&self) -> Arc<dyn TileFetcher> {
-        Arc::new(FsFetcher)
-    }
-
-    fn with(&self, _credential: Credential) -> Arc<dyn TileFetcher> {
-        Arc::new(FsFetcher)
-    }
-
-    fn credential(&self, name: &str) -> Option<String> {
-        (name == "SERVICE_TOKEN").then(|| "t0ken".to_owned())
-    }
-
-    fn connector(&self, name: &str, token: String) -> Option<Arc<dyn Sources>> {
-        self.asked
-            .lock()
-            .expect("lock")
-            .push(format!("{name} with {token}"));
-        (name == CONNECTOR).then(|| {
-            Arc::new(Recorded {
-                asked: Arc::clone(&self.asked),
-            }) as Arc<dyn Sources>
-        })
-    }
-}
-
-/// Imagery, terrain and 3D Tiles entries are each asked of the connector,
-/// by the entry's asset, with the value of the credential the entry names;
-/// no host is needed.
-#[test]
-fn a_connector_entry_is_answered_by_its_connector() {
-    let asked = Arc::new(Mutex::new(Vec::new()));
-    let sources = CatalogueSources {
-        simplify: tuile_terrain::Simplification::default(),
-        inner: Err("no host".to_owned()),
-        catalogue: catalogue(),
-        base: None,
-        fetchers: Arc::new(Connected {
-            asked: Arc::clone(&asked),
-        }),
-    };
-    futures_executor::block_on(async {
-        let _ = sources.imagery(asset_of("t.aerial")).await;
-        let _ = sources.terrain(asset_of("t.relief")).await;
-        let tiles = sources.tileset(asset_of("t.mesh")).await.expect("tiles");
-        assert_eq!(tiles.url.path(), "/43/tileset.json");
-    });
-    let with = format!("{CONNECTOR} with t0ken");
-    assert_eq!(
-        *asked.lock().expect("lock"),
-        vec![
-            with.clone(),
-            "imagery 41".to_owned(),
-            with.clone(),
-            "terrain 42".to_owned(),
-            with,
-            "tileset 43".to_owned(),
-        ]
-    );
-    let refused = futures_executor::block_on(sources.imagery(asset_of("t.elsewhere")))
-        .err()
-        .expect("refused");
-    assert!(refused.contains("not yet drawable"), "{refused}");
 }

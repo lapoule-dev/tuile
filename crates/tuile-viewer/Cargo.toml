@@ -35,6 +35,8 @@ tuile-overlay = { version = "0.22.0", path = "../tuile-overlay" }
 tuile-planetary = { version = "0.22.0", path = "../tuile-planetary" }
 # A catalogue of map sources, listed beside the host's layers (`catalogue`).
 tuile-catalogue = { version = "0.22.0", path = "../tuile-catalogue" }
+# Those entries as a globe's sources, shared with every other host.
+tuile-catalogue-sources = { version = "0.22.0", path = "../tuile-catalogue-sources" }
 tuile-sea = { version = "0.22.0", path = "../tuile-sea" }
 # The scene language (`scene`): a document read, compiled and handed to the
 # viewer's own settings. Wasm-clean, no renderer.

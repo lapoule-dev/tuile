@@ -84,6 +84,10 @@ pub struct SceneSources {
     pub terrain: Option<SceneSource>,
     /// The imagery: an asset, a template of tiles, or a catalogue entry.
     pub imagery: Option<SceneSource>,
+    /// The reliefs surveyed from the air, laid over `terrain` in order
+    /// ([`tuile_scene::source::Ground::surveyed`]): empty where the scene
+    /// asks for none, which is how a scene comes.
+    pub surveys: Vec<SceneSource>,
     pub tileset: Option<SceneTileset>,
 }
 
@@ -617,6 +621,18 @@ impl SceneSources {
                 .transpose()?,
             ..Self::default()
         };
+        for (i, survey) in document
+            .ground
+            .as_ref()
+            .map(|ground| ground.surveyed.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+        {
+            let at = format!("/ground/surveyed/{i}");
+            spoken_for(&survey.credential, &survey.attribution, &at)?;
+            sources.surveys.push(relief(&survey.from, &at)?);
+        }
         for (i, layer) in document.layers.iter().flatten().enumerate() {
             sources.add(layer, &format!("/layers/{i}"))?;
         }

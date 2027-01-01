@@ -10708,6 +10708,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tuile-bing",
+ "tuile-catalogue",
+ "tuile-catalogue-sources",
  "tuile-cesium-ion",
  "tuile-core",
  "tuile-film",
@@ -10914,6 +10916,24 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "tuile-core",
  "tuile-geoid",
+ "url",
+]
+
+[[package]]
+name = "tuile-catalogue-sources"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "image",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tuile-catalogue",
+ "tuile-cesium-ion",
+ "tuile-core",
+ "tuile-planetary",
+ "tuile-terrain",
  "url",
 ]
 
@@ -11181,6 +11201,7 @@ dependencies = [
  "tuile-atmosphere",
  "tuile-bake",
  "tuile-catalogue",
+ "tuile-catalogue-sources",
  "tuile-cesium-ion",
  "tuile-core",
  "tuile-extension",
@@ -12044,6 +12065,7 @@ dependencies = [
  "tuile-atmosphere",
  "tuile-camera",
  "tuile-catalogue",
+ "tuile-catalogue-sources",
  "tuile-cesium-ion",
  "tuile-core",
  "tuile-extension",

@@ -74,6 +74,8 @@ ground:                               # the host's own relief when left out
   from: { url: "https://tiles.example/terrain/layer.json" }   # or { catalogue: <id> }
   credential: TERRAIN_KEY             # a name the host resolves, never a value
   attribution: "Example relief"
+  surveyed:                           # reliefs surveyed from the air, laid over
+    - from: { catalogue: lidar.hd }   # `from`, in order. Empty: none is laid.
 layers:                               # the host's own pictures when there is no imagery layer
   - name: aerial
     kind: imagery
@@ -283,6 +285,58 @@ heights in metres above the ellipsoid, every number `f64`. Instants are
 RFC 3339 with their zone, compiled to Unix seconds (UTC). Headings run
 clockwise from true north; the pitch is the angle of the line of sight below
 the horizon.
+
+## Content the language has and this version does not draw
+
+A scene that asks for something the design has is told so, with the kind
+named, rather than being told it misspelled a word. Two matter now:
+
+```yaml
+layers:
+  - { name: statue, kind: model,  from: { url: "https://a.example/statue.glb" } }
+  - { name: square, kind: splats, from: { url: "https://a.example/square.spz" } }
+```
+
+- **`model`** — one asset placed in the world, rather than content inside
+  a tileset's tiles. glTF 2.1 is what makes it worth having: a model may
+  name **external files**, so one address brings a whole scene of them,
+  and a node of it may be hidden or shown. It needs `from`, where it
+  stands, how it is turned, and what of it is drawn. It waits on an engine
+  that draws an asset outside a tileset's traversal, and on the glTF 2.1
+  reader.
+- **`splats`** — a cloud of Gaussian splats: not a mesh and not a point
+  cloud, each splat an oriented ellipsoid whose colour changes with the
+  direction it is seen from. It needs `from`, where it stands, and the two
+  things that decide what it costs — how many degrees of its spherical
+  harmonics are drawn, and how much of the cloud is drawn at all. It waits
+  on everything: nothing here reads or draws a splat yet.
+
+Both are drawn in the world, so both take the same `visible` as any layer:
+`always`, from an instant, or from when a timed line comes near. Neither
+is a reason for a surface of its own beside `layers`.
+
+## A survey is laid over the ground, never the ground
+
+A **surveyed relief** — a region's heights at a metre or less a sample — is
+named under `ground.surveyed`, a list, and is laid over `ground.from` in
+the order given: the finer ground where each reaches, the ground's where
+it stops.
+
+It is never the ground itself. A survey has no tile at all below the level
+it begins at — level 12 for most, a few hundred metres a tile — so a globe
+whose relief were a survey would have nothing coarse to draw anywhere
+outside its box and nothing coarse inside it either: black, everywhere.
+Named as `ground.from`, it is refused, and the refusal says where to name
+it.
+
+**Nothing is laid unasked**: a scene that says nothing lays none. Each
+survey is read a box at a time from a service of its own, and the ones
+that cover a place answer many times over for a view that spans it — over
+one mountain valley, two of them answered 972 times with a refusal. A
+scene asks for the surveys it wants, or goes without.
+
+A survey that cannot be read is left out with a warning and the ground
+under it is drawn: a service that is down costs detail, never the ground.
 
 ## Curves built from curves
 

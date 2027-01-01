@@ -991,6 +991,13 @@
         },
         "from": {
           "$ref": "#/definitions/Provider"
+        },
+        "surveyed": {
+          "description": "Reliefs surveyed from the air — a region's heights at a metre or\nless a sample — **laid over** `from`, in order, the first that has\na tile serving it.\n\nEmpty or left out, and nothing is laid: a scene asks for a survey\nor goes without. None is ever laid unasked, because each is read a\nbox at a time from a service of its own and the ones that cover a\nplace answer many times over for a view that spans it.\n\nA survey is never the ground itself. It has no tile at all below\nthe level it begins at — level 12 for most, which is a few hundred\nmetres a tile — so a globe whose relief were a survey would have no\nground to draw anywhere outside its box and nothing coarse to draw\ninside it: black, everywhere. Over the world's relief it is the\nfiner ground where it reaches, and the world's where it stops.",
+          "items": {
+            "$ref": "#/definitions/Surveyed"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -2480,6 +2487,27 @@
         }
       ],
       "description": "The Sun: real, off, or set by hand."
+    },
+    "Surveyed": {
+      "additionalProperties": false,
+      "description": "One surveyed relief laid over the ground ([`Ground::surveyed`]).",
+      "properties": {
+        "attribution": {
+          "description": "Whose relief, as the picture must credit it.",
+          "type": "string"
+        },
+        "credential": {
+          "description": "The name of the credential the host resolves for this source.",
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/definitions/Provider"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
     },
     "Switch": {
       "description": "`on` or `off`. Written as the words: the profile reads `on` and `off`\nas strings, never as booleans.",

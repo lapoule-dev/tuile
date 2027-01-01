@@ -1,0 +1,38 @@
+[package]
+name = "tuile-catalogue-sources"
+description = "A catalogue's entries as a globe's sources: surveyed relief and part-of-the-world imagery, read from the services the catalogue names, for every host that draws a globe"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+# The catalogue read as data: the entries this crate answers for.
+tuile-catalogue = { version = "0.22.0", path = "../tuile-catalogue" }
+tuile-core = { version = "0.22.0", path = "../tuile-core" }
+# `Sources`, the trait every host asks a globe's sources through.
+tuile-planetary = { version = "0.22.0", path = "../tuile-planetary" }
+# The relief readers: a quantized mesh, elevation tiles, a survey.
+tuile-terrain = { version = "0.22.0", path = "../tuile-terrain" }
+# The connector of the asset service: a catalogue entry naming it is read by
+# it, on every target.
+tuile-cesium-ion = { version = "0.22.0", path = "../tuile-cesium-ion" }
+url = { workspace = true }
+# `sync` for the cell a survey's vertical model is made in once, on the
+# first tile asked: on every target, the browser's worker included.
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+# The pictures a test server answers with, and the one a relief is read from.
+image = { workspace = true }
+# A test drives one await to its end without a runtime.
+futures-executor = { workspace = true }
+serde_json = { workspace = true }
+# A grid of relief files a test writes and reads back.
+tempfile = { workspace = true }
