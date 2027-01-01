@@ -219,7 +219,7 @@ impl Errors {
         let last = grid.steps() as u32;
         let mut errors = Self {
             side: grid.side,
-            at: vec![0.0f32; grid.side * grid.side],
+            at: border_set_apart(grid.side),
         };
         // Deepest first, so a parent sees its children settled — and both
         // halves of every diamond are in the same pass.
@@ -261,7 +261,7 @@ impl Errors {
         let last = grid.steps() as u32;
         let mut errors = Self {
             side: grid.side,
-            at: vec![0.0f32; grid.side * grid.side],
+            at: border_set_apart(grid.side),
         };
         for level in hierarchy(last).iter().rev() {
             for &(a, b, c) in level {
@@ -393,6 +393,44 @@ fn middle(a: Point, b: Point) -> Point {
 /// the thing that has to be true.
 fn is_leaf(a: Point, b: Point) -> bool {
     a.0.abs_diff(b.0) <= 1 && a.1.abs_diff(b.1) <= 1
+}
+
+/// The error every point starts at: nought inside, **infinite along the
+/// grid's own border**.
+///
+/// # Why a tile's border is not the tile's to simplify
+///
+/// Two neighbours of the same level meet along it, each cut from its own
+/// heights, and a vertex one of them drops is a vertex the other keeps:
+/// the two edges stop describing the same line and the ground opens along
+/// it. Nothing downstream closes that — a dropped vertex has nothing on
+/// the other side to weld to — so the only fix is not to drop it.
+///
+/// # Why it is done here and not in the walk
+///
+/// The walk's one rule is "cut while the error at the middle is over the
+/// tolerance", over errors that never fall as the hierarchy rises. That
+/// monotonicity is what keeps a vertex from hanging on a neighbouring
+/// triangle's side inside the tile: a triangle whose neighbour across a
+/// leg cut further would have cut too. A forced split bolted onto the walk
+/// breaks it and opens T-junctions in the interior — which is a crack just
+/// the same, a few metres further in.
+///
+/// Infinity at the border keeps the rule and reaches the same end: the
+/// value rises through every triangle with an edge on the border, so that
+/// band alone is cut to the grid's own resolution, while a triangle with
+/// no border point beneath it keeps its measured error and is coarsened as
+/// freely as ever. The band is one triangle deep a level, so it costs
+/// O(side) triangles, not O(side²).
+fn border_set_apart(side: usize) -> Vec<f32> {
+    let mut at = vec![0.0f32; side * side];
+    let last = side - 1;
+    for along in 0..side {
+        for (x, y) in [(along, 0), (along, last), (0, along), (last, along)] {
+            at[y * side + x] = f32::INFINITY;
+        }
+    }
+    at
 }
 
 /// A mesh under construction, each grid point given an index once.
@@ -715,19 +753,38 @@ mod tests {
         assert_eq!(Grid::new(33, &holed).err(), Some(NotAGrid::HasAHole));
     }
 
-    /// **Ground that does not bend is two triangles**, whatever the grid
-    /// under it: the whole point of the exercise, at its simplest.
+    /// **Ground that does not bend is its border and nothing else**: the
+    /// interior collapses to as few triangles as the rim can be closed
+    /// with, whatever the grid under it.
+    ///
+    /// Two triangles is what it would be if a tile's border were the
+    /// tile's to simplify, and it is not ([`border_set_apart`]). What is
+    /// left to assert is that the count is *linear* in the side rather
+    /// than quadratic — the interior gone, the rim kept — and that the
+    /// surface is still the plane it was.
     #[test]
-    fn ground_that_does_not_bend_is_two_triangles() {
+    fn ground_that_does_not_bend_is_its_border_and_nothing_else() {
         for side in [5usize, 33, 257] {
             let heights = heights_of(side, |x, y| 10.0 + 0.5 * x as f32 - 0.25 * y as f32);
             let grid = Grid::new(side, &heights).expect("a grid");
             let tin = Errors::of(&grid).mesh(0.01);
-            assert_eq!(
-                tin.triangle_count(),
-                2,
-                "a plane over {side} points a side is two triangles"
+            let full = 2 * (side - 1) * (side - 1);
+            assert!(
+                tin.triangle_count() <= 24 * (side - 1),
+                "a plane over {side} points a side is {} triangles, not the rim",
+                tin.triangle_count()
             );
+            // The rim is linear and the grid quadratic, so what the cut
+            // saves grows with the side: at 33 points the rim is still a
+            // fifth of the grid, at 257 a fortieth. The tile a survey
+            // actually lays is the latter.
+            if side == 257 {
+                assert!(
+                    tin.triangle_count() < full / 32,
+                    "a plane over {side} points a side kept {} of {full}",
+                    tin.triangle_count()
+                );
+            }
             assert!(worst_error(&grid, &tin) < 0.001);
         }
     }
@@ -918,7 +975,9 @@ mod tests {
     /// such ground was once read as a result: noise one sample wide held
     /// the mesh at the full grid whatever tolerance was asked, and that was
     /// taken for a plateau in the algorithm. Smooth ground at the same size
-    /// cuts by a factor of hundreds.
+    /// cuts by a factor of sixteen — hundreds before a tile's border was
+    /// set apart from its interior, and the border is now most of what a
+    /// smooth tile keeps ([`border_set_apart`]).
     #[test]
     fn noise_a_sample_wide_cannot_be_simplified_and_smooth_ground_can() {
         let side = 129;
@@ -934,7 +993,7 @@ mod tests {
         let grid = Grid::new(side, &smooth).expect("a grid");
         let cut = Errors::of(&grid).triangles_at(20.0);
         assert!(
-            cut < full / 100,
+            cut < full / 16,
             "smooth ground at the same size cuts far below it: {cut} of {full}"
         );
     }
@@ -983,6 +1042,52 @@ mod tests {
                 "{steps} steps asked for {side}"
             );
         }
+    }
+
+    /// **A tile's border is never cut, however coarse the tolerance** — so
+    /// two neighbours of the same level, each cut from its own heights,
+    /// still describe their shared edge with the same points.
+    ///
+    /// The ground opening along a tile edge is the fault this guards, and
+    /// nothing downstream can close it: a vertex one side dropped has
+    /// nothing on the other to weld to.
+    #[test]
+    fn a_tiles_border_is_kept_whole_at_every_tolerance() {
+        let side = 33usize;
+        // Ground that wants simplifying almost everywhere: flat but for one
+        // bump well inside, so a coarse tolerance would drop nearly every
+        // point if it were allowed to.
+        let mut heights = vec![0.0f32; side * side];
+        heights[17 * side + 17] = 40.0;
+        let grid = Grid::new(side, &heights).expect("a grid");
+        let errors = Errors::of(&grid);
+        let last = side as u32 - 1;
+        for tolerance in [0.0, 0.5, 5.0, 1.0e6] {
+            let tin = errors.mesh(tolerance);
+            let kept: std::collections::HashSet<Point> = tin.points.iter().copied().collect();
+            for at in 0..=last {
+                for point in [(at, 0), (at, last), (0, at), (last, at)] {
+                    assert!(
+                        kept.contains(&point),
+                        "tolerance {tolerance}: the border lost {point:?}"
+                    );
+                }
+            }
+            // And the interior is still cut: a tolerance that coarse keeps
+            // nowhere near the whole grid.
+            assert!(
+                tin.points.len() < side * side,
+                "tolerance {tolerance} cut nothing at all"
+            );
+        }
+        // The floor the border sets, and the ceiling a full grid is.
+        let coarse = errors.mesh(1.0e6);
+        assert!(
+            coarse.triangles.len() > 4 * (side - 1),
+            "a kept border is triangles: {}",
+            coarse.triangles.len()
+        );
+        assert!(coarse.triangles.len() < 2 * (side - 1) * (side - 1));
     }
 
     /// **The default states the tile at its own error, measured**, and off
