@@ -13,7 +13,7 @@ use tuile_bench_run::check::{ANOMALIES_TOPIC, SUMMARY as CHECK_SUMMARY};
 use tuile_bench_run::runner::{self, Engine, RunOptions, MANIFEST, REQUESTS_TOPIC};
 use tuile_bench_run::video::VIDEO_TOPIC;
 use tuile_bench_run::{session, Encoder};
-use tuile_raster_bake::corridor::{digest_of, write_archive, Bounds, Layer, Role};
+use tuile_raster_bake::corridor::{digest_of, write_archive, Bounds, Layer, Role, Tiles};
 use tuile_terrain::{GeoRect, HeightfieldSource, Heights, TileCoord};
 
 const BOUNDS: Bounds = Bounds {
@@ -91,8 +91,10 @@ fn corridor(root: &Path) -> (PathBuf, String, String) {
             min_level: min,
             max_level: max,
             bounds: bounds.unwrap_or(BOUNDS),
-            archive: format!("{stem}.pmtiles"),
-            sha256: String::new(),
+            tiles: Tiles::Archive {
+                file: format!("{stem}.pmtiles"),
+                sha256: String::new(),
+            },
         };
         let mut held = Vec::new();
         match role {
@@ -115,7 +117,7 @@ fn corridor(root: &Path) -> (PathBuf, String, String) {
                 }
             }
         }
-        let path = staging.join(&layer.archive);
+        let path = staging.join(layer.tiles.archive().unwrap_or_default());
         write_archive(&path, role, stem, held).expect("an archive");
         let sha = hex(&Sha256::digest(std::fs::read(&path).expect("archive")));
         text.push_str(&format!(
@@ -131,7 +133,7 @@ fn corridor(root: &Path) -> (PathBuf, String, String) {
         }
         text.push_str(&format!(
             "archive = {:?}\nsha256 = {sha:?}\n",
-            layer.archive
+            layer.tiles.archive().unwrap_or_default()
         ));
     }
     let digest = digest_of(text.as_bytes());

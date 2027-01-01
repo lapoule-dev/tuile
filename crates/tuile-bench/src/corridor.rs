@@ -51,13 +51,17 @@ enum Source {
 /// A layer read from a tile service. The credential, when the layer names
 /// one, is read once from the environment and lives only here: it is in no
 /// record, no log and no manifest.
+/// A tile as a service answered it: its bytes, and what the service says it
+/// is; `None` where the service does not have it.
+type Answered = Option<(Bytes, String)>;
+
 struct Service {
     address: String,
     header: Option<(String, String)>,
     http: reqwest::Client,
     /// What has been answered already. A tile is asked of the service once in
     /// a run, however many drapes and frames want it.
-    answered: tokio::sync::Mutex<HashMap<(u32, u64, u64), Option<(Bytes, String)>>>,
+    answered: tokio::sync::Mutex<HashMap<(u32, u64, u64), Answered>>,
 }
 
 impl Service {
@@ -101,7 +105,7 @@ impl Service {
 
     /// The tile, and what the service says it is; `None` when the service
     /// does not have it. Asked of the service once in a run.
-    async fn tile(&self, level: u32, x: u64, y: u64) -> Option<(Bytes, String)> {
+    async fn tile(&self, level: u32, x: u64, y: u64) -> Answered {
         let mut answered = self.answered.lock().await;
         if let Some(held) = answered.get(&(level, x, y)) {
             return held.clone();
