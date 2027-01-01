@@ -24,7 +24,7 @@
 use leptos::prelude::*;
 use tuile_bench_history::wire::{LatestRun, LatestRuns};
 
-use crate::words;
+use tuile_bench_history::words;
 
 /// The headline figure: holes, in screen-seconds. First of [`FIGURES`] because
 /// it is what the bench exists to find (`docs/23-flight-bench.md` §3.7).
@@ -62,13 +62,13 @@ pub fn verdict(run: &LatestRun) -> Verdict {
             word: "counted",
             detail: format!(
                 "one check could not run: {}",
-                crate::words::reasons(&run.unevaluated)
+                tuile_bench_history::words::reasons(&run.unevaluated)
             ),
             class: "partial",
         },
         (false, true, false) => Verdict {
             word: "not judged",
-            detail: crate::words::reasons(&run.unevaluated),
+            detail: tuile_bench_history::words::reasons(&run.unevaluated),
             class: "unjudged",
         },
         (false, true, true) => Verdict {
@@ -83,14 +83,14 @@ pub fn verdict(run: &LatestRun) -> Verdict {
             word: "not counted",
             detail: format!(
                 "{}; and one check could not run: {}",
-                crate::words::reasons(&run.reasons),
-                crate::words::reasons(&run.unevaluated)
+                tuile_bench_history::words::reasons(&run.reasons),
+                tuile_bench_history::words::reasons(&run.unevaluated)
             ),
             class: "invalid",
         },
         (false, false, true) => Verdict {
             word: "not counted",
-            detail: crate::words::reasons(&run.reasons),
+            detail: tuile_bench_history::words::reasons(&run.reasons),
             class: "invalid",
         },
     }
@@ -117,7 +117,8 @@ pub fn Row(run: LatestRun, scale: Option<f64>, open: Callback<LatestRun>) -> imp
     let verdict = verdict(&run);
     let headline = run.figures.get(HEADLINE).copied().flatten();
     // What the figure says, in a sentence. Not a term and a float.
-    let said = words::figure(HEADLINE, headline);
+    let ran = run.measured.get(HEADLINE).copied().unwrap_or(false);
+    let said = words::figure(HEADLINE, headline, ran);
 
     // The bar is of the headline figure against the worst on the page. It is
     // not a strip: a strip is the run's frames and costs a read of its chunks,
@@ -145,7 +146,7 @@ pub fn Row(run: LatestRun, scale: Option<f64>, open: Callback<LatestRun>) -> imp
         .frames
         .map_or_else(String::new, |n| format!("{n} frames"));
     let title = words::title(&run);
-    let unmeasured = headline.is_none();
+    let unmeasured = !ran;
 
     view! {
         <li class=format!("row {}", verdict.class)>

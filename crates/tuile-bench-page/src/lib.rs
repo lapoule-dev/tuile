@@ -26,8 +26,8 @@
 
 mod app;
 mod home;
+mod picture;
 mod strips;
-mod words;
 
 use wasm_bindgen::prelude::wasm_bindgen;
 

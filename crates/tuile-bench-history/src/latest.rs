@@ -204,6 +204,10 @@ fn row(listed: &Listed, flight: &FlightKey) -> LatestRun {
         path: entry.path,
         valid: entry.valid,
         reasons: entry.reasons,
+        measured: crate::compare::FIGURES
+            .iter()
+            .map(|figure| entry.checked && !entry.unevaluated.iter().any(|u| u == figure.id))
+            .collect(),
         unevaluated: entry.unevaluated,
         checked: entry.checked,
         gpu_class: entry.gpu_class,
