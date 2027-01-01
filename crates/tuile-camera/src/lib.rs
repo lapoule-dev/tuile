@@ -5,6 +5,7 @@
 
 pub mod forecast;
 pub mod inertia;
+pub mod optics;
 pub mod path;
 pub mod predict;
 
@@ -173,6 +174,30 @@ impl GlobeCamera {
         let straight_down = pitch > 0.0 && direction.cross(up).length_squared() < 1e-12;
         let hint = if straight_down { horizontal } else { up };
         Self::from_dir(position, direction, hint, fovy)
+    }
+
+    /// **L-1** — this camera's focal length, in millimetres on the 35 mm
+    /// still frame (`docs/24-camera-lens.md`).
+    ///
+    /// There is no focal length stored beside `fovy`: a focal length and a
+    /// field of view are one quantity in two units, and this is the
+    /// conversion. Read it on another frame with
+    /// [`crate::optics::focal_mm_of_fovy`].
+    pub fn focal_mm(&self) -> f64 {
+        crate::optics::focal_mm(self.fovy)
+    }
+
+    /// The same camera at `focal_mm` millimetres on the 35 mm still frame:
+    /// the pose is untouched, the field of view follows the focal length
+    /// (L-1), clamped to [`crate::optics::MIN_FOCAL_MM`] …
+    /// [`crate::optics::MAX_FOCAL_MM`].
+    ///
+    /// Everything downstream — the screen-space error, the frustum, the
+    /// projection a renderer draws with — follows from `fovy`, so a focal
+    /// change needs nothing else propagated (L-2).
+    pub fn with_focal_mm(mut self, focal_mm: f64) -> Self {
+        self.fovy = crate::optics::fovy_of_focal_mm(focal_mm, crate::optics::Frame::STILL_35MM);
+        self
     }
 
     pub fn right(&self) -> DVec3 {
