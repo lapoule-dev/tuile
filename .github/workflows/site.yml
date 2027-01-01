@@ -18,6 +18,7 @@ on:
       - Cargo.toml
       - crates/**/Cargo.toml
       - docs/25-scene-support.md
+      - docs/03-roadmap.md
       - crates/tuile-scene/tests/examples/walk.yaml
       - .github/workflows/site.yml
   pull_request:
@@ -26,6 +27,7 @@ on:
       - Cargo.toml
       - crates/**/Cargo.toml
       - docs/25-scene-support.md
+      - docs/03-roadmap.md
       - crates/tuile-scene/tests/examples/walk.yaml
       - .github/workflows/site.yml
 

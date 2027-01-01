@@ -3,7 +3,25 @@ name: CI
 on:
   push:
     branches: [main]
+  # A pull request that touches only these three directories cannot change
+  # what this workflow builds: nothing under `crates/` reads them, and the
+  # site has its own workflow. Everything else runs the whole thing, new
+  # directories included — the list says what is PROVEN harmless, so anything
+  # unlisted is tested rather than assumed safe.
+  #
+  # `docs/**` is NOT here and must not be: `tuile-atmosphere` compiles
+  # `docs/19-sky-atmosphere.md` into its tuning, and a `tuile-viewer` test
+  # fails when `docs/25-scene-support.md` disagrees with what the players
+  # draw. Nor is any `*.md` pattern: 44 crates compile their own README into
+  # their rustdoc, which the `static` job builds with `-D warnings`.
+  #
+  # A push to `main` has no filter at all. The proof of what is merged is
+  # whole, whatever the change looked like.
   pull_request:
+    paths-ignore:
+      - site/**
+      - reports/**
+      - videos/**
 
 # A new push to a pull request supersedes the run of the previous one: that
 # run is cancelled rather than left holding runners. Runs on main share ONE
