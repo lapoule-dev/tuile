@@ -106,6 +106,12 @@ fn unit(h: u64) -> f64 {
     ((h >> 11) as f64 + 0.5) / (1u64 << 53) as f64
 }
 
+/// What a scenario that states no profile answers at once: nothing of the
+/// link is shaped, so the only bound left is how many requests the server
+/// takes together. The viewer's own in-flight quota is what bounds such a
+/// run.
+const DEFAULT_CONCURRENCY: usize = 128;
+
 /// Streams of draws that share a seed and a key and must not agree.
 const STREAM_LATENCY_A: u64 = 1;
 const STREAM_LATENCY_B: u64 = 2;
@@ -127,8 +133,16 @@ impl Profile {
 
     /// Reads the profile of a scenario file (its `[network]` table), or of a
     /// file that is only such a table.
+    ///
+    /// A scenario file that states no `[network]` adds nothing to the link
+    /// (§3.8: "with neither it adds nothing"). It is told from a file that is
+    /// only a profile by its `[scenario]` table: without that, the file's own
+    /// values are the profile, and a missing field is an error.
     pub fn parse(text: &str) -> Result<Self, String> {
         let table: toml::Table = toml::from_str(text).map_err(|e| format!("network: {e}"))?;
+        if !table.contains_key("network") && table.contains_key("scenario") {
+            return Ok(Self::unshaped(0, DEFAULT_CONCURRENCY));
+        }
         let value = match table.get("network") {
             Some(network) => network.clone(),
             None => toml::Value::Table(table),
@@ -323,6 +337,36 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scenario_with_no_network_table_adds_nothing_to_the_link() {
+        // The flight's own tables are not a profile: before this, a scenario
+        // without `[network]` was read as one and a run was refused for an
+        // "unknown field `follow`" — which is how the bench's first run on a
+        // job failed.
+        let profile = Profile::parse(
+            r#"
+[scenario]
+name = "x"
+corridor = "c"
+
+[follow]
+lead_s = 2.0
+"#,
+        )
+        .expect("a scenario that states no profile runs unshaped");
+        assert_eq!(profile.name, "unshaped");
+        assert_eq!(profile.latency_ms, None);
+        assert_eq!(profile.bandwidth_mbps, None);
+        assert_eq!(profile.loss, 0.0);
+    }
+
+    #[test]
+    fn a_file_that_is_only_a_profile_still_states_every_field() {
+        // Not a scenario: its own values are the profile, and a missing one
+        // is an error rather than an unshaped run.
+        assert!(Profile::parse("concurrency = 4\n").is_err());
+    }
 
     const SCENARIO: &str = r#"
 [scenario]

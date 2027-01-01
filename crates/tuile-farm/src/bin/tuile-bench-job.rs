@@ -187,16 +187,31 @@ impl Settings {
 /// The key a finished session is stored under (§3.2), from the key the runner
 /// wrote it by: the half and the relief come first, so that a lister walks
 /// halves, then reliefs, then scenarios, and never compares across a half.
+/// The runner names the run — `runs/<scenario>/<digest>/<version>/<run-id>`
+/// — and its session is `session.mcap` under it; it prints the run, not the
+/// file. Both are accepted here, because one line of its output is what this
+/// reads.
 fn stored_key(half: &str, variant: &str, runner_key: &str) -> Result<String, String> {
     let rest = runner_key
         .strip_prefix("runs/")
         .ok_or_else(|| format!("the runner's key does not start with runs/: {runner_key}"))?;
-    if !rest.ends_with("/session.mcap") {
+    let run = rest.strip_suffix("/session.mcap").unwrap_or(rest);
+    if run.is_empty() || run.ends_with('/') || run.split('/').count() < 4 {
         return Err(format!(
-            "the runner's key does not end with a session: {runner_key}"
+            "the runner's key is not a run: {runner_key} \
+             (runs/<scenario>/<digest>/<engine-version>/<run-id>)"
         ));
     }
-    Ok(format!("runs/{half}/{variant}/{rest}"))
+    Ok(format!("runs/{half}/{variant}/{run}/session.mcap"))
+}
+
+/// The session the runner wrote, under the store it was given, from the same
+/// one line.
+fn session_path(store: &Path, runner_key: &str) -> PathBuf {
+    match runner_key.strip_suffix("/session.mcap") {
+        Some(_) => store.join(runner_key),
+        None => store.join(runner_key).join("session.mcap"),
+    }
 }
 
 /// Brings `<kind>/<spec>/` down from the store into `<work>/<kind>/<spec>/`,
@@ -269,7 +284,7 @@ async fn bench() -> Result<String, String> {
     let corridor = stage(&store, &work, "corridors", &settings.corridor).await?;
     let local_store = work.join("store");
     let key = fly(&settings, &scenario, &corridor, &local_store)?;
-    let session = local_store.join(&key);
+    let session = session_path(&local_store, &key);
     let stored = stored_key(&settings.half, &settings.variant, &key)?;
     let bytes = store
         .put(&session, &stored)
@@ -328,8 +343,31 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_is_not_a_stored_session_is_refused() {
-        assert!(stored_key("viewer", "ground", "runs/a/b/c/d").is_err());
+    fn the_run_the_runner_prints_is_where_its_session_is_read_and_stored() {
+        // The runner prints the run, not the file under it: that one line is
+        // what names both (the bench's first run on a job was thrown away
+        // here, for wanting the file's name).
+        let run = "runs/pyrenees-low-ground/4b956cc2a761cc12/v0.22.0-7a331841fb41/20270101T141621Z-r1-502bf7";
+        assert_eq!(
+            stored_key("viewer", "ground", run),
+            Ok(format!(
+                "runs/viewer/ground/{}/session.mcap",
+                &run["runs/".len()..]
+            ))
+        );
+        assert_eq!(
+            session_path(Path::new("/work/store"), run),
+            PathBuf::from(format!("/work/store/{run}/session.mcap"))
+        );
+        assert_eq!(
+            session_path(Path::new("/work/store"), &format!("{run}/session.mcap")),
+            PathBuf::from(format!("/work/store/{run}/session.mcap"))
+        );
+    }
+
+    #[test]
+    fn a_key_that_is_not_a_run_is_refused() {
+        assert!(stored_key("viewer", "ground", "runs/a/b/c").is_err());
         assert!(stored_key("viewer", "ground", "work/session.mcap").is_err());
     }
 
