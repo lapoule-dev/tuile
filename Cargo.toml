@@ -65,7 +65,6 @@ members = [
     "crates/tuile-usd",
     "crates/tuile-web",
     "crates/tuile-text",
-    "crates/tuile-ui",
     "crates/tuile-wgpu",
     "examples/bevy-viewer",
     "examples/catalog-proxy",
@@ -217,7 +216,7 @@ criterion = { version = "0.7", default-features = false, features = ["cargo_benc
 # (https://github.com/lapoule-dev/tuile-viewer), at one revision: the flight
 # bench (`tuile-bench-run`) is its only user here. Moved by
 # `.github/workflows/viewer-updated.yml` when the viewer changes, or by hand.
-tuile-viewer = { git = "https://github.com/lapoule-dev/tuile-viewer", rev = "74d269a8a54a3d19583e762106c702d9e0e900a6", default-features = false }
+tuile-viewer = { git = "https://github.com/lapoule-dev/tuile-viewer", rev = "71690b9603c38e7a788abe6f675312b28857e354", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -343,7 +342,7 @@ tuile-storage-foyer = { path = "crates/tuile-storage-foyer" }
 tuile-tape = { path = "crates/tuile-tape" }
 tuile-telemetry = { path = "crates/tuile-telemetry" }
 tuile-terrain = { path = "crates/tuile-terrain" }
-tuile-ui = { path = "crates/tuile-ui" }
+tuile-text = { path = "crates/tuile-text" }
 tuile-web = { path = "crates/tuile-web" }
 tuile-wgpu = { path = "crates/tuile-wgpu" }
 

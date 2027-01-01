@@ -404,7 +404,6 @@ jobs:
           -p tuile-scene-web
           -p tuile-film-gpu
           -p tuile-film-render
-          -p tuile-ui
           -p tuile-text
           -p tuile-film
           -p tuile-pack

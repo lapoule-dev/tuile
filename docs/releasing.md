@@ -230,7 +230,7 @@ tuile-core, tuile-extension
 tuile-atmosphere, tuile-bing, tuile-terrain, tuile-pack, tuile-metrics,
   tuile-camera, tuile-tile-server, tuile-storage-foyer, tuile-catalogue
 tuile-datasets, tuile-server
-tuile-planetary, tuile-tape, tuile-farm, tuile-ui, tuile-wgpu, tuile-telemetry
+tuile-planetary, tuile-tape, tuile-farm, tuile-wgpu, tuile-telemetry
 tuile-cesium-ion, tuile-usd
 tuile-native-fetchers, tuile-web, tuile-film, tuile-repository
 tuile-bake, tuile-film-gpu, tuile-bevy

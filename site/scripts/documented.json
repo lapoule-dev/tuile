@@ -33,7 +33,6 @@
     "Globe and rendering": [
       "tuile-planetary",
       "tuile-camera",
-      "tuile-ui",
       "tuile-text",
       "tuile-atmosphere",
       "tuile-sea",
