@@ -39,10 +39,23 @@ impl Default for Caching {
     }
 }
 
+impl Caching {
+    fn tile(&self) -> String {
+        format!(
+            "public, max-age={}, stale-while-revalidate={}",
+            self.max_age.as_secs(),
+            self.stale.as_secs()
+        )
+    }
+
+    fn absent(&self) -> String {
+        format!("public, max-age={}", self.absent_max_age.as_secs())
+    }
+}
+
 /// The store, and what its answers say about caching them.
 pub struct Serving {
     service: Arc<TileService>,
-    #[allow(dead_code)]
     caching: Caching,
 }
 
@@ -69,7 +82,9 @@ impl Serving {
     }
 }
 
-/// The routes.
+/// The routes. `healthz` is first on purpose: it answers without touching
+/// the state's store, so a replica that cannot reach the bucket is still the
+/// one to ask why.
 pub fn router(serving: Arc<Serving>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
@@ -78,12 +93,14 @@ pub fn router(serving: Arc<Serving>) -> Router {
         .with_state(serving)
 }
 
+/// Alive. Nothing is read, so this answers while the store is unreachable —
+/// which is exactly when somebody is asking.
 async fn healthz() -> Response {
-    (StatusCode::OK, "ok\n").into_response()
+    (StatusCode::OK, [no_store()], "ok\n").into_response()
 }
 
 async fn layers(State(serving): State<Arc<Serving>>) -> Response {
-    (StatusCode::OK, Json(serving.layers())).into_response()
+    (StatusCode::OK, [no_store()], Json(serving.layers())).into_response()
 }
 
 async fn tile(
@@ -111,7 +128,14 @@ async fn tile(
         }
     };
     let Some(found) = found else {
-        return (StatusCode::NOT_FOUND, "no such tile\n").into_response();
+        // A hole is an answer, and a cacheable one: the reader draws the
+        // coarser tile and must not ask again on the next frame.
+        return (
+            StatusCode::NOT_FOUND,
+            [cache_control(&serving.caching.absent())],
+            "no such tile\n",
+        )
+            .into_response();
     };
     // How the archive holds the bytes, which is how they go out: the store
     // hands them over as they lie.
@@ -124,18 +148,53 @@ async fn tile(
     answer(&found, compression, &serving.caching, &headers)
 }
 
-/// A tile.
+/// A tile, as the validator and the range the reader sent make it.
 fn answer(
     found: &TileResponse,
     compression: Compression,
-    _caching: &Caching,
-    _headers: &HeaderMap,
+    caching: &Caching,
+    headers: &HeaderMap,
 ) -> Response {
-    let mut response = (StatusCode::OK, found.bytes.clone()).into_response();
+    let cache = cache_control(&caching.tile());
+    if let Some(known) = header_of(headers, header::IF_NONE_MATCH) {
+        if found.matches(known) {
+            return (StatusCode::NOT_MODIFIED, [validator(found), cache]).into_response();
+        }
+    }
+    let len = found.bytes.len() as u64;
+    let part = match header_of(headers, header::RANGE).map(|v| wanted(v, len)) {
+        None | Some(Wanted::Whole) => None,
+        Some(Wanted::Part(part)) => Some(part),
+        Some(Wanted::Unsatisfiable) => {
+            let mut response = (StatusCode::RANGE_NOT_SATISFIABLE, [cache]).into_response();
+            set(
+                response.headers_mut(),
+                header::CONTENT_RANGE,
+                &format!("bytes */{len}"),
+            );
+            return response;
+        }
+    };
+    let (status, body) = match &part {
+        None => (StatusCode::OK, found.bytes.clone()),
+        Some(part) => (
+            StatusCode::PARTIAL_CONTENT,
+            found.bytes.slice(part.start as usize..part.end as usize),
+        ),
+    };
+    let mut response = (status, [validator(found), cache], body).into_response();
     let out = response.headers_mut();
     set(out, header::CONTENT_TYPE, &found.content_type);
+    out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Some(encoding) = encoding_of(compression) {
         out.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
+    }
+    if let Some(part) = part {
+        set(
+            out,
+            header::CONTENT_RANGE,
+            &format!("bytes {}-{}/{len}", part.start, part.end - 1),
+        );
     }
     response
 }
@@ -157,20 +216,76 @@ fn encoding_of(compression: Compression) -> Option<&'static str> {
 #[derive(Debug, PartialEq, Eq)]
 enum Wanted {
     Whole,
-    #[allow(dead_code)]
     Part(Range<u64>),
-    #[allow(dead_code)]
     Unsatisfiable,
 }
 
-fn wanted(_value: &str, _len: u64) -> Wanted {
-    Wanted::Whole
+fn wanted(value: &str, len: u64) -> Wanted {
+    let Some(spec) = value.trim().strip_prefix("bytes=") else {
+        return Wanted::Whole;
+    };
+    if spec.contains(',') {
+        return Wanted::Whole;
+    }
+    let Some((first, last)) = spec.split_once('-') else {
+        return Wanted::Whole;
+    };
+    let (first, last) = (first.trim(), last.trim());
+    let part = if first.is_empty() {
+        // `bytes=-n`: the last n bytes.
+        match last.parse::<u64>() {
+            Ok(0) => return Wanted::Unsatisfiable,
+            Ok(n) => len.saturating_sub(n)..len,
+            Err(_) => return Wanted::Whole,
+        }
+    } else {
+        let Ok(start) = first.parse::<u64>() else {
+            return Wanted::Whole;
+        };
+        let end = match last.is_empty() {
+            true => len,
+            false => match last.parse::<u64>() {
+                // An end past the last byte is the last byte.
+                Ok(end) => end.saturating_add(1).min(len),
+                Err(_) => return Wanted::Whole,
+            },
+        };
+        start..end
+    };
+    if part.start >= len || part.start >= part.end {
+        return Wanted::Unsatisfiable;
+    }
+    Wanted::Part(part)
 }
 
-/// A refusal: it says what this request got wrong, and the next one may be
-/// right.
+/// A refusal nothing should keep: it says what this request got wrong, and
+/// the next one may be right.
 fn refused(status: StatusCode, said: &str) -> Response {
-    (status, format!("{said}\n")).into_response()
+    (status, [no_store()], format!("{said}\n")).into_response()
+}
+
+fn header_of(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+fn no_store() -> (header::HeaderName, HeaderValue) {
+    (header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+}
+
+fn cache_control(value: &str) -> (header::HeaderName, HeaderValue) {
+    (
+        header::CACHE_CONTROL,
+        HeaderValue::from_str(value).unwrap_or(HeaderValue::from_static("no-store")),
+    )
+}
+
+/// The tile's own validator: the same bytes get the same one on every
+/// replica and across restarts, so a cache in front keeps one copy.
+fn validator(found: &TileResponse) -> (header::HeaderName, HeaderValue) {
+    (
+        header::ETAG,
+        HeaderValue::from_str(&found.etag).unwrap_or(HeaderValue::from_static("\"\"")),
+    )
 }
 
 /// A header whose value came from the store: a layer's content type is read
