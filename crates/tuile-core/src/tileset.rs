@@ -476,7 +476,7 @@ fn build_tile(
 /// content URIs, must reach every request beneath. A parameter the URI sets
 /// is its own and is kept. Its own come first, then the inherited ones, in
 /// the base's order.
-fn resolve_uri(base: &Url, uri: &str) -> Result<Url, url::ParseError> {
+pub(crate) fn resolve_uri(base: &Url, uri: &str) -> Result<Url, url::ParseError> {
     let mut url = base.join(uri)?;
     if base.query().is_none_or(str::is_empty) {
         return Ok(url);

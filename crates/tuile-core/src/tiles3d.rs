@@ -18,6 +18,7 @@ use crate::texels::StoredPlan;
 use crate::tileset::{ContentKind, Tileset};
 use async_trait::async_trait;
 use std::sync::{Arc, RwLock};
+use url::Url;
 
 /// Shared 3D Tiles arena: cheaply cloned, read by the tree, grown by the loader.
 pub type SharedTileset = Arc<RwLock<Tileset>>;
@@ -174,15 +175,81 @@ impl<F: TileFetcher + 'static> TileLoader for TilesetLoader<F> {
                 Ok(Loaded::Expanded)
             }
             ContentKind::Binary => {
-                let decoded = self.decode_binary(id, &bytes)?;
+                // Before the decode, which does no I/O: a glTF 2.1 asset may
+                // refer to glTF held in other files, and those are fetched
+                // here, where the fetcher is.
+                let files = self.fetch_externals(&content.url, &bytes).await;
+                let decoded = self.decode_binary(id, &bytes, &content.url, &files)?;
                 Ok(Loaded::Content(decoded))
             }
         }
     }
 }
 
+/// How many external files one tile may pull in.
+///
+/// A bound, not a budget: the graph is a stranger's, and a tile that asks for
+/// ten thousand files is a tile that would spend the whole frame's fetches on
+/// itself. Reached, the rest are left unfetched and the pieces that did arrive
+/// are drawn, which is the same outcome as a file that failed to fetch.
+const MAX_EXTERNAL_FILES: usize = 64;
+
+impl<F: TileFetcher + 'static> TilesetLoader<F> {
+    /// Fetches the external glTF files `bytes` refers to, and the ones they
+    /// refer to in turn.
+    ///
+    /// Cycle-safe by the resolved URL: a file already fetched is never
+    /// fetched again, which also makes a diamond cost one fetch rather than
+    /// two. A fetch that fails is a file that is simply absent -- the decode
+    /// draws the rest, because a hole beats a lost tile.
+    async fn fetch_externals(&self, base: &Url, bytes: &[u8]) -> content::ExternalFiles {
+        let mut files = content::ExternalFiles::new();
+        let Ok(refs) = content::external_refs(bytes) else {
+            return files;
+        };
+        if refs.is_empty() {
+            return files;
+        }
+        // (how deep this asset sits, the URL to resolve against, the
+        // references it wrote). Depth travels with the entry rather than with
+        // the loop: the references are not walked level by level.
+        let mut pending: Vec<(usize, Url, Vec<String>)> = vec![(0, base.clone(), refs)];
+        while let Some((depth, from, refs)) = pending.pop() {
+            for uri in refs {
+                if files.len() >= MAX_EXTERNAL_FILES {
+                    return files;
+                }
+                let Ok(url) = crate::tileset::resolve_uri(&from, &uri) else {
+                    continue;
+                };
+                let key = url.to_string();
+                // Already in hand: the cycle guard, and what makes a diamond
+                // cost one fetch instead of two.
+                if files.contains_key(&key) {
+                    continue;
+                }
+                let Ok(payload) = self.fetcher.fetch(&url).await else {
+                    continue;
+                };
+                let next = content::external_refs(&payload).unwrap_or_default();
+                files.insert(key, payload.to_vec());
+                if !next.is_empty() && depth + 1 < content::MAX_EXTERNAL_DEPTH {
+                    pending.push((depth + 1, url, next));
+                }
+            }
+        }
+        files
+    }
+}
+
 impl<F: TileFetcher> TilesetLoader<F> {
-    fn decode_binary(&self, id: TileId, bytes: &[u8]) -> Result<DecodedTileContent, LoadError> {
+    fn decode_binary(
+        &self,
+        id: TileId,
+        bytes: &[u8],
+        url: &Url,
+        files: &content::ExternalFiles,
+    ) -> Result<DecodedTileContent, LoadError> {
         let hints = {
             let g = self.arena.read().expect("tileset lock");
             let t = g.tile(id);
@@ -193,7 +260,16 @@ impl<F: TileFetcher> TilesetLoader<F> {
                 stored: (self.stored)(),
             }
         };
-        content::decode(bytes, &hints).map_err(|e| LoadError::Failed(e.to_string()))
+        content::decode_with_externals(
+            bytes,
+            &hints,
+            content::Externals {
+                base: Some(url),
+                files,
+            },
+        )
+        .map(|(content, _)| content)
+        .map_err(|e| LoadError::Failed(e.to_string()))
     }
 }
 
