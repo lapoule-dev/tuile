@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The documentation site, built the complete way (rustdoc first) and proven:
+# the type check, the build, and every link and documented crate in the output.
+# It publishes nothing.
+#
+# It runs when what the pages are made of changes. That rustdoc itself builds
+# on every source change is ci.yml's `cargo doc`.
+name: site
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - Cargo.toml
+      - crates/**/Cargo.toml
+      - docs/25-scene-support.md
+      - crates/tuile-scene/tests/examples/walk.yaml
+      - .github/workflows/site.yml
+  pull_request:
+    paths:
+      - site/**
+      - Cargo.toml
+      - crates/**/Cargo.toml
+      - docs/25-scene-support.md
+      - crates/tuile-scene/tests/examples/walk.yaml
+      - .github/workflows/site.yml
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: tuile-linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+        working-directory: site
+      - run: npm run check
+        working-directory: site
+      - run: npm run build:all
+        working-directory: site
+        env:
+          # The releases page is read from the API at build time.
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: npm run check:links
+        working-directory: site
+      - if: always()
+        uses: ./.github/actions/sccache-stats

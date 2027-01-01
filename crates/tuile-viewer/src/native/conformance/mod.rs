@@ -520,6 +520,21 @@ fn outcome(player: Player, document: &Result<Document, String>) -> Outcome {
     }
 }
 
+/// The documentation site's first scene is one every player takes whole: the
+/// site says so, and this is what holds it to that.
+#[test]
+fn every_player_takes_the_documentations_first_scene() {
+    let document = tuile_scene::from_yaml(include_str!(
+        "../../../../tuile-scene/tests/examples/walk.yaml"
+    ))
+    .map_err(|e| e.to_string());
+    let refused: Vec<_> = PLAYERS
+        .iter()
+        .filter_map(|&(player, name)| Some((name, outcome(player, &document).err()?)))
+        .collect();
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
 // ── The matrix ──────────────────────────────────────────────────────────
 
 struct Row {

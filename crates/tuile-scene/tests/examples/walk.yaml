@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The first scene the documentation teaches: a walk up a slope, seen from a
+# fixed eye and then followed. It names no source, so the ground and the
+# pictures are the host's own, and every player takes all of it.
+scene: 0
+time:
+  at: "2026-06-21T06:30:00+02:00"
+  pace: 120                    # two minutes of the scene each second
+define:
+  route:
+    line:
+      - [6.2080, 45.8370, 544]
+      - [6.2194, 45.8388, 737]
+      - [6.2308, 45.8400, 998]
+      - [6.2422, 45.8416, 1282]
+      - [6.2536, 45.8436, 1543]
+      - [6.2650, 45.8450, 1735]
+  walk:                        # the line, timed: a share of it, and when
+    timed:
+      of: { ref: route }
+      stops: [[0, 0], [1, 2400]]
+  summit: { lon: 6.265, lat: 45.845, height_m: 1735, name: "The top" }
+camera:
+  then:                        # one span after another, in shown seconds
+    - pose:
+        eye: { lon: 6.19, lat: 45.815, height_m: 3800 }
+        heading_deg: 40
+        pitch_deg: 22
+      until: 5
+    - follow:
+        subject: { ref: walk }
+        heading_deg: 60
+        pitch_deg: 30
+        distance_m: 2200
+      until: 20
+      blend_s: 3               # three seconds to hand over
+layers:
+  - name: way
+    kind: trail
+    from: { ref: walk }        # drawn up to the scene's clock
+    width_ln: 4
+    colour: "#f2c14e"
+  - name: names
+    kind: text
+    from: { ref: summit }
+    text: { get: name }
+    size_ln: 30
+    colour: "#ffffff"
+atmosphere:
+  use: clear
+  clarity: 0.8
+look:
+  contrast: 1.05

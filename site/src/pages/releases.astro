@@ -1,0 +1,39 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+import Base from '../layouts/Base.astro';
+import { releases } from '../lib/releases';
+
+const latest = releases.find((r) => !r.prerelease);
+---
+
+<Base
+  title="Releases — Tuile"
+  description="The published releases of Tuile, each with its link: applications to download and notes."
+  kicker="Releases"
+  heading="Every published release."
+  lede="Each version links to its release, with its downloads and its notes where it has them. The list is the one that stood when this site was built."
+>
+  <table>
+    <thead><tr><th>Version</th><th>Published</th><th></th></tr></thead>
+    <tbody>
+      {releases.map((r) => (
+        <tr id={r.version}>
+          <td>
+            <a href={r.url} rel="noopener">{r.version}</a>
+            {r === latest && <span class="tag shipping">latest</span>}
+            {r.prerelease && <span class="tag planned">pre-release</span>}
+          </td>
+          <td>{r.published}</td>
+          <td>{r.hasNotes && <a href={r.url} rel="noopener">notes</a>}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+
+  <p class="note">
+    Tuile is pre-1.0 and a version is cut when a consumer needs one: not every version
+    number has a release. Crates are used from the Git repository.
+  </p>
+</Base>

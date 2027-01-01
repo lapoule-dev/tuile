@@ -24,3 +24,5 @@ under the project's licence (MIT OR Apache-2.0, copyright lapoule.dev).
   a catalogue id and an asset service named by the host's name for it.
 - `catalogue.yaml`: the ground and two imagery layers named by a source
   catalogue's ids, one with the name of a credential.
+- `walk.yaml`: the first scene the documentation site shows. It names no
+  source, and a test of `tuile-viewer` holds that every player takes it.

@@ -27,7 +27,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, rm, readdir, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,51 +42,14 @@ const targetDir = process.env.CARGO_TARGET_DIR
 const docDir = join(targetDir, 'doc');
 const stageDir = join(siteDir, 'public', 'docs', 'api');
 
-// The published documentation: these packages' libraries…
-const libraries = [
-  // core and formats
-  'tuile-core',
-  'tuile-budget',
-  'tuile-ground',
-  'tuile-b3dm',
-  'tuile-terrain',
-  'tuile-pack',
-  // sources and storage
-  'tuile-native-fetchers',
-  'tuile-web',
-  'tuile-storage-foyer',
-  'tuile-tile-server',
-  'tuile-repository',
-  'tuile-bing',
-  'tuile-cesium-ion',
-  // scene and rendering
-  'tuile-planetary',
-  'tuile-camera',
-  'tuile-ui',
-  'tuile-atmosphere',
-  'tuile-overlay',
-  'tuile-radiometry',
-  'tuile-wgpu',
-  // viewers
-  'tuile-viewer',
-  'tuile-wgpu-viewer',
-  // film
-  'tuile-bake',
-  'tuile-film',
-  'tuile-film-gpu',
-  'tuile-film-native',
-  'tuile-mp4',
-  // integrations
-  'tuile-usd',
-  'tuile-hydra',
-  'tuile-metrics',
-];
-
-// …and these programs, as [package, binary].
-const programs = [
-  ['tuile-film-native', 'tuile-film-render'],
-  ['tuile-pack-api', 'tuile-pack-api'],
-];
+// The published documentation, listed once in `documented.json` (the API page
+// and the link check read it too): the libraries under their headings, and
+// programs as [package, binary].
+const documentedList = JSON.parse(
+  await readFile(join(siteDir, 'scripts', 'documented.json'), 'utf8'),
+);
+const libraries = Object.values(documentedList.libraries).flat();
+const programs = documentedList.programs;
 
 // Held back for a later publication: tuile-tape and tuile-farm with all their
 // tools, the tool of tuile-usd, and the examples other than the viewer (whose

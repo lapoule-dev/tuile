@@ -20,32 +20,38 @@ const relief = `# Terminal 1: a synthetic relief, served as terrain and imagery
 cargo run --release -p tuile-heightfield-serve        # http://127.0.0.1:8092
 
 # Terminal 2: the viewer, on that relief — no catalog, no token
-cargo run --release -p tuile-wgpu-viewer -- \\
+cargo run --release --bin tuile-wgpu-viewer -- \\
   --terrain-url http://127.0.0.1:8092/terrain/layer.json \\
   --imagery-template 'http://127.0.0.1:8092/imagery/{z}/{x}/{y}.png' \\
   --imagery-scheme geographic --imagery-max-level 15 \\
   --lon 10.0 --lat 0.0 --altitude 3000 --pitch 35`;
 
-const globe = `CESIUM_ION_TOKEN=... cargo run --release -p tuile-wgpu-viewer
-CESIUM_ION_TOKEN=... cargo run --release -p tuile-wgpu-viewer -- \\
+const globe = `CESIUM_ION_TOKEN=... cargo run --release --bin tuile-wgpu-viewer
+CESIUM_ION_TOKEN=... cargo run --release --bin tuile-wgpu-viewer -- \\
     --lon 6.86 --lat 45.83 --altitude 6000 --heading 120 --pitch 25`;
 
-const compression = `cargo run --release -p tuile-wgpu-viewer -- --imagery-compression auto   # or bc7, astc; off is the default`;
+const compression = `cargo run --release --bin tuile-wgpu-viewer -- --imagery-compression auto   # or bc7, astc; off is the default`;
 
 const elsewhere = `scripts/try-viewer.sh web       # the page, http://localhost:8091/ (WebGPU, or WebGL2)
 scripts/try-viewer.sh mac       # the macOS application
 scripts/try-viewer.sh ios       # the iOS simulator
 scripts/try-viewer.sh android   # an Android emulator, or the phone on the cable`;
 
-const snapshot = `cargo run -p tuile-wgpu --example snapshot -- <tileset.json> <out.png> [size]`;
+const tileset = `CESIUM_ION_TOKEN=... cargo run --release --bin tuile-wgpu-viewer -- \\
+  --tileset-url <address or path of a tileset.json>
+
+# Or one alone, offscreen, to a picture
+cargo run -p tuile-wgpu --example snapshot -- <tileset.json> <out.png> [size]`;
+
+const terminal = `CESIUM_ION_TOKEN=... cargo run --release --bin tuile`;
 
 const doc = `cargo doc --workspace --no-deps`;
 
 const site = `cd site
 npm ci
 npm run check        # astro check: types and templates
-npm run docs:api     # cargo doc --no-deps for the published crates, staged under /docs/api
-npm run build        # static build → dist/
+npm run build:all    # rustdoc of the published crates, then the static build → dist/
+npm run check:links  # the pages’ links, against what was built
 npm run preview      # serve dist/ locally`;
 ---
 
@@ -56,6 +62,15 @@ npm run preview      # serve dist/ locally`;
   heading="Build it, check it, fly it."
   lede="Tuile is a plain Cargo workspace. Rust 1.97 or newer, edition 2021, no build system on top, no code generation step to remember. The crates are used from the Git repository."
 >
+  <h2>Try it without building</h2>
+
+  <p>
+    Each <a href="https://github.com/lapoule-dev/tuile/releases" rel="noopener">release</a>
+    carries the viewer for macOS and Android, and a beta invitation for iPhone and iPad.
+    The public terrain and imagery need your own token; the steps are in
+    <a href="https://github.com/lapoule-dev/tuile/blob/main/docs/try-tuile.md" rel="noopener">Try tuile</a>.
+  </p>
+
   <h2>Get the code</h2>
 
   <pre><code>{clone}</code></pre>
@@ -68,11 +83,12 @@ npm run preview      # serve dist/ locally`;
     The second line is the one that matters most. <code>tuile-core</code> compiling to
     <code>wasm32-unknown-unknown</code> is the cheapest available proof that no renderer, no
     async runtime and no HTTP framework has crept into the core. CI runs it, with every
-    other crate that claims WebAssembly, on every change.
+    other crate that claims WebAssembly, on every pull request.
   </p>
 
   <p>
-    The workspace denies <code>unsafe</code> outright and lints <code>unwrap</code> and
+    The workspace denies <code>unsafe</code> (the few modules that need it, for platform
+    and encoder interfaces, say so) and lints <code>unwrap</code> and
     <code>panic</code>, denied in CI, so a clean clippy run means something here. The
     GPU tests run headless; on Linux they need a Vulkan driver (a software rasteriser
     such as lavapipe is enough).
@@ -118,15 +134,16 @@ npm run preview      # serve dist/ locally`;
 
   <p>
     The <code>tuile-wgpu-viewer</code> binary uses the public connectors for terrain and
-    imagery, with an access token you supply at run time and never commit:
+    imagery, with an access token you supply at run time and never commit (a configuration
+    file works too, with <code>--config</code>):
   </p>
 
   <pre><code>{globe}</code></pre>
 
   <p>
     It opens straight down on France from 2,000 km; the second line opens somewhere else,
-    in degrees and metres. <code>TUILE_RECORD=path.jsonl</code> writes the camera path and
-    <code>TUILE_REPLAY=path.jsonl</code> flies it again exactly. Imagery can be held
+    in degrees and metres. <code>--record session.mcap</code> records the session,
+    and <code>--replay</code> flies a recorded camera path again. Imagery can be held
     block-compressed on the GPU — your choice, off unless you ask:
   </p>
 
@@ -135,7 +152,7 @@ npm run preview      # serve dist/ locally`;
   <h2>The same viewer elsewhere</h2>
 
   <p>
-    One application, four shells. From the repository root, one command each — they read
+    One application on every platform. From the repository root, one command each — they read
     the token from a <code>.env</code> file, and the page and the Android build never see
     it: they ask a local proxy that holds it.
   </p>
@@ -149,19 +166,27 @@ npm run preview      # serve dist/ locally`;
     trait; the guide is <code>docs/16-embedding-the-viewer.md</code> in the repository.
   </p>
 
-  <h2>A 3D Tiles tileset</h2>
+  <h3>In a terminal</h3>
+
+  <pre><code>{terminal}</code></pre>
+
+  <h2>Open a scene</h2>
 
   <p>
-    Tilesets are parsed, traversed and decoded by the core and drawn today by an offscreen
-    snapshot, which runs the geometry server until the tiles settle and writes one frame:
+    A <a href="/scenes">scene document</a> sets the camera, the time, the air and what is
+    on the globe, and the window and the terminal open it with <code>--scene</code>. That
+    page is the place to go next.
   </p>
 
-  <pre><code>{snapshot}</code></pre>
+  <h2>A 3D Tiles tileset</h2>
+
+  <p>Over the globe, in the window (the terminal takes the same flag):</p>
+
+  <pre><code>{tileset}</code></pre>
 
   <p class="note">
-    <strong>Plainly:</strong> the interactive viewers draw the terrain-and-imagery globe;
-    opening a <code>tileset.json</code> in a window is not wired up yet, and no sample
-    tileset is committed — bring your own.
+    No sample tileset is committed; <code>scripts/fetch-samples.sh</code> fetches public
+    ones.
   </p>
 
   <h2>Generating the API documentation</h2>
@@ -185,10 +210,9 @@ npm run preview      # serve dist/ locally`;
   <pre><code>{site}</code></pre>
 
   <p>
-    <code>npm run docs:api</code> runs a rustdoc build of the published crates and stages
-    the output where the site can serve it; it is not part of <code>npm run build</code>,
-    because a documentation build takes minutes and a copy edit should not pay for it.
-    <code>npm run build:all</code> runs both in order. Nothing generated is committed.
+    <code>npm run build</code> alone leaves the API reference out, so a copy edit does not
+    pay for a documentation build; what is published is <code>npm run build:all</code>.
+    CI builds it that way and checks the links. Nothing generated is committed.
   </p>
 
   <h2>Licence</h2>
@@ -199,5 +223,5 @@ npm run preview      # serve dist/ locally`;
     implementation of an open community standard and is unaffiliated with any vendor.
   </p>
 
-  <p class="next">Next → <a href="/docs">The API reference</a></p>
+  <p class="next">Next → <a href="/scenes">Write a scene</a></p>
 </Base>

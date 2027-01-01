@@ -14,7 +14,8 @@
     "docs:api": "node ./scripts/rustdoc.mjs",
     "docs:api:stage": "node ./scripts/rustdoc.mjs --stage-only",
     "build:all": "npm run docs:api && npm run build",
-    "deploy": "wrangler deploy --domain tuile.lapoule.dev",
+    "check:links": "node ./scripts/check-links.mjs",
+    "deploy": "wrangler deploy --domain docs.tuile.io --domain tuile.io",
     "check": "astro check"
   },
   "dependencies": {

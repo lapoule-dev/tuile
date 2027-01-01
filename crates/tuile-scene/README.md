@@ -13,8 +13,9 @@ and where the ground, its pictures and its 3D Tiles come from** — `time`,
 its code.
 
 Pure data. No renderer, no runtime, no I/O: it reads text, refuses or
-accepts it, digests it and compiles it into values an engine reads. It is
-not wired to any renderer yet.
+accepts it, digests it and compiles it into values an engine reads. The
+viewers and the film producer open a scene through it; each plays part of
+the language (`docs/25-scene-support.md`).
 
 ```rust
 let yaml = "\

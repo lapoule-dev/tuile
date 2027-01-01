@@ -425,3 +425,16 @@ footer.site a:hover { color: var(--fg); }
   ::view-transition-old(*),
   ::view-transition-new(*) { animation: none !important; }
 }
+
+/* Highlighted code: the two themes' colours, picked by the reader's scheme. */
+.astro-code, .astro-code span { color: var(--shiki-light); }
+@media (prefers-color-scheme: dark) {
+  .astro-code, .astro-code span { color: var(--shiki-dark); }
+}
+
+/* The support matrix: wide, so it scrolls in its own box. */
+.matrix { overflow-x: auto; }
+.matrix table { font-size: 0.8rem; }
+.matrix small { display: block; opacity: 0.7; overflow-wrap: anywhere; }
+.matrix td.refused { opacity: 0.75; }
+.matrix td.ignored { font-weight: 700; color: var(--accent); }

@@ -3,22 +3,23 @@
 // Copyright (c) lapoule.dev
 
 import Base from '../layouts/Base.astro';
+import { version } from '../lib/version';
 
 const status = [
-  ['MG — the globe', 'shipping', 'delivered', 'Terrain and imagery, interactive on four platforms, token-free sources included.'],
-  ['M1 — core and reference renderer', 'shipping', 'core delivered', 'Parsing, decoding and traversal are in the core and drawn offscreen; the interactive viewers draw the globe, not tilesets.'],
-  ['M2 — network middleware', 'planned', 'not started', 'Only its storage-and-cache side exists, as the source-tile store.'],
-  ['M2.5 — raster imagery', 'shipping', 'delivered', 'For terrain: several layers, attributions, budgeted, compressed on demand. Draping a 3D Tiles tileset is not done.'],
+  ['MG — the globe', 'shipping', 'delivered', 'Terrain and imagery, interactive on desktop, phones, the web and a terminal, token-free sources included.'],
+  ['M1 — core and reference renderer', 'shipping', 'built, not closed', 'Tilesets are parsed, traversed, decoded and opened in the viewers; some criteria are still unmet.'],
+  ['M2 — network middleware', 'planned', 'not started', 'A dataset catalogue server and a source-tile store exist beside it; neither serves 3D Tiles or streams geometry.'],
+  ['M2.5 — raster imagery', 'shipping', 'delivered for terrain', 'Draped, attributed, budgeted, compressed on demand. Draping a 3D Tiles tileset is not done.'],
   ['M3 — USD', 'shipping', 'redirected', 'A USD stage and a Hydra plugin shipped instead of a packaged-archive exporter, which is not started.'],
 ];
 ---
 
 <Base
   title="Roadmap — Tuile"
-  description="Tuile's milestones, what each one delivered as of v0.14.0, what was built outside them, and what is in review or planned."
+  description={`Tuile's milestones, what each one delivered as of ${version}, what was built outside them, and what is planned.`}
   kicker="Roadmap"
   heading="Milestones, and where each one actually stands."
-  lede="A milestone is finished when every one of its criteria passes — not when the code exists. This page says what was delivered as of v0.14.0, what changed course, and what has not started; the per-criterion state is in the repository's docs/03-roadmap.md."
+  lede={`A milestone is finished when every one of its criteria passes — not when the code exists. This page says what was delivered as of ${version}, what changed course, and what has not started.`}
 >
   <p class="note">
     <strong>The north star</strong> is one foundation that serves every mode — interactive
@@ -64,22 +65,21 @@ const status = [
   <h2>M1 — core and reference renderer</h2>
 
   <div class="milestone">
-    <h3>The MVP that proves everything else is possible <span class="tag shipping">core delivered</span></h3>
+    <h3>The MVP that proves everything else is possible <span class="tag shipping">built, not closed</span></h3>
     <p>
       Full parsing of the tile tree in both versions of the standard, external tilesets
       included. Content decoding for both container generations. A pure, tested traversal:
       frustum culling, replace-with-hold-until-ready, additive refinement, request
-      prioritisation. The protocol module — the message types, the two content forms, the
-      <code>GeometryStream</code> trait and its in-process binding. Fetchers for the
-      filesystem and for HTTP. The wgpu backend with relative-to-centre rendering.
+      prioritisation. The protocol module and its in-process binding. Fetchers for the
+      filesystem and for HTTP. The wgpu backend with relative-to-centre rendering. A viewer
+      that opens a tileset by address, over the globe.
     </p>
     <p class="crit">
-      <strong>Met:</strong> a green test run on Linux and macOS with traversal coverage on a
-      hand-written mini-tileset; a green WebAssembly check; no <code>unwrap</code> or
+      <strong>Met:</strong> a green WebAssembly check; no <code>unwrap</code> or
       <code>panic</code> on the core's production paths, denied by lint in CI.
-      <strong>Not met:</strong> an interactive viewer that opens a tileset — tilesets are
-      drawn by an offscreen snapshot — and the committed sample tilesets it would be checked
-      against.
+      <strong>Not met:</strong> a test run on macOS as well as Linux (CI runs Linux only);
+      the committed sample tilesets the viewer would be checked against; an automated check
+      of jitter and of frame time while tiles decode.
     </p>
   </div>
 
@@ -141,63 +141,42 @@ const status = [
   <h2>M4 and beyond</h2>
 
   <ol>
-    <li>
-      <strong>The scene-index integration</strong> <span class="tag shipping">shipped</span>
-      — linked in-process through a C ABI, one frame at a time, rather than over a socket.
-    </li>
-    <li>
-      <strong>Game engines</strong> — <code>tuile-bevy</code>
-      <span class="tag review">in review</span>, the globe inside a Rust game engine on
-      <code>tuile-wgpu</code>'s host pass; further increments planned.
-    </li>
-    <li>
-      <strong>A platform-native façade for phones, tablets and headsets</strong>
-      <span class="tag planned">not started</span> — phones and tablets run the wgpu viewer
-      today; a headset is what would force it.
-    </li>
-    <li>
-      <strong>JavaScript bindings of the core</strong>
-      <span class="tag planned">not started</span> — the browser runs the whole viewer as
-      an ES module today.
-    </li>
-    <li>
-      <strong>A control plane</strong> for authentication, indexing and streamed
-      invalidations <span class="tag planned">not started</span> — never a replacement for
-      the HTTP data plane.
-    </li>
-    <li>
-      <strong>Tile generation on the fly</strong> — begun for terrain (any heightfield
-      served as quantized-mesh tiles); columnar geospatial sources not started.
-    </li>
-    <li><strong>Point clouds and gaussian splats</strong> <span class="tag planned">not started</span>.</li>
+    <li><strong>The scene-index integration</strong> <span class="tag shipping">shipped</span> — linked in-process through a C ABI, one frame at a time, rather than over a socket.</li>
+    <li><strong>Game engines</strong> <span class="tag shipping">shipped</span> — <code>tuile-bevy</code>, the globe inside a Rust game engine, native and web, with ground heights and picking for the host. Others are not started.</li>
+    <li><strong>Point clouds and gaussian splats</strong> <span class="tag shipping">shipped</span> — pnts, glTF points and splats with SPZ; the higher spherical harmonics are not evaluated yet.</li>
+    <li><strong>A platform-native façade for phones, tablets and headsets</strong> <span class="tag planned">not started</span> — phones and tablets run the wgpu viewer today; a live headset target is what would force it. Stereo and spatial films exist; live headset rendering does not.</li>
+    <li><strong>JavaScript bindings of the core</strong> <span class="tag planned">not started</span> — the browser runs the whole viewer as an ES module; the scene model does have JavaScript and Python bindings.</li>
+    <li><strong>A control plane</strong> for authentication, indexing and streamed invalidations <span class="tag planned">not started</span>.</li>
+    <li><strong>Tile generation from your own data</strong> — begun for terrain: any heightfield served as quantized-mesh tiles, and GeoTIFF rasters baked into tile archives. Columnar geospatial sources are not started.</li>
   </ol>
 
   <p>
     There is no generic foreign-function facade and there will not be one. Each host gets a
-    facade shaped like that host's own idioms, because a lowest-common-denominator C API
-    would be worse for every one of them.
+    facade shaped like that host's own idioms.
   </p>
 
   <h2>Built outside the milestones</h2>
 
   <ul>
-    <li><strong>The graphics budget</strong> — one pure, deterministic decision per step for viewers and films alike, simulated in CI.</li>
-    <li><strong>Four viewer shells of one application</strong> — desktop, iOS, Android and the web.</li>
+    <li><strong><a href="/scenes">The scene document</a></strong> — time, camera, sky, air, look and layers in YAML or JSON, with camera modules in sandboxed WebAssembly and host extensions.</li>
+    <li><strong>The graphics budget</strong> — one pure, deterministic decision per step for viewers and films alike.</li>
+    <li><strong>Viewers</strong> — one application on desktop, iOS, Android, the web and a terminal.</li>
     <li><strong>Embedding</strong> — a viewer generic over its sources, a host that places the camera, a renderer that draws into a frame it does not own.</li>
-    <li><strong>Films</strong> — record, bake once, render often, on a farm; imagery harmonised to one light; a physical sky with sun and moon.</li>
-    <li><strong>A source-tile store</strong> and its read API.</li>
-    <li><strong>GPU-compressed imagery</strong> — the client's choice, off by default.</li>
+    <li><strong>Films</strong> — record or write a scene, bake once, render often, resume; stereo and spatial video; imagery harmonised to one light.</li>
+    <li><strong>Sky and sea</strong> — sun, moon, stars, a physical air, a procedural sea, a camera with a lens.</li>
+    <li><strong>Map sources</strong> — a catalogue as data, surveyed relief, geoid heights, GeoTIFF baking.</li>
+    <li><strong>Stores and instruments</strong> — source tiles kept once, a flight bench, session recording, telemetry.</li>
   </ul>
 
   <h2>Next</h2>
 
-  <p>None of this is on <code>main</code>; it is listed so the direction is visible, not promised.</p>
+  <p>In no promised order.</p>
 
   <ul>
-    <li><span class="tag review">in review</span> <code>tuile-bevy</code>, first increment.</li>
-    <li><span class="tag planned">draft</span> The viewer's physical atmosphere of the current time, shared with the film.</li>
-    <li><span class="tag planned">planned</span> The compression budget: the GPU time and transient memory of encoding accounted inside the core budget.</li>
-    <li><span class="tag planned">planned</span> Compact vertex encoding (meshopt) read by the core's glTF decoder, always on, in pure Rust.</li>
+    <li><span class="tag planned">planned</span> The network binding of the stream and the static server (M2), implicit tiling traversal with it.</li>
+    <li><span class="tag planned">planned</span> Meshopt read by the core’s glTF decoder, always on, in pure Rust.</li>
+    <li><span class="tag planned">planned</span> The rest of the compression budget.</li>
+    <li><span class="tag planned">planned</span> The scene language, whole, in every player: see <a href="/scene-support">what is missing</a>.</li>
     <li><span class="tag planned">exploring</span> Procedural terrain with unbounded detail.</li>
   </ul>
 

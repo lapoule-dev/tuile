@@ -5,7 +5,7 @@
 # build output served as files.
 #
 #   npm run build:all               rustdoc, then the static build into dist/
-#   wrangler deploy --domain tuile.lapoule.dev
+#   npm run deploy   (names the domains)
 #
 # The account is not in this file: set CLOUDFLARE_ACCOUNT_ID to the one that
 # owns the zone of the domain.

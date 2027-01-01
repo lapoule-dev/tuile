@@ -1,0 +1,240 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+import { Code } from 'astro:components';
+import Base from '../layouts/Base.astro';
+// The example is a file of the repository that the tests give to every player.
+import walk from '../../../crates/tuile-scene/tests/examples/walk.yaml?raw';
+
+const repo = 'https://github.com/lapoule-dev/tuile/blob/main';
+const themes = { light: 'github-light', dark: 'github-dark' } as const;
+
+const parts: [string, string][] = [
+  ['scene', 'The version of the language: 0. The one key a document must have.'],
+  ['time', 'The instant at the first picture (now by default), and the clock: how many scene seconds pass each shown second, or keys of both. Chapters name moments.'],
+  ['camera', 'A pose (eye, heading, pitch) or a follow of a subject; one span, or several in then with blends between them. It can also be an author’s module.'],
+  ['ground', 'The relief: a terrain layer.json, a catalogue entry or an asset of a service, with surveyed reliefs laid over it when asked.'],
+  ['layers: imagery', 'Pictures on the ground, by URL template, catalogue entry or asset, each with an opacity and a time window.'],
+  ['layers: tileset', 'OGC 3D Tiles over the globe, with their level of detail and whether they replace the ground or stand on it.'],
+  ['layers: trail', 'A timed line, drawn up to the scene’s clock.'],
+  ['layers: text', 'A name or an altitude at a place, optionally raised on a stalk.'],
+  ['layers: extension', 'A host’s own geometry or picture pass, declared by the scene and supplied by the host.'],
+  ['sky', 'Sun, Moon and stars, from the date; a film can have the Sun placed by hand.'],
+  ['atmosphere', 'A preset (clear or hazy) and its clarity.'],
+  ['look', 'Exposure, contrast, saturation, and the shading of photographs.'],
+  ['picture', 'What is to be made of the scene: size, pictures per second, samples, error in pixels, encoding.'],
+  ['define', 'Lines, timed lines, places and camera modules, named once and read with ref.'],
+  ['authoring', 'An authoring tool’s own data: carried through, read by nothing, left out of the digest.'],
+];
+
+const play = `# The window (a token for the public terrain and imagery, in the environment)
+cargo run --release --bin tuile-wgpu-viewer -- --scene crates/tuile-scene/tests/examples/walk.yaml
+
+# The same viewer, drawn in the terminal
+cargo run --release --bin tuile -- --scene crates/tuile-scene/tests/examples/walk.yaml
+
+# A film of it. It needs a run store, a tile store and the bake's sources, named in the
+# environment (the command's documentation lists them), and for H.264 a hardware
+# encoder: the feature is videotoolbox on a Mac (shown), nvenc on a Linux graphics card
+cargo run --release -p tuile-film-native --features videotoolbox --bin tuile-film-produce -- \\
+  crates/tuile-scene/tests/examples/walk.yaml --resolution 1920x1080 --fps 30`;
+
+const page = `const viewer = await createViewer(element, { sources, scene });  // scene: text or object`;
+
+const own = `ground:
+  from: { url: "https://tiles.example/terrain/layer.json" }
+layers:
+  - name: aerial
+    kind: imagery
+    from:
+      tiles:
+        template: "https://tiles.example/aerial/{z}/{x}/{y}.webp"
+        scheme: webmercator          # or geographic
+        levels: [0, 19]
+    attribution: "© Example aerial survey"`;
+
+const curves = `contrast: { keys: [[0, 1.0], [30, 1.1]] }                  # a function of time
+heading_deg: { add: [90, { keys: [[0, -5], [10, 5]] }] }   # a base and a motion
+pitch_deg: { mul: { of: { keys: [[0, 1], [10, 2]] }, by: 3 } }
+field_deg: { lerp: { from: 50, to: 42, by: 0.5 } }         # a share of the way`;
+---
+
+<Base
+  title="Scenes — Tuile"
+  description="The Tuile scene document: when it is, where the camera is, what is on the globe, the sky and the air, written once in YAML or JSON and read by viewers and films."
+  kicker="Scene language"
+  heading="Write the scene. The engine plays it."
+  lede="A scene is a document, not a program against the engine. It says when it is and how fast time runs, where the camera is, what is over the ground, what the sky and the air do. A window, a terminal, a web page and a film read the same file. Start here."
+>
+  <p class="note">
+    <strong>Version 0, and no player takes all of it.</strong> What a player cannot do it
+    refuses, naming the node; a few constructs are still ignored in silence, which is a
+    defect. <a href="#players">What each player does not do</a> is below, and the
+    <a href="/scene-support">full matrix</a> is generated from the players’ own test.
+  </p>
+
+  <h2 id="first">A first scene</h2>
+
+  <p>
+    A walk up a slope: five seconds from a fixed eye, then fifteen following the walker,
+    with the route drawn behind and the summit named. It states no source, so the ground
+    and the pictures are the ones the program reading it already uses. A test of the
+    repository gives this file to all five players and requires that each accept it.
+  </p>
+
+  <Code code={walk} lang="yaml" themes={themes} defaultColor={false} />
+
+  <h2 id="play">Play it</h2>
+
+  <p>
+    Get the code (see <a href="/getting-started">getting started</a>), then from the root of
+    the repository:
+  </p>
+
+  <Code code={play} lang="bash" themes={themes} defaultColor={false} />
+
+  <p>In a web page, hand the text to the viewer’s <code>scene</code> option:</p>
+
+  <Code code={page} lang="js" themes={themes} defaultColor={false} />
+
+  <h2 id="parts">What a document holds</h2>
+
+  <table>
+    <thead><tr><th>Part</th><th>What it says</th></tr></thead>
+    <tbody>
+      {parts.map(([name, what]) => (<tr><td><code>{name}</code></td><td>{what}</td></tr>))}
+    </tbody>
+  </table>
+
+  <p>
+    Places are WGS 84: longitude and latitude in degrees, height in metres above the
+    ellipsoid. Instants are RFC 3339 with their zone. Headings run clockwise from north;
+    pitch is measured below the horizon.
+  </p>
+
+  <h2 id="clocks">Two clocks</h2>
+
+  <p>
+    <strong>Shown time</strong> is the time of the viewing: second 0 is the first picture.
+    <strong>Scene time</strong> is the world’s: the Sun moves by it, and a timed line is
+    walked on it. <code>time.pace</code> says how one runs against the other. Keys of the
+    camera and the look are read in shown seconds; keys of the sky and the air, and the
+    stops of a timed line, in scene seconds after <code>time.at</code>.
+  </p>
+
+  <h2 id="sources">Naming your own ground and pictures</h2>
+
+  <p>
+    A source is written where it is used: an address, a tile template, the id of an entry
+    of a catalogue the program loaded, or an asset of a service the program configured.
+    These lines work in the window, the terminal and the film command;
+    <strong>the web page refuses them</strong>, and takes its sources from its own options.
+  </p>
+
+  <Code code={own} lang="yaml" themes={themes} defaultColor={false} />
+
+  <p>
+    A document never holds a credential: an address carrying one is refused. The
+    <code>credential:</code> key, which names one for the program to resolve, is read by
+    the language and refused by every player today.
+  </p>
+
+  <h2 id="values">Values that move</h2>
+
+  <p>
+    The numbers of the camera, the sky, the air and the look are expressions: a constant,
+    <code>keys</code> over time with an ease from key to key (<code>linear</code>,
+    <code>smooth</code>, <code>pass</code>, <code>step</code>), or <code>add</code>,
+    <code>mul</code> and <code>lerp</code> over those. A camera has more of its own:
+    <code>turn</code> and <code>course</code> for a heading, <code>timed</code> for a place
+    that travels a line, <code>offset</code> for where it looks.
+  </p>
+
+  <Code code={curves} lang="yaml" themes={themes} defaultColor={false} />
+
+  <h2 id="notations">Refusals, notations, digest</h2>
+
+  <p>
+    A scene is written in JSON or in a strict YAML profile (<code>on</code> and
+    <code>off</code> are words, no anchors, no duplicate keys). Both give the same tree.
+    The digest, SHA-256 of the canonical JSON form without <code>authoring</code>, names a
+    scene whatever its notation, comments or key order. A document that asks for something
+    wrong, or for something this version does not have, is refused with the JSON Pointer
+    of the node.
+  </p>
+
+  <h2 id="players">What each player does not do</h2>
+
+  <p>
+    The players are the viewer window, the terminal, the web page, the film command
+    (<code>tuile-film-produce</code>) and a film made in a browser. In plain words:
+  </p>
+
+  <h3>No player takes</h3>
+  <ul>
+    <li><code>atmosphere: off</code>, haze, town lights, refraction on, aerial perspective off, or an air or medium of your own.</li>
+    <li>Flat ground or another white balance in <code>look</code>.</li>
+    <li>Your own bodies or backdrop in the sky; Sun, Moon or stars switched off; a placed Sun whose angles change.</li>
+    <li>A second imagery layer switched on, so no stacking and no opacity between layers yet.</li>
+    <li>A tileset by <code>url</code> or <code>catalogue</code> (only an asset of a service), or with an <code>attribution</code>.</li>
+    <li>A <code>credential</code>, <code>ground.attribution</code>, or a tile template whose first level is not 0.</li>
+    <li>Extension layers, unless the program was built with the extension: none of the stock players is.</li>
+  </ul>
+
+  <h3>The window and the terminal</h3>
+  <ul>
+    <li>Refuse: a <code>clear</code> camera, a placed Sun, clarity, exposure, contrast or saturation that change as it plays, the size, rate and encoding of <code>picture</code>, and a field of view on a still camera.</li>
+    <li><strong>Ignore in silence:</strong> <code>ground.surveyed</code>, <code>picture.error_px</code>, <code>picture.samples</code>.</li>
+    <li>An asset service must be named as the program names its own, or the scene is refused.</li>
+  </ul>
+
+  <h3>The web page</h3>
+  <ul>
+    <li>Refuses everything the window refuses, and also any <code>ground</code>, imagery layer or tileset. A web scene holds the camera, time, sky, air, look, routes and names.</li>
+    <li><strong>Ignores in silence:</strong> <code>picture.error_px</code>, <code>picture.samples</code>.</li>
+  </ul>
+
+  <h3>The film command</h3>
+  <ul>
+    <li>Needs a camera with a length: a single <code>pose</code>, or a follow with no <code>until</code>, is refused.</li>
+    <li>Takes one imagery layer and one tileset, which must replace the ground. Refuses an imagery <code>attribution</code> and <code>look.photo_shade</code>.</li>
+    <li><strong>Ignores in silence:</strong> an imagery layer’s <code>pictures</code>.</li>
+    <li>Takes what the window refuses: a placed Sun, changing air and look, <code>clear</code>, <code>picture</code>.</li>
+  </ul>
+
+  <h3>A film made in a browser</h3>
+  <ul>
+    <li>
+      The pieces exist; no page in the repository takes a scene to a finished film with
+      them. It uses the page’s own sources and size, and <strong>ignores in silence</strong>
+      what the document says of ground, imagery, tilesets, a placed Sun and <code>picture</code>.
+    </li>
+  </ul>
+
+  <p>
+    The language itself does not read yet: <code>model</code> and <code>splats</code>
+    layers, a tileset shown for part of the time, chapters given as dates, TileJSON
+    imagery, relief from elevation tiles, arithmetic on places, and any operator not named
+    above.
+  </p>
+
+  <h2 id="beyond">From other languages, and beyond the document</h2>
+
+  <p>
+    The model is one Rust crate, <code>tuile_scene</code>, compiled for JavaScript and
+    TypeScript and as a Python extension, so all three validate and digest alike; neither
+    package is published to a registry. A
+    <a href={`${repo}/crates/tuile-scene/schema/scene.schema.json`} rel="noopener">JSON Schema</a>
+    serves editors. A camera’s law can be your own WebAssembly module, run sandboxed and
+    metered (<code>tuile_module</code>).
+  </p>
+
+  <ul>
+    <li><a href={`${repo}/crates/tuile-scene/README.md`} rel="noopener">The model’s reference</a>: every key, range and refusal.</li>
+    <li><a href="/scene-support">The support matrix</a>: every construct against every player.</li>
+    <li><a href="/docs">The API reference</a> of the crates.</li>
+  </ul>
+
+  <p class="next">Next → <a href="/architecture">Architecture: the crates and the seams</a></p>
+</Base>

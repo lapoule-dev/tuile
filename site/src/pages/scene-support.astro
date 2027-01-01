@@ -1,0 +1,60 @@
+---
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+import Base from '../layouts/Base.astro';
+import { count, players, rows, type State } from '../lib/support';
+
+const states: State[] = ['drawn', 'refused', 'ignored'];
+const ignored = rows.filter((r) => r.cells.some((c) => c.state === 'ignored'));
+---
+
+<Base
+  title="What each player draws — Tuile"
+  description="Every construct of the Tuile scene language against every player: drawn, refused or ignored, generated from the players' own test."
+  kicker="Scene language"
+  heading="What each player draws."
+  lede="Every construct of the language, as its JSON Schema names it (a type and a key), tried against each player. A test of the repository writes this table from the players themselves and fails when the two disagree."
+>
+  <p>
+    <strong>drawn</strong>: what the construct says reaches the player’s engine (not a
+    pixel read back). <strong>refused</strong>: the player rejects the scene, at the node
+    shown. <strong>ignored</strong>: the scene is accepted and nothing happens, which is a
+    defect. The <a href="/scenes#players">scene page</a> says the same in plain words.
+  </p>
+
+  <table>
+    <thead><tr><th>Player</th>{states.map((s) => <th>{s}</th>)}</tr></thead>
+    <tbody>
+      {players.map((p, i) => (
+        <tr><td>{p}</td>{states.map((s) => <td>{count(i, s)}</td>)}</tr>
+      ))}
+    </tbody>
+  </table>
+
+  {[
+    { id: 'ignored', title: 'Ignored by at least one player', list: ignored },
+    { id: 'all', title: 'The whole matrix', list: rows },
+  ].map((t) => (
+    <>
+      <h2 id={t.id}>{t.title}</h2>
+      <div class="matrix">
+        <table>
+          <thead><tr><th>Construct</th>{players.map((p) => <th>{p}</th>)}</tr></thead>
+          <tbody>
+            {t.list.map((r) => (
+              <tr>
+                <td><code>{r.construct}</code>{r.context && <small>{r.context}</small>}</td>
+                {r.cells.map((c) => (
+                  <td class={c.state}>{c.state}{c.at && <small>{c.at}</small>}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  ))}
+
+  <p class="next">Back to <a href="/scenes">the scene language</a></p>
+</Base>
