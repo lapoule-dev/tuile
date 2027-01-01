@@ -11966,7 +11966,7 @@ dependencies = [
  "tuile-sea",
  "tuile-terrain",
  "tuile-terrain-fixtures",
- "tuile-ui",
+ "tuile-text",
 ]
 
 [[package]]
@@ -12095,8 +12095,8 @@ dependencies = [
  "tuile-repository",
  "tuile-storage-foyer",
  "tuile-tape",
+ "tuile-text",
  "tuile-tile-server",
- "tuile-ui",
  "url",
  "web-time",
  "wgpu",
@@ -12809,6 +12809,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-text"
+version = "0.22.0"
+dependencies = [
+ "ab_glyph",
+]
+
+[[package]]
 name = "tuile-tile-server"
 version = "0.22.0"
 dependencies = [
@@ -12843,12 +12850,12 @@ dependencies = [
 name = "tuile-ui"
 version = "0.22.0"
 dependencies = [
- "ab_glyph",
  "glam 0.33.2",
  "muda",
  "tray-icon",
  "tuile-camera",
  "tuile-core",
+ "tuile-text",
 ]
 
 [[package]]

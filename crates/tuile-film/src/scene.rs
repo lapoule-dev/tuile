@@ -43,7 +43,7 @@ use tuile_scene::{
     AssetService, Document, GroundUnknown, GroundWanted, Layer, LayerKind, Marks, Provider,
     ResolvedScene, Scheme, Signals,
 };
-use tuile_ui::Font;
+use tuile_text::Font;
 
 use crate::{FrameLight, GroundedMesh, Look, OverlayCamera, OverlayMesh, Overlays, Placer};
 

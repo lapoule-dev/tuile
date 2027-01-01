@@ -220,7 +220,8 @@ intentional: cargo strips it from the package.
 topological order of the dependency graph:
 
 ```text
-tuile-b3dm, tuile-overlay, tuile-radiometry, tuile-mp4, tuile-geoid
+tuile-b3dm, tuile-overlay, tuile-radiometry, tuile-mp4, tuile-geoid,
+  tuile-text
 tuile-core, tuile-extension
 tuile-atmosphere, tuile-bing, tuile-terrain, tuile-pack, tuile-metrics,
   tuile-camera, tuile-tile-server, tuile-storage-foyer, tuile-catalogue

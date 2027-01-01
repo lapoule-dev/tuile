@@ -19,14 +19,9 @@ graphics API, wasm-clean.
 [`Spinner`] is the loading indicator a viewer shows while the ground under
 its first view is still arriving.
 
-[`Font`] lays out and rasterises one line of text into a coverage mask
-([`Mask`], placed as a [`Label`]): one byte a pixel, which a backend uploads
-as a one-channel texture and draws as one quad (`tuile-wgpu`'s
-`OverlayMask`). The glyphs are rasterised by `ab_glyph` from one bundled
-font, Inter Regular (SIL Open Font License 1.1, `fonts/Inter-OFL.txt`) —
-a browser has no system font a wasm module can read, and the same font is
-the same line on every shell. A line too wide for its room is drawn smaller,
-down to a minimum, then cut with an ellipsis ([`Font::fit`]).
+A widget's line of text is a coverage mask placed on screen ([`Label`]),
+laid out and rasterised by `tuile-text`, whose [`Font`] and [`Mask`] are
+re-exported here.
 
 [`CreditBar`] is the credits bar built on it: a strip along the bottom of
 the window, outside the picture, its line centred, inside a phone's safe
@@ -41,7 +36,7 @@ dependency to get the compass.
 
 ## Where it sits
 
-Depends on `tuile-camera`, `tuile-core` and `ab_glyph`. Used by
+Depends on `tuile-camera`, `tuile-core` and `tuile-text`. Used by
 `tuile-viewer`, whose `tuile-wgpu` overlay renderer draws the triangles and
 the masks.
 

@@ -1,0 +1,21 @@
+[package]
+name = "tuile-text"
+description = "A line of text laid out and rasterised into a coverage mask, with one bundled font, for any renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Glyphs. Pure Rust, wasm-clean, no system font lookup; the version winit
+# already locks. No variable-font support: the bundled font is a static
+# instance.
+ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }

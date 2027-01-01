@@ -15,7 +15,7 @@
 //! BT.709 limited-range planes alike, so that whichever the encoder reads
 //! carries it.
 
-use tuile_ui::{Font, Mask};
+use tuile_text::{Font, Mask};
 
 /// The line's em, as a share of the picture's height: 20 pixels in a
 /// 1080-line picture.

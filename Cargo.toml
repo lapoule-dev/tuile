@@ -65,6 +65,7 @@ members = [
     "crates/tuile-tile-server",
     "crates/tuile-usd",
     "crates/tuile-web",
+    "crates/tuile-text",
     "crates/tuile-ui",
     "crates/tuile-viewer",
     "crates/tuile-viewer-bundle",

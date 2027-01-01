@@ -2007,7 +2007,7 @@ mod tests {
     /// No entry is cut off.
     #[test]
     fn the_legend_reads_whole() {
-        let font = crate::text::Font::bundled();
+        let font = crate::Font::bundled();
         let avail = (PLAN + 24.0 + SECTION) / 2.0 - 40.0 - 12.0;
         for e in legend(false) {
             let w = f64::from(font.width(&e.text, (EM - 1.0) as f32));
