@@ -14,6 +14,7 @@
 
 use tuile_terrain_fixtures::reliefs;
 
+mod cut_on_the_globe;
 mod horizon;
 mod no_ray_passes;
 mod reach;
