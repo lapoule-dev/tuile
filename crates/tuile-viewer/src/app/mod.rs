@@ -153,7 +153,7 @@ pub struct ViewerConfig {
     /// were laid over the globe: the person's choice, none unless they
     /// asked (the LiDAR menu's last choice, the phone's settings page) — see
     /// `crate::survey_terrain`. The globe was composed with this already;
-    /// the menu shows it and switches it for the next session.
+    /// the menu shows it, and switching it composes the globe again.
     pub(crate) survey_terrain: crate::survey_terrain::SurveyTerrain,
     /// How far a tile's ground mesh may depart from the grid its source
     /// samples: the person's choice (the LiDAR menu's last), else each tile
@@ -436,6 +436,10 @@ pub struct App {
     /// samples (`crate::ground_mesh`). What the session was composed with;
     /// a change is kept and takes hold with the next globe.
     ground_mesh: tuile_terrain::Simplification,
+    /// The globe being composed again around a switch of the surveys, while
+    /// the one on screen keeps drawing; `None` when none is. See `surveys`.
+    #[cfg(not(target_arch = "wasm32"))]
+    recomposing: Option<surveys::Recomposing>,
     /// See [`ViewerConfig::tileset_filter`].
     tileset_filter: tuile_atmosphere::baked::BakedFilter,
     /// See [`ViewerConfig::steep_faces`].
@@ -717,6 +721,8 @@ impl App {
                 config.keeps_choices,
             ),
             ground_mesh: config.ground_mesh,
+            #[cfg(not(target_arch = "wasm32"))]
+            recomposing: None,
             tileset_filter: config.tileset_filter,
             steep_faces: config.steep_faces,
             launch: Some(launch),
@@ -1259,6 +1265,10 @@ impl App {
         self.take_the_location();
         self.take_the_commands();
         self.take_the_imagery();
+        // The globe composed again around a switch of the surveys, shown on
+        // the frame it covers the view (`surveys`).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.take_the_globe();
         // The budget window's own window, on every turn: drawn whether the
         // view is or not — hidden, occluded or warming.
         for k in [budget_screen::BOARD, budget_screen::RESERVOIR] {

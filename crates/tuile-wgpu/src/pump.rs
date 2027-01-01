@@ -2237,8 +2237,25 @@ impl ContentPump {
     /// floor is what every fallback lands on, and a floor mesh without its
     /// drape is bare.
     pub fn prepared_through_level(&self, level: u32) -> usize {
+        self.floor_through_level(None, level)
+    }
+
+    /// [`Self::prepared_through_level`], counting only the tiles of the
+    /// scene's source `tag`.
+    ///
+    /// What says that a globe composed again under a running session — a
+    /// second source of the same scene, hidden while it warms — holds the
+    /// floor the globe on screen holds, and may take its place. Residency,
+    /// not visibility: a hidden source's meshes are counted, which is the
+    /// whole point of asking.
+    pub fn prepared_through_level_of(&self, tag: u8, level: u32) -> usize {
+        self.floor_through_level(Some(tag), level)
+    }
+
+    fn floor_through_level(&self, tag: Option<u8>, level: u32) -> usize {
         self.prepared
             .keys()
+            .filter(|t| tag.is_none_or(|tag| t.tag() == tag))
             .filter(|t| self.level(**t) <= level)
             .filter(|t| {
                 self.drapes

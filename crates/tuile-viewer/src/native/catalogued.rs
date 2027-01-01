@@ -15,7 +15,10 @@
 //! The catalogue's **survey terrains** are the one kind of entry a session
 //! does not take up on its own: they are laid over the globe only when the
 //! person has turned them on ([`crate::survey_terrain`]). Off, none is
-//! named here, so none is resolved and no request goes to its service. The
+//! named here, so none is resolved and no request goes to its service — and
+//! that holds of a survey switched off under a running session as much as of
+//! one never switched on, because the globe is composed again from what
+//! [`ViewerHost::surveys`] answers after [`ViewerHost::lay_surveys`]. The
 //! rest of the catalogue — imagery, maps, overlays, 3D Tiles, the world's
 //! own terrains — is listed as it always was.
 
@@ -36,11 +39,26 @@ pub(crate) struct Catalogued {
     /// Which of the catalogue's survey terrains are laid over the globe
     /// ([`crate::survey_terrain`]): off — as a session comes — none is
     /// named, so none is resolved and none is ever asked for.
-    survey_terrain: SurveyTerrain,
+    ///
+    /// Live, because the LiDAR menu is: switched under a running session it
+    /// is set here and the globe composed again from what [`Self::surveys`]
+    /// then answers ([`ViewerHost::lay_surveys`]).
+    survey_terrain: std::sync::RwLock<SurveyTerrain>,
     /// How far a tile's mesh may depart from the grid its source samples
     /// ([`crate::ground_mesh`]): the tile's own geometric error, measured,
     /// as a session comes.
     simplify: tuile_terrain::Simplification,
+}
+
+impl Catalogued {
+    /// The surveys chosen right now. A writer never panics holding the
+    /// lock, so a poisoned one is read as it stands.
+    fn chosen(&self) -> SurveyTerrain {
+        self.survey_terrain
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 impl Catalogued {
@@ -74,7 +92,7 @@ impl Catalogued {
             Some(catalogue) => Arc::new(Self {
                 inner,
                 catalogue,
-                survey_terrain,
+                survey_terrain: std::sync::RwLock::new(survey_terrain),
                 simplify,
             }),
             None => inner,
@@ -222,11 +240,19 @@ impl ViewerHost for Catalogued {
     }
 
     fn surveys(&self) -> Vec<TerrainChoice> {
+        let chosen = self.chosen();
         let mut surveys = self.inner.surveys();
         surveys.extend(self.with_provided(|provided| {
-            crate::catalogue::surveys(&self.catalogue, provided, &self.survey_terrain)
+            crate::catalogue::surveys(&self.catalogue, provided, &chosen)
         }));
         surveys
+    }
+
+    fn lay_surveys(&self, chosen: &SurveyTerrain) {
+        *self
+            .survey_terrain
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = chosen.clone();
     }
 
     fn survey_listing(&self) -> Vec<SurveyChoice> {

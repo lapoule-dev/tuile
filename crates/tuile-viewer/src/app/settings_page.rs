@@ -65,9 +65,9 @@ impl Page {
             .sea
             .filter(|_| self.sea != before.sea)
             .map(|on| Command::Sea(sea.turned(on)));
-        // Switched on the page, the survey terrain is kept and takes hold
-        // when the viewer next opens: the globe in front of the person was
-        // composed without it (`crate::survey_terrain`).
+        // Switched on the page, the survey terrain is kept and taken on the
+        // session that comes back to the front: the globe is composed again
+        // around it (`crate::survey_terrain`).
         let survey_terrain = self
             .survey_terrain
             .filter(|_| self.survey_terrain != before.survey_terrain)

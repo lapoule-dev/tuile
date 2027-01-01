@@ -26,7 +26,7 @@
 //! | `tuile://goto?…&time=&timeOffset=&timeRate=` | also sets the scene's clock, as `--time`, `--time-offset` and `--time-rate` do: see below |
 //! | `tuile://north` | north up, about the point at the centre of the view |
 //! | `tuile://here` | centres on the current location (the system still asks the person) |
-//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=automatic\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` is `automatic` or `off`: `automatic` lays every national LiDAR terrain model a catalogue names over the relief where it reaches, `off` — the default — asks nothing of any of them, and nothing of them is resolved or selected either; kept for the next session, which is the one composed with them, and the LiDAR menu switches them one at a time (`crate::survey_terrain`) |
+//! | `tuile://view?freeze=on\|off&wireframe=on\|off&labels=on\|off&lighting=on\|off&sea=on\|off&survey-terrain=automatic\|off&diagnostic=normal\|unlit\|coverage\|geometry\|levels\|lag\|cap` | the display switches, and the diagnostic view `D` cycles; `labels` writes each tile's terrain and imagery levels on it (`T12 · I11→13`) and outlines the tiles, over the real picture and its imagery; the level views `levels`, `lag` and `cap` write them too, over their colours; `lighting` lights the ground by the sun and draws the air over it, or draws the imagery as sampled — off by default, kept for the next session (`crate::lighting`); `sea` draws the procedural sea where the terrain says water — off by default, kept for the next session, and `on,swell=3,wind=240` states it (`crate::sea`); `survey-terrain` is `automatic` or `off`: `automatic` lays every national LiDAR terrain model a catalogue names over the relief where it reaches, `off` — the default — asks nothing of any of them, and nothing of them is resolved or selected either; taken at once, the globe composed again around it while the one on screen keeps drawing, and kept for the next session; the LiDAR menu switches them one at a time (`crate::survey_terrain`) |
 //! | `tuile://tileset?asset=<n>&show=on\|off` | one of the host's 3D Tiles tilesets drawn over the globe, or not |
 //! | `tuile://imagery?name=<key>` | drapes another of the host's imagery layers; `name=next` takes the one after the present |
 //! | `tuile://compression?mode=off\|auto\|bc7\|astc` | how the imagery is held on the GPU, from now on and for the next session: `off` RGBA8, `auto` the best block format the device holds; every drape is prepared again in the new form, the old one drawn until its replacement is up |
@@ -325,8 +325,8 @@ pub(crate) enum Command {
     Sea(crate::sea::Sea),
     /// The survey terrains a catalogue names — the national LiDAR models —
     /// laid over the globe's relief, or not asked for at all: the viewer's
-    /// LiDAR menu (`crate::survey_terrain`), kept for the next session,
-    /// which is the one composed with them.
+    /// LiDAR menu (`crate::survey_terrain`), kept for the next session and
+    /// taken on this one, which is composed again around the answer.
     Surveys(SurveyAsk),
     /// How far a tile's ground mesh may depart from the grid its source
     /// samples: the viewer's LiDAR menu (`crate::ground_mesh`), kept for

@@ -23,7 +23,7 @@ pub(crate) mod store;
 
 use std::sync::Arc;
 
-pub(crate) use launch::{Budget, Gate, Started};
+pub(crate) use launch::{free_tag, Budget, Gate, Joined, Started};
 
 use crate::app::{App, ViewerConfig};
 use crate::embed::{self, ViewerHost};
