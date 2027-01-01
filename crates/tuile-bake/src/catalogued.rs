@@ -20,11 +20,13 @@
 //! fetchers here carry none, and an entry that asks for one is refused
 //! here too, by the name of the credential it asks for.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tuile_catalogue::Catalogue;
-use tuile_catalogue_sources::{CatalogueSources, Fetchers};
+use tuile_catalogue::{Catalogue, Kind, Source};
+use tuile_catalogue_sources::{
+    is_survey, CatalogueSources, Fetchers, HostToken, Listing, Provided,
+};
 use tuile_core::fetch::{Credential, TileFetcher};
 use tuile_core::raster::ImageryProvider;
 use tuile_native_fetchers::NativeHttp;
@@ -33,11 +35,149 @@ use tuile_terrain::{LayerJson, TerrainSource};
 
 use crate::addressed::Under;
 
+/// The catalogue document at `path`, for a relief named as one of its
+/// entries.
+///
+/// An entry the document itself refuses is left out of the catalogue with
+/// a warning, as it is everywhere else: one bad entry in a document is not
+/// a reason to refuse every other.
+pub fn read_document(path: &Path) -> Result<Catalogue, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    let loaded =
+        Catalogue::read(&bytes).map_err(|e| format!("the catalogue {}: {e}", path.display()))?;
+    for refusal in &loaded.refusals {
+        tracing::warn!("the catalogue refused an entry: {refusal}");
+    }
+    Ok(loaded.catalogue)
+}
+
+/// What the catalogue ids a bake is given resolve to: the relief's number,
+/// when one is named, and each survey's in the order they are laid
+/// ([`tuile_catalogue_sources::asset_of`]).
+///
+/// Everything a bake cannot read is refused **here**, before a frame is
+/// selected, and refused **by name**: an entry read with a credential says
+/// which credential and never its value, and a survey named as the ground
+/// says where to name it instead.
+pub fn numbers_of(
+    catalogue: &Catalogue,
+    relief: Option<&str>,
+    surveyed: &[String],
+) -> Result<(Option<i64>, Vec<i64>), String> {
+    let ground = relief.map(|id| ground_number(catalogue, id)).transpose()?;
+    let surveys = surveyed
+        .iter()
+        .map(|id| survey_number(catalogue, id))
+        .collect::<Result<Vec<i64>, String>>()?;
+    Ok((ground, surveys))
+}
+
+/// The number the relief named `id` is asked for: an entry of the
+/// catalogue, of the terrain kind, and not a survey.
+fn ground_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
+    let entry = entry_named(catalogue, id)?;
+    if entry.kind != Kind::Terrain {
+        return Err(format!(
+            "the catalogue's {id:?} is no relief: it is a {:?}",
+            entry.kind
+        ));
+    }
+    // A survey has no tile at all below the level it begins at, so a globe
+    // whose relief were one would have nothing coarse to draw anywhere:
+    // black, everywhere. It is laid over the ground and is never the
+    // ground.
+    if is_survey(entry) {
+        return Err(format!(
+            "the catalogue's {id:?} is a relief surveyed from the air, which is laid over the \
+             ground and is not one: name it with --surveyed"
+        ));
+    }
+    Ok(tuile_catalogue_sources::asset_of(id))
+}
+
+/// The number the survey named `id` is asked for: an entry of the
+/// catalogue, and a survey.
+fn survey_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
+    let entry = entry_named(catalogue, id)?;
+    if !is_survey(entry) {
+        return Err(format!(
+            "the catalogue's {id:?} is no survey: what is laid over the ground is a relief \
+             surveyed from the air, its heights read as numbers rather than as a mesh"
+        ));
+    }
+    // Its heights must reach the ellipsoid, or they are laid at the wrong
+    // altitude and nothing says so.
+    entry
+        .ellipsoidal_heights()
+        .map_err(|why| format!("the catalogue's {id:?}: {why}"))?;
+    Ok(tuile_catalogue_sources::asset_of(id))
+}
+
+/// The entry of `catalogue` under `id`, refused by name when a bake cannot
+/// read it.
+fn entry_named<'a>(catalogue: &'a Catalogue, id: &str) -> Result<&'a Source, String> {
+    let entry = catalogue
+        .get(id)
+        .ok_or_else(|| format!("the catalogue has no {id:?}"))?;
+    // A bake carries the host's own credential and no other: it runs where
+    // nobody is there to be asked for one.
+    let provided = Provided {
+        named: &|_| false,
+        host: HostToken::Provided,
+    };
+    match tuile_catalogue_sources::listing(entry, &provided) {
+        Listing::Drawable => Ok(entry),
+        Listing::NeedsCredential(name) => Err(format!(
+            "the catalogue's {id:?} is read with the credential {name}, and a bake carries none: \
+             name a source that needs no credential"
+        )),
+        Listing::NotYetDrawable(why) => {
+            Err(format!("the catalogue's {id:?}: not yet drawable: {why}"))
+        }
+    }
+}
+
+/// The first of the numbers a ground with surveys laid over it is given:
+/// below every number a catalogue, an address, a host or a command line
+/// gives, and within the integers an `f64` holds exactly.
+const SURVEYED_ASSETS: i64 = -4_000_000_000_000;
+
+/// The number a ground with `surveys` laid over it is asked for; `ground`
+/// itself when none is laid.
+///
+/// **A ground and the same ground under a survey are other geometry**, and
+/// a source's tiles are kept — in the pack, in the tile cache, in the tile
+/// store — under its number's namespace. Sharing a number, the two answer
+/// for each other: a bake that lays a survey publishes its tiles as the
+/// plain ground's, and the next render of the plain ground reads them back
+/// and draws a relief nobody asked for, saying nothing. Laid, the ground
+/// takes a number of its own, worked out from itself and from every survey
+/// over it, in order — so the same laying finds the tiles an earlier bake
+/// kept, and a different one never does.
+pub(crate) fn surveyed_asset(ground: i64, surveys: &[i64]) -> i64 {
+    if surveys.is_empty() {
+        return ground;
+    }
+    let mut text = format!("ground {ground}");
+    for survey in surveys {
+        text.push_str(&format!(" over {survey}"));
+    }
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    SURVEYED_ASSETS - (hash >> 24) as i64
+}
+
 /// The catalogue's sources, over `under`.
 pub(crate) struct Catalogued {
     catalogue: Catalogue,
     under: Under,
     cache_dir: Option<PathBuf>,
+    /// The number the ground itself is asked of the catalogue's sources by.
+    ground: i64,
+    /// The number the globe asks this for, once the surveys are laid over
+    /// `ground` ([`surveyed_asset`]): `ground` when none is laid.
+    surveyed: i64,
     /// The surveys laid over the terrain, in order: see
     /// [`Sources::terrain`] below.
     surveys: Vec<i64>,
@@ -50,12 +190,15 @@ impl Catalogued {
         catalogue: Catalogue,
         under: Under,
         cache_dir: Option<PathBuf>,
+        ground: i64,
         surveys: Vec<i64>,
     ) -> Self {
         Self {
             catalogue,
             under,
             cache_dir,
+            ground,
+            surveyed: surveyed_asset(ground, &surveys),
             surveys,
             http: tokio::sync::OnceCell::new(),
             sources: tokio::sync::OnceCell::new(),
@@ -122,9 +265,14 @@ impl Fetchers for Plain {
 
 #[async_trait::async_trait]
 impl Sources for Catalogued {
-    /// The terrain of `asset`, with every survey the bake was given laid
-    /// over it in order: the finer ground where each reaches, `asset`'s
-    /// where it stops.
+    /// The terrain of `asset`.
+    ///
+    /// Asked for the laid ground's own number ([`surveyed_asset`]), it is
+    /// the bake's relief with every survey laid over it in order: the
+    /// finer ground where each reaches, the relief's where it stops.
+    /// Asked for any other number, it is that number's terrain, laid
+    /// under nothing — the laid ground is one source, under a number of
+    /// its own, because its tiles are not the plain relief's.
     ///
     /// A survey is never asked for as the ground. It has no tile below
     /// the level it begins at, so a globe whose relief were one would
@@ -136,7 +284,10 @@ impl Sources for Catalogued {
     /// never the ground.
     async fn terrain(&self, asset: i64) -> Result<(LayerJson, Arc<dyn TerrainSource>), String> {
         let sources = self.sources().await?;
-        let (layer, ground) = sources.terrain(asset).await?;
+        if self.surveys.is_empty() || asset != self.surveyed {
+            return sources.terrain(asset).await;
+        }
+        let (layer, ground) = sources.terrain(self.ground).await?;
         let mut laid = Vec::new();
         for survey in &self.surveys {
             match sources.terrain(*survey).await {

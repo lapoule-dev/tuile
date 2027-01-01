@@ -2150,6 +2150,8 @@ impl<'a> Pack<'a> {
   pub const VT_NIGHT_LAYER: ::flatbuffers::VOffsetT = 28;
   pub const VT_NIGHT_DRAPES: ::flatbuffers::VOffsetT = 30;
   pub const VT_SUBSTITUTE_LAYERS: ::flatbuffers::VOffsetT = 32;
+  pub const VT_RELIEF: ::flatbuffers::VOffsetT = 34;
+  pub const VT_SURVEYED: ::flatbuffers::VOffsetT = 36;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -2162,6 +2164,8 @@ impl<'a> Pack<'a> {
   ) -> ::flatbuffers::WIPOffset<Pack<'bldr>> {
     let mut builder = PackBuilder::new(_fbb);
     builder.add_blob_digest(args.blob_digest);
+    if let Some(x) = args.surveyed { builder.add_surveyed(x); }
+    if let Some(x) = args.relief { builder.add_relief(x); }
     if let Some(x) = args.substitute_layers { builder.add_substitute_layers(x); }
     if let Some(x) = args.night_drapes { builder.add_night_drapes(x); }
     if let Some(x) = args.night_layer { builder.add_night_layer(x); }
@@ -2313,6 +2317,33 @@ impl<'a> Pack<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>>(Pack::VT_SUBSTITUTE_LAYERS, None)}
   }
+  /// What relief this was baked with, named so that a render says what it
+  /// drew and a person bakes the same thing again: `asset:3956`, an entry
+  /// of a catalogue with the revision of the document it was read from
+  /// (`catalogue:<id>@<revision>`), or the address of a `layer.json`
+  /// without its query (`url:<address>`). Absent from every pack written
+  /// before this was said, and a reader must then say it does not know
+  /// rather than name a default.
+  ///
+  /// A layer's name is never a credential's value: an address's query is
+  /// dropped before it is written here, because a pack travels.
+  #[inline]
+  pub fn relief(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Pack::VT_RELIEF, None)}
+  }
+  /// The reliefs surveyed from the air laid over `relief`, in the order
+  /// they are laid, named the same way. Absent: none was laid, which is
+  /// what every pack before them says.
+  #[inline]
+  pub fn surveyed(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>>(Pack::VT_SURVEYED, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Pack<'_> {
@@ -2336,6 +2367,8 @@ impl ::flatbuffers::Verifiable for Pack<'_> {
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("night_layer", Self::VT_NIGHT_LAYER, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<NightDrape>>>>("night_drapes", Self::VT_NIGHT_DRAPES, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<&'_ str>>>>("substitute_layers", Self::VT_SUBSTITUTE_LAYERS, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("relief", Self::VT_RELIEF, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<&'_ str>>>>("surveyed", Self::VT_SURVEYED, false)?
      .finish();
     Ok(())
   }
@@ -2356,6 +2389,8 @@ pub struct PackArgs<'a> {
     pub night_layer: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub night_drapes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<NightDrape<'a>>>>>,
     pub substitute_layers: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>>,
+    pub relief: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub surveyed: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>>,
 }
 impl<'a> Default for PackArgs<'a> {
   #[inline]
@@ -2376,6 +2411,8 @@ impl<'a> Default for PackArgs<'a> {
       night_layer: None,
       night_drapes: None,
       substitute_layers: None,
+      relief: None,
+      surveyed: None,
     }
   }
 }
@@ -2446,6 +2483,14 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> PackBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Pack::VT_SUBSTITUTE_LAYERS, substitute_layers);
   }
   #[inline]
+  pub fn add_relief(&mut self, relief: ::flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Pack::VT_RELIEF, relief);
+  }
+  #[inline]
+  pub fn add_surveyed(&mut self, surveyed: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<&'b  str>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Pack::VT_SURVEYED, surveyed);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> PackBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     PackBuilder {
@@ -2478,6 +2523,8 @@ impl ::core::fmt::Debug for Pack<'_> {
       ds.field("night_layer", &self.night_layer());
       ds.field("night_drapes", &self.night_drapes());
       ds.field("substitute_layers", &self.substitute_layers());
+      ds.field("relief", &self.relief());
+      ds.field("surveyed", &self.surveyed());
       ds.finish()
   }
 }

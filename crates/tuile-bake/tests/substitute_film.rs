@@ -162,6 +162,7 @@ fn bake_into(
         imagery_layer: "imagery".into(),
         night_layer: String::new(),
         substitute_layers: vec![namespace],
+        ..PackContent::embedded()
     };
     let poses: Vec<tuile_tape::Frame> = (0..FRAMES).map(pose).collect();
     let baked = bake_frames(

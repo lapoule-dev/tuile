@@ -104,6 +104,7 @@ fn baked(night: Option<NightSource>, out: &std::path::Path) -> Baked {
         imagery_layer: "imagery".into(),
         night_layer,
         substitute_layers: Vec::new(),
+        ..PackContent::embedded()
     };
     let poses: Vec<tuile_tape::Frame> = (0..FRAMES).map(|i| pose(out_and_back(i))).collect();
     let withheld = || tuile_core::metrics::metrics().drapes_withheld.get();

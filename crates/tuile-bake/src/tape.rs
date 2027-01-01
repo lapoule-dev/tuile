@@ -193,6 +193,18 @@ impl TapeBake {
 
     /// The globe as this bake sets it, before a session is opened on it.
     fn config(&self) -> GlobeConfig {
+        self.config_and_ground().0
+    }
+
+    /// The globe as this bake sets it, and the number the **relief itself**
+    /// is asked for.
+    ///
+    /// The two differ when a survey is laid over the relief: the globe then
+    /// asks for the laid ground, which is other geometry and has a number of
+    /// its own ([`crate::catalogued::surveyed_asset`]), while the relief
+    /// under it keeps the number it is named by. What a pack says it was
+    /// baked with is the relief's, not the laying's.
+    fn config_and_ground(&self) -> (GlobeConfig, i64) {
         let mut config = GlobeConfig::new(&self.token);
         config.cache_dir = self.cache_dir.clone();
         // Set before the traversal is resolved, hence before the digest.
@@ -236,7 +248,7 @@ impl TapeBake {
             config.sources = Some(sources.clone());
         }
         self.address(&mut config);
-        self.catalogued(&mut config);
+        let ground = self.catalogued(&mut config);
         // The far tiles' substitute and its rule, set before the digest.
         if let Some(substitute) = &self.substitute {
             config = config.with_substitute(substitute.source.clone(), substitute.rule());
@@ -258,7 +270,7 @@ impl TapeBake {
                     self.cache_dir.clone(),
                 )),
             });
-        config
+        (config, ground)
     }
 
     /// The relief and the imagery named by their addresses, in place of
@@ -296,10 +308,14 @@ impl TapeBake {
 
     /// The catalogue's entries as sources over what `config` already has,
     /// when the bake is given a catalogue: see the `catalogued` module.
-    fn catalogued(&self, config: &mut GlobeConfig) {
+    ///
+    /// Returns the number the **relief itself** is asked for, which is what
+    /// `config` named before any survey was laid over it.
+    fn catalogued(&self, config: &mut GlobeConfig) -> i64 {
         use crate::addressed::Under;
+        let ground = config.terrain_asset_id;
         let Some(catalogue) = &self.catalogue else {
-            return;
+            return ground;
         };
         let under = match &config.sources {
             Some(host) => Under::Host(std::sync::Arc::clone(&host.0)),
@@ -310,9 +326,16 @@ impl TapeBake {
                 catalogue.clone(),
                 under,
                 self.cache_dir.clone(),
+                ground,
                 self.surveys.clone(),
             ),
         )));
+        // A ground with a survey laid over it is other geometry than the
+        // ground alone, and every store of tiles keeps a source's tiles
+        // under its number. Laid, the ground takes a number of its own, so
+        // that neither answers for the other.
+        config.terrain_asset_id = crate::catalogued::surveyed_asset(ground, &self.surveys);
+        ground
     }
 
     /// The tile store's layers this bake's tiles live in: the terrain's, and
@@ -323,6 +346,46 @@ impl TapeBake {
             source_namespace(config.terrain_asset_id),
             config.imagery_asset_id.map(source_namespace),
         )
+    }
+
+    /// What relief this bake lays, named as a pack carries it
+    /// ([`tuile_pack::Relief`]): the relief, then every survey laid over it
+    /// in order.
+    ///
+    /// A pack's store layer is a number, and for a relief that is neither
+    /// an asset nor an address that number comes out of a hash: it names
+    /// nothing a person can read, and nothing they can bake again. This is
+    /// what the pack says instead.
+    pub fn baked_with(&self) -> tuile_pack::Relief {
+        let (_, ground) = self.config_and_ground();
+        tuile_pack::Relief {
+            ground: self.relief_named(ground),
+            surveyed: self
+                .surveys
+                .iter()
+                .map(|asset| self.relief_named(*asset))
+                .collect(),
+        }
+    }
+
+    /// How the relief asked for by `asset` is named in a pack: see
+    /// [`tuile_pack::Relief`] for the forms.
+    fn relief_named(&self, asset: i64) -> String {
+        if let Some(catalogue) = &self.catalogue {
+            if let Some(entry) = tuile_catalogue_sources::entry_of(catalogue, asset) {
+                return format!("catalogue:{}@{}", entry.id, catalogue.revision().digest);
+            }
+        }
+        if self.addressed.terrain_asset() == Some(asset) {
+            if let Some(url) = &self.addressed.terrain {
+                return format!("url:{}", without_secrets(url));
+            }
+        }
+        match asset {
+            crate::open::ELLIPSOID => "ground:ellipsoid".to_owned(),
+            crate::open::NOTHING => "ground:none".to_owned(),
+            _ => format!("asset:{asset}"),
+        }
     }
 
     /// The scene's name: over the whole tape, the picture's size and the
@@ -503,6 +566,7 @@ impl TapeBake {
             imagery_layer: layers.1.unwrap_or_default(),
             night_layer: self.night_layer().unwrap_or_default(),
             substitute_layers: self.substitute_layers(),
+            relief: self.baked_with(),
         };
         tracing::info!(
             scene,
@@ -528,6 +592,23 @@ impl TapeBake {
             &mut Poses(&self.poses),
         )
     }
+}
+
+/// An address as a pack may carry it: no query, no fragment, no user and
+/// no password.
+///
+/// **A pack travels** — written on one machine, pushed to a bucket, pulled
+/// onto a pod, read by anyone the film is handed to. An address may carry a
+/// key in its query or in its user info, and none of that is a thing a pack
+/// publishes. What is left still says which service and which layer, which
+/// is what a person needs to bake the same relief again.
+fn without_secrets(url: &url::Url) -> String {
+    let mut url = url.clone();
+    url.set_query(None);
+    url.set_fragment(None);
+    let _ = url.set_password(None);
+    let _ = url.set_username("");
+    url.to_string()
 }
 
 /// The tile store's layer of a template substitute: its grid, its tiles'
