@@ -65,11 +65,20 @@ runs:
     - name: Build the tests and archive them
       if: inputs.tests == 'true'
       shell: bash
-      run: >-
-        cargo nextest archive --workspace --cargo-profile ci-test
-        --archive-file "$RUNNER_TEMP/test-archive.tar.zst"
-        && sh "$GITHUB_WORKSPACE/scripts/repack-archive.sh" "$RUNNER_TEMP/test-archive.tar.zst"
-        && ls -l "$RUNNER_TEMP/test-archive.tar.zst"
+      # The linkers running are counted once a second beside the build: what
+      # is linking in it, which cargo's report does not tell apart from
+      # compiling.
+      run: |
+        ( while sleep 1; do pgrep -c -x 'ld\.lld|rust-lld|ld|mold' || true; done ) > "$RUNNER_TEMP/linkers" &
+        sampler=$!
+        trap 'kill "$sampler" 2> /dev/null || true' EXIT
+        cargo nextest archive --workspace --cargo-profile ci-test --timings \
+          --archive-file "$RUNNER_TEMP/test-archive.tar.zst"
+        kill "$sampler"
+        sh "$GITHUB_WORKSPACE/scripts/repack-archive.sh" "$RUNNER_TEMP/test-archive.tar.zst"
+        ls -l "$RUNNER_TEMP/test-archive.tar.zst"
+        python3 "$GITHUB_WORKSPACE/scripts/ci-build-timings.py" \
+          "${CARGO_TARGET_DIR:-target}/cargo-timings/cargo-timing.html" "$RUNNER_TEMP/linkers"
     # Keyed by the run, not the attempt: a re-run of only the failed test
     # jobs finds the archive of the first attempt; a re-run of this job
     # replaces it. Nothing deletes it: it lives until the store's expiry.
