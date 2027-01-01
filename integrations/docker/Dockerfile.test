@@ -152,7 +152,7 @@ for s in ${TEST_STEPS}; do
             step clippy "cargo clippy --workspace --all-targets -- -D warnings" ;;
         wasm)
             step wasm "cargo check --target wasm32-unknown-unknown -p tuile-budget -p tuile-ground -p tuile-core -p tuile-web -p tuile-wgpu -p tuile-planetary -p tuile-terrain -p tuile-camera -p tuile-atmosphere -p tuile-film-gpu -p tuile-ui -p tuile-film -p tuile-bevy \
-                && cargo clippy --target wasm32-unknown-unknown -p tuile-viewer -p tuile-web -p tuile-wgpu -p tuile-bevy -- -D warnings \
+                && cargo clippy --target wasm32-unknown-unknown -p tuile-web -p tuile-wgpu -p tuile-bevy -- -D warnings \
                 && cargo clippy --target wasm32-unknown-unknown -p tuile-bevy-viewer --features webgpu -- -D warnings \
                 && cargo clippy --target wasm32-unknown-unknown -p tuile-bevy-viewer --features webgl2 -- -D warnings" ;;
         *)

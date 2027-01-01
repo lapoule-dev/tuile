@@ -142,9 +142,10 @@ const listed = [
 
   <h3>Outside the crates</h3>
   <p>
-    <code>packages/tuile-viewer</code> is the ES module a web page imports: the viewer in
-    WebAssembly, its geometry server in a Web Worker. <code>examples/</code> holds the
-    viewer and terminal binaries, a game-engine viewer, the heightfield server, a catalog proxy that keeps a connector's
+    The viewer, its terminal shell and the ES module a web page imports (the viewer in
+    WebAssembly, its geometry server in a Web Worker) live in
+    <a href="https://github.com/lapoule-dev/tuile-viewer">their own repository</a>. <code>examples/</code> holds
+    a game-engine viewer, the heightfield server, a catalog proxy that keeps a connector's
     token off the client, and headless harnesses for bulk frames, cache warming and probing
     what a traversal selects. <code>integrations/</code> holds the C++ Hydra plugin and the
     images and job scripts around it. GPU texture compression lives in a sibling repository,

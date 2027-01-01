@@ -24,11 +24,14 @@ plugs into it through traits.
 
 ## What you can do with it
 
+The interactive viewer (desktop, phone, browser, terminal) lives in its own
+repository, [`lapoule-dev/tuile-viewer`](https://github.com/lapoule-dev/tuile-viewer).
+
 | Mode | What there is today |
 |---|---|
 | **Desktop** | `tuile-viewer`, an interactive globe on wgpu (Metal, Vulkan, DX12): terrain, imagery layers, 3D Tiles tilesets, sun, sky, stars and Moon, an optional procedural sea, snapshots, session recording and replay, steering by `tuile://` URLs. It packages as a macOS application. |
 | **Phone** | The same application in an iPhone/iPad shell and an Android shell, with the same menu. |
-| **Browser** | The same application compiled to wasm: WebGPU, or WebGL2 where there is none, with the geometry server in a Web Worker. It ships as an ES module package (`packages/tuile-viewer`). |
+| **Browser** | The same application compiled to wasm: WebGPU, or WebGL2 where there is none, with the geometry server in a Web Worker. It ships as an ES module package. |
 | **Terminal** | The viewer drawn off screen and sent to the terminal as pixels or half-block cells (`tuile-terminal`). |
 | **A host's renderer** | The globe drawn on the device, queue and targets of a game engine, sharing its depth (`tuile-bevy`). A host's own geometry (`tuile-overlay`) and its own GPU pass (`tuile-extension`) are drawn in the same scene. |
 | **Film** | A camera path or a scene document is baked once into packs, rendered in parts in parallel, resumed where it stopped, and joined into an mp4, all in Rust (`tuile-film-produce`). H.264 or AV1; for a headset, two eyes as side-by-side stereo or MV-HEVC spatial video. |
@@ -54,7 +57,7 @@ model is also built for JavaScript (`crates/tuile-scene/web`) and Python
 (`crates/tuile-scene/python`).
 
 - The viewer opens a scene with `--scene <file>`
-  ([`valley.yaml`](crates/tuile-viewer/scenes/valley.yaml) is an example). What
+  ([`valley.yaml`](https://github.com/lapoule-dev/tuile-viewer/blob/main/crates/tuile-viewer/scenes/valley.yaml) is an example). What
   it cannot draw yet is refused, never dropped in silence.
 - `tuile-film-produce walk.yaml` makes the film a scene describes.
 - A camera can be an author's module: WebAssembly with no imports, sandboxed,
@@ -109,6 +112,7 @@ Drag to orbit, right-drag to pan, use the wheel to zoom. `--help` lists the
 flags and the keys. To run the same viewer in a terminal:
 
 ```bash
+# in a checkout of lapoule-dev/tuile-viewer
 CESIUM_ION_TOKEN=... cargo run --release -p tuile-wgpu-viewer --bin tuile
 ```
 
@@ -120,9 +124,10 @@ cargo run --release -p tuile-heightfield-serve   # terminal 1
 cargo run --release -p tuile-bevy-viewer         # terminal 2
 ```
 
-In a browser, `scripts/try-viewer.sh web` builds the package and serves
-[`examples/web-viewer`](examples/web-viewer) at `http://localhost:8091/`. It
-needs `wasm-bindgen-cli` at the version in `Cargo.lock`.
+In a browser, `scripts/try-viewer.sh web` in a checkout of
+[`tuile-viewer`](https://github.com/lapoule-dev/tuile-viewer) builds the package and serves its example page at
+`http://localhost:8091/`. It needs `wasm-bindgen-cli` at the version in that
+repository's `Cargo.lock`.
 
 To make a film from a recorded session or a scene file:
 

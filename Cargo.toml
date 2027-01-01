@@ -58,7 +58,6 @@ members = [
     "crates/tuile-storage-foyer",
     "crates/tuile-tape",
     "crates/tuile-telemetry",
-    "crates/tuile-terminal",
     "crates/tuile-terrain",
     "crates/tuile-terrain-fixtures",
     "crates/tuile-tests",
@@ -67,8 +66,6 @@ members = [
     "crates/tuile-web",
     "crates/tuile-text",
     "crates/tuile-ui",
-    "crates/tuile-viewer",
-    "crates/tuile-viewer-bundle",
     "crates/tuile-wgpu",
     "examples/bevy-viewer",
     "examples/catalog-proxy",
@@ -77,7 +74,6 @@ members = [
     "examples/heightfield-serve",
     "examples/orbit-probe",
     "examples/warm-cache",
-    "examples/wgpu-viewer",
 ]
 
 [workspace.package]
@@ -217,6 +213,12 @@ proptest = { version = "1.7", default-features = false, features = ["std"] }
 # The budget's `decide` bench: no plots, no rayon, the cargo-bench runner only.
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 
+# The interactive viewer, in its own repository
+# (https://github.com/lapoule-dev/tuile-viewer), at one revision: the flight
+# bench (`tuile-bench-run`) is its only user here. Moved by
+# `.github/workflows/viewer-updated.yml` when the viewer changes, or by hand.
+tuile-viewer = { git = "https://github.com/lapoule-dev/tuile-viewer", rev = "74d269a8a54a3d19583e762106c702d9e0e900a6", default-features = false }
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 
@@ -315,6 +317,35 @@ pmtiles = { git = "https://github.com/lapoule-dev/pmtiles-rs.git", branch = "tui
 # not signed yet; `pthread_self()` then traps on pointer authentication and the
 # viewer dies with SIGTRAP. To be dropped once the fix is released upstream.
 pyroscope = { git = "https://github.com/lapoule-dev/pyroscope-rs.git", rev = "19a3ffe17bcc45c70e62dc96e2e907a4a597e61c" }
+
+# The viewer takes the engine from this repository by git, at the revision it
+# pins; here it is built against THIS tree instead, so that the bench flies the
+# engine under test and one copy of each type exists. A change that breaks the
+# viewer therefore fails here, in `tuile-bench-run`'s build. One line for each
+# engine crate the viewer links: a crate missing here is a second engine in the
+# build.
+[patch."https://github.com/lapoule-dev/tuile"]
+tuile-atmosphere = { path = "crates/tuile-atmosphere" }
+tuile-camera = { path = "crates/tuile-camera" }
+tuile-catalogue = { path = "crates/tuile-catalogue" }
+tuile-catalogue-sources = { path = "crates/tuile-catalogue-sources" }
+tuile-cesium-ion = { path = "crates/tuile-cesium-ion" }
+tuile-core = { path = "crates/tuile-core" }
+tuile-extension = { path = "crates/tuile-extension" }
+tuile-metrics = { path = "crates/tuile-metrics" }
+tuile-module = { path = "crates/tuile-module" }
+tuile-native-fetchers = { path = "crates/tuile-native-fetchers" }
+tuile-overlay = { path = "crates/tuile-overlay" }
+tuile-planetary = { path = "crates/tuile-planetary" }
+tuile-scene = { path = "crates/tuile-scene" }
+tuile-sea = { path = "crates/tuile-sea" }
+tuile-storage-foyer = { path = "crates/tuile-storage-foyer" }
+tuile-tape = { path = "crates/tuile-tape" }
+tuile-telemetry = { path = "crates/tuile-telemetry" }
+tuile-terrain = { path = "crates/tuile-terrain" }
+tuile-ui = { path = "crates/tuile-ui" }
+tuile-web = { path = "crates/tuile-web" }
+tuile-wgpu = { path = "crates/tuile-wgpu" }
 
 # The atmosphere's tables are built by a few hundred million ray-march steps
 # on the CPU: unoptimised, a test or a debug film waits half a minute for
