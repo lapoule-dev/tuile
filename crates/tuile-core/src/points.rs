@@ -362,7 +362,7 @@ pub(crate) struct RawPoints {
 impl RawPoints {
     /// Read from `glb`'s JSON chunk, only if `doc` has a POINTS primitive
     /// or uses the compression extension.
-    pub(crate) fn of(glb: &[u8], doc: &gltf::Document) -> Result<Self, ContentError> {
+    pub(crate) fn of(json: &serde_json::Value, doc: &gltf::Document) -> Result<Self, ContentError> {
         // `try_mode`, not `mode`: glTF 2.1 allows a "Custom Topology Type",
         // any integer, and this runs before anything else in the decode — a
         // panic here takes the tile down before it is even looked at.
@@ -374,10 +374,7 @@ impl RawPoints {
         if !has_points && !compresses {
             return Ok(Self::default());
         }
-        let chunk = gltf::Glb::from_slice(glb)?;
-        let json: serde_json::Value = serde_json::from_slice(&chunk.json)
-            .map_err(|_| ContentError::Malformed("glTF JSON"))?;
-        Ok(Self::read(&json))
+        Ok(Self::read(json))
     }
 
     fn read(json: &serde_json::Value) -> Self {

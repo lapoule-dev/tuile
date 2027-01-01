@@ -955,9 +955,21 @@ fn decode_glb(
         blob: _,
         chunks,
     } = gltf::Gltf::from_slice_without_validation(glb)?;
+    // Once, here, and lent to everything below that needs it.
+    //
+    // Both the point scan and the texture pass used to split the container
+    // and build their own `serde_json::Value` of the whole document. That is
+    // the single most expensive thing either of them did, it was done on
+    // bytes already in hand, and for a point tile it was done twice.
+    //
+    // The typed model does not stand in for it: the texture pass reads an
+    // image's extensions by name, including ones no version of this crate has
+    // a field for.
+    let json: serde_json::Value = serde_json::from_slice(&gltf::Glb::from_slice(glb)?.json)
+        .map_err(|_| ContentError::Malformed("glTF JSON"))?;
     // Before the buffers: a compressed point primitive's buffer may be a
     // fallback with no data, and is refused by name, not by a load error.
-    let raw = crate::points::RawPoints::of(glb, &doc)?;
+    let raw = crate::points::RawPoints::of(&json, &doc)?;
     if let Some(name) = &raw.refused {
         return Err(ContentError::Unsupported(name.clone()));
     }
@@ -974,7 +986,7 @@ fn decode_glb(
         textures,
         material_slots,
         refused,
-    } = crate::gltf_textures::read(glb, &doc, &buffers, hints.stored)?;
+    } = crate::gltf_textures::read(&json, &doc, &buffers, hints.stored)?;
 
     // tile world × RTC translation × Y-up→Z-up; glTF node transforms
     // compose underneath.
