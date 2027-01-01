@@ -15,6 +15,7 @@
 //!   other** — the rule that a film run and a viewer run never are.
 //! - [`summary`]: a session's footer, summary section and metadata records,
 //!   parsed from bytes a caller fetched.
+//! - [`sign`]: Signature Version 4 for those reads, no cloud SDK.
 //! - [`store`]: the three read calls, over any S3-compatible endpoint.
 //! - [`runs`]: the listing, one prefix listing per level of the key.
 //!
@@ -25,6 +26,7 @@
 
 pub mod key;
 pub mod runs;
+pub mod sign;
 pub mod store;
 pub mod summary;
 
