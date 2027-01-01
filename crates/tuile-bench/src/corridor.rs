@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use pmtiles::Compression;
@@ -55,13 +56,16 @@ enum Source {
 /// is; `None` where the service does not have it.
 type Answered = Option<(Bytes, String)>;
 
+/// One tile's answer, filled once however many askers wait for it.
+type Cell = Arc<tokio::sync::OnceCell<Answered>>;
+
 struct Service {
     address: String,
     header: Option<(String, String)>,
     http: reqwest::Client,
     /// What has been answered already. A tile is asked of the service once in
     /// a run, however many drapes and frames want it.
-    answered: tokio::sync::Mutex<HashMap<(u32, u64, u64), Answered>>,
+    answered: std::sync::Mutex<HashMap<(u32, u64, u64), Cell>>,
 }
 
 impl Service {
@@ -97,19 +101,30 @@ impl Service {
             address: address.clone(),
             header,
             http: reqwest::Client::builder()
+                // A read that never comes back would hang a run; it is a tile
+                // not answered instead, and the record says so.
+                .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .map_err(|e| format!("layer {}: {e}", layer.name))?,
-            answered: tokio::sync::Mutex::new(HashMap::new()),
+            answered: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
     /// The tile, and what the service says it is; `None` when the service
     /// does not have it. Asked of the service once in a run.
     async fn tile(&self, level: u32, x: u64, y: u64) -> Answered {
-        let mut answered = self.answered.lock().await;
-        if let Some(held) = answered.get(&(level, x, y)) {
-            return held.clone();
-        }
+        // The cell is taken under a lock held for no longer than the lookup:
+        // the reads themselves run together, as the viewer asked them, and a
+        // tile asked for twice is fetched once because both askers wait on
+        // the same cell.
+        let cell = {
+            let mut answered = self.answered.lock().expect("the memo's lock");
+            Arc::clone(answered.entry((level, x, y)).or_default())
+        };
+        cell.get_or_init(|| self.fetch(level, x, y)).await.clone()
+    }
+
+    async fn fetch(&self, level: u32, x: u64, y: u64) -> Answered {
         let address = self
             .address
             .replace("{z}", &level.to_string())
@@ -119,7 +134,7 @@ impl Service {
         if let Some((name, value)) = &self.header {
             request = request.header(name, value);
         }
-        let held = match request.send().await {
+        match request.send().await {
             Ok(response) if response.status().is_success() => {
                 let stated = response
                     .headers()
@@ -147,9 +162,7 @@ impl Service {
                 }
             }
             _ => None,
-        };
-        answered.insert((level, x, y), held.clone());
-        held
+        }
     }
 }
 
