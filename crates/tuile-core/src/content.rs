@@ -1368,7 +1368,9 @@ fn triangles(
     use gltf::accessor::DataType;
     if prim
         .get(&gltf::Semantic::Positions)
-        .is_some_and(|a| matches!(a.data_type(), DataType::I64 | DataType::U64))
+        // `component_type`, not `data_type`: the second panics on a type the
+        // reader does not know, and an undefined one is a file's to declare.
+        .is_some_and(|a| matches!(a.component_type(), Some(DataType::I64 | DataType::U64)))
     {
         return Ok(None);
     }
