@@ -46,6 +46,12 @@ It is not:
 
 - **The film path.** `tuile-film-*` renders offline: each frame waits for its
   tiles. The bench measures what the interactive viewer did not wait for.
+  The film has a bench half of its own — the same scene, the same relief,
+  through the bake — and its runs are stored under the same layout, keyed
+  `film` (§3.2). **Figures compare within a half and never across it.** A
+  film's frame time beside a viewer's teaches nothing: one waited for every
+  tile by design and the other for none, so the comparison page shows two
+  runs of one half and never offers a run of the other beside them.
 - **A device benchmark.** A run measures the engine on the bench's GPU class.
   Two runs compare only on the same class (§6), and the manifest names it.
 - **A test against anything in production.** A run reads only the frozen
@@ -87,7 +93,7 @@ from the session's raw topics (§3.6).
 | Lifecycle topics | `tuile-budget` (records), `tuile-viewer` (tape sink), the fetchers (`/fetch/*`) | `BudgetObserver` (`crates/tuile-budget/src/observe.rs:167`), wired only in tests. `StepRecord` (`:93`), `FrameRecord` (`:134`), `BudgetEvent` (`:47`). Only `/budget/step` is on a tape, as aggregates (`crates/tuile-viewer/src/control/log.rs:153`). The planned topics are in `docs/explorations/graphics-budget-to-be-and-spec.md` (the MCAP session tape, §16). |
 | Corridor and shaped server | `tuile-bench` (bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
 | Checker | `tuile-bench` | `tuile-record` diagnoses luma flicker and black ground (`crates/tuile-record/src/diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
-| Bucket, job, image build, CI launch | `integrations/bench/` | The film's GPU batch jobs (`integrations/film/infra`, `docs/22-film-jobs.md`) and their launcher (`tuile-launch-job`, `crates/tuile-farm`). |
+| Bucket, job, image build, CI launch | `integrations/bench/` | The job and its image are written, on the film's pattern (`integrations/film/infra`, `docs/22-film-jobs.md`): `integrations/bench/Dockerfile`, `integrations/bench/cloudbuild.yaml`, `integrations/bench/infra/`, launched by `tuile-launch-job bench`, whose job side is `tuile-bench-job` (`crates/tuile-farm`). The launch from CI by federated identity is not written (L10). |
 | Comparison page | `integrations/bench/` (edge worker and static page) | Nothing. |
 | Notebooks | `lab/bench` (typed package, strict typing, `# %%` notebooks paired by role, as `lab/overzoom`); reads `session.mcap` only, with the `mcap` Python package | The package and its notebooks (#501). |
 
@@ -195,7 +201,7 @@ corridors/<corridor>/<corridor-digest>/corridor.toml
 corridors/<corridor>/<corridor-digest>/<layer>.pmtiles
 scenarios/<scenario>/<scenario-digest>/scenario.toml
 scenarios/<scenario>/<scenario-digest>/tape.mcap
-runs/<scenario>/<scenario-digest>/<engine-version>/<run-id>/session.mcap
+runs/<half>/<relief>/<scenario>/<scenario-digest>/<engine-version>/<run-id>/session.mcap
 ```
 
 A scenario is its file and its tape; the flight as composed is in the tape
@@ -204,6 +210,15 @@ planes, the anomalies, the summary and the manifest are inside it.
 
 **Identifiers**
 
+- `<half>`: `viewer` or `film`. The two halves measure different things and
+  their figures are never compared across (§1, §6): the interactive half runs
+  on the wall clock and waits for no tile, the film half waits for every one.
+  The half is the first component so that a lister walks one half at a time
+  and a reader is never offered the other beside it.
+- `<relief>`: what the corridor's terrain was baked from — `ground` (the
+  world terrain served as quantized mesh), `lidar-hd` (a national LiDAR
+  survey), `3d-tiles` (tileset content, which needs the third role of §3.1).
+  A corridor is one relief; two runs compare only over the same one.
 - `<scenario>` and `<corridor>`: lower-case ASCII, digits and `-`.
 - Digests: the first 16 hex digits of the SHA-256 defined in §3.1 and §3.8.
 - `<engine-version>`: `v<workspace version>-<first 12 hex digits of the
@@ -1110,8 +1125,8 @@ document holds it back.
 | L7 | `tuile-bench` crate; scenario composer, the flight as composed written into the tape (`/flight/*`) and copied into the session when it is flown | a synthetic ground: the path at `agl=300` stays at 300 m ± the follow tolerance; segments that do not join are refused | 6 | L3 | composer on `main` (#509, #514); flight topics #541 |
 | L8a–e | Checker, writing `/anomalies` and `tuile.bench.summary` into the session: lifecycle and `hole_missing`; `hole_coarse` and `hole_texture_late`; `flicker`; `texture_change`; `vertex_change` | each one: a synthetic session with one known hole, flicker or pop is found where it is, and a still one finds nothing | 5 × 5 | L0, L5 | L8a written: `tuile-bench-run check`, run by the runner before a run is stored (`crates/tuile-bench-run/src/check/`): `hole_missing` and `holes` from `/aux/ids` and `/camera`, `download_delay` from the waits, the summary, the completed manifest, `topics_dropped` judged; until L5 writes `/aux/ids`, a real run's hole rows are left unevaluated. L8b–e not written |
 | L9 | Runner beside the headless runner; `/server/requests` into the session; manifest; validity | a local directory store receives the layout of §3.2: one `session.mcap`, complete, carrying `tuile.bench.manifest` as its data section's last record; a session without it is listed as unfinished | 8 | L1b, L2, L4, L6 | written: `tuile-bench-run run` (`crates/tuile-bench-run/src/runner.rs`) stores one finished `session.mcap` with `/server/requests` and the manifest; `topics_dropped` is left in `validity.unevaluated` for the checker (L8); the pictures are `/video` (L4) |
-| L10 | Launch from CI: image built per commit, job run by federated identity | the launcher's assembled request for a commit; the batch API's dry run | 8 | L9 | not written |
-| L11 | `integrations/bench/`: bucket, job, access policy, image build | an apply previews with no change on a second run | 6 | L9 | not written; §8 says what it needs |
+| L10 | Launch from CI: image built per commit, job run by federated identity | the launcher's assembled request for a commit; the batch API's dry run | 8 | L9 | launching is written: `tuile-launch-job bench` assembles the execution's environment (`crates/tuile-farm/src/launch/bench.rs`) and the image states the engine it was built from, so no launcher can claim another. Federated identity and the workflow that launches from CI are not written: a run is started by hand, by the farm's own identity |
+| L11 | `integrations/bench/`: bucket, job, access policy, image build | an apply previews with no change on a second run | 6 | L9 | job and image written: `integrations/bench/Dockerfile` (the runner and `tuile-bench-job` on Vulkan, the software encoder with rav1e's assembly), `integrations/bench/cloudbuild.yaml` (one image a commit, built in the cloud), `integrations/bench/infra/` (one L4 task in `europe-west1`, no retry, an hour at most). The store is a Google bucket named at deploy time, so the job needs no key of its own; the edge platform's bucket, its credentials and the access policy are still the owner's hand (§8) |
 | L12 | Edge worker and page | range and listing answers of the worker; the tape-instant alignment function | 18 | L8, L11 | #592 (worker reads the session, read-only API, page reads through it); waits on L8 and L11 to show real runs |
 | L13 | `lab/bench`: package and three notebooks, reading `session.mcap` only: the lifecycle waterfall per level across versions; deficit along the trajectory against speed and height above the ground; the anatomy of swaps (pop size against cause) | strict typing; a reader test on a small generated MCAP session | 8 | L8 | #614 (lab), #542 (reads `session.mcap`); waits on L8 for real anomalies |
 
@@ -1127,7 +1142,9 @@ this list says only what needs the owner's hand, once.
 - Enable the object store on that account and create the bench bucket.
 - Issue two credentials limited to that bucket:
   - read and write, for the job, stored in the GPU platform's secret store
-    under the name `tuile-bench-store`;
+    as `tuile-bench-store-access-key-id` and
+    `tuile-bench-store-secret-access-key` (§8.1); not needed while the store
+    is a bucket of the job's own project, signed for by its identity;
   - read-only, for the notebooks.
 - Set up the access policy in front of the page: its team domain, its
   identity provider, the people allowed.
@@ -1150,14 +1167,40 @@ Each line says what must exist and where the repository reads it.
 
 | Piece | What must exist | Read by | How it is given |
 |---|---|---|---|
-| The store | One object-store bucket holding `scenarios/`, `corridors/` and `runs/` (§3.2) | the job (writes), the edge worker (reads), the notebooks (read) | its name, `BENCH_BUCKET`, at deploy time |
-| The job's credential | Read and write on that bucket only | the runner, inside the GPU job | the GPU platform's secret store, under the name `tuile-bench-store`; never in the repository or in CI |
+| The store | One object-store bucket holding `scenarios/`, `corridors/` and `runs/` (§3.2) | the job (writes), the edge worker (reads), the notebooks (read) | its name at deploy time: `TUILE_BENCH_STORE` for the job's definition, `TUILE_STORE_BUCKET` in the job itself. A Google bucket is named `gs://<bucket>` and signed for by the job's own identity; an S3-compatible one is named with its endpoint and takes the credential below |
+| The job's credential | Read and write on that bucket only | the runner, inside the GPU job | the GPU platform's secret store, as `tuile-bench-store-access-key-id` and `tuile-bench-store-secret-access-key`, given to the job by reference and never by value; never in the repository or in CI. None is needed while the store is a Google bucket in the job's own project |
 | The notebooks' credential | Read-only on that bucket | `lab/bench`, on a person's machine | that person's environment; never committed |
 | The edge worker | A worker on the edge platform's account that holds the domain, with: the bucket bound read-only as `BUCKET`; the built page (`integrations/bench/web/dist`) bound as `ASSETS`; `run_worker_first`; no development or preview address | `integrations/bench/web/wrangler.toml` (a template) | `npm run render-config` fills `BENCH_BUCKET`, `BENCH_DOMAIN`, `ACCESS_TEAM`, `ACCESS_AUD` from the environment and writes `wrangler.generated.toml`, ignored by git |
 | The access policy | An access application in front of `BENCH_DOMAIN`: its team domain, its identity provider, the people allowed | the worker checks the policy's signed token on every request (`worker/src/access.ts`) and refuses without it | `ACCESS_TEAM` (the team domain) and `ACCESS_AUD` (the application's audience tag) |
-| The image | The runner's container image, built per commit by the GPU platform's image build service (L10) | the job | the image build service, enabled on the platform's project |
+| The image | The runner's container image, built per commit by the GPU platform's image build service | the job | `integrations/bench/cloudbuild.yaml`, submitted with the commit and the engine version it states; the image carries them as `BENCH_COMMIT` and `BENCH_ENGINE_VERSION`, so a run cannot claim an engine it was not built from |
 | CI's identity | A federated identity pool and provider for this repository, and a service identity that may build the image and start the job (L10) | the launch workflow | repository **variables**, not secrets: the identity provider, the service identity, the project |
 | A spending bound | A billing budget alert on the GPU platform's project | the owner | the platform's console |
+
+### 8.2 Use: the image, the job, a run
+
+Three commands, in this order. None of them creates a bucket, a credential or
+a policy (§8.1), and none of them reads a live tile service.
+
+```bash
+# 1. the image, one a commit, built in the cloud and never on a workstation
+gcloud builds submit --config integrations/bench/cloudbuild.yaml \
+  --ignore-file=integrations/bench/.gcloudignore \
+  --substitutions=_IMAGE=<registry>/bench:<short commit>,_COMMIT=<40 hex>,_ENGINE_VERSION=v<version>-<12 hex>
+
+# 2. the job definition, from the operator's environment
+TUILE_GCP_PROJECT=… TUILE_BENCH_IMAGE=<registry>/bench:<short commit> \
+TUILE_BENCH_SERVICE_ACCOUNT=… TUILE_BENCH_STORE=gs://<bucket> \
+PULUMI_CONFIG_PASSPHRASE=… integrations/bench/infra/up.sh      # preview; --yes to apply
+
+# 3. one run: the scenario and the corridor are already frozen in the store
+TUILE_GCP_PROJECT=… TUILE_STORE_BUCKET=gs://<bucket> \
+  tuile-launch-job bench --scenario <name>/<digest> --corridor <name>/<digest> \
+    --variant ground --repetition 1
+```
+
+`--dry-run` has the service validate the request and run nothing; `--no-watch`
+returns once started, and `--attach <execution>` follows one already running.
+The job's last line is the key the session was stored under.
 
 The deployment itself goes through the repository's continuous delivery once
 L10 and L11 are written; until then nothing is deployed. No piece above is

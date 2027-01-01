@@ -7,6 +7,7 @@
 //! tuile-launch-job bake   --trajectory orbit:4:2.17:42.52:8000:5000 --frames 1:4 --viewport 960x540 --sse 16
 //! tuile-launch-job render --engine hydra --trajectory … --frames 1:4 --tasks 2 --width 960 --extra '--height 540'
 //! tuile-launch-job film --tape sky.mcap [--spatial] [--name <film>] -- <tuile-film-produce flags>
+//! tuile-launch-job bench --scenario <name>/<digest> --corridor <name>/<digest> --variant ground
 //! tuile-launch-job module rig.wasm
 //! ```
 //!
@@ -33,7 +34,7 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use tuile_farm::jobs::{default_tokens, HttpTransport, JobsApi};
-use tuile_farm::launch::{tuile, CommonArgs, Farm};
+use tuile_farm::launch::{bench, tuile, CommonArgs, Farm};
 use tuile_farm::ObjectRunStore;
 
 #[derive(Parser)]
@@ -68,6 +69,14 @@ enum Verb {
         common: CommonArgs,
         #[command(flatten)]
         film: tuile::FilmArgs,
+    },
+    /// One run of the flight bench: a scenario flown over a frozen corridor
+    /// on the bench job, left in the bench store as one `session.mcap`.
+    Bench {
+        #[command(flatten)]
+        common: CommonArgs,
+        #[command(flatten)]
+        bench: bench::BenchArgs,
     },
     /// Publish an author's module (WebAssembly) in the run store, by its
     /// digest, and print the digest a scene names it by.
@@ -160,6 +169,7 @@ async fn main() -> ExitCode {
         Verb::Bake { common, scene } => tuile::bake(&farm, scene, common).await.map(|_| ()),
         Verb::Render { common, scene } => tuile::render(&farm, scene, common, &videos()).await,
         Verb::Film { common, film } => tuile::film(&farm, film, common, &videos()).await,
+        Verb::Bench { common, bench } => bench::bench(&farm, bench, common).await,
         Verb::Module { .. } => Ok(()),
     };
     match result {
