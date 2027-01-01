@@ -633,6 +633,7 @@ credential = { name = "EXAMPLE_TOKEN" }
                 (*entry).clone(),
                 Arc::new(NoFetches),
                 Arc::new(NoFetches),
+                tuile_terrain::Simplification::default(),
             );
             for level in 10..=20 {
                 let coord = tuile_terrain::TileCoord::new(level, 0, 0);
