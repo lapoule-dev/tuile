@@ -33,7 +33,7 @@ use std::collections::{HashMap, VecDeque};
 
 use tuile_core::budget::{BudgetSignals, Class, BLOCKED, BLOCKED_REASONS, LAYERS, LEVELS};
 
-use crate::text::{Font, Label, Mask};
+use crate::{Font, Label, Mask};
 use crate::{Mesh, Vertex};
 
 /// A panel drawn: triangles, then text over them, in device pixels; and

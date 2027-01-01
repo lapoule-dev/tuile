@@ -12,14 +12,14 @@ pub mod reservoir;
 mod spinner;
 #[cfg(feature = "statusbar")]
 mod statusbar;
-mod text;
 
 pub use budget_board::{Drawing, Layer};
 pub use credits::{BarLayout, CreditBar};
 pub use nav::{NavWidget, Part};
 pub use panel::{Panel, PanelLayout, BACKGROUND as PANEL_BACKGROUND};
 pub use spinner::{Spinner, SPOKES};
-pub use text::{Fitted, Font, Label, Mask};
+// Text is `tuile-text`'s: re-exported, as what the widgets' labels are made of.
+pub use tuile_text::{Fitted, Font, Mask};
 
 /// A 2-D vertex in **pixel** coordinates, with a straight (non-premultiplied)
 /// RGBA colour.
@@ -40,6 +40,16 @@ impl Vertex {
             color,
         }
     }
+}
+
+/// A mask placed on screen: its top-left corner in pixels (origin top-left,
+/// y down, as [`Vertex`]), drawn one mask pixel to one screen pixel,
+/// in a straight RGBA colour whose alpha the coverage multiplies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub mask: Mask,
+    pub position: [f32; 2],
+    pub color: [f32; 4],
 }
 
 /// Triangles to draw, in submission order. Later triangles paint over earlier

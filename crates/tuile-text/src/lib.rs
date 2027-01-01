@@ -1,20 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! A line of text, as pixels: laid out and rasterised here, drawn by
-//! whatever backend the host has.
-//!
-//! The widgets around it hand over triangles; text is the one thing a
-//! triangle list draws badly, so a line comes out as a **coverage mask** —
-//! one byte a pixel, how much of it the glyphs cover — with where it goes and
-//! in which colour ([`Label`]). A backend uploads the mask once as a
-//! one-channel texture and draws it as one quad, for as long as the line does
-//! not change.
-//!
-//! The glyphs are rasterised by `ab_glyph` from one bundled font, Inter
-//! (SIL Open Font License 1.1, `fonts/Inter-OFL.txt`): a browser has no
-//! system font a wasm module can read, and the same font everywhere is the
-//! same line everywhere.
+#![doc = include_str!("../README.md")]
 
 use std::sync::OnceLock;
 
@@ -39,16 +26,6 @@ pub struct Mask {
     pub width: u32,
     pub height: u32,
     pub coverage: Vec<u8>,
-}
-
-/// A mask placed on screen: its top-left corner in pixels (origin top-left,
-/// y down, as [`crate::Vertex`]), drawn one mask pixel to one screen pixel,
-/// in a straight RGBA colour whose alpha the coverage multiplies.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Label {
-    pub mask: Mask,
-    pub position: [f32; 2],
-    pub color: [f32; 4],
 }
 
 /// A line made to fit a width: the text as it will be drawn — the whole of

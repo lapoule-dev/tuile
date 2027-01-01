@@ -12,7 +12,7 @@
 //! and its line stays within the safe area, clear of the home indicator and
 //! the rounded corners.
 
-use crate::text::{Font, Label};
+use crate::{Font, Label};
 use crate::{Mesh, Vertex};
 
 /// The bar's background: a dark neutral grey, opaque — it is not over the

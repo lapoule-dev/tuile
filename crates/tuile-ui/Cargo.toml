@@ -21,12 +21,10 @@ workspace = true
 statusbar = ["dep:tray-icon", "dep:muda"]
 
 [dependencies]
-# Glyphs, for the one line of text a viewer draws (the credits bar). Pure
-# Rust, wasm-clean, no system font lookup; the version winit already locks.
-# No variable-font support: the bundled font is a static instance.
-ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }
 tuile-camera = { version = "0.22.0", path = "../tuile-camera" }
 tuile-core = { version = "0.22.0", path = "../tuile-core" }
+# The labels' lines, laid out and rasterised.
+tuile-text = { version = "0.22.0", path = "../tuile-text" }
 # The menu bar's item on macOS, the notification area on Windows. No default
 # features: those are the GTK 3 backends on Linux (AppIndicator for the item,
 # GTK 3 for the menu), and GTK 3's bindings are unmaintained.

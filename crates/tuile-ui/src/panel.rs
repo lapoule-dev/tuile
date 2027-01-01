@@ -9,7 +9,7 @@
 //! first column is aligned left and the rest right, each as wide as its
 //! widest cell — numbers line up in a proportional font that way.
 
-use crate::text::{Font, Label, Mask};
+use crate::{Font, Label, Mask};
 use crate::{Mesh, Vertex};
 
 /// The background, linear: a dark grey the picture shows through a little.

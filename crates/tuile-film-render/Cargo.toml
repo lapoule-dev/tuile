@@ -42,7 +42,7 @@ tuile-radiometry = { version = "0.22.0", path = "../tuile-radiometry" }
 tuile-repository = { version = "0.22.0", path = "../tuile-repository" }
 tuile-tape = { version = "0.22.0", path = "../tuile-tape" }
 # The credits' line, in the viewer's font (`credits`).
-tuile-ui = { version = "0.22.0", path = "../tuile-ui" }
+tuile-text = { version = "0.22.0", path = "../tuile-text" }
 wgpu = { workspace = true }
 
 # A machine's: its runtime's channels, and the disk the store's small

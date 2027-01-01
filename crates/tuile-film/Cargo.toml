@@ -33,7 +33,7 @@ tuile-pack = { version = "0.22.0", path = "../tuile-pack" }
 # A film written as a scene document (`scene`), and the one font its names
 # are set in. Neither needs a file, a runtime or a GPU.
 tuile-scene = { version = "0.22.0", path = "../tuile-scene" }
-tuile-ui = { version = "0.22.0", path = "../tuile-ui" }
+tuile-text = { version = "0.22.0", path = "../tuile-text" }
 tuile-sea = { version = "0.22.0", path = "../tuile-sea" }
 tuile-terrain = { version = "0.22.0", path = "../tuile-terrain" }
 
