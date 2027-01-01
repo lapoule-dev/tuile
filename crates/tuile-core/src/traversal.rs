@@ -1529,20 +1529,27 @@ struct Prepared {
     delta: DVec3,
 }
 
-/// A cone that holds every envelope's widened field: the union, tested
-/// first at a tile the present views cull.
+/// The union cone of the poses ahead: a cone that holds every envelope's
+/// widened field, tested first at a tile the present views cull.
+///
+/// **Not [`crate::math::Cone`]**, which is the field of one radial view
+/// (L-8). This is a cheap rejection shape for the preload's fan of
+/// *predicted* poses: its apex is pulled back behind the eye so that every
+/// envelope's eye lies inside it, and it keeps the cosine and the sine of
+/// its half angle so the test below costs no trigonometry at all. Two
+/// different things, two names.
 #[derive(Clone, Copy, Debug)]
-struct Cone {
+struct EnvelopesCone {
     apex: DVec3,
     axis: DVec3,
     cos: f64,
     sin: f64,
 }
 
-impl Cone {
+impl EnvelopesCone {
     /// The cone round `axis` from behind `eye` that holds every envelope's
     /// field (`None`: wider than a half space, it holds everything).
-    fn of(eye: DVec3, axis: DVec3, envelopes: &[Prepared], widen: &[f64]) -> Option<Cone> {
+    fn of(eye: DVec3, axis: DVec3, envelopes: &[Prepared], widen: &[f64]) -> Option<EnvelopesCone> {
         let mut half = 0.0f64;
         let mut back = 0.0f64;
         for (e, w) in envelopes.iter().zip(widen) {
@@ -1559,7 +1566,7 @@ impl Cone {
         // present one is inside when the apex is `back · (1 + 1/tan)`
         // behind it.
         let apex = eye - axis * (back * (1.0 + 1.0 / libm::tan(half.max(1e-3))));
-        Some(Cone {
+        Some(EnvelopesCone {
             apex,
             axis,
             cos: libm::cos(half),
@@ -1593,7 +1600,7 @@ struct Ahead<'a> {
     /// The envelopes' screen-space errors at one depth against the present
     /// view's: the most and the least of their ratios.
     gain: (f64, f64),
-    cone: Option<Cone>,
+    cone: Option<EnvelopesCone>,
     /// Each envelope's eye against the occluder they were last read for.
     horizons: (Option<Occluder>, Vec<crate::math::Horizon>),
     max_visits: u32,
@@ -2040,7 +2047,7 @@ pub fn traverse_ahead(
         centre,
         radius,
         gain,
-        cone: Cone::of(eye, views[0].direction(), &prepared, &widen),
+        cone: EnvelopesCone::of(eye, views[0].direction(), &prepared, &widen),
         envelopes: prepared,
         horizons: (None, Vec::new()),
         eye,
