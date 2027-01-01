@@ -80,6 +80,10 @@ impl Catalogued {
                 Ok(CatalogueSources {
                     inner: Ok(self.under.resolved(&http).await?),
                     catalogue: self.catalogue.clone(),
+                    // What a bake lays is what a session lays: a tile's
+                    // mesh departs from its source's grid by the tile's
+                    // own geometric error and no more.
+                    simplify: tuile_terrain::Simplification::default(),
                     // No layer of a host's own is under a bake's: what a
                     // covering layer climbs down to is its entry's
                     // fallback, else the catalogue's first imagery over
