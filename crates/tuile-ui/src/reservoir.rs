@@ -472,7 +472,10 @@ pub fn drawn_outside(
             }),
             radius: half + RELIEF_M,
         });
-        let seen = views.iter().any(|v| volume.intersects_frustum(v.frustum()));
+        // The view decides, not its frustum (L-8): an instrument that counts
+        // what was drawn outside the view has to agree with the cull, and a
+        // radial view's field is a cone.
+        let seen = views.iter().any(|v| v.sees(&volume));
         let c = out.entry(l).or_insert(Outside {
             level: l,
             ..Outside::default()

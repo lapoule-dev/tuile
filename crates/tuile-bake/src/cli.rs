@@ -1532,6 +1532,7 @@ fn dump_frame(path: &std::path::Path, number: u32) -> Result<(), String> {
             scale: 1.0,
             casting: None,
             widened: 0.0,
+            projection: tuile_core::traversal::Projection::Rectilinear,
         }])
         .map_err(|e| format!("frame {number}: {e}"))?;
 
@@ -1821,6 +1822,7 @@ fn verify(
             scale: 1.0,
             casting: None,
             widened: 0.0,
+            projection: tuile_core::traversal::Projection::Rectilinear,
         }];
         let from_pack = packed
             .frame(views.clone())
