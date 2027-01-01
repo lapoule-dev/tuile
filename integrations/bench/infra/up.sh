@@ -41,8 +41,10 @@ else
     pulumi config rm storeEndpoint 2>/dev/null || true
 fi
 if [ -n "${TUILE_BENCH_TILES_TOKEN_VAR:-}" ] && [ -n "${TUILE_BENCH_TILES_SECRET:-}" ]; then
-    pulumi config set tilesTokenVar "$TUILE_BENCH_TILES_TOKEN_VAR"
-    pulumi config set tilesTokenSecret "$TUILE_BENCH_TILES_SECRET"
+    # Two names, never a value: Pulumi would rather encrypt anything that
+    # reads like one, so both are stored as what they are.
+    pulumi config set --plaintext tilesTokenVar "$TUILE_BENCH_TILES_TOKEN_VAR"
+    pulumi config set --plaintext tilesTokenSecret "$TUILE_BENCH_TILES_SECRET"
 else
     pulumi config rm tilesTokenVar 2>/dev/null || true
     pulumi config rm tilesTokenSecret 2>/dev/null || true
