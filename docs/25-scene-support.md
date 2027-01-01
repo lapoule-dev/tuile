@@ -32,3 +32,343 @@ The players are the stock ones: none is built with a host's extension, and the
 one camera module they are offered is the test's. The host's asset service is
 the one a film knows.
 
+## Silently ignored
+
+Every cell here is a defect: the scene is accepted and what it says does not happen.
+
+| Construct | Context | Ignored by |
+|---|---|---|
+| `AssetService.asset` |  | Film (page) |
+| `AssetService.service` | one the host has not | Film (page) |
+| `Direction.azimuth_deg` |  | Film (page) |
+| `Direction.elevation_deg` |  | Film (page) |
+| `Document.ground` |  | Film (page) |
+| `Document.layers` |  | Film (page) |
+| `Document.picture` |  | Film (page) |
+| `Encode.codec` |  | Film (page) |
+| `Encode.mbps` |  | Film (page) |
+| `Ground.from` |  | Film (page) |
+| `Ground.surveyed` |  | Viewer, Terminal, Film (page) |
+| `Layer.detail` |  | Film (page) |
+| `Layer.from` | an imagery layer | Film (page) |
+| `Layer.from` | a tileset | Film (page) |
+| `Layer.kind` |  | Film (page) |
+| `Layer.pictures` |  | Film (command), Film (page) |
+| `Layer.visible` | an imagery layer switched off | Film (page) |
+| `Layer.visible` | a tileset switched off | Film (page) |
+| `LayerKind=imagery` |  | Film (page) |
+| `LayerKind=tileset` |  | Film (page) |
+| `Picture.encode` |  | Film (page) |
+| `Picture.error_px` |  | Viewer, Terminal, Web page, Film (page) |
+| `Picture.fps` |  | Film (page) |
+| `Picture.height_px` |  | Film (page) |
+| `Picture.samples` |  | Viewer, Terminal, Web page, Film (page) |
+| `Picture.width_px` |  | Film (page) |
+| `Pictures=photograph` |  | Film (command), Film (page) |
+| `Pictures=reflectance` |  | Film (command), Film (page) |
+| `Provider.asset-service` | the ground | Film (page) |
+| `Provider.asset-service` | an imagery layer | Film (page) |
+| `Provider.asset-service` | a tileset | Film (page) |
+| `Provider.catalogue` | the ground | Film (page) |
+| `Provider.catalogue` | an imagery layer | Film (page) |
+| `Provider.tiles` |  | Film (page) |
+| `Provider.url` | the ground | Film (page) |
+| `Scheme=geographic` |  | Film (page) |
+| `Scheme=webmercator` |  | Film (page) |
+| `Sky.sun` | set by hand | Film (page) |
+| `Surveyed.attribution` |  | Viewer, Terminal |
+| `Surveyed.credential` |  | Viewer, Terminal |
+| `Surveyed.from` |  | Viewer, Terminal, Film (page) |
+| `Tiles.levels` |  | Film (page) |
+| `Tiles.scheme` |  | Film (page) |
+| `Tiles.template` |  | Film (page) |
+| `TilesetGround=replaced` |  | Film (page) |
+
+## The matrix
+
+| Construct | Context | Viewer | Terminal | Web page | Film (command) | Film (page) |
+|---|---|---|---|---|---|---|
+| `Add.add` |  | drawn | drawn | drawn | drawn | drawn |
+| `Add2.add` |  | drawn | drawn | drawn | drawn | drawn |
+| `Add3.add` |  | refused `/camera/then/0/pose/eye/add` | refused `/camera/then/0/pose/eye/add` | refused `/camera/then/0/pose/eye/add` | refused `/camera/then/0/pose/eye/add` | refused `/camera/then/0/pose/eye/add` |
+| `Air.aerial_perspective` |  | refused `/atmosphere/aerial_perspective` | refused `/atmosphere/aerial_perspective` | refused `/atmosphere/aerial_perspective` | refused `/atmosphere/aerial_perspective` | refused `/atmosphere/aerial_perspective` |
+| `Air.air` |  | refused `/atmosphere/air` | refused `/atmosphere/air` | refused `/atmosphere/air` | refused `/atmosphere/air` | refused `/atmosphere/air` |
+| `Air.clarity` |  | drawn | drawn | drawn | drawn | drawn |
+| `Air.clarity` | changing as it plays | refused `/atmosphere` | refused `/atmosphere` | refused `/atmosphere` | drawn | drawn |
+| `Air.haze` |  | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` |
+| `Air.medium` |  | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` |
+| `Air.refraction` |  | refused `/atmosphere/refraction` | refused `/atmosphere/refraction` | refused `/atmosphere/refraction` | refused `/atmosphere/refraction` | refused `/atmosphere/refraction` |
+| `Air.towns` |  | refused `/atmosphere/towns` | refused `/atmosphere/towns` | refused `/atmosphere/towns` | refused `/atmosphere/towns` | refused `/atmosphere/towns` |
+| `Air.use` |  | drawn | drawn | drawn | drawn | drawn |
+| `AlongMetres.along_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `AssetService.asset` |  | drawn | drawn | refused `/ground` | drawn | **ignored** |
+| `AssetService.service` | one the host has not | refused `/ground/from/asset-service/service` | refused `/ground/from/asset-service/service` | refused `/ground` | refused | **ignored** |
+| `Auto=auto` |  | drawn | drawn | drawn | drawn | drawn |
+| `Brought.module` |  | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` |
+| `Brought.with` |  | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` |
+| `BroughtBody.module` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `BroughtBody.name` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `BroughtBody.with` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `Camera.blend_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `Camera.clear` | a moving camera | refused `/camera/clear` | refused `/camera/clear` | refused `/camera/clear` | drawn | drawn |
+| `Camera.field_deg` | a moving camera | drawn | drawn | drawn | drawn | drawn |
+| `Camera.field_deg` | a still camera | refused `/camera/field_deg` | refused `/camera/field_deg` | refused `/camera/field_deg` | refused `/camera` | refused `/camera` |
+| `Camera.follow` | a camera of no length | drawn | drawn | drawn | refused `/camera` | refused `/camera` |
+| `Camera.inputs` |  | drawn | drawn | drawn | drawn | drawn |
+| `Camera.pose` | a still camera | drawn | drawn | drawn | refused `/camera` | refused `/camera` |
+| `Camera.then` |  | drawn | drawn | drawn | drawn | drawn |
+| `Camera.until` | a module camera | drawn | drawn | drawn | drawn | drawn |
+| `Camera.use` |  | drawn | drawn | drawn | drawn | drawn |
+| `Camera.with` |  | drawn | drawn | drawn | drawn | drawn |
+| `CameraSpan.blend_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `CameraSpan.follow` |  | drawn | drawn | drawn | drawn | drawn |
+| `CameraSpan.pose` |  | drawn | drawn | drawn | drawn | drawn |
+| `CameraSpan.until` |  | drawn | drawn | drawn | drawn | drawn |
+| `Clear.clearance_m` |  | refused `/camera/clear` | refused `/camera/clear` | refused `/camera/clear` | drawn | drawn |
+| `Clear.level` |  | refused `/camera/clear` | refused `/camera/clear` | refused `/camera/clear` | drawn | drawn |
+| `Clear.smooth_s` |  | refused `/camera/clear` | refused `/camera/clear` | refused `/camera/clear` | drawn | drawn |
+| `ConstantBody.colour` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `ConstantBody.direction` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `ConstantBody.name` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `ConstantBody.radiance` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `ConstantBody.size_deg` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `Course.course` |  | drawn | drawn | drawn | drawn | drawn |
+| `CourseArgs.of` |  | drawn | drawn | drawn | drawn | drawn |
+| `CourseArgs.over_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `Daylight=daylight` |  | drawn | drawn | drawn | drawn | drawn |
+| `Direction.azimuth_deg` |  | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | **ignored** |
+| `Direction.azimuth_deg` | a Sun that moves by hand | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` | refused `/sky/sun/azimuth_deg` |
+| `Direction.elevation_deg` |  | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | **ignored** |
+| `Document.atmosphere` |  | drawn | drawn | drawn | drawn | drawn |
+| `Document.camera` |  | drawn | drawn | drawn | drawn | drawn |
+| `Document.define` |  | drawn | drawn | drawn | drawn | drawn |
+| `Document.ground` |  | drawn | drawn | refused `/ground` | drawn | **ignored** |
+| `Document.layers` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Document.look` |  | drawn | drawn | drawn | drawn | drawn |
+| `Document.picture` |  | refused `/picture/width_px` | refused `/picture/width_px` | refused `/picture/width_px` | drawn | **ignored** |
+| `Document.sky` |  | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` |
+| `Document.time` |  | drawn | drawn | drawn | drawn | drawn |
+| `During.fade_s` | a second imagery layer | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` |
+| `During.for_s` | a name | drawn | drawn | drawn | drawn | drawn |
+| `During.from` | a name | drawn | drawn | drawn | drawn | drawn |
+| `Ease=linear` |  | drawn | drawn | drawn | drawn | drawn |
+| `Ease=pass` |  | drawn | drawn | drawn | drawn | drawn |
+| `Ease=smooth` |  | drawn | drawn | drawn | drawn | drawn |
+| `Ease=step` |  | drawn | drawn | drawn | drawn | drawn |
+| `Encode.codec` |  | refused `/picture/encode` | refused `/picture/encode` | refused `/picture/encode` | drawn | **ignored** |
+| `Encode.mbps` |  | refused `/picture/encode` | refused `/picture/encode` | refused `/picture/encode` | drawn | **ignored** |
+| `Ephemeris=off` |  | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` |
+| `Ephemeris=real` |  | drawn | drawn | drawn | drawn | drawn |
+| `ExtensionDefinition.extension` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
+| `ExtensionId.id` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
+| `ExtensionId.version` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
+| `Field=altitude_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `Field=name` |  | drawn | drawn | drawn | drawn | drawn |
+| `Follow.distance_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `Follow.heading_deg` |  | drawn | drawn | drawn | drawn | drawn |
+| `Follow.look_at` |  | drawn | drawn | drawn | drawn | drawn |
+| `Follow.pitch_deg` |  | drawn | drawn | drawn | drawn | drawn |
+| `Follow.smooth_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `Follow.subject` |  | drawn | drawn | drawn | drawn | drawn |
+| `Get.get` |  | drawn | drawn | drawn | drawn | drawn |
+| `Ground.attribution` |  | refused `/ground/attribution` | refused `/ground/attribution` | refused `/ground/attribution` | refused `/ground/attribution` | refused `/ground/attribution` |
+| `Ground.credential` |  | refused `/ground/credential` | refused `/ground/credential` | refused `/ground/credential` | refused `/ground/credential` | refused `/ground/credential` |
+| `Ground.from` |  | drawn | drawn | refused `/ground` | drawn | **ignored** |
+| `Ground.surveyed` |  | **ignored** | **ignored** | refused `/ground` | drawn | **ignored** |
+| `GroundLight=flat` |  | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` |
+| `GroundLight=lit` |  | drawn | drawn | drawn | drawn | drawn |
+| `Haze.density` |  | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` |
+| `Haze.top_m` |  | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` | refused `/atmosphere/haze` |
+| `Interface=air` |  | refused `/atmosphere/air` | refused `/atmosphere/air` | refused `/atmosphere/air` | refused `/atmosphere/air` | refused `/atmosphere/air` |
+| `Interface=backdrop` |  | refused `/sky/backdrop` | refused `/sky/backdrop` | refused `/sky/backdrop` | refused `/sky/backdrop` | refused `/sky/backdrop` |
+| `Interface=body` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `Interface=medium` |  | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` | refused `/atmosphere/medium` |
+| `Interface=pose-signal` |  | drawn | drawn | drawn | drawn | drawn |
+| `KeysAngle.keys` |  | drawn | drawn | drawn | drawn | drawn |
+| `KeysNumber.keys` |  | drawn | drawn | drawn | drawn | drawn |
+| `KeysPlace.keys` |  | drawn | drawn | drawn | drawn | drawn |
+| `KeysWhen.keys` |  | drawn | drawn | drawn | drawn | drawn |
+| `Layer.attribution` | an imagery layer | drawn | drawn | refused `/layers` | refused `/layers/0/attribution` | refused `/layers/0/attribution` |
+| `Layer.attribution` | a tileset | refused `/layers/0/attribution` | refused `/layers/0/attribution` | refused `/layers/0/attribution` | refused `/layers/0/attribution` | refused `/layers/0/attribution` |
+| `Layer.colour` | a route | drawn | drawn | drawn | drawn | drawn |
+| `Layer.colour` | a name | drawn | drawn | drawn | drawn | drawn |
+| `Layer.credential` | an imagery layer | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` |
+| `Layer.credential` | a tileset | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` | refused `/layers/0/credential` |
+| `Layer.detail` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.from` | an imagery layer | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.from` | a second imagery layer | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` |
+| `Layer.from` | a tileset | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.from` | a second tileset | drawn | drawn | refused `/layers` | refused `/layers/1` | refused `/layers/1` |
+| `Layer.ground` |  | drawn | drawn | refused `/layers` | refused `/layers/0/ground` | refused `/layers/0/ground` |
+| `Layer.kind` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.opacity` | a second imagery layer | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` | refused `/layers/1` |
+| `Layer.pictures` |  | drawn | drawn | refused `/layers` | **ignored** | **ignored** |
+| `Layer.size_ln` |  | drawn | drawn | drawn | drawn | drawn |
+| `Layer.stalk` |  | drawn | drawn | drawn | drawn | drawn |
+| `Layer.text` |  | drawn | drawn | drawn | drawn | drawn |
+| `Layer.under` |  | drawn | drawn | drawn | drawn | drawn |
+| `Layer.use` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
+| `Layer.visible` | an imagery layer switched off | drawn | drawn | drawn | drawn | **ignored** |
+| `Layer.visible` | a second imagery layer switched off | drawn | drawn | refused `/layers` | drawn | drawn |
+| `Layer.visible` | a name shown for a time | drawn | drawn | drawn | drawn | drawn |
+| `Layer.visible` | a tileset switched off | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Layer.width_ln` |  | drawn | drawn | drawn | drawn | drawn |
+| `Layer.with` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
+| `LayerKind=extension` |  | refused `/layers/0` | refused `/layers/0` | refused `/layers/0` | refused `/define/rain/extension` | refused `/define/rain/extension` |
+| `LayerKind=imagery` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `LayerKind=text` |  | drawn | drawn | drawn | drawn | drawn |
+| `LayerKind=tileset` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `LayerKind=trail` |  | drawn | drawn | drawn | drawn | drawn |
+| `Lerp.lerp` |  | drawn | drawn | drawn | drawn | drawn |
+| `Lerp2.lerp` |  | drawn | drawn | drawn | drawn | drawn |
+| `Lerp3.lerp` |  | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` |
+| `LerpArgs.by` |  | drawn | drawn | drawn | drawn | drawn |
+| `LerpArgs.from` |  | drawn | drawn | drawn | drawn | drawn |
+| `LerpArgs.to` |  | drawn | drawn | drawn | drawn | drawn |
+| `LerpArgs2.by` |  | drawn | drawn | drawn | drawn | drawn |
+| `LerpArgs2.from` |  | drawn | drawn | drawn | drawn | drawn |
+| `LerpArgs2.to` |  | drawn | drawn | drawn | drawn | drawn |
+| `LerpArgs3.by` |  | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` |
+| `LerpArgs3.from` |  | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` |
+| `LerpArgs3.to` |  | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` | refused `/camera/then/0/pose/eye/lerp` |
+| `Line.line` |  | drawn | drawn | drawn | drawn | drawn |
+| `Look.compensation_ev` |  | drawn | drawn | drawn | drawn | drawn |
+| `Look.compensation_ev` | changing as it plays | drawn | drawn | drawn | drawn | drawn |
+| `Look.contrast` |  | drawn | drawn | drawn | drawn | drawn |
+| `Look.contrast` | changing as it plays | refused `/look/contrast` | refused `/look/contrast` | refused `/look/contrast` | drawn | drawn |
+| `Look.exposure_ev` |  | drawn | drawn | drawn | drawn | drawn |
+| `Look.exposure_ev` | changing as it plays | refused `/look/exposure_ev` | refused `/look/exposure_ev` | refused `/look/exposure_ev` | drawn | drawn |
+| `Look.ground` |  | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` | refused `/look/ground` |
+| `Look.photo_shade` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `Look.saturation` |  | drawn | drawn | drawn | drawn | drawn |
+| `Look.saturation` | changing as it plays | refused `/look/saturation` | refused `/look/saturation` | refused `/look/saturation` | drawn | drawn |
+| `Look.white_balance` |  | refused `/look/white_balance` | refused `/look/white_balance` | refused `/look/white_balance` | refused `/look/white_balance` | refused `/look/white_balance` |
+| `Module.digest` |  | drawn | drawn | drawn | drawn | drawn |
+| `ModuleDefinition.module` |  | drawn | drawn | drawn | drawn | drawn |
+| `Mul.mul` |  | drawn | drawn | drawn | drawn | drawn |
+| `Mul2.mul` |  | drawn | drawn | drawn | drawn | drawn |
+| `Mul3.mul` |  | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` |
+| `MulArgs.by` |  | drawn | drawn | drawn | drawn | drawn |
+| `MulArgs.of` |  | drawn | drawn | drawn | drawn | drawn |
+| `MulArgs2.by` |  | drawn | drawn | drawn | drawn | drawn |
+| `MulArgs2.of` |  | drawn | drawn | drawn | drawn | drawn |
+| `MulArgs3.by` |  | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` |
+| `MulArgs3.of` |  | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` | refused `/camera/then/0/pose/eye/mul` |
+| `NamedPlace.height_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `NamedPlace.lat` |  | drawn | drawn | drawn | drawn | drawn |
+| `NamedPlace.lon` |  | drawn | drawn | drawn | drawn | drawn |
+| `NamedPlace.name` |  | drawn | drawn | drawn | drawn | drawn |
+| `Near.for_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `Near.near` |  | drawn | drawn | drawn | drawn | drawn |
+| `Near.within_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `Off=off` |  | refused `/atmosphere` | refused `/atmosphere` | refused `/atmosphere` | refused `/atmosphere` | refused `/atmosphere` |
+| `Offset.offset` |  | drawn | drawn | drawn | drawn | drawn |
+| `OffsetArgs.ahead_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `OffsetArgs.east_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `OffsetArgs.north_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `OffsetArgs.of` |  | drawn | drawn | drawn | drawn | drawn |
+| `OffsetArgs.right_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `OffsetArgs.up_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `ParamType=angle` |  | drawn | drawn | drawn | drawn | drawn |
+| `ParamType=bool` |  | drawn | drawn | drawn | drawn | drawn |
+| `ParamType=colour` |  | drawn | drawn | drawn | drawn | drawn |
+| `ParamType=data` |  | drawn | drawn | drawn | drawn | drawn |
+| `ParamType=number` |  | drawn | drawn | drawn | drawn | drawn |
+| `ParamType=text` |  | drawn | drawn | drawn | drawn | drawn |
+| `PhotoShade.highlight` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `PhotoShade.light_colour` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `PhotoShade.most_gain` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `PhotoShade.own_facing` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `PhotoShade.reference_facing` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `PhotoShade.shade_tint` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `PhotoShade.sunlit_tint` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `PhotoShade.terminator` |  | drawn | drawn | drawn | refused `/look/photo_shade` | refused `/look/photo_shade` |
+| `Picture.encode` |  | refused `/picture/encode` | refused `/picture/encode` | refused `/picture/encode` | drawn | **ignored** |
+| `Picture.error_px` |  | **ignored** | **ignored** | **ignored** | drawn | **ignored** |
+| `Picture.fps` |  | refused `/picture/fps` | refused `/picture/fps` | refused `/picture/fps` | drawn | **ignored** |
+| `Picture.height_px` |  | refused `/picture/height_px` | refused `/picture/height_px` | refused `/picture/height_px` | drawn | **ignored** |
+| `Picture.samples` |  | **ignored** | **ignored** | **ignored** | drawn | **ignored** |
+| `Picture.width_px` |  | refused `/picture/width_px` | refused `/picture/width_px` | refused `/picture/width_px` | drawn | **ignored** |
+| `Pictures=photograph` |  | drawn | drawn | refused `/layers` | **ignored** | **ignored** |
+| `Pictures=reflectance` |  | drawn | drawn | refused `/layers` | **ignored** | **ignored** |
+| `Place.height_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `Place.lat` |  | drawn | drawn | drawn | drawn | drawn |
+| `Place.lon` |  | drawn | drawn | drawn | drawn | drawn |
+| `Pose.eye` |  | drawn | drawn | drawn | drawn | drawn |
+| `Pose.heading_deg` |  | drawn | drawn | drawn | drawn | drawn |
+| `Pose.pitch_deg` |  | drawn | drawn | drawn | drawn | drawn |
+| `Pose.pitch_deg` | a still camera looking up | refused `/camera/pose/pitch_deg` | refused `/camera/pose/pitch_deg` | refused `/camera/pose/pitch_deg` | refused `/camera` | refused `/camera` |
+| `Preset=clear` |  | drawn | drawn | drawn | drawn | drawn |
+| `Preset=hazy` |  | drawn | drawn | drawn | drawn | drawn |
+| `Provider.asset-service` | the ground | drawn | drawn | refused `/ground` | drawn | **ignored** |
+| `Provider.asset-service` | an imagery layer | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Provider.asset-service` | a tileset | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Provider.catalogue` | the ground | drawn | drawn | refused `/ground` | drawn | **ignored** |
+| `Provider.catalogue` | an imagery layer | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Provider.catalogue` | a tileset | refused `/layers/0/from/catalogue` | refused `/layers/0/from/catalogue` | refused `/layers/0/from/catalogue` | refused `/layers/0/from` | refused `/layers/0/from` |
+| `Provider.ref` | a route | drawn | drawn | drawn | drawn | drawn |
+| `Provider.tiles` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Provider.url` | the ground | drawn | drawn | refused `/ground` | drawn | **ignored** |
+| `Provider.url` | a tileset | refused `/layers/0/from/url` | refused `/layers/0/from/url` | refused `/layers/0/from/url` | refused `/layers/0/from` | refused `/layers/0/from` |
+| `Ref.ref` |  | drawn | drawn | drawn | drawn | drawn |
+| `Scheme=geographic` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Scheme=webmercator` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Sky.backdrop` |  | refused `/sky/backdrop` | refused `/sky/backdrop` | refused `/sky/backdrop` | refused `/sky/backdrop` | refused `/sky/backdrop` |
+| `Sky.bodies` |  | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` | refused `/sky/bodies` |
+| `Sky.moon` |  | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` | refused `/sky/moon` |
+| `Sky.stars` |  | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` |
+| `Sky.sun` | switched off | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` |
+| `Sky.sun` | set by hand | refused `/sky/sun` | refused `/sky/sun` | refused `/sky/sun` | drawn | **ignored** |
+| `Stalk.length_ln` |  | drawn | drawn | drawn | drawn | drawn |
+| `Stalk.width_ln` |  | drawn | drawn | drawn | drawn | drawn |
+| `Subject=subject` |  | drawn | drawn | drawn | drawn | drawn |
+| `Surveyed.attribution` |  | **ignored** | **ignored** | refused `/ground` | refused `/ground/surveyed/0/attribution` | refused `/ground/surveyed/0/attribution` |
+| `Surveyed.credential` |  | **ignored** | **ignored** | refused `/ground` | refused `/ground/surveyed/0/credential` | refused `/ground/surveyed/0/credential` |
+| `Surveyed.from` |  | **ignored** | **ignored** | refused `/ground` | drawn | **ignored** |
+| `Switch=off` |  | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` | refused `/sky/stars` |
+| `Switch=on` |  | drawn | drawn | drawn | drawn | drawn |
+| `Tiles.levels` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Tiles.levels` | a first level that is not 0 | refused `/layers/0/from/tiles/levels/0` | refused `/layers/0/from/tiles/levels/0` | refused `/layers/0/from/tiles/levels/0` | refused `/layers/0/from/tiles/levels/0` | refused `/layers/0/from/tiles/levels/0` |
+| `Tiles.scheme` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Tiles.template` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `TilesetGround=kept` |  | drawn | drawn | refused `/layers` | refused `/layers/0/ground` | refused `/layers/0/ground` |
+| `TilesetGround=replaced` |  | drawn | drawn | refused `/layers` | drawn | **ignored** |
+| `Time.at` |  | drawn | drawn | drawn | drawn | drawn |
+| `Time.chapters` |  | drawn | drawn | drawn | drawn | drawn |
+| `Time.pace` |  | drawn | drawn | drawn | drawn | drawn |
+| `Time.pace` | the camera module's | drawn | drawn | drawn | drawn | drawn |
+| `Time.settle_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `Timed.timed` |  | drawn | drawn | drawn | drawn | drawn |
+| `TimedArgs.along` |  | drawn | drawn | drawn | drawn | drawn |
+| `TimedArgs.along_m` |  | drawn | drawn | drawn | drawn | drawn |
+| `TimedArgs.of` |  | drawn | drawn | drawn | drawn | drawn |
+| `TimedArgs.stops` |  | drawn | drawn | drawn | drawn | drawn |
+| `Towns.glow` |  | refused `/atmosphere/towns` | refused `/atmosphere/towns` | refused `/atmosphere/towns` | refused `/atmosphere/towns` | refused `/atmosphere/towns` |
+| `Turn.turn` |  | drawn | drawn | drawn | drawn | drawn |
+| `TurnArgs.from_deg` |  | drawn | drawn | drawn | drawn | drawn |
+| `TurnArgs.over_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `TurnArgs.rate_deg_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `TurnArgs.start_s` |  | drawn | drawn | drawn | drawn | drawn |
+| `TurnArgs.turns` |  | drawn | drawn | drawn | drawn | drawn |
+| `UsePace.use` |  | drawn | drawn | drawn | drawn | drawn |
+
+## Constructs with nothing to draw
+
+| Construct | Why |
+|---|---|
+| `Document.scene` | the language's version |
+| `Document.authoring` | the authoring tool's own value, read by nothing |
+| `Layer.name` | what the layer is called, to tell it from the others |
+| `Module.from` | where a module's bytes are fetched: the digest says which they are |
+| `ModuleSource.url` | where a module's bytes are fetched: the digest says which they are |
+| `Module.implements` | which interface a module is: each is probed by name |
+| `Module.params` | declares what `with` may give, which is probed by what is given |
+| `ParamType=point` | no argument of this type may be given in this version |
+| `ParamType=pose` | no argument of this type may be given in this version |
+| `Interface=scalar-signal` | no place of this version takes such a module |
+| `Interface=constraint` | no place of this version takes such a module |
+| `Interface=layer` | no place of this version takes such a module |
+| `Interface=surface` | no place of this version takes such a module |
+| `Interface=format` | no place of this version takes such a module |
+| `Interface=provider` | no place of this version takes such a module |
+| `Interface=scale` | no place of this version takes such a module |

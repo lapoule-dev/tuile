@@ -1277,7 +1277,7 @@ pub(super) fn probes() -> Vec<Probe> {
     add(
         "Layer.visible",
         "a second imagery layer switched off",
-        aerial.clone(),
+        second(""),
         second(", visible: false"),
     );
     add(
