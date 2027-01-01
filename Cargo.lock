@@ -10755,6 +10755,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-bench-history"
+version = "0.22.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "hmac",
+ "mcap",
+ "reqwest",
+ "roxmltree",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "tuile-bench-run"
 version = "0.22.0"
 dependencies = [

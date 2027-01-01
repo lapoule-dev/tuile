@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+
+[package]
+name = "tuile-bench-history"
+description = "The flight bench's history: every run in the store, read and compared from one engine version to the next."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# The reading half: the store, the session's summary section, and the listing.
+# The page that shows them is rendered on the server and lands on top of this;
+# its web dependencies are declared when it does, not before.
+#
+# Three signed requests — a listing with a prefix and a delimiter, an object's
+# size, a byte range — are written out in `sign.rs` and `store.rs` rather than
+# taken from a cloud SDK. Every crate below is already in the workspace's lock
+# file, so none of this adds a dependency tree to anybody else's build.
+[dependencies]
+reqwest = { workspace = true }
+roxmltree = "0.20"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+mcap = { version = "0.25", default-features = false }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
