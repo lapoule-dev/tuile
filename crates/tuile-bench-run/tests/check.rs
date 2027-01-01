@@ -211,7 +211,16 @@ fn rows(bytes: &[u8]) -> Vec<(u64, Value)> {
         .expect("stream")
         .map(|m| m.expect("message"))
         .filter(|m| m.channel.topic == ANOMALIES_TOPIC)
-        .map(|m| (m.log_time, serde_json::from_slice(&m.data).expect("json")))
+        .map(|m| {
+            let options = prost_reflect::SerializeOptions::new()
+                .use_proto_field_name(true)
+                .stringify_64_bit_integers(false)
+                .skip_default_fields(true);
+            let row = decoded(&m)
+                .serialize_with_options(serde_json::value::Serializer, &options)
+                .expect("a row");
+            (m.log_time, row)
+        })
         .collect()
 }
 
@@ -236,7 +245,7 @@ fn a_known_hole_is_found_where_it_is_and_nothing_else() {
         if frame == HOLE_FRAME {
             assert_eq!(r["pixels"], 4, "{r}");
             assert_eq!(r["events"], 1, "{r}");
-            assert_eq!(r["magnitude"], 4, "{r}");
+            assert_eq!(r["magnitude"].as_f64(), Some(4.0), "{r}");
             assert!(close(r["fraction"].as_f64().expect("a share"), 4.0 / 48.0));
             assert!(r["worst_resource"].is_null());
         } else {
@@ -400,7 +409,7 @@ fn decoded(message: &mcap::Message<'_>) -> prost_reflect::DynamicMessage {
         .expect("a FileDescriptorSet with its imports");
     let descriptor = pool
         .get_message_by_name(&schema.name)
-        .unwrap_or_else(|| panic!("{} is not in its own schema", schema.name));
+        .expect("the schema's own message among its descriptors");
     prost_reflect::DynamicMessage::decode(descriptor, message.data.as_ref())
         .expect("a message of that schema")
 }

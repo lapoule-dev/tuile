@@ -141,6 +141,10 @@ jobs:
       - name: Every test file is in a test binary
         run: python3 scripts/check-test-modules.py
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The card's encoder is behind a feature the workspace leaves off, and
+      # only the card images build it: type-checked here, with nothing to
+      # link.
+      - run: cargo check -p tuile-bench-run -p tuile-film-native --features tuile-bench-run/nvenc-check --all-targets
       # After clippy: rustdoc reads the dependencies' metadata clippy has
       # just checked, so they are not checked twice.
       - run: cargo doc --workspace --no-deps

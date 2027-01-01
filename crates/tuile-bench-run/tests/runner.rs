@@ -406,8 +406,14 @@ fn a_run_leaves_one_finished_session_in_the_store() {
         .find(|m| m.channel.topic == VIDEO_TOPIC)
         .expect("a picture");
     assert_eq!((first.sequence, first.log_time), (0, 0));
-    let first: serde_json::Value = serde_json::from_slice(&first.data).expect("json");
-    let data = first["data"].as_str().expect("base64");
+    // Every channel the viewer, the server and the checker wrote is protobuf.
+    for message in mcap::MessageStream::new(&bytes).expect("stream") {
+        let channel = message.expect("message").channel;
+        assert_eq!(channel.message_encoding, "protobuf", "{}", channel.topic);
+    }
+    let first =
+        tuile_bench_run::proto::decode("foxglove.CompressedVideo", &first.data).expect("decodes");
+    let data = first["data"].as_str().expect("base64 in its JSON form");
     match first["format"].as_str().expect("a format") {
         "h264" => {
             assert!(codec.starts_with("avc1."), "{codec}");

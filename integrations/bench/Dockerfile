@@ -15,18 +15,28 @@
 #     --build-arg TUILE_COMMIT=<40 hex> --build-arg TUILE_ENGINE_VERSION=v<version>-<12 hex> \
 #     -t tuile-bench .
 #
-# The card's own encoder is not bound on Linux yet (lot L10): the run's video
-# is AV1 from the software encoder, with rav1e's assembly (`asm`), which is
-# what makes it fast enough for the capture not to fill the readback buffer.
-# The card is still what draws: the render is Vulkan on the card.
+# The run's video is H.264 from the card's own encoder (NVENC, over CUDA:
+# the `nvenc` feature), which every machine that reads a recording decodes in
+# hardware. rav1e's assembly (`asm`) is for `BENCH_ENCODER=software`. The
+# render is Vulkan on the card.
 
 ARG CUDA=12.4.1
 ARG UBUNTU=22.04
+ARG NVIDIA_DRIVER=550
 
 FROM nvidia/cuda:${CUDA}-devel-ubuntu${UBUNTU} AS build
+ARG NVIDIA_DRIVER
+# libnvidia-encode and libnvcuvid come with the driver, not with CUDA, and
+# the bindings link both by their unversioned names: see
+# integrations/film/Dockerfile.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake curl nasm pkg-config \
-    && rm -rf /var/lib/apt/lists/*
+        libnvidia-encode-${NVIDIA_DRIVER} libnvidia-decode-${NVIDIA_DRIVER} \
+    && rm -rf /var/lib/apt/lists/* \
+    && cd /usr/lib/x86_64-linux-gnu \
+    && for lib in libnvidia-encode libnvcuvid; do \
+        test -e $lib.so.1 && ln -sf $lib.so.1 $lib.so || exit 1; \
+    done
 # The Vulkan loader, at the version of the API the card's driver offers, built
 # from Khronos's sources with no window system: nothing here has a display.
 # Why this and not the system's loader: see integrations/film/Dockerfile.
@@ -44,17 +54,18 @@ RUN mkdir -p /tmp/vk && cd /tmp/vk \
     && ls -l /opt/vulkan/lib/libvulkan.so.1 \
     && rm -rf /tmp/vk
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-ENV PATH=/root/.cargo/bin:$PATH
+ENV PATH=/root/.cargo/bin:$PATH CUDA_PATH=/usr/local/cuda
 WORKDIR /src
 COPY . .
 # How many compilers at once: the builder's memory decides, not the recipe.
 ARG BENCH_BUILD_JOBS=8
 RUN cargo build --release --locked -j ${BENCH_BUILD_JOBS} \
-        -p tuile-bench-run --features asm --bin tuile-bench-run \
+        -p tuile-bench-run --features asm,nvenc --bin tuile-bench-run \
     && cargo build --release --locked -j ${BENCH_BUILD_JOBS} \
         -p tuile-farm --bin tuile-bench-job \
     && cp target/release/tuile-bench-run target/release/tuile-bench-job /usr/local/bin/ \
-    && ldd /usr/local/bin/tuile-bench-run
+    && ldd /usr/local/bin/tuile-bench-run \
+    && ldd /usr/local/bin/tuile-bench-run | grep -q libnvidia-encode
 
 FROM nvidia/cuda:${CUDA}-runtime-ubuntu${UBUNTU}
 RUN apt-get update && apt-get install -y --no-install-recommends \

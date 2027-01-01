@@ -27,13 +27,13 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use crate::proto;
 use crate::runner::{MANIFEST, MANIFEST_SCHEMA};
 use crate::session::{self, Additions, Record, Topic};
 use crate::video::NANOS_PER_FRAME;
 use read::{Camera, Read};
 
 pub const ANOMALIES_TOPIC: &str = "/anomalies";
-pub const ANOMALY_SCHEMA: &str = "tuile.Anomaly";
 pub const SUMMARY: &str = "tuile.bench.summary";
 pub const SUMMARY_SCHEMA: u32 = 1;
 
@@ -66,8 +66,6 @@ const LATER: [&str; 5] = [
     "texture_change",
     "vertex_change",
 ];
-
-const ANOMALY_JSON_SCHEMA: &str = r#"{"type":"object","title":"tuile.Anomaly","description":"one detector's row for one drawn frame: docs/23-flight-bench.md section 3.7","properties":{"version":{"type":"integer"},"frame":{"type":"integer"},"step":{"type":"integer"},"tape_s":{"type":"number"},"wall_s":{"type":"number"},"frame_s":{"type":"number"},"detector":{"type":"string"},"pixels":{"type":"integer"},"fraction":{"type":"number"},"magnitude":{"type":["number","null"]},"events":{"type":"integer"},"worst_resource":{"type":["string","null"]},"segment":{"type":"integer"},"ground_speed_mps":{"type":"number"},"agl_m":{"type":"number"},"level_from":{"type":["integer","null"]},"level_to":{"type":["integer","null"]},"role_to":{"type":["string","null"]},"after_cancel":{"type":["boolean","null"]}},"required":["version","frame","step","detector","pixels","fraction","magnitude","events","worst_resource"]}"#;
 
 /// What a check wrote.
 #[derive(Debug, Clone, PartialEq)]
@@ -268,7 +266,8 @@ pub fn check<W: Write + Seek>(recorded: &[u8], out: W) -> Result<Checked, String
                 )
                 .or_default()
                 .add(&r);
-            let bytes = serde_json::to_vec(&r).map_err(|e| e.to_string())?;
+            let json = serde_json::to_vec(&r).map_err(|e| e.to_string())?;
+            let bytes = proto::encode(proto::message_of(ANOMALIES_TOPIC), &json)?;
             messages.push((stamp, bytes));
         }
     }
@@ -358,8 +357,6 @@ pub fn check<W: Write + Seek>(recorded: &[u8], out: W) -> Result<Checked, String
     let additions = Additions {
         topics: vec![Topic {
             topic: ANOMALIES_TOPIC.to_owned(),
-            schema: ANOMALY_SCHEMA.to_owned(),
-            json_schema: ANOMALY_JSON_SCHEMA.to_owned(),
             messages,
         }],
         records: vec![

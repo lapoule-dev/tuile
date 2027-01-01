@@ -8,26 +8,30 @@
 //! adds (`/server/requests`, the manifest) — and later what the checker adds
 //! (`/anomalies`, the summary, the manifest again) — is written by copying
 //! every record of the recorded session into a new file and writing the
-//! additions after them. Messages keep their topics, schemas, sequences and
-//! times; metadata records keep their names and maps; the additions'
-//! messages come next, then their metadata records in the order given, so
-//! the manifest, given last, is the data section's last record.
+//! additions after them. Messages keep their topics, sequences and times;
+//! metadata records keep their names and maps; the additions' messages come
+//! next, then their metadata records in the order given, so the manifest,
+//! given last, is the data section's last record.
+//!
+//! **What is written is protobuf** ([`crate::proto`]): a recorded channel
+//! that holds JSON documents is written as its topic's message, and any other
+//! channel (protobuf already, or raw planes) is copied byte for byte.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{Seek, Write};
+
+use crate::proto;
 
 /// A run's one file (§3.2).
 pub const FILE: &str = "session.mcap";
 
-/// One topic to add: its schema and its messages.
+/// One topic to add: its messages, of the schema its name has
+/// ([`proto::message_of`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Topic {
     pub topic: String,
-    /// The schema's name (`tuile.ServerRequest`, say).
-    pub schema: String,
-    /// The JSON schema the messages are declared with.
-    pub json_schema: String,
-    /// Each message: its log time in nanoseconds and its JSON bytes.
+    /// Each message: its log time in nanoseconds and its protobuf bytes.
     pub messages: Vec<(u64, Vec<u8>)>,
 }
 
@@ -58,6 +62,33 @@ pub struct Copied {
     pub records: u64,
 }
 
+/// A channel being written.
+struct Channel {
+    id: u16,
+    /// The message the source's JSON documents are written as; `None` when
+    /// they are copied as they are.
+    transcoded: Option<&'static str>,
+}
+
+/// Declares `topic` as protobuf: its message, and the schema embedded.
+fn protobuf_channel<W: Write + Seek>(
+    writer: &mut mcap::Writer<W>,
+    topic: &str,
+    metadata: &BTreeMap<String, String>,
+) -> Result<Channel, String> {
+    let name = proto::message_of(topic);
+    let schema = writer
+        .add_schema(name, proto::ENCODING, &proto::schema(name)?)
+        .map_err(|e| e.to_string())?;
+    let id = writer
+        .add_channel(schema, topic, proto::ENCODING, metadata)
+        .map_err(|e| e.to_string())?;
+    Ok(Channel {
+        id,
+        transcoded: Some(name),
+    })
+}
+
 /// Writes `recorded` (a whole, closed MCAP file) into `out` with
 /// `additions` after it. A topic added that the session already has is
 /// refused: two writers would be saying one thing.
@@ -68,20 +99,21 @@ pub fn copy_with<W: Write + Seek>(
 ) -> Result<Copied, String> {
     let mut writer = mcap::Writer::new(out).map_err(|e| e.to_string())?;
     let mut copied = Copied::default();
-    let mut channels = BTreeMap::<String, u16>::new();
+    let mut channels = BTreeMap::<String, Channel>::new();
     for message in mcap::MessageStream::new(recorded).map_err(|e| e.to_string())? {
         let message = message.map_err(|e| e.to_string())?;
         let source = &message.channel;
-        let channel = match channels.get(&source.topic) {
-            Some(channel) => *channel,
-            None => {
+        if !channels.contains_key(&source.topic) {
+            let channel = if source.message_encoding == "json" {
+                protobuf_channel(&mut writer, &source.topic, &source.metadata)?
+            } else {
                 let schema = match &source.schema {
                     Some(schema) => writer
                         .add_schema(&schema.name, &schema.encoding, &schema.data)
                         .map_err(|e| e.to_string())?,
                     None => 0,
                 };
-                let channel = writer
+                let id = writer
                     .add_channel(
                         schema,
                         &source.topic,
@@ -89,19 +121,30 @@ pub fn copy_with<W: Write + Seek>(
                         &source.metadata,
                     )
                     .map_err(|e| e.to_string())?;
-                channels.insert(source.topic.clone(), channel);
-                channel
-            }
+                Channel {
+                    id,
+                    transcoded: None,
+                }
+            };
+            channels.insert(source.topic.clone(), channel);
+        }
+        let channel = &channels[&source.topic];
+        let data = match channel.transcoded {
+            Some(name) => Cow::Owned(
+                proto::encode(name, &message.data)
+                    .map_err(|e| format!("a {} message: {e}", source.topic))?,
+            ),
+            None => Cow::Borrowed(message.data.as_ref()),
         };
         writer
             .write_to_known_channel(
                 &mcap::records::MessageHeader {
-                    channel_id: channel,
+                    channel_id: channel.id,
                     sequence: message.sequence,
                     log_time: message.log_time,
                     publish_time: message.publish_time,
                 },
-                &message.data,
+                &data,
             )
             .map_err(|e| e.to_string())?;
         *copied.messages.entry(source.topic.clone()).or_insert(0) += 1;
@@ -123,18 +166,12 @@ pub fn copy_with<W: Write + Seek>(
                 topic.topic
             ));
         }
-        let schema = writer
-            .add_schema(&topic.schema, "jsonschema", topic.json_schema.as_bytes())
-            .map_err(|e| e.to_string())?;
-        let channel = writer
-            .add_channel(schema, &topic.topic, "json", &BTreeMap::new())
-            .map_err(|e| e.to_string())?;
-        channels.insert(topic.topic.clone(), channel);
+        let channel = protobuf_channel(&mut writer, &topic.topic, &BTreeMap::new())?;
         for (sequence, (log_time, data)) in topic.messages.iter().enumerate() {
             writer
                 .write_to_known_channel(
                     &mcap::records::MessageHeader {
-                        channel_id: channel,
+                        channel_id: channel.id,
                         sequence: u32::try_from(sequence).unwrap_or(u32::MAX),
                         log_time: *log_time,
                         publish_time: *log_time,
@@ -143,6 +180,7 @@ pub fn copy_with<W: Write + Seek>(
                 )
                 .map_err(|e| e.to_string())?;
         }
+        channels.insert(topic.topic.clone(), channel);
     }
     for record in &additions.records {
         writer
@@ -228,6 +266,7 @@ mod tests {
         out.into_inner()
     }
 
+    /// Each message back as its JSON document.
     fn messages(bytes: &[u8]) -> Vec<(String, u64, u32, String)> {
         mcap::MessageStream::new(bytes)
             .expect("stream")
@@ -237,19 +276,31 @@ mod tests {
                     m.channel.topic.clone(),
                     m.log_time,
                     m.sequence,
-                    String::from_utf8(m.data.to_vec()).expect("utf-8"),
+                    proto::decode(proto::message_of(&m.channel.topic), &m.data)
+                        .expect("decodes")
+                        .to_string(),
                 )
             })
             .collect()
     }
 
+    fn request(status: u16) -> Vec<u8> {
+        proto::encode(
+            "tuile.ServerRequest",
+            format!("{{\"status\":{status}}}").as_bytes(),
+        )
+        .expect("encodes")
+    }
+
+    const C0: &str = r#"{"hold":1}"#;
+    const C1: &str = r#"{"hold":2}"#;
+    const S0: &str = r#"{"drew":true}"#;
+
     fn additions() -> Additions {
         Additions {
             topics: vec![Topic {
                 topic: "/server/requests".to_owned(),
-                schema: "tuile.ServerRequest".to_owned(),
-                json_schema: "{}".to_owned(),
-                messages: vec![(5, b"{\"a\":1}".to_vec()), (9, b"{\"a\":2}".to_vec())],
+                messages: vec![(5, request(1)), (9, request(2))],
             }],
             records: vec![Record {
                 name: crate::runner::MANIFEST.to_owned(),
@@ -267,7 +318,7 @@ mod tests {
     #[test]
     fn a_replaced_record_is_written_once_the_new_one() {
         let first = recorded(
-            &[("/camera", 0, "c0")],
+            &[("/camera", 0, C0)],
             Some(("tuile.pace", "period", "1/60")),
         );
         let mut once = std::io::Cursor::new(Vec::new());
@@ -313,11 +364,7 @@ mod tests {
     #[test]
     fn a_copy_keeps_every_message_and_record_and_adds_after_them() {
         let source = recorded(
-            &[
-                ("/camera", 0, "c0"),
-                ("/state", 0, "s0"),
-                ("/camera", 16, "c1"),
-            ],
+            &[("/camera", 0, C0), ("/state", 0, S0), ("/camera", 16, C1)],
             Some(("tuile.pace", "period", "1/60")),
         );
         let mut out = std::io::Cursor::new(Vec::new());
@@ -331,11 +378,21 @@ mod tests {
         let mut read = messages(&bytes);
         read.sort();
         let mut want = vec![
-            ("/camera".to_owned(), 0, 7, "c0".to_owned()),
-            ("/camera".to_owned(), 16, 7, "c1".to_owned()),
-            ("/state".to_owned(), 0, 7, "s0".to_owned()),
-            ("/server/requests".to_owned(), 5, 0, "{\"a\":1}".to_owned()),
-            ("/server/requests".to_owned(), 9, 1, "{\"a\":2}".to_owned()),
+            ("/camera".to_owned(), 0, 7, C0.to_owned()),
+            ("/camera".to_owned(), 16, 7, C1.to_owned()),
+            ("/state".to_owned(), 0, 7, S0.to_owned()),
+            (
+                "/server/requests".to_owned(),
+                5,
+                0,
+                "{\"status\":1}".to_owned(),
+            ),
+            (
+                "/server/requests".to_owned(),
+                9,
+                1,
+                "{\"status\":2}".to_owned(),
+            ),
         ];
         want.sort();
         assert_eq!(read, want);
@@ -350,11 +407,24 @@ mod tests {
         );
     }
 
+    /// A channel that is protobuf already, or raw bytes, is copied byte for
+    /// byte: a session written once is not written differently again.
+    #[test]
+    fn a_second_copy_changes_no_message() {
+        let source = recorded(&[("/camera", 0, C0)], None);
+        let mut once = std::io::Cursor::new(Vec::new());
+        copy_with(&source, &mut once, &additions()).expect("copies");
+        let once = once.into_inner();
+        let mut twice = std::io::Cursor::new(Vec::new());
+        copy_with(&once, &mut twice, &Additions::default()).expect("copies");
+        assert_eq!(messages(&twice.into_inner()), messages(&once));
+    }
+
     /// §3.3: the manifest is the data section's last record, after every
     /// message the copy wrote.
     #[test]
     fn the_manifest_is_the_data_sections_last_record() {
-        let source = recorded(&[("/camera", 0, "c0")], None);
+        let source = recorded(&[("/camera", 0, C0)], None);
         let mut out = std::io::Cursor::new(Vec::new());
         copy_with(&source, &mut out, &additions()).expect("copies");
         let bytes = out.into_inner();
@@ -394,7 +464,7 @@ mod tests {
 
     #[test]
     fn a_file_cut_short_is_not_finished() {
-        let source = recorded(&[("/camera", 0, "c0")], None);
+        let source = recorded(&[("/camera", 0, C0)], None);
         let mut out = std::io::Cursor::new(Vec::new());
         copy_with(&source, &mut out, &additions()).expect("copies");
         let bytes = out.into_inner();

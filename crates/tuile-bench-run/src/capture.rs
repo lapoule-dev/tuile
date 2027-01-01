@@ -38,6 +38,14 @@ use tuile_viewer::control::{CaptureSettings, CaptureVerdict, FrameSink, SinkRole
 /// run of minutes keeps.
 pub const H264_QUANTISER: u8 = 20;
 
+/// Whether this build has a hardware encoder bound. Where it does, `auto`
+/// takes it and nothing else: a card that fails is a run that says so, never
+/// one quietly encoded in software.
+const HARDWARE: bool = cfg!(any(
+    target_os = "macos",
+    all(target_os = "linux", feature = "nvenc")
+));
+
 /// The colour encoded where a frame was not captured: magenta, which the
 /// ground never is, and never black, which a hole is.
 pub const PLACEHOLDER: [u8; 3] = [255, 0, 255];
@@ -49,8 +57,9 @@ pub enum Encoder {
     #[default]
     Auto,
     /// The machine's hardware encoder: H.264, no reordering. A Mac's
-    /// (VideoToolbox) today; on a machine without one, every frame is a
-    /// failure the report states.
+    /// (VideoToolbox), or an NVIDIA card's on Linux (NVENC, the `nvenc`
+    /// feature); on a machine without one, every frame is a failure the
+    /// report states.
     Hardware,
     /// AV1 by rav1e, any machine, no reordering: for runs at a small size.
     Software,
@@ -139,7 +148,7 @@ impl EncodeSettings {
     /// The encoder this machine gives `Auto`.
     pub fn resolved(&self) -> Encoder {
         match &self.encoder {
-            Encoder::Auto if cfg!(target_os = "macos") => Encoder::Hardware,
+            Encoder::Auto if HARDWARE => Encoder::Hardware,
             Encoder::Auto => Encoder::Software,
             other => other.clone(),
         }
@@ -221,7 +230,17 @@ fn hardware(
         .map_err(|why| ("h264", why))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(target_os = "linux", feature = "nvenc"))]
+fn hardware(
+    spec: &LiveSpec,
+    _real_time: bool,
+) -> Result<Box<dyn LiveBackend>, (&'static str, String)> {
+    tuile_film_native::nvenc::NvencLive::open(spec)
+        .map(|b| Box::new(b) as Box<dyn LiveBackend>)
+        .map_err(|why| ("h264", why))
+}
+
+#[cfg(not(any(target_os = "macos", all(target_os = "linux", feature = "nvenc"))))]
 fn hardware(
     _spec: &LiveSpec,
     _real_time: bool,

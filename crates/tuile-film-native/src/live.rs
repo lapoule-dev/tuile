@@ -30,8 +30,9 @@ use std::time::Instant;
 
 use rav1e::prelude::*;
 use tuile_mp4::film::{Entry, FilmWriter, Period};
+use tuile_mp4::{annex_b_to_avcc, nal_units};
 
-use crate::encode::rgba_to_i420;
+use crate::encode::{rgba_to_i420, Encoded};
 
 /// What a live encode is opened with.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,9 +79,54 @@ pub struct Packet {
     pub done: Instant,
 }
 
+/// An H.264 encoder's Annex B pictures as a live film's packets: length
+/// prefixes for the film, and the sample entry, made from the parameter sets
+/// of the first picture, on the first packet.
+pub struct H264Samples {
+    size: (u16, u16),
+    described: bool,
+}
+
+impl H264Samples {
+    pub fn new(size: (usize, usize)) -> Result<Self, String> {
+        let side = |v: usize| u16::try_from(v).map_err(|e| e.to_string());
+        Ok(Self {
+            size: (side(size.0)?, side(size.1)?),
+            described: false,
+        })
+    }
+
+    pub fn packet(&mut self, picture: Encoded) -> Result<Packet, String> {
+        let entry = if self.described {
+            None
+        } else {
+            let units = nal_units(&picture.data);
+            let of = |kind: u8| {
+                units
+                    .iter()
+                    .find(|u| u.first().is_some_and(|b| b & 0x1f == kind))
+            };
+            let (sps, pps) = of(7)
+                .zip(of(8))
+                .ok_or("the first H.264 picture carries no parameter sets")?;
+            self.described = true;
+            Some(
+                tuile_mp4::film::avc1(self.size.0, self.size.1, sps, pps)
+                    .map_err(|e| e.to_string())?,
+            )
+        };
+        Ok(Packet {
+            data: annex_b_to_avcc(&picture.data),
+            key: picture.key,
+            shown: picture.shown,
+            entry,
+            done: Instant::now(),
+        })
+    }
+}
+
 /// An encoder a live film is written with: pictures in by index, packets
-/// out in decoding order. The card of a batch platform is one more of
-/// these, still to be written.
+/// out in decoding order. An NVIDIA card's is `crate::nvenc::NvencLive`.
 pub trait LiveBackend: Send {
     /// The codec the packets are in: `"h264"`, `"av1"`, or `"none"`.
     fn codec(&self) -> &'static str;
@@ -668,6 +714,44 @@ mod tests {
             assert_eq!(d, want, "picture {n}");
             assert_eq!(key, n.is_multiple_of(4), "picture {n}");
         }
+    }
+
+    /// **An encoder that holds its pictures still gives sample `n` picture
+    /// `n`**: Annex B pictures handed back late become length-prefixed
+    /// samples, the film described once, by the first picture's parameter
+    /// sets, and a first picture without them is refused.
+    #[test]
+    fn annex_b_pictures_become_the_film_s_samples() {
+        let sps: &[u8] = &[0x67, 0x64, 0x00, 0x1f, 0xac, 0xd9];
+        let pps: &[u8] = &[0x68, 0xeb, 0xe3, 0xcb];
+        let idr: &[u8] = &[0x65, 0x88, 0x80];
+        let slice: &[u8] = &[0x41, 0x9a, 0x02];
+        let stream = |units: &[&[u8]]| -> Vec<u8> {
+            units
+                .iter()
+                .flat_map(|u| [&[0, 0, 0, 1][..], u].concat())
+                .collect()
+        };
+        let picture = |data, shown: u64| Encoded {
+            data,
+            key: shown == 0,
+            shown,
+        };
+        let mut samples = H264Samples::new((64, 32)).expect("samples");
+        let first = samples
+            .packet(picture(stream(&[sps, pps, idr]), 0))
+            .expect("a packet");
+        assert!(first.entry.is_some() && first.key);
+        assert_eq!(first.shown, 0);
+        let next = samples
+            .packet(picture(stream(&[slice]), 1))
+            .expect("a packet");
+        assert!(next.entry.is_none() && !next.key);
+        assert_eq!(next.shown, 1);
+        assert_eq!(next.data, [&[0, 0, 0, 3][..], slice].concat());
+
+        let mut late = H264Samples::new((64, 32)).expect("samples");
+        assert!(late.packet(picture(stream(&[idr]), 0)).is_err());
     }
 
     /// An index skipped without a word is a placeholder too, and an error.

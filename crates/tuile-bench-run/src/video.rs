@@ -7,9 +7,9 @@
 //! The capture encodes every drawn frame, sample `n` being drawn frame `n`
 //! (a frame refused or lost is a placeholder picture at its index,
 //! [`crate::capture`]). Once the film is finished its samples become the
-//! session's `/video` topic, one `foxglove.CompressedVideo` message each:
-//! `sequence` the drawn frame, log time that frame × [`NANOS_PER_FRAME`],
-//! `data` the sample as a decoder takes it from a stream with nothing out
+//! session's `/video` topic, one `foxglove.CompressedVideo` protobuf message
+//! each: `sequence` the drawn frame, log time that frame ×
+//! [`NANOS_PER_FRAME`], `data` (bytes) the sample as a decoder takes it from a stream with nothing out
 //! of band:
 //!
 //! - **H.264** (`format` `"h264"`): one access unit, Annex B (start codes,
@@ -27,21 +27,19 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use serde_json::json;
+use prost_reflect::prost::Message as _;
+use prost_reflect::{DynamicMessage, Value as Field};
 use tuile_mp4::film::{self, Entry};
 use tuile_mp4::ParameterSets;
 
+use crate::proto;
 use crate::session::Topic;
 
 pub const VIDEO_TOPIC: &str = "/video";
-pub const VIDEO_SCHEMA: &str = "foxglove.CompressedVideo";
 
 /// The session's frame clock: drawn frame `n` is logged at `n` times this
 /// (sixty a second), as the recorder stamps every per-frame topic.
 pub const NANOS_PER_FRAME: u64 = 1_000_000_000 / 60;
-
-/// The established schema, as JSON Schema.
-pub const VIDEO_JSON_SCHEMA: &str = r#"{"type":"object","title":"foxglove.CompressedVideo","properties":{"timestamp":{"type":"object","properties":{"sec":{"type":"integer","minimum":0},"nsec":{"type":"integer","minimum":0,"maximum":999999999}}},"frame_id":{"type":"string"},"data":{"type":"string","contentEncoding":"base64"},"format":{"type":"string"}}}"#;
 
 /// The film's stream, as `/video` carries it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,35 +203,26 @@ fn av1_unit(sample: &[u8], key: bool, config_obus: &[u8]) -> Result<Vec<u8>, Str
     Ok(out)
 }
 
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(ALPHABET[(n >> (18 - 6 * i)) as usize & 0x3f]));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 /// One `/video` message's payload.
-pub fn message(frame: u64, format: &str, unit: &[u8]) -> Result<Vec<u8>, String> {
+pub fn message(frame: u64, format: &str, unit: Vec<u8>) -> Result<Vec<u8>, String> {
     let stamp = frame * NANOS_PER_FRAME;
-    serde_json::to_vec(&json!({
-        "timestamp": {"sec": stamp / 1_000_000_000, "nsec": stamp % 1_000_000_000},
-        "frame_id": "globe",
-        "format": format,
-        "data": base64(unit),
-    }))
-    .map_err(|e| e.to_string())
+    let mut time = DynamicMessage::new(proto::descriptor("google.protobuf.Timestamp")?);
+    let seconds = i64::try_from(stamp / 1_000_000_000).map_err(|e| e.to_string())?;
+    let nanos = i32::try_from(stamp % 1_000_000_000).map_err(|e| e.to_string())?;
+    time.set_field_by_name("seconds", Field::I64(seconds));
+    time.set_field_by_name("nanos", Field::I32(nanos));
+    let mut message = DynamicMessage::new(proto::descriptor(proto::VIDEO_MESSAGE)?);
+    for (field, value) in [
+        ("timestamp", Field::Message(time)),
+        ("frame_id", Field::String("globe".to_owned())),
+        ("data", Field::Bytes(unit.into())),
+        ("format", Field::String(format.to_owned())),
+    ] {
+        message
+            .try_set_field_by_name(field, value)
+            .map_err(|e| format!("{}.{field}: {e}", proto::VIDEO_MESSAGE))?;
+    }
+    Ok(message.encode_to_vec())
 }
 
 /// The run's film as `/video`, and its stream: one message per sample,
@@ -255,14 +244,12 @@ pub fn topic(film_path: &Path) -> Result<(Topic, Stream), String> {
         let frame = frame as u64;
         messages.push((
             frame * NANOS_PER_FRAME,
-            message(frame, stream.format(), &unit)?,
+            message(frame, stream.format(), unit)?,
         ));
     }
     Ok((
         Topic {
             topic: VIDEO_TOPIC.to_owned(),
-            schema: VIDEO_SCHEMA.to_owned(),
-            json_schema: VIDEO_JSON_SCHEMA.to_owned(),
             messages,
         },
         stream,
@@ -351,23 +338,30 @@ mod tests {
 
     #[test]
     fn a_message_is_the_schema_at_its_frame() {
-        let bytes = message(61, "h264", b"\x00\x00\x00\x01\x65hi").expect("json");
-        let value: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        let unit = b"\x00\x00\x00\x01\x65hi".to_vec();
+        let bytes = message(61, "h264", unit.clone()).expect("a message");
+        let message = DynamicMessage::decode(
+            proto::descriptor(proto::VIDEO_MESSAGE).expect("known"),
+            &bytes[..],
+        )
+        .expect("decodes");
+        let field = |name: &str| message.get_field_by_name(name).expect("a field");
         let stamp = 61 * NANOS_PER_FRAME;
-        assert_eq!(value["timestamp"]["sec"], stamp / 1_000_000_000);
-        assert_eq!(value["timestamp"]["nsec"], stamp % 1_000_000_000);
-        assert_eq!(value["frame_id"], "globe");
-        assert_eq!(value["format"], "h264");
-        assert_eq!(value["data"], "AAAAAWVoaQ==");
-    }
-
-    #[test]
-    fn base64_pads_as_the_standard_says() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        let time = field("timestamp");
+        let time = time.as_message().expect("a timestamp");
+        let part = |name: &str| time.get_field_by_name(name).expect("a field");
+        assert_eq!(
+            part("seconds").as_i64(),
+            Some((stamp / 1_000_000_000) as i64)
+        );
+        assert_eq!(part("nanos").as_i32(), Some((stamp % 1_000_000_000) as i32));
+        assert_eq!(field("frame_id").as_str(), Some("globe"));
+        assert_eq!(field("format").as_str(), Some("h264"));
+        // The bytes themselves: no text encoding of them.
+        assert_eq!(
+            field("data").as_bytes().map(|b| b.as_ref()),
+            Some(&unit[..])
+        );
     }
 
     /// The clock agrees with the recorder's, which the page reads too.

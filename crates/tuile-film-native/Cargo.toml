@@ -139,6 +139,9 @@ videotoolbox = [
 # AV1 or H.264 by an NVIDIA card's encoder (NVENC, over CUDA): Linux only,
 # and ignored elsewhere.
 nvenc = ["dep:nvidia-video-codec-sdk", "dep:cudarc"]
+# `nvenc` compiled where there is no driver to link and no CUDA toolkit:
+# for `cargo check` in the checks, never for a binary.
+nvenc-check = ["nvenc", "nvidia-video-codec-sdk/ci-check"]
 
 [lints]
 workspace = true

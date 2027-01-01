@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::proto;
 use crate::video::NANOS_PER_FRAME;
 
 /// `/viewer/pace`: one drawn frame.
@@ -152,8 +153,19 @@ fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
         .flatten()
 }
 
-fn json(topic: &str, data: &[u8]) -> Result<Value, String> {
-    serde_json::from_slice(data).map_err(|e| format!("a {topic} message is not JSON: {e}"))
+/// A message as a JSON document, whichever of the two its channel declares:
+/// protobuf, as a stored session is written, or JSON, as the viewer records
+/// one and as the sessions stored before were.
+fn document(message: &mcap::Message<'_>) -> Result<Value, String> {
+    let channel = &message.channel;
+    let topic = channel.topic.as_str();
+    match channel.message_encoding.as_str() {
+        "json" => serde_json::from_slice(&message.data)
+            .map_err(|e| format!("a {topic} message is not JSON: {e}")),
+        proto::ENCODING => proto::decode(proto::message_of(topic), &message.data)
+            .map_err(|e| format!("a {topic} message: {e}")),
+        other => Err(format!("{topic} is encoded as {other}")),
+    }
 }
 
 fn missing(topic: &str, field: &str) -> String {
@@ -222,7 +234,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
         let step_of_log = message.log_time / NANOS_PER_FRAME;
         match topic {
             "/viewer/pace" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 r.pace.push(Pace {
                     frame: u(&v, "frame").ok_or_else(|| missing(topic, "frame"))?,
                     step: u(&v, "step").ok_or_else(|| missing(topic, "step"))?,
@@ -230,20 +242,20 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
                 });
             }
             "/viewer/frame" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 if let Some(wall) = f(&v, "wall") {
                     r.walls.insert(step_of_log, wall);
                 }
             }
             "/camera" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 r.cameras.push(
                     camera(&v, step_of_log)
                         .ok_or_else(|| missing(topic, "position, direction, up or fovy"))?,
                 );
             }
             "/flight/frame" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 r.flight.push(Flight {
                     tape_s: f(&v, "tape_s").ok_or_else(|| missing(topic, "tape_s"))?,
                     segment: u(&v, "segment").unwrap_or(0),
@@ -252,11 +264,11 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
                 });
             }
             "/budget/clock" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 r.origin_us = i(&v, "budget_us_at_origin");
             }
             "/budget/need" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 let tiles = list(&v, "tiles")
                     .filter_map(|t| {
                         Some(NeedTile {
@@ -275,7 +287,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
                 });
             }
             "/budget/draw" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 let items = list(&v, "items")
                     .filter_map(|item| {
                         Some(DrawItem {
@@ -294,7 +306,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
                 });
             }
             "/budget/frame" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 r.frames.push(BudgetFrame {
                     step: u(&v, "frame").ok_or_else(|| missing(topic, "frame"))?,
                     generation: u(&v, "generation").ok_or_else(|| missing(topic, "generation"))?,
@@ -302,7 +314,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
                 });
             }
             "/budget/dropped" => {
-                let v = json(topic, &message.data)?;
+                let v = document(&message)?;
                 let dropped = v
                     .get("dropped")
                     .and_then(Value::as_object)
