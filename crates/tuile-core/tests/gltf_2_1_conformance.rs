@@ -53,10 +53,6 @@ const NOT_YET_READ: &[(&str, &str)] = &[
     ),
     ("external-assets/asset-a.gltf", "a plain-JSON payload"),
     (
-        "external-assets/asset-d.gltf",
-        "a plain-JSON payload, and an external buffer uri",
-    ),
-    (
         "external-assets/external-asset-with-mesh.gltf",
         "a plain-JSON payload; the refusal cannot be reached before the file parses",
     ),
