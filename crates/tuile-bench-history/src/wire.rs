@@ -276,6 +276,20 @@ pub struct LatestRun {
     /// the run did not measure is `null`, which is not zero and is not drawn
     /// as zero.
     pub figures: Vec<Option<f64>>,
+    /// Per figure, whether the bench's checker **evaluated** that detector.
+    ///
+    /// Not the same as whether the figure has a value, and the difference is
+    /// the one a reader acts on. A detector the checker ran and which found
+    /// nothing is a **result** — the ground was whole — while a detector that
+    /// could not run is an **absence**: nobody looked. Today's bench writes no
+    /// figure in both cases, so the figure alone cannot tell them apart, and
+    /// reading a flawless run as an unchecked one is the worse of the two
+    /// mistakes on a project whose first rule is that missing ground is a bug.
+    ///
+    /// So this is taken from the checker's own account of itself: a run it
+    /// checked, with a detector it does not name under `unevaluated`, is a
+    /// detector that ran.
+    pub measured: Vec<bool>,
     /// How many frames it drew, when the manifest says.
     pub frames: Option<u64>,
 }
@@ -291,4 +305,91 @@ pub struct LatestRuns {
     pub next: Option<String>,
     /// How many rows this page was allowed.
     pub bound: usize,
+}
+
+/// One access unit of a run's video: the drawn frame it is, whether a decoder
+/// can start on it, and its bytes as the session stored them.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct PictureUnit {
+    /// The drawn frame this unit decodes to.
+    pub frame: u64,
+    /// Whether a decoder can start here.
+    pub key_frame: bool,
+    /// The unit, base64 as the session's JSON holds it. Passed through rather
+    /// than decoded and re-encoded: the page turns it into bytes once.
+    pub data: String,
+}
+
+/// What a reader needs to show one frame of a run, and nothing more.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Picture {
+    /// The run.
+    pub path: String,
+    /// The frame that was asked for.
+    pub asked: u64,
+    /// The frame that will come out. The same as `asked` unless the run never
+    /// drew it, in which case a note says so — the answer never returns one
+    /// number over a different picture.
+    pub frame: u64,
+    /// The codec the run was recorded with (`h264`, `av1`), from its manifest.
+    pub codec: Option<String>,
+    /// What a browser's decoder is configured with, from the manifest. The
+    /// page asks the browser whether it can decode it; this server does not
+    /// guess on the browser's behalf.
+    pub codec_string: Option<String>,
+    /// The units to decode, in order, from an entry point through `frame`.
+    pub units: Vec<PictureUnit>,
+    /// Anything a reader must know to read the picture honestly.
+    pub notes: Vec<String>,
+    /// How many frames the run drew.
+    pub frames: u64,
+}
+
+impl Picture {
+    /// What the page should say about a picture before it has drawn anything.
+    ///
+    /// Pure, so the sentences are tested without a browser.
+    #[must_use]
+    pub fn standing(&self) -> Option<String> {
+        let picture = self;
+        if picture.units.is_empty() {
+            return Some(picture.notes.first().cloned().unwrap_or_else(|| {
+                "This run kept no pictures, so there is nothing to show at this frame.".to_owned()
+            }));
+        }
+        None
+    }
+
+    /// Whether the units handed over can decode to the frame that was asked for,
+    /// judged from the answer alone.
+    ///
+    /// The server promises it; this checks. A promise that is never checked is a
+    /// promise that quietly stops being kept.
+    #[must_use]
+    pub fn reaches_the_frame(&self) -> bool {
+        let picture = self;
+        let Some(first) = picture.units.first() else {
+            return false;
+        };
+        let Some(last) = picture.units.last() else {
+            return false;
+        };
+        first.key_frame && last.frame == picture.frame
+    }
+
+    /// A run that kept no pictures: a state with a sentence, not a failure and
+    /// not a blank rectangle.
+    #[must_use]
+    pub fn without_pictures(path: String, why: &str) -> Self {
+        Self {
+            path,
+            asked: 0,
+            frame: 0,
+            codec: None,
+            codec_string: None,
+            units: Vec::new(),
+            notes: vec![why.to_owned()],
+            frames: 0,
+        }
+    }
 }

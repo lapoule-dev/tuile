@@ -55,6 +55,11 @@ pub fn Strip(
     /// Whether the bench declared this run invalid: its strips are hatched,
     /// because the numbers in them were not counted.
     invalid: bool,
+    /// Called with the worst frame of a column when one is clicked, so the
+    /// picture can move to it. A column that flagged nothing has no frame to
+    /// go to and does not call.
+    #[prop(default = None)]
+    pick: Option<Callback<u32>>,
 ) -> impl IntoView {
     let columns = align::columns(
         &tape_s,
@@ -88,15 +93,22 @@ pub fn Strip(
                 ),
                 None => format!("{:.3} s — nothing flagged", c.start_s),
             };
+            let at = c.worst_frame;
+            let clickable = pick.is_some() && at.is_some();
             view! {
                 <span
-                    class="cell"
+                    class=if clickable { "cell pickable" } else { "cell" }
                     style=format!(
                         "left:{x:.4}%;width:{w:.4}%;background:{}",
                         shade(c.worst, scale),
                     )
                     title=title
                     data-column=i.to_string()
+                    on:click=move |_| {
+                        if let (Some(pick), Some(at)) = (pick, at) {
+                            pick.run(at);
+                        }
+                    }
                 ></span>
             }
         })

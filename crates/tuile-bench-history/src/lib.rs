@@ -55,6 +55,8 @@ pub mod key;
 #[cfg(feature = "store")]
 pub mod latest;
 #[cfg(feature = "store")]
+pub mod picture;
+#[cfg(feature = "store")]
 pub mod runs;
 #[cfg(feature = "store")]
 pub mod serve;
@@ -66,5 +68,6 @@ pub mod sign;
 pub mod store;
 pub mod summary;
 pub mod wire;
+pub mod words;
 
 pub use key::{comparable, Half, NotComparable, Relief, RunKey};

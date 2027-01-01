@@ -124,6 +124,10 @@ pub fn App() -> impl IntoView {
     // reached by a link has no row, and then the view says less rather than
     // inventing more.
     let opened_row: RwSignal<Option<tuile_bench_history::wire::LatestRun>> = RwSignal::new(None);
+    // Which frame the picture is showing. Clicking a flagged column sets it,
+    // which is the whole point: the reader sees what the screen looked like
+    // at the moment the detector complained, not a number about it.
+    let shown_frame: RwSignal<u64> = RwSignal::new(0);
     // Where the list is: the cursors walked through so far. A stack rather
     // than a number, because a page is "older than this run" and walking back
     // means putting a cursor down, not subtracting one.
@@ -158,6 +162,7 @@ pub fn App() -> impl IntoView {
     let open = Callback::new(move |row: tuile_bench_history::wire::LatestRun| {
         opened.set(Some(row.path.clone()));
         opened_row.set(Some(row));
+        shown_frame.set(0);
         flight.set(None);
         before.set(None);
         next.set(None);
@@ -207,9 +212,11 @@ pub fn App() -> impl IntoView {
             return ().into_any();
         };
         let row = opened_row.get();
-        let title = row
-            .as_ref()
-            .map_or_else(|| "This run".to_owned(), crate::words::title);
+        let at = shown_frame;
+        let title = row.as_ref().map_or_else(
+            || tuile_bench_history::words::title_of_key(&path),
+            tuile_bench_history::words::title,
+        );
         // How many frames there are to read, when the row said. A count that
         // moves is better than a spinner; a spinner with no quantity cannot be
         // told apart from a hang.
@@ -217,7 +224,7 @@ pub fn App() -> impl IntoView {
             || "Reading this run…".to_owned(),
             |n| format!("Reading {n} frames…"),
         );
-        let answer = row.as_ref().map(crate::words::answer);
+        let answer = row.as_ref().map(tuile_bench_history::words::answer);
         let head = view! {
             <div class="run-head">
                 <h2>{title}</h2>
@@ -241,6 +248,7 @@ pub fn App() -> impl IntoView {
             }
             .into_any(),
             Some(Answer::Got(run)) => {
+                let frames = run.frames();
                 let range = range_of(&run).unwrap_or((0.0, 1.0));
                 let scales: Vec<f64> = tuile_bench_history::compare::FIGURES
                     .iter()
@@ -252,15 +260,26 @@ pub fn App() -> impl IntoView {
                         r.figures
                             .iter()
                             .enumerate()
-                            .map(|(i, v)| view! { <li>{crate::words::figure(i, *v)}</li> })
+                            .map(|(i, v)| {
+                                let ran = r.measured.get(i).copied().unwrap_or(false);
+                                view! { <li>{tuile_bench_history::words::figure(i, *v, ran)}</li> }
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
+                let pick = Callback::new(move |frame: u32| at.set(u64::from(frame)));
                 view! {
                     <div class="run">
                         {head}
                         {(!said.is_empty()).then(|| view! { <ul class="said">{said}</ul> })}
-                        <StripStack title="" run=Some(run) range=range scales=scales />
+                        <Frame path=path.clone() at=at frames=frames />
+                        <StripStack
+                            title=""
+                            run=Some(run)
+                            range=range
+                            scales=scales
+                            pick=Some(pick)
+                        />
                     </div>
                 }
                 .into_any()
@@ -602,6 +621,10 @@ fn StripStack(
     run: Option<Strips>,
     range: (f64, f64),
     scales: Vec<f64>,
+    /// Called with a frame when a column is clicked, so the picture can move
+    /// to it.
+    #[prop(default = None)]
+    pick: Option<Callback<u32>>,
 ) -> impl IntoView {
     let Some(run) = run else {
         return ().into_any();
@@ -627,6 +650,7 @@ fn StripStack(
                     range=range
                     scale=scale
                     invalid=invalid
+                    pick=pick
                 />
             })
         })
@@ -735,5 +759,93 @@ fn run_row(entry: &RunEntry, chosen: RwSignal<Option<String>>) -> impl IntoView 
                 </button>
             </td>
         </tr>
+    }
+}
+
+/// The picture a run drew at one frame, with the frame it is showing said
+/// plainly beside it.
+///
+/// The number under the picture is the frame that was **decoded**, not the one
+/// that was asked for. They are the same whenever the run drew the frame, and
+/// when they differ saying so is the entire value of this view: a picture
+/// labelled with a frame it is not is the failure mode that makes an anomaly
+/// viewer worse than no viewer at all.
+#[component]
+fn Frame(path: String, at: RwSignal<u64>, frames: usize) -> impl IntoView {
+    use crate::picture::Shown;
+
+    let canvas: NodeRef<leptos::html::Canvas> = NodeRef::new();
+    let said = RwSignal::new(String::new());
+    let working = RwSignal::new(false);
+
+    let wanted = LocalResource::new(move || {
+        let path = path.clone();
+        let frame = at.get();
+        async move {
+            get::<tuile_bench_history::wire::Picture>(format!(
+                "{API_ROOT}/picture/{path}?frame={frame}"
+            ))
+            .await
+        }
+    });
+
+    Effect::new(move |_| {
+        let Some(answer) = wanted.get() else {
+            working.set(true);
+            said.set(format!("Reading frame {}…", at.get()));
+            return;
+        };
+        let Some(element) = canvas.get() else {
+            return;
+        };
+        match answer {
+            Answer::Failed(why) => {
+                working.set(false);
+                said.set(why);
+            }
+            Answer::Refused(r) => {
+                working.set(false);
+                said.set(r.statement);
+            }
+            Answer::Got(picture) => {
+                for note in &picture.notes {
+                    said.set(note.clone());
+                }
+                working.set(true);
+                let ready = Callback::new(move |shown: Shown| {
+                    working.set(false);
+                    said.set(match shown {
+                        Shown::Frame(n) => format!("Frame {n}"),
+                        Shown::Nothing(why) => why,
+                    });
+                });
+                crate::picture::draw(picture, element, ready);
+            }
+        }
+    });
+
+    view! {
+        <div class="picture">
+            <canvas node_ref=canvas></canvas>
+            <p class=move || if working.get() { "shot working" } else { "shot" }>
+                {move || said.get()}
+            </p>
+            <p class="scrub">
+                <input
+                    type="range"
+                    min="0"
+                    max=frames.saturating_sub(1).to_string()
+                    prop:value=move || at.get().to_string()
+                    on:input=move |event| {
+                        if let Ok(n) = event_target_value(&event).parse::<u64>() {
+                            at.set(n);
+                        }
+                    }
+                />
+                <span class="of">
+                    {format!("of {frames} frames — click a flagged column to jump to it")}
+                </span>
+            </p>
+        </div>
     }
 }
