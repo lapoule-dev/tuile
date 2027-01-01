@@ -1041,9 +1041,9 @@ pub(crate) fn link_at(view: &StartView, clock: &crate::menu::Clock) -> String {
 /// Turns the view north-up about the ground point at the centre of the screen.
 ///
 /// That point, its distance from the eye and the tilt all stay as they are —
-/// the picture pivots, it does not travel. It is the same rotation as dragging
-/// the compass ring, by exactly the heading there is to lose, the short way
-/// round.
+/// the picture pivots, it does not travel. Unlike a drag of the compass ring,
+/// which turns the view about the eye, it turns about that point, by exactly
+/// the heading there is to lose, the short way round.
 ///
 /// Done in a few passes rather than one. The gesture turns about the vertical
 /// *at the centre of the screen*, the heading is read against north *at the
@@ -1070,7 +1070,7 @@ pub(crate) fn north_up(controller: &mut CameraController, viewport: (f64, f64)) 
         }
         // The gesture turns counter-clockwise for a positive angle and
         // headings count clockwise, so turning *by* the heading removes it.
-        controller.rotate_heading(remaining, viewport);
+        controller.orbit_heading(remaining, viewport);
     }
 }
 
@@ -1235,12 +1235,11 @@ mod tests {
     /// Tolerances. Heading: 1e-9°. Centre and range: a millimetre — they are
     /// exactly preserved by a rotation about an axis through the centre, so
     /// this is rounding. Pitch: half a degree, and that one is not rounding.
-    /// The controller's heading gesture turns about the *geocentric* vertical
+    /// [`CameraController::orbit_heading`] turns about the *geocentric* vertical
     /// of the pivot, pitch is read against the *geodetic* vertical at the eye,
     /// and at mid latitudes those differ by a fifth of a degree: a half turn
-    /// shows up to twice that as tilt (0.32° measured at 52° north). It is the
-    /// same drift as dragging the compass ring round by hand, since this is
-    /// that gesture; the bound is here so that it cannot quietly grow.
+    /// shows up to twice that as tilt (0.32° measured at 52° north); the bound
+    /// is here so that it cannot quietly grow.
     #[test]
     fn north_up_zeroes_the_heading_and_keeps_the_centre_the_range_and_the_tilt() {
         for (heading, pitch, altitude) in [
@@ -1291,6 +1290,114 @@ mod tests {
         assert_eq!(c.target().position, before.position);
         assert_eq!(c.target().direction, before.direction);
         assert_eq!(c.target().up, before.up);
+    }
+
+    /// The guarantee that `tuile://goto` and north-up put the camera where
+    /// they did before the gestures' turns were changed: eye, look and up,
+    /// read before that change.
+    #[test]
+    fn goto_and_north_up_give_the_same_camera_states() {
+        let mut c = controller(StartView::default());
+        let mut got = Vec::new();
+        for url in [
+            "tuile://goto?lon=-2.86&lat=52.51&altitude=1200&heading=135&pitch=30",
+            "tuile://goto?lon=6.86&lat=45.83&altitude=40000&heading=-90&pitch=55",
+            "tuile://goto?heading=200",
+        ] {
+            let Ok(commands) = parse_url(url) else {
+                panic!("{url} is refused");
+            };
+            let [Command::Goto(goto)] = commands.as_slice() else {
+                panic!("{url} is no goto");
+            };
+            go(&mut c, *goto);
+            c.advance(1.0 / 60.0);
+            got.push(state(&c.camera));
+            north_up(&mut c, VIEWPORT);
+            c.update(1.0);
+            got.push(state(&c.camera));
+        }
+        let wanted: [[f64; 9]; 6] = [
+            [
+                3885970.961706801,
+                -194135.01098292856,
+                5038494.070295003,
+                0.2119098710233886,
+                0.602549561474582,
+                -0.7694337089896957,
+                0.8242481178920904,
+                0.3128165954982468,
+                0.47197544187408014,
+            ],
+            [
+                3888856.788294035,
+                -192806.3386868539,
+                5036332.648528113,
+                -0.9901787288847896,
+                0.049092251464910586,
+                0.13090468177345338,
+                0.13074406646640907,
+                -0.006482653334269894,
+                0.9913949587775679,
+            ],
+            [
+                4447693.679873078,
+                535079.7934744043,
+                4580792.540638966,
+                -0.4981803351035238,
+                -0.6376458810462541,
+                -0.5875577283134714,
+                0.49464350157762554,
+                -0.7655505758631194,
+                0.41141235049846536,
+            ],
+            [
+                4471095.719659706,
+                509336.3841246344,
+                4561035.137680071,
+                -0.976689390224128,
+                -0.11126208733181292,
+                -0.18357173787429493,
+                -0.1823920885240639,
+                -0.020777607899415074,
+                0.9830063158768656,
+            ],
+            [
+                4471095.719659705,
+                509336.3841246344,
+                4561035.1376800705,
+                -0.1650247411151406,
+                -0.2162386576087191,
+                -0.9622929272188693,
+                0.9768206319130645,
+                -0.17070433002468777,
+                -0.12915682242833196,
+            ],
+            [
+                4510877.099660963,
+                504108.65261401306,
+                4522539.825522648,
+                -0.9784478965739322,
+                -0.10934548645361647,
+                -0.17516643023784484,
+                -0.17408364562886458,
+                -0.01944640507402684,
+                0.9845388370472039,
+            ],
+        ];
+        assert_eq!(got.len(), wanted.len(), "{got:?}");
+        for (i, (g, w)) in got.iter().zip(&wanted).enumerate() {
+            for k in 0..9 {
+                // Metres for the eye, units for the two axes.
+                let within = if k < 3 { 1e-6 } else { 1e-12 };
+                assert!((g[k] - w[k]).abs() < within, "state {i}: {g:?} not {w:?}");
+            }
+        }
+    }
+
+    fn state(c: &GlobeCamera) -> [f64; 9] {
+        let [p, d, u] = [c.position, c.direction, c.up].map(|v| v.to_array());
+        [p[0], p[1], p[2], d[0], d[1], d[2], u[0], u[1], u[2]]
     }
 
     /// A jump leaves nothing behind to ease back to, and keeps the floor.

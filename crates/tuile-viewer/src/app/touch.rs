@@ -9,7 +9,7 @@
 //! | one | double tap | zoom in toward the tap |
 //! | one | hold still | centre on the current location |
 //! | two | pinch | zoom toward the midpoint |
-//! | two | twist | turn the heading about the centre of the view |
+//! | two | twist | turn the heading about the eye |
 //! | two | slide up or down together | tilt |
 //!
 //! Two fingers do one thing at a time. Whether they are tilting or

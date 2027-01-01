@@ -37,9 +37,9 @@ pub struct Rates {
     /// A drag: the rotation of the globe about its centre, as an axis
     /// scaled by the angle (radians, or radians per second).
     pub spin: DVec3,
-    /// A turn of the heading about the centre of interest.
+    /// A turn of the heading about the eye.
     pub heading: f64,
-    /// A tilt about the centre of interest.
+    /// A tilt about the eye.
     pub tilt: f64,
     /// A zoom, in wheel units (positive in).
     pub zoom: f64,
@@ -91,7 +91,7 @@ pub struct Inertia {
     quiet_s: f64,
     /// What the camera coasts on.
     momentum: Rates,
-    /// The viewport of the last gesture: where the coast's turns pivot.
+    /// The viewport of the last gesture: where the coast's zoom aims.
     pub(crate) viewport: (f64, f64),
 }
 
