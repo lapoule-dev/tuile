@@ -187,7 +187,7 @@ pub struct OffscreenStart {
     /// How each joins the scene, by asset: a scene's `detail` and
     /// `ground`; the default for the rest.
     pub tileset_fit: Vec<(i64, crate::scene::TilesetFit)>,
-    /// The survey terrains the host offers, each a switch in the LiDAR menu
+    /// The survey terrains the host offers, each a switch in the Relief menu
     /// — off unless the person's kept choice names it
     /// (`crate::survey_terrain`). None by default.
     pub surveys: Vec<SurveyChoice>,
@@ -476,9 +476,9 @@ pub fn from_command_line(
     );
     let store = tuile_storage_foyer::default_cache_dir()
         .join(format!("{}-offscreen", host.identity().store));
-    // Every survey the host offers, a switch each in the LiDAR menu of the
+    // Every survey the host offers, a switch each in the Relief menu of the
     // terminal's panel. Read before the host is handed over.
-    let surveys = host.survey_listing();
+    let surveys = host.relief_listing();
     Ok(Asked::Start(Box::new(OffscreenStart {
         host,
         store,

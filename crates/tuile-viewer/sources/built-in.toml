@@ -208,6 +208,30 @@ permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others =
 docs = "https://geoservices.ign.fr/lidarhd"
 
 [[source]]
+id = "fr.ign.lidar-hd-surface"
+name = "IGN LiDAR HD surface"
+description = "The surface model of the national LiDAR HD survey — buildings, bridges and canopy as the survey saw them — half a metre between samples, over the part of mainland France flown so far."
+kind = "terrain"
+reader = "wms"
+url = "https://data.geopf.fr/wms-r/wms"
+service_version = "1.3.0"
+layers = "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.WGS84G"
+format = "image/x-bil;bits=32"
+crs = 4326
+elevation_encoding = "float32"
+elevation_no_data = -9999.0
+vertical_datum = "EPSG:5720"
+vertical_grid = { url = "https://cdn.proj.org/fr_ign_RAF20.tif", columns = 421, rows = 381, bbox = [-5.5, 42.0, 8.5, 51.5] }
+zoom = [12, 18]
+tile_steps = { steps = 152, sample_spacing_m = 0.5 }
+accuracy = { surface = "dsm", documented_by = "https://geoservices.ign.fr/lidarhd" }
+bbox = [-5.2, 41.3, 9.6, 51.1]
+licence = "etalab-2.0"
+attribution = "© IGN LiDAR HD"
+permissions = { may_store = "unknown", may_derive = "yes", may_mix_with_others = "yes", may_use_commercially = "yes", may_prefetch = "unknown" }
+docs = "https://geoservices.ign.fr/lidarhd"
+
+[[source]]
 id = "fr.ign.rge-alti"
 name = "IGN RGE ALTI terrain"
 description = "The national terrain model of France at a metre between samples, from LiDAR where it was flown and from photogrammetry elsewhere."

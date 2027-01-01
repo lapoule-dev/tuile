@@ -127,19 +127,22 @@ pub(crate) enum Ask {
     /// The procedural sea drawn where the terrain says water, or the
     /// imagery there as it is (`crate::sea`).
     ToggleSea,
-    /// One survey terrain the host lists — a national LiDAR model — the
-    /// `index`th of the session's, laid over the globe's relief or not. Off
-    /// until the person switches it on, as a tileset is; the globe is
-    /// composed once, so the choice is kept and the next session is the one
-    /// composed with it (`crate::survey_terrain`).
-    ToggleSurvey {
+    /// The relief the globe stands on: the `index`th of the reliefs the
+    /// session lists — a world relief in place of the host's own, or a
+    /// national LiDAR survey laid over it — chosen, and whatever was chosen
+    /// before dropped. **One at a time** (`crate::survey_terrain`); the globe
+    /// is composed again around it, at once.
+    Relief {
         index: usize,
         asset: i64,
     },
+    /// The host's own relief, and nothing over it: what the Relief menu's
+    /// first item asks for, and what dropping the relief chosen leaves.
+    HostRelief,
     /// How far a tile's ground mesh may depart from the grid its source
-    /// samples: one of the rungs the LiDAR menu offers
+    /// samples: one of the rungs the Relief menu offers
     /// (`crate::ground_mesh::OFFERED`). Kept, and the next session is the
-    /// one built to it, for the reason a survey's own switch is.
+    /// one built to it — unlike the relief itself, which is laid at once.
     GroundMesh(tuile_terrain::Simplification),
 }
 
@@ -203,12 +206,14 @@ pub(crate) struct State {
     /// the field of view in other units (L-1), so this is read off the
     /// camera and not stored twice.
     pub lens: crate::lens::Lens,
-    /// Which of the session's survey terrains are laid over the globe, a
-    /// bit each by their order: bit 0 the first. None by default, and while
-    /// one is off nothing of it is asked for (`crate::survey_terrain`).
-    pub surveys: u32,
+    /// Which relief the globe stands on: the place of the chosen one in the
+    /// session's relief list, counted from one; **zero is the host's own**,
+    /// which is how a session comes. One at a time
+    /// (`crate::survey_terrain`), and of a relief not chosen nothing is
+    /// resolved, selected or asked for.
+    pub relief: usize,
     /// How far a tile's ground mesh may depart from the grid its source
-    /// samples (`crate::ground_mesh`): a rung of the LiDAR menu, taking
+    /// samples (`crate::ground_mesh`): a rung of the Relief menu, taking
     /// hold when the viewer next opens.
     pub ground_mesh: tuile_terrain::Simplification,
 }
@@ -240,7 +245,7 @@ impl State {
                 projection: snapshot.projection,
                 ..crate::lens::Lens::of_fovy(snapshot.field_of_view.to_radians())
             },
-            surveys: snapshot.surveys,
+            relief: snapshot.relief,
             ground_mesh: snapshot.ground_mesh,
         }
     }
@@ -250,9 +255,10 @@ impl State {
         index < 32 && self.tilesets & (1 << index) != 0
     }
 
-    /// Whether the `index`th survey terrain the session lists is laid.
-    pub(crate) fn survey_on(&self, index: usize) -> bool {
-        index < 32 && self.surveys & (1 << index) != 0
+    /// Whether the `index`th relief the session lists is the one the globe
+    /// stands on.
+    pub(crate) fn relief_is(&self, index: usize) -> bool {
+        self.relief == index + 1
     }
 
     /// What the check marks show: the state without its clock, which moves
@@ -312,10 +318,14 @@ impl Ask {
                 tuile_wgpu::ImageryCompression::Auto
             }),
             Self::ToggleSea => Command::Sea(now.sea.turned(!now.sea.is_on())),
-            Self::ToggleSurvey { index, asset } => Command::Surveys(crate::steer::SurveyAsk::One {
-                asset,
-                on: !now.survey_on(index),
-            }),
+            // A choice, not a switch: clicking a relief chooses it, and
+            // clicking the one already chosen leaves it chosen. Nothing here
+            // is turned off — the Relief menu's first item is how a person
+            // goes back to the host's own.
+            Self::Relief { asset, .. } => {
+                Command::Surveys(crate::steer::SurveyAsk::One { asset, on: true })
+            }
+            Self::HostRelief => Command::Surveys(crate::steer::SurveyAsk::Off),
             Self::GroundMesh(simplify) => Command::GroundMesh(simplify),
             Self::ToggleLighting => Command::Lighting(if now.lit {
                 crate::lighting::Lighting::Off
@@ -399,7 +409,8 @@ impl Ask {
             Self::ToggleCompression => Some(now.compressed),
             Self::ToggleLighting => Some(now.lit),
             Self::ToggleSea => Some(now.sea.is_on()),
-            Self::ToggleSurvey { index, .. } => Some(now.survey_on(index)),
+            Self::Relief { index, .. } => Some(now.relief_is(index)),
+            Self::HostRelief => Some(now.relief == 0),
             Self::GroundMesh(simplify) => Some(now.ground_mesh == simplify),
             Self::Do(_)
             | Self::NextDiagnostic
@@ -491,24 +502,33 @@ pub(crate) enum Entry {
     },
 }
 
-/// The LiDAR menu: every survey terrain the host lists, a switch each, in
-/// the imagery menu's order — by provider, then by what it is, then by
-/// name. `None` where the host offers none, as the 3D Tiles section is
-/// absent where it offers no tileset.
+/// The Relief menu: **one choice**, marked like the Imagery menu's layers.
 ///
-/// Built like that section: several can be on at once, each switched on its
-/// own, and **every one of them off until the person switches it on**. The
-/// national survey models a catalogue names are the finest relief there is
-/// and the dearest to ask for — one request a tile, from services that
-/// refuse a flood — so nothing of a survey nobody asked for is resolved,
-/// selected or asked for at all. One that cannot be chosen is listed greyed
-/// with what it waits for, as a layer is in the Imagery menu.
+/// The host's own relief first — what a session comes on, and what every
+/// other choice lies over or replaces — then the world reliefs the host
+/// lists, then the national LiDAR surveys, each group in the imagery menu's
+/// order (by provider, then by what it is, then by name). One that cannot be
+/// chosen is listed greyed with what it waits for, as a layer is.
 ///
-/// A switch here takes hold on the globe in front of the person: it is
-/// composed again around the surveys chosen, and the globe on screen keeps
-/// drawing until the new one covers it (`crate::survey_terrain`). So the
-/// section says nothing about another session — there is nothing to wait
-/// for.
+/// `None` where the host offers nothing to choose between, as the 3D Tiles
+/// section is absent where it offers no tileset.
+///
+/// **Never two at once.** A survey is read one box at a time from a service
+/// that answers one request per terrain tile and refuses a flood, and two
+/// surveys over one ground is two of those asked for every tile of it while
+/// only one answer can be the relief. Of a relief not chosen, nothing is
+/// resolved, selected or asked for at all (`crate::survey_terrain`).
+///
+/// A choice here takes hold on the globe in front of the person: it is
+/// composed again around the relief chosen, and the globe on screen keeps
+/// drawing until the new one covers it. So the section says nothing about
+/// another session — there is nothing to wait for.
+///
+/// `reliefs` is the session's whole list, and an item's `index` is a place
+/// in **that** list: the same place the state counts in (`State::relief`).
+/// Which group a relief belongs to is its own
+/// ([`crate::embed::SurveyChoice::world`]), so a host that lists them in any
+/// order still gets the menu's.
 #[cfg_attr(
     not(any(
         all(any(target_os = "macos", target_os = "ios"), feature = "application"),
@@ -517,32 +537,57 @@ pub(crate) enum Entry {
     )),
     allow(dead_code)
 )]
-fn lidar_section(surveys: &[SurveyChoice]) -> Option<Vec<Entry>> {
-    if surveys.is_empty() {
+fn relief_section(reliefs: &[SurveyChoice]) -> Option<Vec<Entry>> {
+    if reliefs.is_empty() {
         return None;
     }
-    let mut lidar: Vec<Entry> = crate::embed::survey_menu_order(surveys)
-        .into_iter()
-        .map(|index| (index, &surveys[index]))
-        .map(|(index, survey)| match &survey.note {
-            None => Entry::Item {
-                title: survey.listed_title(),
-                ask: Box::new(Ask::ToggleSurvey {
-                    index,
-                    asset: survey.terrain.asset,
-                }),
-                key: None,
-            },
-            Some(note) => Entry::Note {
-                title: format!("{} — {note}", survey.listed_title()),
-            },
-        })
-        .collect();
-    lidar.push(Entry::Separator);
-    lidar.push(Entry::Note {
+    let entry = |index: usize, relief: &SurveyChoice| match &relief.note {
+        None => Entry::Item {
+            title: relief.listed_title(),
+            ask: Box::new(Ask::Relief {
+                index,
+                asset: relief.terrain.asset,
+            }),
+            key: None,
+        },
+        Some(note) => Entry::Note {
+            title: format!("{} — {note}", relief.listed_title()),
+        },
+    };
+    // Each group in the imagery menu's order, over the places the whole
+    // list counts in — the host's own order is its own business.
+    let group = |world: bool| -> Vec<Entry> {
+        let of_group: Vec<(usize, &SurveyChoice)> = reliefs
+            .iter()
+            .enumerate()
+            .filter(|(_, relief)| relief.world == world)
+            .collect();
+        let only: Vec<SurveyChoice> = of_group.iter().map(|(_, it)| (*it).clone()).collect();
+        crate::embed::survey_menu_order(&only)
+            .into_iter()
+            .map(|at| entry(of_group[at].0, of_group[at].1))
+            .collect()
+    };
+    let mut section = vec![Entry::Item {
+        title: "The World's Own Relief".to_owned(),
+        ask: Box::new(Ask::HostRelief),
+        key: None,
+    }];
+    for world in [true, false] {
+        let group = group(world);
+        if !group.is_empty() {
+            section.push(Entry::Separator);
+            section.extend(group);
+        }
+    }
+    // The ground mesh is not a relief but how finely the relief chosen is
+    // turned into triangles, so it sits under the same menu — and it is the
+    // one thing here that still waits for the next session.
+    section.push(Entry::Separator);
+    section.push(Entry::Note {
         title: "Ground mesh — from the next time this viewer opens".to_owned(),
     });
-    lidar.extend(
+    section.extend(
         crate::ground_mesh::OFFERED
             .iter()
             .map(|(title, simplify)| Entry::Item {
@@ -551,7 +596,7 @@ fn lidar_section(surveys: &[SurveyChoice]) -> Option<Vec<Entry>> {
                 key: None,
             }),
     );
-    Some(lidar)
+    Some(section)
 }
 
 /// The application's own menus, in the order they sit in the bar. The
@@ -568,7 +613,7 @@ fn lidar_section(surveys: &[SurveyChoice]) -> Option<Vec<Entry>> {
 pub(crate) fn layout(
     layers: &[ImageryChoice],
     tilesets: &[TilesetChoice],
-    surveys: &[SurveyChoice],
+    reliefs: &[SurveyChoice],
 ) -> Vec<(&'static str, Vec<Entry>)> {
     let item = |title: &str, ask: Ask| Entry::Item {
         title: title.to_owned(),
@@ -725,10 +770,10 @@ pub(crate) fn layout(
         ("Lens", lens),
         ("Imagery", imagery),
     ];
-    // The survey terrain, beside the imagery: the two menus of what the
-    // ground is made of, built the same way.
-    if let Some(lidar) = lidar_section(surveys) {
-        sections.push(("LiDAR", lidar));
+    // The relief, beside the imagery: the two menus of what the ground is
+    // made of, both a choice of one.
+    if let Some(relief) = relief_section(reliefs) {
+        sections.push(("Relief", relief));
     }
     sections.extend([("Time", time), ("Budget", budget)]);
     // The host's 3D Tiles, each a switch, when it offers any.
@@ -758,13 +803,13 @@ pub(crate) fn layout(
 pub(crate) fn titles(
     layers: &[ImageryChoice],
     tilesets: &[TilesetChoice],
-    surveys: &[SurveyChoice],
+    reliefs: &[SurveyChoice],
 ) -> Vec<(&'static str, Vec<String>)> {
     let title = |entry| match entry {
         Entry::Item { title, .. } => Some(title),
         Entry::Separator | Entry::Note { .. } => None,
     };
-    layout(layers, tilesets, surveys)
+    layout(layers, tilesets, reliefs)
         .into_iter()
         .map(|(section, entries)| (section, entries.into_iter().filter_map(title).collect()))
         .collect()
@@ -842,9 +887,9 @@ mod platform {
         pub(crate) fn install(
             layers: &'static [ImageryChoice],
             tilesets: &[TilesetChoice],
-            surveys: &[SurveyChoice],
+            reliefs: &[SurveyChoice],
         ) -> Option<Self> {
-            match Self::build(layers, tilesets, surveys) {
+            match Self::build(layers, tilesets, reliefs) {
                 Ok(installed) => Some(installed),
                 Err(why) => {
                     tracing::error!("no menu bar: {why}");
@@ -856,7 +901,7 @@ mod platform {
         fn build(
             layers: &'static [ImageryChoice],
             tilesets: &[TilesetChoice],
-            surveys: &[SurveyChoice],
+            reliefs: &[SurveyChoice],
         ) -> muda::Result<Self> {
             let identity = crate::embed::identity();
             let menu = Menu::new();
@@ -901,7 +946,7 @@ mod platform {
 
             // The application's own: every item is found again by its place
             // in the layout, which is its id.
-            let sections = layout(layers, tilesets, surveys);
+            let sections = layout(layers, tilesets, reliefs);
             let mut marks = Vec::new();
             for (title, entries) in &sections {
                 let submenu = Submenu::new(title, true);
@@ -1058,7 +1103,7 @@ mod platform {
         pub(crate) fn install(
             _layers: &'static [ImageryChoice],
             _tilesets: &[TilesetChoice],
-            _surveys: &[SurveyChoice],
+            _reliefs: &[SurveyChoice],
         ) -> Option<Self> {
             None
         }
@@ -1097,7 +1142,7 @@ impl Default for State {
             compressed: false,
             lit: false,
             sea: crate::sea::Sea::default(),
-            surveys: 0,
+            relief: 0,
             ground_mesh: tuile_terrain::Simplification::default(),
         }
     }
@@ -1170,6 +1215,17 @@ mod tests {
             depicts: Some("LiDAR terrain, 1 m".to_owned()),
             covers: Some("41–51°N 5°W–10°E".to_owned()),
             note: note.map(ToOwned::to_owned),
+            world: false,
+        }
+    }
+
+    /// A world relief, as a host lists it beside the surveys.
+    fn world(id: &str, name: &str, asset: i64, note: Option<&str>) -> SurveyChoice {
+        SurveyChoice {
+            depicts: Some("quantized mesh".to_owned()),
+            covers: None,
+            world: true,
+            ..survey(id, name, asset, note)
         }
     }
 
@@ -1389,7 +1445,7 @@ mod tests {
             compressed: true,
             lit: true,
             sea: crate::sea::Sea::default().turned(true),
-            surveys: 0b1,
+            relief: 1,
         };
         let marked: Vec<String> = items(&layers)
             .into_iter()
@@ -1431,70 +1487,102 @@ mod tests {
         }
     }
 
-    /// **The LiDAR menu is a section of its own, built like the 3D Tiles
-    /// one**: one switch a survey the host lists, several on at once, each
-    /// off until the person switches it on, in the imagery menu's order; one
-    /// that cannot be chosen listed greyed with what it waits for. No
-    /// section at all where the host offers no survey.
+    /// **The Relief menu is one choice**: the world's own relief first, then
+    /// the world reliefs the host lists, then the national LiDAR surveys,
+    /// each group in the imagery menu's order; one that cannot be chosen
+    /// listed greyed with what it waits for. Exactly one item is marked, and
+    /// choosing one never adds it to another. No section at all where the
+    /// host offers nothing to choose between.
     #[test]
-    fn the_lidar_menu_is_a_switch_for_each_survey() {
+    fn the_relief_menu_is_one_choice() {
         let layers = three();
-        let section = |surveys: &[SurveyChoice]| {
-            layout(&layers, &[], surveys)
+        let section = |reliefs: &[SurveyChoice]| {
+            layout(&layers, &[], reliefs)
                 .into_iter()
-                .find(|(title, _)| *title == "LiDAR")
+                .find(|(title, _)| *title == "Relief")
                 .map(|(_, entries)| entries)
         };
         assert!(
             section(&[]).is_none(),
-            "no LiDAR menu where the host offers no survey"
+            "no Relief menu where the host offers nothing to choose between"
         );
-        let lidar = section(&two_surveys()).expect("a LiDAR menu");
+        let relief = section(&two_surveys()).expect("a Relief menu");
         assert_eq!(
-            lidar.first(),
+            relief.first(),
             Some(&Entry::Item {
+                title: "The World's Own Relief".to_owned(),
+                ask: Box::new(Ask::HostRelief),
+                key: None,
+            }),
+            "the world's own relief is the first item, and how one goes back"
+        );
+        assert!(
+            relief.contains(&Entry::Item {
                 title: "IGN LiDAR HD terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E".to_owned(),
-                ask: Box::new(Ask::ToggleSurvey {
+                ask: Box::new(Ask::Relief {
                     index: 0,
                     asset: -11,
                 }),
                 key: None,
             }),
-            "a switch of its own, saying what it is and where it reaches"
+            "a choice of its own, saying what it is and where it reaches: {relief:?}"
         );
         assert!(
-            lidar.contains(&Entry::Note {
+            relief.contains(&Entry::Note {
                 title: "Keyed terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E \
                         — needs EXAMPLE_KEY"
                     .to_owned()
             }),
-            "one that cannot be chosen is greyed, with what it waits for: {lidar:?}"
+            "one that cannot be chosen is greyed, with what it waits for: {relief:?}"
         );
-        // Listed by provider, each item still switching its own survey by
-        // the place the host gave it.
-        let by_provider = section(&three_surveys()).expect("a LiDAR menu");
-        let switched: Vec<(usize, i64)> = by_provider
+        // Listed by provider, each item still naming its own relief by the
+        // place the host gave it.
+        let by_provider = section(&three_surveys()).expect("a Relief menu");
+        let chosen: Vec<(usize, i64)> = by_provider
             .iter()
             .filter_map(|entry| match entry {
                 Entry::Item { ask, .. } => match **ask {
-                    Ask::ToggleSurvey { index, asset } => Some((index, asset)),
+                    Ask::Relief { index, asset } => Some((index, asset)),
                     _ => None,
                 },
                 _ => None,
             })
             .collect();
         assert_eq!(
-            switched,
+            chosen,
             [(2, -13), (0, -11)],
-            "the Austrian provider first, each switching the host's own place"
+            "the Austrian provider first, each naming the host's own place"
         );
-        // **Nothing about a next session over the surveys.** A survey
-        // switched here is laid over the globe in front of the person, which
-        // is composed again around it (`crate::survey_terrain`); a menu that
+        // **Worlds above surveys**, whatever order the host lists them in.
+        let mixed = {
+            let mut mixed = vec![world("ion.world-terrain", "World terrain", -21, None)];
+            mixed.extend(two_surveys());
+            mixed.push(world("ion.arcticdem", "ArcticDEM", -22, None));
+            mixed
+        };
+        let grouped = section(&mixed).expect("a Relief menu");
+        let places: Vec<usize> = grouped
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item { ask, .. } => match **ask {
+                    Ask::Relief { index, .. } => Some(index),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [3, 0, 1],
+            "the two worlds (places 0 and 3) before the survey (place 1)"
+        );
+        // **Nothing about a next session over the relief.** A relief chosen
+        // here is laid on the globe in front of the person, which is
+        // composed again around it (`crate::survey_terrain`); a menu that
         // tells them to come back later is telling them something untrue.
         // The ground mesh is the one thing here that still waits, and the
         // only note that may say so names it.
-        for entry in &lidar {
+        for entry in &relief {
             let said = match entry {
                 Entry::Item { title, .. } | Entry::Note { title } => title.as_str(),
                 Entry::Separator => continue,
@@ -1502,27 +1590,58 @@ mod tests {
             let waits = said.contains("next time") || said.contains("next session");
             assert!(
                 !waits || said.starts_with("Ground mesh"),
-                "the LiDAR menu still puts a survey off to another session: {said:?}"
+                "the Relief menu still puts a relief off to another session: {said:?}"
             );
         }
-        // Off until switched on, as a tileset is, and several at once.
+        // **Exactly one marked, and never two.** Nothing is chosen until the
+        // person chooses it, and then the one they chose is the only item
+        // marked — the world's own included.
         let off = State {
             layers: layers.len(),
             ..State::default()
         };
-        let both = State {
-            surveys: 0b11,
-            ..off
+        assert_eq!(Ask::HostRelief.checked(&off), Some(true));
+        // The first of the two, which is the one that can be chosen: the
+        // second waits for a credential and is listed as a note, so no item
+        // of it exists to mark.
+        let first = State { relief: 1, ..off };
+        assert_eq!(Ask::HostRelief.checked(&first), Some(false));
+        // The reliefs only: the ground mesh's own rungs share this section
+        // and one of them is always marked, which is its own choice.
+        let marked = |now: &State| -> usize {
+            section(&two_surveys())
+                .expect("a Relief menu")
+                .iter()
+                .filter(|entry| match entry {
+                    Entry::Item { ask, .. } => {
+                        matches!(**ask, Ask::HostRelief | Ask::Relief { .. })
+                            && ask.checked(now) == Some(true)
+                    }
+                    _ => false,
+                })
+                .count()
         };
+        assert_eq!(marked(&off), 1, "the world's own relief, and nothing else");
+        assert_eq!(marked(&first), 1, "one relief chosen, one item marked");
+        // And clicking any of them asks for it, never against it: the only
+        // way back to the world's own is the menu's first item.
         for (index, asset) in [(0, -11), (1, -12)] {
-            let ask = Ask::ToggleSurvey { index, asset };
+            let ask = Ask::Relief { index, asset };
             assert_eq!(ask.checked(&off), Some(false));
-            assert_eq!(ask.checked(&both), Some(true));
             assert_eq!(
                 ask.command(&off),
                 Command::Surveys(crate::steer::SurveyAsk::One { asset, on: true })
             );
+            assert_eq!(
+                ask.command(&first),
+                Command::Surveys(crate::steer::SurveyAsk::One { asset, on: true }),
+                "clicking a relief chooses it whatever was chosen before"
+            );
         }
+        assert_eq!(
+            Ask::HostRelief.command(&first),
+            Command::Surveys(crate::steer::SurveyAsk::Off)
+        );
     }
 
     /// The clock's keys, read against the published clock: absolute — an
@@ -1607,7 +1726,7 @@ mod tests {
             compressed: true,
             lit: true,
             sea: crate::sea::Sea::default().turned(true),
-            surveys: 0b1,
+            relief: 1,
         };
         for (ask, command) in [
             (Ask::ToggleWireframe, Command::Wireframe(true)),
@@ -1636,24 +1755,18 @@ mod tests {
             ),
             (Ask::ToggleSea, Command::Sea(crate::sea::Sea::default())),
             (
-                Ask::ToggleSurvey {
+                Ask::Relief {
                     index: 0,
                     asset: -11,
                 },
                 Command::Surveys(crate::steer::SurveyAsk::One {
                     asset: -11,
-                    on: false,
+                    on: true,
                 }),
             ),
             (
-                Ask::ToggleSurvey {
-                    index: 1,
-                    asset: -12,
-                },
-                Command::Surveys(crate::steer::SurveyAsk::One {
-                    asset: -12,
-                    on: true,
-                }),
+                Ask::HostRelief,
+                Command::Surveys(crate::steer::SurveyAsk::Off),
             ),
         ] {
             assert_eq!(ask.command(&now), command);

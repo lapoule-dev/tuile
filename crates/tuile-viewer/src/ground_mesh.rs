@@ -46,7 +46,7 @@ use tuile_terrain::{Pass, Simplification, Tolerance};
 pub(crate) const TAKES_EFFECT_NEXT_SESSION: &str =
     "the ground mesh is built from the next time this viewer opens";
 
-/// The choices the LiDAR menu offers, in the order it lists them: the
+/// The choices the Relief menu offers, in the order it lists them: the
 /// default first, then looser ones, then the quicker pass, then off.
 ///
 /// A short list of named rungs rather than a free number, because a menu is

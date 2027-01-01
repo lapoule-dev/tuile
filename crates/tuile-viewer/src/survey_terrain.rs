@@ -1,37 +1,56 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! Which of a catalogue's survey terrains are laid over the globe: the
-//! viewer's LiDAR menu, **off by default**.
+//! Which relief the globe stands on: the viewer's Relief menu, **the
+//! host's own by default**.
 //!
-//! The sources the viewer ships with (`crate::built_in_sources`) name two
-//! dozen national survey terrains — the LiDAR-derived models published at a
-//! metre a sample or less, each read one box at a time from a map or a
-//! coverage service of its own (`tuile_terrain::survey`). They are the
-//! finest relief there is, and they cost the most to ask for: a service of
-//! that kind answers one request per terrain tile, and several answer only
-//! so many at once before they refuse.
+//! One relief, chosen. A session stands on exactly one of:
 //!
-//! So a session lays the ones a person named, and no other:
+//! - the host's own relief, the world mesh the viewer was built with — the
+//!   default, and what lies under every other choice;
+//! - a **world relief** the catalogue names, in place of the host's
+//!   (`crate::catalogue::world_relief`): another mesh for the whole globe;
+//! - one **survey** the catalogue names, laid over the host's own relief
+//!   where it reaches and the host's everywhere else
+//!   (`crate::catalogue::surveys`, `tuile_terrain::Surveyed`), so choosing a
+//!   survey never leaves a hole where it does not go.
 //!
-//! - [`SurveyTerrain::Off`], the setting as it comes: **the scene is
-//!   composed without survey terrain entirely**. `crate::catalogue::surveys`
-//!   names none, so `crate::globe::surveyed` resolves none (no capabilities,
-//!   no footprint, no grid), lays none, builds no `Surveyed`, and composes
-//!   the world's own `layer.json`. The quadtree is deepened nowhere, no
-//!   survey tile is ever selected, nothing of a survey enters the graphics
-//!   budget, and no request is ever sent.
-//! - [`SurveyTerrain::Chosen`]: these, by catalogue id, and no other —
-//!   what the LiDAR menu's switches make, one a survey, several on at once,
-//!   built as the 3D Tiles section is. A chosen set emptied is
-//!   [`SurveyTerrain::Off`] again.
-//! - [`SurveyTerrain::Automatic`]: every survey the catalogue lists that can
-//!   be drawn, each laid where it says it reaches. No menu item makes this —
-//!   it is what a configuration, a phone's switch or a steering link asks
-//!   for; the menu is switches.
+//! **Never two surveys.** The sources the viewer ships with
+//! (`crate::built_in_sources`) name two dozen national survey terrains — the
+//! LiDAR-derived models published at a metre a sample or less, each read one
+//! box at a time from a map or a coverage service of its own
+//! (`tuile_terrain::survey`). They are the finest relief there is, and they
+//! cost the most to ask for: a service of that kind answers one request per
+//! terrain tile, and several answer only so many at once before they refuse.
+//! Two of them over one globe is two services asked for every tile of the
+//! same ground, and only one of the two answers can be the relief. So the
+//! menu is a choice and not a set of switches.
+//!
+//! The choice is kept as:
+//!
+//! - [`SurveyTerrain::Off`], the setting as it comes: **the globe stands on
+//!   the host's own relief and nothing else**. `crate::catalogue::surveys`
+//!   names no survey, so `crate::globe::surveyed` resolves none (no
+//!   capabilities, no footprint, no grid), lays none, builds no `Surveyed`,
+//!   and composes the world's own `layer.json`. The quadtree is deepened
+//!   nowhere, no survey tile is ever selected, nothing of a survey enters the
+//!   graphics budget, and no request is ever sent.
+//! - [`SurveyTerrain::Chosen`]: the one relief chosen, by catalogue id —
+//!   what the Relief menu makes, by naming the relief clicked and dropping
+//!   whatever was chosen before. Whether that id is a world relief or a
+//!   survey is the catalogue's to say, not the menu's. A choice kept by an
+//!   older session may name several, since the menu once allowed it; a
+//!   session then takes the first of them it can draw, and the host's own
+//!   relief where it can draw none.
+//! - [`SurveyTerrain::Automatic`]: the first survey the catalogue lists that
+//!   can be drawn, laid where it says it reaches. **No menu item makes
+//!   this** — it is what a configuration, a phone's switch or a steering link
+//!   asks for (`crate::control::Start::survey_terrain`, the phone's settings
+//!   page, `tuile://view?survey-terrain=automatic`), and those are what keep
+//!   it.
 //!
 //! Every viewer reads the setting the same way, as `crate::lighting` and
-//! `crate::sea` are read: what the person last chose — the LiDAR menu, kept
+//! `crate::sea` are read: what the person last chose — the Relief menu, kept
 //! by the shell between sessions, and on a phone the switch of its settings
 //! page — else off.
 //!
@@ -158,29 +177,37 @@ impl SurveyTerrain {
         }
     }
 
-    /// The same choice with the survey `id` switched on or off, among the
-    /// surveys the session lists (`listed`, in the catalogue's order).
+    /// The choice with the relief `id` chosen (`on`), or dropped — which
+    /// leaves the host's own relief, [`Self::Off`].
     ///
-    /// Switching one off from [`Self::Automatic`] names every other; the last
-    /// one switched off is [`Self::Off`] again, so that a session with
-    /// nothing chosen is a session that asks nothing.
-    pub(crate) fn with(&self, id: &str, on: bool, listed: &[String]) -> Self {
-        let mut ids: Vec<String> = match self {
-            Self::Off => Vec::new(),
-            Self::Automatic => listed.to_vec(),
-            Self::Chosen(ids) => ids.clone(),
-        };
-        ids.retain(|kept| kept != id);
+    /// **One at a time**: a relief chosen is the relief, and replaces
+    /// whatever was chosen before. See the module for why two surveys over
+    /// one globe is not a thing to offer. Dropping one that is not the
+    /// chosen one changes nothing.
+    pub(crate) fn with(&self, id: &str, on: bool) -> Self {
         if on {
-            ids.push(id.to_owned());
-            // In the catalogue's order, so the setting reads the same
-            // whatever order the switches were flicked in.
-            ids.sort_by_key(|id| listed.iter().position(|listed| listed == id));
+            return Self::Chosen(vec![id.to_owned()]);
         }
-        if ids.is_empty() {
-            Self::Off
-        } else {
-            Self::Chosen(ids)
+        if self.includes(id) {
+            return Self::Off;
+        }
+        self.clone()
+    }
+
+    /// The choice as a session takes it: **one** relief, the first id it
+    /// names that `drawable` says can be drawn.
+    ///
+    /// [`Self::Off`] and [`Self::Automatic`] are themselves. A set of
+    /// several — which only a choice kept by an older session, a
+    /// configuration or a link can be — comes down to its first drawable id,
+    /// and to the host's own relief where it names none that can be drawn.
+    pub(crate) fn only(&self, drawable: impl Fn(&str) -> bool) -> Self {
+        let Self::Chosen(ids) = self else {
+            return self.clone();
+        };
+        match ids.iter().find(|id| drawable(id)) {
+            Some(id) => Self::Chosen(vec![id.clone()]),
+            None => Self::Off,
         }
     }
 }
@@ -282,38 +309,71 @@ mod tests {
         }
     }
 
-    /// Automatic takes every survey the catalogue lists; a chosen set takes
-    /// its own and no other.
+    /// Automatic names every survey the catalogue lists, of which a session
+    /// lays the first it can draw; a chosen set names its own and no other.
     #[test]
-    fn automatic_takes_them_all_and_a_chosen_set_takes_its_own() {
+    fn automatic_names_them_all_and_a_chosen_set_names_its_own() {
         assert!(SurveyTerrain::Automatic.includes("anything.at.all"));
         let one = SurveyTerrain::Chosen(vec!["de.by.dgm1".to_owned()]);
         assert!(one.includes("de.by.dgm1"));
         assert!(!one.includes("fr.ign.lidar-hd"));
     }
 
-    /// **Switching one survey names a set**: from off it is that one alone,
-    /// from automatic it is every other, and the last one switched off is
-    /// off again — a session with nothing chosen asks nothing.
+    /// **One relief at a time**: choosing one is choosing it alone, whatever
+    /// was chosen before, and dropping the one chosen leaves the host's own
+    /// relief — which asks nothing of anyone.
     #[test]
-    fn switching_one_survey_names_the_set() {
-        let listed = listed();
-        let one = SurveyTerrain::Off.with("de.by.dgm1", true, &listed);
+    fn choosing_one_relief_chooses_it_alone() {
+        let one = SurveyTerrain::Off.with("de.by.dgm1", true);
         assert_eq!(one, SurveyTerrain::Chosen(vec!["de.by.dgm1".to_owned()]));
-        assert_eq!(one.with("de.by.dgm1", false, &listed), SurveyTerrain::Off);
-        let all_but = SurveyTerrain::Automatic.with("ch.swisstopo.alti", false, &listed);
+        assert_eq!(one.with("de.by.dgm1", false), SurveyTerrain::Off);
         assert_eq!(
-            all_but,
-            SurveyTerrain::Chosen(vec!["fr.ign.lidar-hd".to_owned(), "de.by.dgm1".to_owned()])
+            one.with("fr.ign.lidar-hd", true),
+            SurveyTerrain::Chosen(vec!["fr.ign.lidar-hd".to_owned()]),
+            "the one chosen replaces the one that was"
         );
-        // Added back in the catalogue's order, not the order the switches
-        // were flicked in.
         assert_eq!(
-            all_but.with("ch.swisstopo.alti", true, &listed),
-            SurveyTerrain::Chosen(listed.clone())
+            one.with("fr.ign.lidar-hd", false),
+            one,
+            "dropping one that is not chosen changes nothing"
         );
-        // Switching on one already on changes nothing.
-        assert_eq!(one.with("de.by.dgm1", true, &listed), one);
+        assert_eq!(
+            SurveyTerrain::Automatic.with("ch.swisstopo.alti", false),
+            SurveyTerrain::Off,
+            "every survey, then none"
+        );
+        // Choosing the one already chosen changes nothing.
+        assert_eq!(one.with("de.by.dgm1", true), one);
+    }
+
+    /// **A choice kept by an older session comes down to one relief**: the
+    /// first of its ids that can be drawn, and the host's own where none of
+    /// them can. Off and automatic are themselves.
+    #[test]
+    fn a_kept_set_of_several_comes_down_to_one() {
+        let listed = listed();
+        let drawable = move |id: &str| listed.iter().any(|l| l == id);
+        let several = SurveyTerrain::Chosen(vec![
+            "gone.from.the.catalogue".to_owned(),
+            "ch.swisstopo.alti".to_owned(),
+            "de.by.dgm1".to_owned(),
+        ]);
+        assert_eq!(
+            several.only(&drawable),
+            SurveyTerrain::Chosen(vec!["ch.swisstopo.alti".to_owned()]),
+            "the first that can be drawn"
+        );
+        assert_eq!(
+            SurveyTerrain::Chosen(vec!["gone.from.the.catalogue".to_owned()]).only(&drawable),
+            SurveyTerrain::Off,
+            "none that can: the host's own relief"
+        );
+        assert_eq!(SurveyTerrain::Off.only(&drawable), SurveyTerrain::Off);
+        assert_eq!(
+            SurveyTerrain::Automatic.only(&drawable),
+            SurveyTerrain::Automatic,
+            "what a configuration asked for is not narrowed"
+        );
     }
 
     /// **A globe with no floor never takes the screen**, however long the

@@ -157,19 +157,21 @@ pub struct ViewerConfig {
     pub(crate) lens: crate::lens::Lens,
     /// Which of a catalogue's survey terrains — the national LiDAR models —
     /// were laid over the globe: the person's choice, none unless they
-    /// asked (the LiDAR menu's last choice, the phone's settings page) — see
+    /// asked (the Relief menu's last choice, the phone's settings page) — see
     /// `crate::survey_terrain`. The globe was composed with this already;
     /// the menu shows it, and switching it composes the globe again.
     pub(crate) survey_terrain: crate::survey_terrain::SurveyTerrain,
     /// How far a tile's ground mesh may depart from the grid its source
-    /// samples: the person's choice (the LiDAR menu's last), else each tile
+    /// samples: the person's choice (the Relief menu's last), else each tile
     /// at its own geometric error, measured — see `crate::ground_mesh`. The
     /// globe was built to this already; the menu marks it and sets it for
     /// the next session.
     pub(crate) ground_mesh: tuile_terrain::Simplification,
-    /// Every survey the host offers — each a switch in the LiDAR menu, off
-    /// unless `survey_terrain` names it. None where the host offers none,
-    /// and then there is no LiDAR menu.
+    /// Every relief the host offers — a world relief in place of the
+    /// world's own, or a national LiDAR survey laid over it — each an item
+    /// of the Relief menu, **one of them chosen at a time** and none unless
+    /// `survey_terrain` names it. None where the host offers none, and then
+    /// there is no Relief menu.
     pub(crate) surveys: Vec<crate::embed::SurveyChoice>,
     /// Where the session is recorded (`--record`): the camera and, frame by
     /// frame, what the picture was drawn under — see `tuile_tape::session`.
