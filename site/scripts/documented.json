@@ -51,8 +51,6 @@
       "tuile-mp4"
     ],
     "Integrations": [
-      "tuile-usd",
-      "tuile-hydra",
       "tuile-metrics",
       "tuile-telemetry"
     ]

@@ -21,7 +21,7 @@ So the split follows what the code actually does:
 * here — the globe and its sources, the traversal, the session that resolves
   a camera into tiles, the writer that freezes that into a pack, and
   [`packed`], which reads one back. 3D Tiles and nothing else.
-* in `tuile-hydra` — the C ABI, and only that: buffers laid out the way
+* in `tuile-hydra` ([tuile-openusd](https://github.com/lapoule-dev/tuile-openusd)) — the C ABI, and only that: buffers laid out the way
   Hydra wants to read them, a status code instead of an unwind, and the
   thread-safety its worker pool requires.
 
@@ -47,8 +47,8 @@ the camera and the sources, not of the network's mood.
 Depends on `tuile-core`, `tuile-planetary`, `tuile-terrain`, the connectors
 (`tuile-cesium-ion`, `tuile-bing`, `tuile-native-fetchers`), `tuile-pack`,
 `tuile-film`, `tuile-tape`, `tuile-tile-server` and `tuile-metrics`. Used by
-`tuile-film-native` (which bakes before it renders) and `tuile-hydra` (whose
-C ABI wraps the session).
+`tuile-film-native` (which bakes before it renders), and outside this
+repository by `tuile-hydra` (whose C ABI wraps the session).
 
 ## Example
 

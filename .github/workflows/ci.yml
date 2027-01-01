@@ -355,8 +355,7 @@ jobs:
   #   - what reads the OS underneath: tuile-storage-foyer (foyer's disk
   #     engine), tuile-native-fetchers (disk cache, TLS through aws-lc),
   #     tuile-farm (processes, unix permissions), tuile-bake (memory read
-  #     from cgroup and /proc on Linux, from neither here; thread counts),
-  #     tuile-hydra (the C ABI).
+  #     from cgroup and /proc on Linux, from neither here; thread counts).
   # The whole workspace is still *built* here, every test target included,
   # as `cargo test` built it, so code that only compiles on macOS is checked.
   # PAUSED: the macOS job is commented out until it can run again (the hosted
@@ -373,7 +372,7 @@ jobs:
   #       | package(tuile-record)
   #       | package(tuile-globe-bulk) | package(tuile-orbit-probe)
   #       | package(tuile-storage-foyer) | package(tuile-native-fetchers) | package(tuile-farm)
-  #       | package(tuile-bake) | package(tuile-hydra)
+  #       | package(tuile-bake)
   #   steps:
   #     - uses: actions/checkout@v4
   #     - uses: ./.github/actions/rust-toolchain
@@ -390,7 +389,7 @@ jobs:
   #         -p tuile-wgpu -p tuile-film-gpu -p tuile-film-native -p tuile-atmosphere
   #         -p tuile-bevy -p tuile-record
   #         -p tuile-storage-foyer -p tuile-native-fetchers -p tuile-farm
-  #         -p tuile-bake -p tuile-hydra
+  #         -p tuile-bake
 
   # Every crate that claims wasm, as the browser builds it, then the package a
   # page imports. One job: the same target and the same toolchain.

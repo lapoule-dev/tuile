@@ -49,8 +49,6 @@ tuile/
 │   ├── tuile-viewer/          # the interactive viewer as a library: desktop, iOS, Android and web shells
 │   ├── tuile-viewer-bundle/   # packages the viewer as a macOS application, and the phone resources
 │   ├── tuile-terminal/        # the viewer off screen, drawn in a terminal
-│   ├── tuile-hydra/           # C ABI over the geometry server, for the OpenUSD/Hydra plugin
-│   ├── tuile-usd/             # a recorded camera path + a Globe prim, as a .usda manifest stage
 │   │   — films: bake once, render often
 │   ├── tuile-tape/            # record a camera path (MCAP) and fly it again, exactly
 │   ├── tuile-bake/            # resolve a frame range into a pack
@@ -148,8 +146,6 @@ tuile-wgpu       → tuile-core, tuile-atmosphere, tuile-sea, tuile-overlay, tui
 tuile-viewer     → tuile-wgpu, tuile-planetary, tuile-camera, tuile-ui, tuile-scene, tuile-module,
                    winit, the connectors' cesium-ion; native fetchers and foyer on native, tuile-web on wasm
 tuile-terminal   → tuile-viewer
-tuile-hydra      → tuile-core, tuile-bake, tuile-pack — a C ABI and nothing else
-tuile-usd        → tuile-core, tuile-tape — writes text, links no OpenUSD
 tuile-bevy       → tuile-wgpu, tuile-planetary, tuile-camera, tuile-atmosphere, bevy (render + core
                    pipeline); no shader of its own: tuile-wgpu's HostPass draws into the camera's
                    targets; on native it starts its own tokio runtime, a Bevy application having none
@@ -164,7 +160,7 @@ Forbidden in the core: wgpu or any renderer, axum or any HTTP framework, reqwest
 - **`std::fs` in the core.** `tuile_core::fetch::FsFetcher` reads `file://` URLs with blocking `std::fs` calls. It is compiled on every native build, not only in tests.
 - **A clock in the server.** The traversal and the budget read no clock. The `GeometryServer` around them holds one: the standard monotonic clock on native by default, replaceable by the host (`with_clock`).
 - **Threads in the core.** `offload::ThreadPool` is a `std::thread` pool the core provides. It is not an async runtime, and a host may supply another `Offload`.
-- **Lints.** The workspace denies `unsafe` code and warns on `unwrap` and `panic` (errors in CI). Modules that need it (FFI among them) allow `unsafe` locally; `tuile-bake`, `tuile-hydra` and `tuile-pack` declare their own lint tables that allow it; `tuile-atmosphere` and `tuile-tape` declare no lint table, so the workspace lints do not apply to them.
+- **Lints.** The workspace denies `unsafe` code and warns on `unwrap` and `panic` (errors in CI). Modules that need it (FFI among them) allow `unsafe` locally; `tuile-bake` and `tuile-pack` declare their own lint tables that allow it; `tuile-atmosphere` and `tuile-tape` declare no lint table, so the workspace lints do not apply to them.
 
 ## The foundational traits (shipped)
 
@@ -255,7 +251,7 @@ The server decides and the consumer executes. `Select` carries the draw set — 
 
 Bindings, one protocol:
 
-1. **`InProcessStream` — shipped.** The `GeometryServer` runs in the consumer's process; messages cross a channel pair, nothing is serialised. Consumers: the native viewer, the film bake, the headless harnesses, `tuile-hydra`.
+1. **`InProcessStream` — shipped.** The `GeometryServer` runs in the consumer's process; messages cross a channel pair, nothing is serialised. Consumers: the native viewer, the film bake, the headless harnesses, and the Hydra plugin of `tuile-openusd`.
 2. **The worker binding — shipped.** In a browser the geometry server runs in a Web Worker, and each message crosses `postMessage` as one transferred buffer (`tuile-web::wire`, a private format between two halves of the same wasm module, read back into the same types). Consumer: the web viewer.
 3. **Static HTTP pull — shipped, without a type of its own.** A `GeometryServer` on the consumer's side over an HTTP `TileFetcher` reading static files is the "static mode" seen from the consumer; it is how the interactive viewers read terrain, imagery and tilesets over the network today. The `HttpPullStream` type of the original plan was never needed.
 4. **`WsStream` — planned.** A remote `GeometryServer` per session in a network middleware (planned in `tuile-server`), geometry on the wire as glb, decoded on the client by the core's `content::decode`. Not built; its transport is an open decision (D-T1, `12-crate-server.md`).

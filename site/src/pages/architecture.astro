@@ -63,7 +63,6 @@ tuile-terrain, tuile-planetary, tuile-camera, tuile-atmosphere
                 → tuile-core                      (render-agnostic, wasm-clean)
 tuile-scene     → the core's types, no renderer, no runtime, no I/O
 tuile-wgpu      → tuile-core, wgpu, texcomp
-tuile-hydra     → tuile-core, tuile-bake — a C ABI and nothing else
 
 forbidden in tuile-core: any renderer, any HTTP framework, an unconditional
 async runtime, std::fs on production paths (tests excepted)`;
@@ -76,7 +75,6 @@ const groups: [string, string[]][] = [
   ['Rendering and applications', ['tuile-wgpu', 'tuile-bevy']],
   ['Map sources, transport and storage', ['tuile-catalogue', 'tuile-catalogue-sources', 'tuile-datasets', 'tuile-server', 'tuile-native-fetchers', 'tuile-web', 'tuile-storage-foyer', 'tuile-tile-server', 'tuile-repository', 'tuile-pack-api', 'tuile-raster', 'tuile-raster-bake', 'tuile-geoid']],
   ['Films', ['tuile-tape', 'tuile-bake', 'tuile-pack', 'tuile-film', 'tuile-film-gpu', 'tuile-film-render', 'tuile-film-native', 'tuile-film-web', 'tuile-durable', 'tuile-film-durable', 'tuile-radiometry', 'tuile-mp4', 'tuile-farm']],
-  ['OpenUSD', ['tuile-usd', 'tuile-hydra']],
   ['Instruments', ['tuile-record', 'tuile-telemetry', 'tuile-metrics', 'tuile-bench', 'tuile-bench-run', 'tuile-bench-history', 'tuile-bench-page', 'tuile-budget-sim', 'tuile-forecast-bench', 'tuile-air-calibration', 'tuile-star-catalogue', 'tuile-tests', 'tuile-budget-fixtures', 'tuile-terrain-fixtures']],
 ];
 

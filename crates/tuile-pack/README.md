@@ -45,7 +45,8 @@ not traverse. The consequence is stated where it hurts — see
 ## Where it sits
 
 Depends on `tuile-core`. Written by `tuile-bake` and `tuile-farm`; read by
-`tuile-film`, `tuile-film-native`, `tuile-hydra` and `tuile-repository`.
+`tuile-film`, `tuile-film-native` and `tuile-repository`, and outside this
+repository by `tuile-hydra`.
 
 ## Example
 

@@ -154,7 +154,8 @@ time decides nothing: it is the frame index in both.
 
 Depends on `tuile-core` and `tuile-camera`. Used by `tuile-viewer` (record and
 replay), `tuile-bake` and `tuile-film-native` (camera paths), `tuile-record`
-(a recorded session read), and `tuile-usd` (a tape as a USD stage).
+(a recorded session read), and outside this repository by `tuile-usd`
+([tuile-openusd](https://github.com/lapoule-dev/tuile-openusd): a tape as a USD stage).
 
 ## Command-line tools
 
