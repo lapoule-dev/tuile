@@ -319,6 +319,9 @@ struct Args {
     /// The ground's relief, named as an entry of that catalogue rather than
     /// as an asset: see `--relief`.
     relief: Option<String>,
+    /// What is draped over the ground, named as an entry of that
+    /// catalogue rather than as an asset: see `--drape`.
+    drape: Option<String>,
     /// The reliefs surveyed from the air laid over the ground, in the order
     /// they are laid: see `--surveyed`. Empty, and none is laid — a bake
     /// lays what it is asked for and nothing else.
@@ -347,6 +350,10 @@ usage: tuile-bake --tape <path.mcap> --frames <first>:<last> --out <path.tuilepa
                      catalogue instead of as an asset, and the reliefs
                      surveyed from the air laid over it, in order; nothing
                      is laid that is not named
+                  [--drape <catalogue id>]
+                     what is drawn over the ground, named as an entry of
+                     that catalogue instead of as an asset; with --relief,
+                     a bake asks no asset service and needs no credential
                   [--content embedded|references|both]
                   [--substitute <layers.tuile>]   (the imagery's far tiles
                   from the substitute its layer names in that file — the
@@ -365,7 +372,9 @@ tuile-bake --reference <path.tuilepack> [--reference-asset 3954] [--reference-ca
        tuile-bake --verify <path.tuilepack> --tape <path.mcap> [--viewport <w>x<h>]
 
 environment:
-  TUILE_ION_TOKEN    required
+  TUILE_ION_TOKEN    required, unless both --relief and --drape name
+                     entries of a catalogue: then nothing is fetched from an
+                     asset service and no credential is carried
   TUILE_CACHE_DIR    where to keep the tile cache (strongly advised: a bake is
                      the one process that pays for a cold one)
   TUILE_MAX_SSE      a le dernier mot sur --sse, et c'est voulu : c'est le
@@ -413,6 +422,7 @@ fn parse_from(argv: impl IntoIterator<Item = String>) -> Result<Job, String> {
     let mut reference_cap: u32 = 14;
     let mut catalogue: Option<std::path::PathBuf> = None;
     let mut relief: Option<String> = None;
+    let mut drape: Option<String> = None;
     let mut surveyed: Vec<String> = Vec::new();
     let mut argv = argv.into_iter();
     while let Some(arg) = argv.next() {
@@ -451,6 +461,7 @@ fn parse_from(argv: impl IntoIterator<Item = String>) -> Result<Job, String> {
             }
             "--catalogue" => catalogue = Some(std::path::PathBuf::from(value()?)),
             "--relief" => relief = Some(value()?),
+            "--drape" => drape = Some(value()?),
             "--surveyed" => surveyed.push(value()?),
             "--content" => {
                 content = Some(match value()?.as_str() {
@@ -528,15 +539,22 @@ fn parse_from(argv: impl IntoIterator<Item = String>) -> Result<Job, String> {
     // bake has. Said plainly here rather than read as a silent default:
     // a bake that quietly drew the world's coarse relief where a survey was
     // asked for would be a film nobody could tell from a correct one.
-    if catalogue.is_none() && (relief.is_some() || !surveyed.is_empty()) {
+    if catalogue.is_none() && (relief.is_some() || drape.is_some() || !surveyed.is_empty()) {
         return Err(
-            "--relief and --surveyed name entries of a catalogue: give --catalogue <path> as well"
+            "--relief, --drape and --surveyed name entries of a catalogue: give \
+             --catalogue <path> as well"
                 .into(),
         );
     }
     if relief.is_some() && terrain.is_some() {
         return Err(
             "--relief and --terrain both name the ground's relief: give one of them".into(),
+        );
+    }
+    if drape.is_some() && imagery.is_some() {
+        return Err(
+            "--drape and --imagery both name what is drawn over the ground: give one of them"
+                .into(),
         );
     }
     // A re-bake takes its frames, like its cameras, from the pack it re-bakes.
@@ -569,6 +587,7 @@ fn parse_from(argv: impl IntoIterator<Item = String>) -> Result<Job, String> {
         terrain,
         catalogue,
         relief,
+        drape,
         surveyed,
         // A re-bake exists to turn a pack into references to the tile store;
         // a bake embeds, as it always has.
@@ -1165,6 +1184,11 @@ fn bake_tape(token: String, args: &Args, tiles: Option<&tiles::Tiles>) -> Result
         }
         None => (None, Vec::new()),
     };
+    // What is draped over it, named the same way and refused the same way.
+    let draped = match (&catalogue, args.drape.as_deref()) {
+        (Some(catalogue), Some(id)) => Some(tuile_bake::catalogued::drape_number(catalogue, id)?),
+        _ => None,
+    };
     let bake = tuile_bake::tape::TapeBake {
         token,
         cache_dir: std::env::var("TUILE_CACHE_DIR").ok().map(Into::into),
@@ -1172,7 +1196,7 @@ fn bake_tape(token: String, args: &Args, tiles: Option<&tiles::Tiles>) -> Result
         viewport: args.viewport,
         sse: args.sse,
         terrain: named.or(args.terrain),
-        imagery: args.imagery,
+        imagery: draped.or(args.imagery),
         content: args.content,
         ground: tuile_bake::open::Ground::Ion,
         night_lights: None,
@@ -1193,7 +1217,11 @@ fn bake_tape(token: String, args: &Args, tiles: Option<&tiles::Tiles>) -> Result
         "BAKE-SOURCES terrain={} imagery={} ({})",
         layers.0,
         layers.1.as_deref().unwrap_or("none"),
-        if args.terrain.is_some() || args.relief.is_some() || args.imagery.is_some() {
+        if args.terrain.is_some()
+            || args.relief.is_some()
+            || args.imagery.is_some()
+            || args.drape.is_some()
+        {
             "as asked"
         } else {
             "the defaults"
@@ -1239,8 +1267,24 @@ fn bake_tape(token: String, args: &Args, tiles: Option<&tiles::Tiles>) -> Result
 }
 
 fn bake_with(args: Args, tiles: Option<&tiles::Tiles>) -> Result<(), String> {
-    let token = std::env::var("TUILE_ION_TOKEN")
-        .map_err(|_| "TUILE_ION_TOKEN is not set; a bake is the one job that needs it")?;
+    // **A bake that names both its ground and its drape in a catalogue asks
+    // no asset service, so it needs no credential.** That is the point of
+    // naming them there: a film of a national survey, over a national
+    // imagery, is a film anybody can bake. Anything else still reaches for
+    // an asset — the relief's default if no relief is named, the imagery's
+    // if no drape is — and the token it is fetched with is required.
+    let credential_free = args.rebake.is_none() && args.relief.is_some() && args.drape.is_some();
+    let token = match std::env::var("TUILE_ION_TOKEN") {
+        Ok(token) => token,
+        Err(_) if credential_free => String::new(),
+        Err(_) => {
+            return Err(
+                "TUILE_ION_TOKEN is not set; a bake is the one job that needs it, \
+                        unless it names both --relief and --drape in a catalogue"
+                    .into(),
+            )
+        }
+    };
     // A tape's frames: the library's own bake, the one a film's production
     // calls too. What follows is the re-bake of an old pack.
     if args.rebake.is_none() {

@@ -95,6 +95,23 @@ fn ground_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
     Ok(tuile_catalogue_sources::asset_of(id))
 }
 
+/// The number the drape named `id` is asked for: an entry of the
+/// catalogue, of the imagery kind.
+///
+/// A drape is the other half of a credential-free film. A relief named in
+/// the catalogue needs no credential when its entry names none; so must
+/// what is drawn over it, or the film still cannot be baked.
+pub fn drape_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
+    let entry = entry_named(catalogue, id)?;
+    if entry.kind != Kind::Imagery {
+        return Err(format!(
+            "the catalogue's {id:?} is no imagery: it is a {:?}, and what is draped over the              ground is an imagery",
+            entry.kind
+        ));
+    }
+    Ok(tuile_catalogue_sources::asset_of(id))
+}
+
 /// The number the survey named `id` is asked for: an entry of the
 /// catalogue, and a survey.
 fn survey_number(catalogue: &Catalogue, id: &str) -> Result<i64, String> {
