@@ -31,6 +31,7 @@ libm = { workspace = true }
 # `KHR_materials_unlit`: content that carries its light in its texture
 # (photogrammetry) says so, and is drawn without shading by its facets.
 gltf = { workspace = true, features = ["KHR_materials_unlit"] }
+half = { workspace = true }
 image = { workspace = true }
 png = { workspace = true }
 serde = { workspace = true }

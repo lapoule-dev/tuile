@@ -59,9 +59,9 @@ pub const SUPPORTED_REQUIRED: &[&str] = &[
     "EXT_structural_metadata",
     "EXT_instance_features",
     "CESIUM_RTC",
-    // Read for point primitives (`points`: dequantized). Quantized *triangle*
-    // attributes are not read yet: the glTF reader gives no positions for
-    // them and the primitive is skipped, as it was before this list existed.
+    // Read, and dequantized, for both point and triangle primitives. glTF 2.1
+    // promotes this one into the core, so the same encodings arrive with no
+    // extension named at all.
     "KHR_mesh_quantization",
 ];
 

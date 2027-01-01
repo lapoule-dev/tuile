@@ -269,3 +269,117 @@ fn an_image_without_its_media_type_is_refused_not_fatal() {
         "the tile is drawn with the stand-in rather than refused"
     );
 }
+
+/// A triangle whose `POSITION` is quantized decodes to the same geometry as
+/// its `float32` twin, within the quantization step.
+///
+/// This is the one that matters most: glTF 2.1 promotes mesh quantization
+/// into the core, so quantized positions stop being an extension a producer
+/// opts into and become ordinary content. Before, the glTF reader handed back
+/// no positions at all for them and the primitive was dropped — ground that
+/// was simply missing.
+///
+/// The assertion is an interval, not a fixed picture: `snorm16` holds a
+/// value to one part in 32767, so each component may land that far from the
+/// `float32` original and no further.
+#[test]
+fn a_quantized_position_decodes_like_its_float_twin() {
+    // Inside [-1, 1], so `snorm16` can hold it.
+    const UNIT: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    let mut float_bin = Vec::new();
+    for c in UNIT.iter().flatten() {
+        float_bin.extend_from_slice(&c.to_le_bytes());
+    }
+    let mut quantized_bin = Vec::new();
+    for c in UNIT.iter().flatten() {
+        let q = (c * 32767.0).round() as i16;
+        quantized_bin.extend_from_slice(&q.to_le_bytes());
+    }
+
+    let built = |positions: &[u8], component_type: u32, normalized: bool| {
+        let mut bin = positions.to_vec();
+        while !bin.len().is_multiple_of(4) {
+            bin.push(0);
+        }
+        let idx_offset = bin.len();
+        for i in &INDICES {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        let json = serde_json::json!({
+            "asset": asset_2_1(),
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "indices": 1,
+            }]}],
+            "buffers": [{ "byteLength": bin.len() }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset },
+                { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6 },
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": component_type, "count": 3,
+                  "type": "VEC3", "normalized": normalized },
+                { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+            ],
+        });
+        glb(&json, &bin)
+    };
+
+    let float = decode(&built(&float_bin, 5126, false), &hints()).expect("the float twin decodes");
+    let quantized =
+        decode(&built(&quantized_bin, 5122, true), &hints()).expect("the quantized one decodes");
+
+    assert_eq!(float.meshes.len(), 1, "the float twin draws one mesh");
+    assert_eq!(
+        quantized.meshes.len(),
+        1,
+        "a quantized POSITION draws, where it used to be dropped"
+    );
+
+    let want = &float.meshes[0].positions;
+    let got = &quantized.meshes[0].positions;
+    assert_eq!(got.len(), want.len());
+    // One part in 32767 of the range, with room for the rounding on the way in
+    // and the f32 arithmetic on the way out.
+    let step = 2.0 / 32767.0;
+    for (w, g) in want.iter().zip(got) {
+        for (w, g) in w.iter().zip(g) {
+            assert!(
+                (w - g).abs() <= step,
+                "a quantized component landed {} from its float twin, more than the \
+                 quantization step {step}",
+                (w - g).abs()
+            );
+        }
+    }
+}
+
+/// A quantized `TEXCOORD_0` is now read, not merely survived.
+///
+/// The earlier case asserts only that such a tile is still drawn; this one
+/// asserts the UV set arrives.
+#[test]
+fn a_quantized_uv_set_is_read() {
+    let uv: Vec<u8> = [0i16, 0, 32767, 0, 0, 32767]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let bytes = triangle_with(asset_2_1(), serde_json::json!(4), Some((5122, &uv)));
+
+    let content = decode(&bytes, &hints()).expect("a quantized UV set is not a refusal");
+    let uvs = content.meshes[0]
+        .uvs
+        .as_ref()
+        .expect("a quantized UV set is read, not dropped");
+    assert_eq!(uvs.len(), 3);
+    let step = 2.0 / 32767.0;
+    for (got, want) in uvs.iter().zip([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= step, "{g} is not {w} within {step}");
+        }
+    }
+}
