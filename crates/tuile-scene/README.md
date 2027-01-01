@@ -417,6 +417,11 @@ refused as [`ErrorKind::NotInThisVersion`] or
 [`ErrorKind::OperatorNotInThisVersion`], never as a typo and never misread.
 The first refusal is reported, not all of them.
 
+A player may refuse more than the language does. Which construct each player
+draws, refuses or silently ignores is in
+[`docs/25-scene-support.md`](../../docs/25-scene-support.md), written by a
+test.
+
 Ranges come from the engine: the numbers it tunes are refused outside the
 ranges of `tuile_atmosphere::tuning` (`KNOBS`), read from it, not copied.
 Numbers it does not tune are refused only where they stop being physical (a

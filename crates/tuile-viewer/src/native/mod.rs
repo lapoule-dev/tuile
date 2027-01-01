@@ -13,6 +13,8 @@ pub mod android;
 pub(crate) mod android_signals;
 pub(crate) mod catalogued;
 pub(crate) mod configured;
+#[cfg(test)]
+mod conformance;
 pub(crate) mod launch;
 pub(crate) mod limits;
 mod listed;

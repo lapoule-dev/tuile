@@ -185,6 +185,12 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 # A test's camera module, written as text.
 wat = "1"
+# The film's players, for the matrix of what each player draws of a scene
+# (`native::conformance`). By path alone: a published crate carries none.
+tuile-film = { path = "../tuile-film" }
+tuile-film-native = { path = "../tuile-film-native" }
+tuile-bake = { path = "../tuile-bake" }
+tuile-pack = { path = "../tuile-pack" }
 # A session log's messages read back by a reader that is not its writer.
 mcap = { version = "0.25", default-features = false }
 # A snapshot's EXIF read back by a reader that is not its writer: tests only
