@@ -1,9 +1,11 @@
 # 23 — The flight bench
 
-The flight bench flies a scripted path through the **interactive** viewer, records
-every frame it draws, and finds every anomaly in every frame. Runs are kept by
-scenario and by engine version, so the same path can be compared from one version
-to the next.
+The flight bench flies a scripted path, records every frame it draws, and finds
+every anomaly in every frame. It flies it six times over: through the
+**interactive** viewer and as a **film**, each over the world terrain, over
+survey LiDAR and over 3D Tiles content. Runs are kept by scenario, mode,
+variant and engine version, so the same path can be compared from one version
+to the next — and only ever within one mode and one variant (§6).
 
 **The bench runs.** `tuile-bench scenario | corridor | point | serve` and
 `tuile-bench-run run | check` are on `main`, with a scenario committed at
@@ -21,6 +23,7 @@ its shape.
 | L10, L11 | launching and the job's image written; federated identity and the CI workflow are not — a run is started by hand |
 | L12, L13 | #592 (worker and page), #614 and #542 (the lab); both wait on L8 for real anomalies |
 | L0x, L5 | not written — `/budget/exchanges`, and the aux targets that give `/aux/ids` |
+| The history server's reading half | #964 — the store read by ranges, the key, and the refusal to compare across modes |
 
 Until L5 writes `/aux/ids`, a real run's hole rows are left **unevaluated**
 rather than green: the checker says so in `validity.unevaluated`, and a summary
@@ -66,16 +69,13 @@ It is:
   `Observer`) or from targets written by the real render pass. Nothing renders
   in a way of its own to be measured.
 
+The film is a mode of the bench, not a thing outside it: `tuile-film-*`
+renders offline and each frame waits for its tiles, which is a different
+measurement rather than a worse one. The two modes are recorded and read the
+same way, and are never set against each other (§6).
+
 It is not:
 
-- **The film path.** `tuile-film-*` renders offline: each frame waits for its
-  tiles. The bench measures what the interactive viewer did not wait for.
-  The film has a bench half of its own — the same scene, the same relief,
-  through the bake — and its runs are stored under the same layout, keyed
-  `film` (§3.2). **Figures compare within a half and never across it.** A
-  film's frame time beside a viewer's teaches nothing: one waited for every
-  tile by design and the other for none, so the comparison page shows two
-  runs of one half and never offers a run of the other beside them.
 - **A device benchmark.** A run measures the engine on the bench's GPU class.
   Two runs compare only on the same class (§6), and the manifest names it.
 - **A test against anything in production.** A run reads only the frozen
@@ -98,10 +98,18 @@ corridor archives ────────────────────�
                                                               │ tuile.bench.summary, tuile.bench.manifest
                                                               ▼
                       session.mcap, complete ──▶ object-store bucket
-                                    ◀── edge worker behind an access policy ── page
+                              ◀── history server behind an access policy ── page
                                                               ▲
                                                    notebooks (lab/bench)
 ```
+
+The **history server** (`crates/tuile-bench-history`) is the long-lived half:
+it reads the store and serves the page that sets one engine version against the
+next. It runs on the owner's own cluster rather than at an edge, and the page it
+serves is rendered on the server — the reading of a `session.mcap` happens there
+whatever the page is made of, so the page imports the contract's own rules
+instead of restating them in another language, where they would drift from what
+the checker writes.
 
 **A run is one file**, its `session.mcap`. The pictures, the aux planes, the
 flight as composed, the anomalies, the summary and the manifest are all in it:
@@ -118,7 +126,7 @@ from the session's raw topics (§3.6).
 | Corridor and shaped server | `tuile-bench` (bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
 | Checker | `tuile-bench` | `tuile-record` diagnoses luma flicker and black ground (`crates/tuile-record/src/diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
 | Bucket, job, image build, CI launch | `integrations/bench/` | The job and its image are written, on the film's pattern (`integrations/film/infra`, `docs/22-film-jobs.md`): `integrations/bench/Dockerfile`, `integrations/bench/cloudbuild.yaml`, `integrations/bench/infra/`, launched by `tuile-launch-job bench`, whose job side is `tuile-bench-job` (`crates/tuile-farm`). The launch from CI by federated identity is not written (L10). |
-| Comparison page | `integrations/bench/` (edge worker and static page) | Nothing. |
+| History server and comparison page | `crates/tuile-bench-history` | The store read by ranges, the session's summary section, the key and the refusal to compare across modes. The page itself: nothing yet. An Astro page under `integrations/bench/web` reads an earlier, two-axis key; it is not deployed and not extended, and it goes when this one covers what it covers. |
 | Notebooks | `lab/bench` (typed package, strict typing, `# %%` notebooks paired by role, as `lab/overzoom`); reads `session.mcap` only, with the `mcap` Python package | The package and its notebooks (#501). |
 
 ## 3. The data contract
@@ -257,6 +265,13 @@ planes, the anomalies, the summary and the manifest are inside it.
   survey), `3d-tiles` (tileset content, which needs the third role of §3.1).
   A corridor is one relief; two runs compare only over the same one.
 - `<scenario>` and `<corridor>`: lower-case ASCII, digits and `-`.
+- `<mode>`: what flew the scenario — `viewer` (the interactive flight) or
+  `film` (the offline render, through the bake). The two measure different
+  things and never compare (§6).
+- `<variant>`: the relief flown over — `ground` (the world terrain as
+  quantized mesh), `lidar` (survey LiDAR at its own resolution) or `tiles3d`
+  (OGC 3D Tiles content). Mode × variant is six runs of one scenario, and all
+  six execute.
 - Digests: the first 16 hex digits of the SHA-256 defined in §3.1 and §3.8.
 - `<engine-version>`: `v<workspace version>-<first 12 hex digits of the
   commit>`, for example `v0.19.0-3615d44c0a1b`. A run of a tree with
@@ -286,19 +301,19 @@ different flight: its runs do not compare with the old ones.
 - Nothing is overwritten.
 - There is no index file. Readers list by prefix with `/` as delimiter. This
   avoids races between parallel runs.
-- The comparison page does not read the store: the edge worker in front of
-  the bucket reads each run's `session.mcap` by ranged reads of its bucket
-  binding and answers the page through a read-only API,
-  `integrations/bench/web/shared/api.ts`:
-  - `GET /api/v1/scenarios`, `GET /api/v1/runs?scenario=&digest=`: listed by
-    prefix, finished runs only (told by the two reads above);
-  - `GET /api/v1/run/<scenario>/<digest>/<version>/<run>` and below it the
-    run's timeline and `/anomalies` by windows of 3600 steps, its flight, and
-    the `/video` access units from the key frame at or before a frame.
-
-  The page's development server answers the same API from a directory, with
-  the worker's own code. No route serves an object by its key, and no route
-  writes.
+- The comparison page does not read the store: the **history server**
+  (`crates/tuile-bench-history`) reads each run's `session.mcap` by ranged
+  reads and renders the page from what it read. A run is told finished, and
+  its manifest read, with the reads above and one more for the record itself
+  — never a download. The store's bytes are never served as such: no route
+  serves an object by its key, and the credential the server holds allows no
+  write.
+- **Mode and variant are segments of the key, not fields of the manifest.**
+  Every listing is a prefix listing, so a reader that wants the LiDAR films of
+  one scenario asks for one prefix, and never opens a run to find out it flew
+  something else.
+- **A viewer run and a film run are never set against each other**, and that
+  is a refusal rather than a label (§6). The server will not serve the pair.
 
 All to be written (L11).
 
@@ -1105,6 +1120,15 @@ computed from the lifecycle read from the session's topics (§3.6).
 
 ## 6. Comparability
 
+- **One mode, always.** A `viewer` run and a `film` run are never set against
+  each other, and this is a refusal, not a banner: the history server will not
+  serve the pair, and says why. The interactive flight runs on the wall clock
+  and waits for no tile; the film waits for every tile by design. The same
+  figure therefore does not measure the same thing on the two sides, and a
+  film's frame time beside a viewer's does not say something weaker than a
+  fair comparison — it says something false.
+- **One variant, always.** Two runs over different relief (`ground`, `lidar`,
+  `tiles3d`) are not one comparison, and are refused the same way.
 - **Frozen sources.** Runs of one scenario digest read the same archives,
   served by the run's own process.
 - **Shaped network.** The loopback server applies the scenario's profile with
@@ -1119,8 +1143,8 @@ computed from the lifecycle read from the session's topics (§3.6).
     that a small answer is not held behind a large one.
   - What the queue and the link add depends on what else is in flight, so it
     differs from run to run; the record states the three apart (§3.1).
-- **Repetitions.** Three runs per (scenario, engine version). Each figure is
-  shown as its median and its spread (min–max).
+- **Repetitions.** Three runs per (scenario, mode, variant, engine version).
+  Each figure is shown as its median and its spread (min–max).
   - Two versions differ on a figure only when their ranges do not overlap.
   - An invalid repetition is replaced, not dropped silently: a pair of
     versions is compared only on three valid runs each.
@@ -1174,7 +1198,9 @@ What is left, in the order it unblocks the rest: L9 (the runner: it is what make
 The named services and their setup are written in `integrations/bench/` (L11);
 this list says only what needs the owner's hand, once.
 
-- Log the edge platform's command-line tool into the account that holds the
+- Give the history server a hostname on the cluster that runs it, with a
+  certificate and something in front of it deciding who reaches it.
+- Log the object store's command-line tool into the account that holds the
   project's domain.
 - Enable the object store on that account and create the bench bucket.
 - Issue two credentials limited to that bucket:
@@ -1204,11 +1230,12 @@ Each line says what must exist and where the repository reads it.
 
 | Piece | What must exist | Read by | How it is given |
 |---|---|---|---|
-| The store | One object-store bucket holding `scenarios/`, `corridors/` and `runs/` (§3.2) | the job (writes), the edge worker (reads), the notebooks (read) | its name at deploy time: `TUILE_BENCH_STORE` for the job's definition, `TUILE_STORE_BUCKET` in the job itself. A Google bucket is named `gs://<bucket>` and signed for by the job's own identity; an S3-compatible one is named with its endpoint and takes the credential below |
-| The job's credential | Read and write on that bucket only | the runner, inside the GPU job | the GPU platform's secret store, as `tuile-bench-store-access-key-id` and `tuile-bench-store-secret-access-key`, given to the job by reference and never by value; never in the repository or in CI. None is needed while the store is a Google bucket in the job's own project |
+| The store | One object-store bucket holding `scenarios/`, `corridors/` and `runs/` (§3.2) | the job (writes), the history server (reads), the notebooks (read) | its name, `BENCH_BUCKET`, at deploy time |
+| The job's credential | Read and write on that bucket only | the runner, inside the GPU job | the GPU platform's secret store, under the name `tuile-bench-store`; never in the repository or in CI |
 | The notebooks' credential | Read-only on that bucket | `lab/bench`, on a person's machine | that person's environment; never committed |
-| The edge worker | A worker on the edge platform's account that holds the domain, with: the bucket bound read-only as `BUCKET`; the built page (`integrations/bench/web/dist`) bound as `ASSETS`; `run_worker_first`; no development or preview address | `integrations/bench/web/wrangler.toml` (a template) | `npm run render-config` fills `BENCH_BUCKET`, `BENCH_DOMAIN`, `ACCESS_TEAM`, `ACCESS_AUD` from the environment and writes `wrangler.generated.toml`, ignored by git |
-| The access policy | An access application in front of `BENCH_DOMAIN`: its team domain, its identity provider, the people allowed | the worker checks the policy's signed token on every request (`worker/src/access.ts`) and refuses without it | `ACCESS_TEAM` (the team domain) and `ACCESS_AUD` (the application's audience tag) |
+| The history server | A small stateless service on a host's cluster: two replicas, no volume, no state of its own, read-only on the store | `crates/tuile-bench-history` | its store and its credential from the environment: `BENCH_STORE_ENDPOINT`, `BENCH_STORE_BUCKET`, `BENCH_STORE_REGION`, and a read-only `BENCH_STORE_ACCESS_KEY_ID` / `BENCH_STORE_SECRET_ACCESS_KEY` from a secret the deployment seeds. No endpoint, bucket or hostname is in this repository |
+| Its hostname | A name in front of the service, with a certificate, declared where that host declares its own | the deployment, not this repository | a value at deploy time. The repository names no host |
+| The access policy | Something in front of that hostname deciding who reaches it: the server checks no identity itself | — | the host's own. Nothing the server serves is a secret, but a run is the project's own measurement and is not published |
 | The image | The runner's container image, built per commit by the GPU platform's image build service | the job | `integrations/bench/cloudbuild.yaml`, submitted with the commit and the engine version it states; the image carries them as `BENCH_COMMIT` and `BENCH_ENGINE_VERSION`, so a run cannot claim an engine it was not built from |
 | CI's identity | A federated identity pool and provider for this repository, and a service identity that may build the image and start the job (L10) | the launch workflow | repository **variables**, not secrets: the identity provider, the service identity, the project |
 | A spending bound | A billing budget alert on the GPU platform's project | the owner | the platform's console |
