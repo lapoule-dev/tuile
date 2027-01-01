@@ -446,8 +446,21 @@ mod system {
     }
 
     /// Takes a script's `set wireframe to …`, `set frozen to …`,
-    /// `set imagery to …` or `set focal length to …`: the selector says
-    /// which, and what comes of it is a command on the queue like any other.
+    /// `set imagery to …`, `set focal length to …`, `set lens mapping to …`
+    /// or `set lens field to …`: the selector says which, and what comes of
+    /// it is a command on the queue like any other.
+    /// The lens the session is wearing, from the published view — so that
+    /// setting one part of a lens does not reset the others (L-8). The
+    /// globe's own when there is no view yet.
+    fn lens_now() -> crate::lens::Lens {
+        crate::snapshot::current().map_or_else(crate::lens::Lens::default, |view| {
+            crate::lens::Lens {
+                projection: view.projection,
+                ..crate::lens::Lens::of_fovy(view.field_of_view.to_radians())
+            }
+        })
+    }
+
     extern "C-unwind" fn set(_app: &AnyObject, setter: Sel, value: *mut AnyObject) {
         if value.is_null() {
             return;
@@ -468,9 +481,40 @@ mod system {
             let mm: f64 = unsafe { msg_send![value, doubleValue] };
             // The range is the lens's own, not this glue's: a focal length
             // outside it is held at the end (`tuile_camera::optics`).
-            send(Request::Do(Command::Lens(
-                crate::lens::Lens::default().at_focal_mm(mm),
-            )));
+            //
+            // From the lens in use and not from the default: `Command::Lens`
+            // applies a whole lens, so starting from the default would take
+            // the mapping off as a side effect of racking the focal length
+            // (L-8), which is not what `set focal length to 85` says.
+            send(Request::Do(Command::Lens(lens_now().at_focal_mm(mm))));
+            return;
+        }
+        if setter.name().to_bytes() == b"setLensMapping:" {
+            // SAFETY: the dictionary types this property `text`, so the
+            // runtime hands over a string.
+            // SAFETY: as `setImagery:` above — `description` is defined on
+            // every object and returns a string whatever it was handed.
+            let asked: Retained<NSString> = unsafe { msg_send![value, description] };
+            let asked = asked.to_string();
+            // `rectilinear` takes the fisheye off; the four mappings put one
+            // on, keeping the field and the image circle in use.
+            let mapping = if asked.eq_ignore_ascii_case("rectilinear") {
+                None
+            } else {
+                match crate::lens::Fisheye::named(&asked) {
+                    Some(mapping) => Some(mapping),
+                    // An unknown mapping changes nothing rather than falling
+                    // back to one nobody asked for.
+                    None => return,
+                }
+            };
+            send(Request::Do(Command::Lens(lens_now().with_mapping(mapping))));
+            return;
+        }
+        if setter.name().to_bytes() == b"setLensField:" {
+            // SAFETY: the dictionary types this property `real`.
+            let deg: f64 = unsafe { msg_send![value, doubleValue] };
+            send(Request::Do(Command::Lens(lens_now().at_field_deg(deg))));
             return;
         }
         // SAFETY: the dictionary types the rest of the settable properties

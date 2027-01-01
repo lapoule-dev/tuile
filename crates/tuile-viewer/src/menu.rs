@@ -87,9 +87,23 @@ pub(crate) enum Ask {
     Focal(f64),
     /// The lens racked a named stop wider, or longer
     /// ([`crate::lens::Lens::next_stop`]). Held down, the key repeats and
-    /// the rack is continuous.
+    /// the rack is continuous. With a fisheye on, it is the *field* these
+    /// move, because a rack racks the lens in use (`crate::lens`).
     Wider,
     Longer,
+    /// The mapping (L-8): one of the four fisheye mappings, or `None` for
+    /// the rectilinear lens the globe has always had.
+    Mapping(Option<crate::lens::Fisheye>),
+    /// The fisheye's field of view at this many degrees: one of
+    /// [`crate::lens::FIELD_STOPS`], the ones the menu names. A rectilinear
+    /// lens has no field to set, so this puts a fisheye on.
+    Field(f64),
+    /// Where the image circle meets the frame.
+    Circle(crate::lens::ImageCircle),
+    /// The next mapping round the ring, rectilinear included
+    /// ([`crate::lens::Lens::next_mapping`]) — `M`, as `I` goes round the
+    /// imagery layers.
+    NextMapping,
     /// Paused, or running again.
     Pause,
     /// The session recorded — camera, clocks, atmosphere and the pictures
@@ -222,7 +236,10 @@ impl State {
             compressed: snapshot.compression != tuile_wgpu::ImageryCompression::Off,
             lit: snapshot.lighting.is_on(),
             sea: snapshot.sea,
-            lens: crate::lens::Lens::of_fovy(snapshot.field_of_view.to_radians()),
+            lens: crate::lens::Lens {
+                projection: snapshot.projection,
+                ..crate::lens::Lens::of_fovy(snapshot.field_of_view.to_radians())
+            },
             surveys: snapshot.surveys,
             ground_mesh: snapshot.ground_mesh,
         }
@@ -332,6 +349,10 @@ impl Ask {
             Self::Focal(mm) => Command::Lens(now.lens.at_focal_mm(mm)),
             Self::Wider => Command::Lens(now.lens.next_stop(false)),
             Self::Longer => Command::Lens(now.lens.next_stop(true)),
+            Self::Mapping(mapping) => Command::Lens(now.lens.with_mapping(mapping)),
+            Self::Field(deg) => Command::Lens(now.lens.at_field_deg(deg)),
+            Self::Circle(circle) => Command::Lens(now.lens.with_circle(circle)),
+            Self::NextMapping => Command::Lens(now.lens.next_mapping()),
             Self::Pause => Command::Clock {
                 instant: now.clock.instant,
                 rate: if now.clock.rate == 0.0 {
@@ -367,6 +388,9 @@ impl Ask {
             Self::Diagnostic(view) => Some(now.diagnostic == view),
             Self::Imagery(layer) => Some(now.layer == layer),
             Self::Focal(mm) => Some(now.lens.at_stop(mm)),
+            Self::Mapping(mapping) => Some(now.lens.mapping() == mapping),
+            Self::Field(deg) => Some(now.lens.at_field(deg)),
+            Self::Circle(circle) => Some(now.lens.circle() == circle),
             Self::Pause => Some(now.clock.rate == 0.0),
             Self::ToggleRecording => Some(now.recording),
             Self::ToggleTileset { index, .. } => Some(now.tileset_on(index)),
@@ -384,14 +408,15 @@ impl Ask {
             | Self::Slower
             | Self::Faster
             | Self::Wider
-            | Self::Longer => None,
+            | Self::Longer
+            | Self::NextMapping => None,
         }
     }
 }
 
 /// The letter keys. Lower case; the window reads a key without regard to
 /// case.
-pub(crate) const KEYS: [(char, Ask); 20] = [
+pub(crate) const KEYS: [(char, Ask); 21] = [
     ('w', Ask::ToggleWireframe),
     ('f', Ask::ToggleFreeze),
     ('d', Ask::NextDiagnostic),
@@ -420,6 +445,10 @@ pub(crate) const KEYS: [(char, Ask); 20] = [
     // is continuous (`crate::lens`).
     ('g', Ask::Wider),
     ('h', Ask::Longer),
+    // The mapping: M goes round the five, rectilinear included, as I goes
+    // round the imagery layers. A mapping is a choice and not a rack, so it
+    // steps rather than repeating (`crate::lens`).
+    ('m', Ask::NextMapping),
 ];
 
 /// What the key `c` asks for; `None` for a key that is not one of the
@@ -659,6 +688,37 @@ pub(crate) fn layout(
     lens.push(Entry::Separator);
     lens.push(item("Wider", Ask::Wider));
     lens.push(item("Longer", Ask::Longer));
+    lens.push(item("Next Mapping", Ask::NextMapping));
+    // The mapping (L-8), a choice in the same radio idiom as the layers:
+    // the rectilinear lens the globe has always had, then the four a fisheye
+    // is made in. A mapping is not a focal length, which is why it cannot be
+    // a stop above, and it is not a number to turn up, which is why it is
+    // not a rack.
+    lens.push(Entry::Separator);
+    lens.push(item("Rectilinear", Ask::Mapping(None)));
+    lens.extend(crate::lens::Fisheye::ALL.map(|mapping| {
+        let mut name = mapping.name().to_owned();
+        name[..1].make_ascii_uppercase();
+        item(&format!("Fisheye: {name}"), Ask::Mapping(Some(mapping)))
+    }));
+    // The fisheye's field, which is the value that passes 180°. The stops
+    // are names; the wheel under Alt and `G`/`H` rack it continuously, and
+    // the link and the dictionary take any value.
+    lens.push(Entry::Separator);
+    lens.extend(
+        crate::lens::FIELD_STOPS
+            .iter()
+            .map(|deg| item(&format!("Field: {deg:.0}°"), Ask::Field(*deg))),
+    );
+    lens.push(Entry::Separator);
+    lens.push(item(
+        "Circle: Inscribed",
+        Ask::Circle(crate::lens::ImageCircle::Inscribed),
+    ));
+    lens.push(item(
+        "Circle: Diagonal",
+        Ask::Circle(crate::lens::ImageCircle::Diagonal),
+    ));
     let mut sections = vec![
         ("View", view),
         ("Go", go),
@@ -1346,6 +1406,11 @@ mod tests {
                 // The lens: the stop in use is marked, as the layer in use
                 // is. 38 mm is the globe's own field (L-1).
                 "38 mm",
+                // The mapping and the image circle: the globe's own
+                // rectilinear lens is a choice like any other, and it is
+                // marked as the one in use (L-8, L-4).
+                "Rectilinear",
+                "Circle: Inscribed",
                 "Aerial with labels",
                 "Compress Imagery",
                 "IGN LiDAR HD terrain · LiDAR terrain, 1 m · 41–51°N 5°W–10°E",

@@ -76,6 +76,15 @@ pub(super) struct Views {
     /// How far beside each eye's view the ground is chosen too, in radians
     /// (`Command::Margin`).
     pub(super) margin: f64,
+    /// How directions become image points (`Command::Lens`, `crate::lens`,
+    /// L-8): the rectilinear mapping every session opens at, or the fisheye
+    /// the person asked for.
+    ///
+    /// The *focal length* is not here, and must not be: a focal length is
+    /// the camera's field of view in other units (L-1), so it lives on the
+    /// camera and is read back off it. A mapping is the one part of a lens
+    /// that is not the field of view, which is exactly why it needs a home.
+    pub(super) projection: tuile_camera::optics::LensProjection,
 }
 
 impl App {

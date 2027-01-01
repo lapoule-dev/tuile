@@ -45,8 +45,15 @@ pub(crate) struct Snapshot {
     /// What the centre of the screen looks at, and how far it is from the
     /// eye, in metres. `None` when the centre looks at the sky.
     pub target: Option<(Target, f64)>,
-    /// Vertical field of view, degrees.
+    /// Vertical field of view, degrees. The camera's own, which is the
+    /// focal length in other units (L-1) — and which a fisheye does **not**
+    /// move: a fisheye's field is `projection`'s, and this is the framing
+    /// the lens comes back to when the mapping goes off.
     pub field_of_view: f64,
+    /// How directions become image points (L-8): the rectilinear mapping
+    /// every session opens at, or the fisheye the person asked for. Read by
+    /// the menu's mark, the link and the scripting dictionary.
+    pub projection: tuile_camera::optics::LensProjection,
     /// The drawable surface, in device pixels.
     pub size: (u32, u32),
     pub wireframe: bool,
@@ -128,6 +135,10 @@ impl Snapshot {
             view: crate::steer::view_of(camera),
             target,
             field_of_view: camera.fovy.to_degrees(),
+            // `Snapshot::of` reads the camera, and a camera carries no
+            // mapping (L-8: the optics are a parameter, not a field). The
+            // session's own is filled in beside it by `publish_the_view`.
+            projection: tuile_camera::optics::LensProjection::Rectilinear,
             size,
             wireframe: false,
             frozen: false,
@@ -192,7 +203,7 @@ pub(crate) enum Value {
     not(all(target_os = "macos", feature = "application")),
     allow(dead_code)
 )]
-pub(crate) const PROPERTIES: [(&str, Kind, bool); 21] = [
+pub(crate) const PROPERTIES: [(&str, Kind, bool); 23] = [
     ("longitude", Kind::Real, false),
     ("latitude", Kind::Real, false),
     ("altitude", Kind::Real, false),
@@ -208,6 +219,11 @@ pub(crate) const PROPERTIES: [(&str, Kind, bool); 21] = [
     // still frame. The one property of the camera a script may **set**, so
     // that a framing can be reproduced — `set focal length to 85`.
     ("focalLength", Kind::Real, true),
+    // How directions become image points, and over what field (L-8). Both
+    // settable: a framing is reproducible from a script only if the mapping
+    // is, and `lensField` is the value that may pass 180.
+    ("lensMapping", Kind::Text, true),
+    ("lensField", Kind::Real, true),
     ("viewWidth", Kind::Integer, false),
     ("viewHeight", Kind::Integer, false),
     ("wireframe", Kind::Flag, true),
@@ -253,6 +269,18 @@ pub(crate) fn property(s: &Snapshot, key: &str) -> Option<Value> {
         "range" => of_target(|_, range| range, false),
         "fieldOfView" => Value::Real(s.field_of_view),
         "focalLength" => Value::Real(tuile_camera::optics::focal_mm(s.field_of_view.to_radians())),
+        "lensMapping" => Value::Text(match s.projection {
+            tuile_camera::optics::LensProjection::Rectilinear => "rectilinear".to_owned(),
+            tuile_camera::optics::LensProjection::Fisheye { mapping, .. } => {
+                mapping.name().to_owned()
+            }
+        }),
+        // The fisheye's field, which is not `fieldOfView`: that one is the
+        // camera's rectilinear framing, and a fisheye does not move it.
+        "lensField" => s
+            .projection
+            .fov_rad()
+            .map_or(Value::Missing, |rad| Value::Real(rad.to_degrees())),
         "viewWidth" => Value::Integer(i64::from(s.size.0)),
         "viewHeight" => Value::Integer(i64::from(s.size.1)),
         "wireframe" => Value::Flag(s.wireframe),

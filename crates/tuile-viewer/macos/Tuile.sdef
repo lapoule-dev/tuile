@@ -79,6 +79,12 @@
       <property name="focal length" code="Vfoc" type="real" access="rw" description="The lens, millimetres on the 35 mm still frame: the same quantity as the field of view, in the units a lens is named in. Settable, from 2 to 2000; the field of view follows it.">
         <cocoa key="focalLength"/>
       </property>
+      <property name="lens mapping" code="Vmap" type="text" access="rw" description="How directions become image points: rectilinear, or one of the four a fisheye is made in — equidistant, equisolid, stereographic, orthographic. Settable; rectilinear takes a fisheye off and keeps the focal length.">
+        <cocoa key="lensMapping"/>
+      </property>
+      <property name="lens field" code="Vfld" type="real" access="rw" description="A fisheye's field of view, degrees across the image circle: 1 to 360, and the only field that may pass 180, which no focal length reaches. Settable; it does nothing while the mapping is rectilinear, whose field is the focal length.">
+        <cocoa key="lensField"/>
+      </property>
       <property name="view width" code="Vwid" type="integer" access="r" description="Width of the drawable surface, device pixels.">
         <cocoa key="viewWidth"/>
       </property>

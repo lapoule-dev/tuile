@@ -219,9 +219,16 @@ impl App {
                 // ancestors a telephoto refines away from are the ones it
                 // still has resident, so the frame is served by the chain
                 // while the finer cut arrives (L-2, L-3).
-                let was = self.controller.target().fovy;
+                //
+                // The mapping is the one thing that is *not* the field of
+                // view (L-8), so it is kept beside the camera rather than
+                // derived from it: `eye_views` builds every view through it,
+                // and a change takes effect on the next selection with no
+                // relaunch and nothing per-device.
+                let was = (self.controller.target().fovy, self.views.projection);
                 self.controller.set_fovy(lens.fovy());
-                if was != self.controller.target().fovy {
+                self.views.projection = lens.projection;
+                if was != (self.controller.target().fovy, lens.projection) {
                     tracing::info!(lens = lens.name(), "lens racked");
                 }
                 // Kept even when unchanged: a link that says what the
@@ -453,6 +460,7 @@ impl App {
             sea: self.views.sea,
             surveys: self.surveys.bits(),
             ground_mesh: self.ground_mesh,
+            projection: self.views.projection,
             ..Snapshot::of(&self.controller, size)
         };
         crate::snapshot::publish(snapshot);
