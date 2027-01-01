@@ -5962,3 +5962,7 @@ mod widening_tests {
         assert!(!plain.contains("widened"), "{plain}");
     }
 }
+
+#[cfg(test)]
+#[path = "lens_tests.rs"]
+mod lens_tests;
