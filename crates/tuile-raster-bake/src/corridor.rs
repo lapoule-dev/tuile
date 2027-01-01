@@ -147,7 +147,7 @@ pub struct Layer {
 
 impl Layer {
     /// The tiles of `level` this layer declares, tile-aligned.
-    fn range(&self, level: u32) -> Option<AvailabilityRange> {
+    pub fn range(&self, level: u32) -> Option<AvailabilityRange> {
         if level < self.min_level || level > self.max_level {
             return None;
         }

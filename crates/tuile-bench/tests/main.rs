@@ -20,6 +20,7 @@ mod compose;
 mod corridor;
 mod flight;
 mod layout;
+mod mirror;
 mod scenarios;
 mod serve_command;
 mod server;

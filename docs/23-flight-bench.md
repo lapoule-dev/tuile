@@ -125,7 +125,7 @@ from the session's raw topics (§3.6).
 
 ### 3.1 Sources and the corridor
 
-A run reads **open data only**, frozen into archives that its own process
+A run reads frozen archives that its own process
 serves. It never reads a live tile service or a derived layer served by an API.
 
 | Role | Source | Licence | Attribution shown |
@@ -135,6 +135,18 @@ serves. It never reads a live tile service or a derived layer served by an API.
 | Imagery, Spanish side | PNOA orthophotography (IGN Spain / CNIG) | CC BY 4.0 | "PNOA cedido por © Instituto Geográfico Nacional" |
 | Imagery, coarse levels of the corridor | our own pyramid, averaged from the two above | as its sources | as its sources |
 | Imagery, outside the corridor | NASA Blue Marble | public domain | "NASA Earth Observatory" |
+
+**A corridor mirrored from tile services.** `tuile-bench mirror` fills a
+corridor from a description: terrain from an asset of the asset service
+(quantized mesh), imagery from an address template. Every declared tile is
+stored as it was served; one that cannot be had fails the bake. The asset
+service's token is read from `CESIUM_ION_TOKEN` at bake time and is not in
+the corridor. The table above states the sources of the open-data corridor;
+a mirrored one states its own, per layer, in `corridor.toml`.
+`pyrenees-ground` (`crates/tuile-bench/corridors/pyrenees-ground.toml`) takes
+its terrain from Cesium World Terrain, which is **not open data**: it is used
+under the asset service's terms, and its corridor stays in the bench's private
+bucket.
 
 A corridor is one directory of the bucket (§3.2):
 
@@ -160,7 +172,8 @@ opened only from a directory whose last two components are its name and that
 digest, and each archive's SHA-256 is verified once, on the bytes that are
 staged in memory and served. A scenario is refused against a corridor whose
 name or digest is not the one it states. The format and the server are written
-(L6); the bake that makes a corridor from public sources is to be written.
+(L6). A corridor is baked from GeoTIFFs (`tuile-bench corridor`) or mirrored
+from tile services (`tuile-bench mirror`).
 
 **What the server serves**, on 127.0.0.1 only:
 

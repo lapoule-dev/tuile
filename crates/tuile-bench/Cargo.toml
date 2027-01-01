@@ -22,6 +22,9 @@ tuile-tape = { version = "0.22.0", path = "../tuile-tape" }
 tuile-core = { version = "0.22.0", path = "../tuile-core", features = ["http"] }
 tuile-terrain = { version = "0.22.0", path = "../tuile-terrain" }
 glam = { workspace = true }
+# `mirror`: the asset service's endpoint, and a transport with no cache (an
+# answer that hands out a credential is never kept).
+tuile-cesium-ion = { version = "0.22.0", path = "../tuile-cesium-ion", features = ["reqwest"] }
 serde = { workspace = true }
 # The flight as composed is JSON in the tape (`flight`): every `f64` read back
 # to the bit.
@@ -45,6 +48,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
 tempfile = { workspace = true }
 # The JPEG tiles the tests encode and decode.
 image = { workspace = true }

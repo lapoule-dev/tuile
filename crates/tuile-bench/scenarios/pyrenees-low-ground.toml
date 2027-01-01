@@ -1,0 +1,64 @@
+# The short run over the "ground" corridor: the way up to the col du
+# Tourmalet from the west, flown fast and low, then a zoom out and back.
+# About 35 seconds.
+#
+#   still   3 s west of the col: the still frames the checker starts from
+#   leg     150 m/s up to the col, 120 m over the ground
+#   zoom    out to 2500 m over the ground and back to 120 m, 6 s each way
+#   still   2 s at the end
+
+[scenario]
+name = "pyrenees-low-ground"
+corridor = "pyrenees-ground"
+corridor_digest = "b7245b391406ed4d"
+viewport = [1920, 1080]
+refresh_hz = 60
+pace = "wall"
+scene_instant_utc = "2026-06-21T10:00:00Z"
+repetitions = 1
+
+[follow]
+lead_s = 2.0
+smooth_s = 1.5
+clearance_m = 60
+
+[[segment]]
+kind = "hold"
+seconds = 3
+
+[[segment]]
+kind = "path"
+waypoints = [
+  "0.1100,42.9085,agl=120:89.7,-6:150",
+  "0.12942,42.90855,agl=120:89.7,-6:150",
+  "0.1456,42.9086,agl=120:89.7,-6:60",
+]
+
+[[segment]]
+kind = "zoom"
+to_agl_m = 2500
+seconds = 6
+
+[[segment]]
+kind = "zoom"
+to_agl_m = 120
+seconds = 6
+
+[[segment]]
+kind = "hold"
+seconds = 2
+
+# The shaped network every run of this scenario sees: one link shared by every
+# answer, a bound on what is in flight, a latency drawn per request from the
+# seed (docs/23-flight-bench.md section 6). Without this table the run has no
+# profile to apply.
+[network]
+profile = "fibre-35ms"
+seed = 1
+bandwidth_mbps = 100.0
+concurrency = 8
+loss = 0.0
+
+[network.latency_ms]
+median = 35.0
+p95 = 120.0

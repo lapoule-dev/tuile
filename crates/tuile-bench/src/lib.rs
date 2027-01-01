@@ -9,7 +9,8 @@
 //! - [`digest`]: the key of a scenario, from the values its file states;
 //! - [`flight`]: the flight as composed, one message per frame, written
 //!   into the tape beside its cameras;
-//! - [`terrain`]: that ground, read from a quantized-mesh terrain source.
+//! - [`terrain`]: that ground, read from a quantized-mesh terrain source;
+//! - [`mirror`]: a corridor filled from tile services, at bake time.
 //!
 //! [`flight::write_tape`] writes the frames as a tape that states its own
 //! wall frame period, which is what wall-clock playback reads, with the
@@ -19,6 +20,7 @@ pub mod compose;
 pub mod corridor;
 pub mod digest;
 pub mod flight;
+pub mod mirror;
 pub mod network;
 pub mod scenario;
 pub mod server;
