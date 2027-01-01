@@ -754,7 +754,9 @@ impl<H: Heights> HeightfieldSource<H> {
         self.simplify
             .metres(self.tile_steps.geometric_error(level))?;
         let heights = samples.heights();
-        let grid = tuile_simplify::Grid::new(samples.n, &heights).ok()?;
+        let grid = tuile_simplify::Grid::new(samples.n, &heights)
+            .ok()?
+            .laid_on(samples);
         self.simplify
             .mesh(&grid, self.tile_steps.geometric_error(level))
             .filter(|tin| tin.triangle_count() < 2 * (samples.n - 1) * (samples.n - 1))
@@ -780,6 +782,35 @@ pub(crate) struct Samples {
     points: Vec<(f64, f64, f64)>,
     span_lon: f64,
     span_lat: f64,
+}
+
+/// The samples stand on the ellipsoid: a triangle between them is a chord
+/// of it, under the ground it states by the middle of its longest side.
+impl tuile_simplify::LaidOn for Samples {
+    fn chord_departure_m(&self, a: (u32, u32), b: (u32, u32)) -> f32 {
+        let place = |i: u32, j: u32| {
+            let (lon, lat, _) = self.get(i64::from(i), i64::from(j));
+            Geodetic {
+                lon: lon.to_radians(),
+                lat: lat.to_radians(),
+                height: 0.0,
+            }
+        };
+        let middle = place((a.0 + b.0) / 2, (a.1 + b.1) / 2);
+        let chord = 0.5 * (geodetic_to_ecef(place(a.0, a.1)) + geodetic_to_ecef(place(b.0, b.1)));
+        // Along the vertical there: what the chord is off sideways moves no
+        // ground up or down.
+        let up = enu_frame(middle).z_axis;
+        (geodetic_to_ecef(middle) - chord).dot(up).abs() as f32
+    }
+}
+
+impl std::fmt::Debug for Samples {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Samples")
+            .field("n", &self.n)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Samples {

@@ -38,7 +38,7 @@
 use glam::DVec3;
 use tuile_core::geo::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
 use tuile_terrain::tiling::{GeographicTilingScheme, TileCoord};
-use tuile_terrain::{decode, GeoRect, HeightfieldSource, Heights};
+use tuile_terrain::{decode, GeoRect, HeightfieldSource, Heights, Pass, Simplification};
 
 /// Ground of one height over the whole globe, which every error of the cut
 /// reads as nought.
@@ -106,12 +106,26 @@ fn tile(level: u32) -> TileCoord {
 /// ray passes through.
 #[test]
 fn cut_ground_stays_within_its_error_of_the_globe() {
+    holds_to_the_globe(Pass::Exact);
+}
+
+/// The same promise of the faster pass ([`Pass::Fast`]).
+#[test]
+fn fast_cut_ground_stays_within_its_error_of_the_globe() {
+    holds_to_the_globe(Pass::Fast);
+}
+
+fn holds_to_the_globe(pass: Pass) {
     // A source that declares how finely it is sampled, which is what makes
     // the cut read a closing grid and simplify it at all; without a
     // declaration the grid is taken whole and nothing here is exercised.
     let source = HeightfieldSource {
         tile_steps: tuile_core::tile_steps::TileSteps::new(76, Vec::new(), Some(0.5))
             .expect("a declaration"),
+        simplify: Simplification {
+            pass,
+            ..Simplification::default()
+        },
         ..HeightfieldSource::new(Flat, 18)
     };
     let mut over = Vec::new();
