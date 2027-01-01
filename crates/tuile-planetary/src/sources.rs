@@ -165,6 +165,10 @@ impl TerrainSource for Held<dyn TerrainSource> {
     fn vertices_per_side(&self, coord: tuile_terrain::TileCoord) -> Option<usize> {
         self.0.vertices_per_side(coord)
     }
+
+    fn credits_for(&self, drawn: &[tuile_terrain::TileCoord]) -> Vec<Arc<str>> {
+        self.0.credits_for(drawn)
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]

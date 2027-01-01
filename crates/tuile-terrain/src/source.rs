@@ -187,6 +187,12 @@ impl<T: TerrainSource> TerrainSource for CachedTerrain<T> {
         self.store.holds(&self.key(coord))
     }
 
+    /// The source's own: a store in front of it changes where the bytes
+    /// come from, never who the relief belongs to.
+    fn credits_for(&self, drawn: &[TileCoord]) -> Vec<std::sync::Arc<str>> {
+        self.inner.credits_for(drawn)
+    }
+
     fn stored(&self, out: &mut tuile_core::budget::ByLevel) -> bool {
         self.store.stored(&format!("mesh/{}", self.namespace), out)
     }

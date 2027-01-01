@@ -241,9 +241,12 @@ async fn surveyed(
             }
         }
     }
-    if laid.is_empty() {
-        return (layer, ground);
-    }
+    // Laid even with no survey at all, where it is `ground` served through
+    // one more pointer: it is what reads the relief's own credit off its
+    // `layer.json` and says, each frame, who the tiles on screen belong to
+    // (`Surveyed::credits_for`). Returning the bare ground here dropped the
+    // world's credit for every session that lays no survey — which is most
+    // of them.
     let stacked = Surveyed::new(ground, layer, laid);
     (stacked.layer().clone(), Arc::new(stacked))
 }

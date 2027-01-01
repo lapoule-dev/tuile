@@ -53,9 +53,22 @@ impl Survey {
     }
 }
 
+/// Who a `layer.json` credits, where it states anybody: a blank
+/// `attribution` is no credit, which is how the standard's own documents
+/// spell "none".
+fn credit_of(layer: &LayerJson) -> Option<Arc<str>> {
+    layer
+        .attribution
+        .as_deref()
+        .map(str::trim)
+        .filter(|credit| !credit.is_empty())
+        .map(Arc::from)
+}
+
 /// Surveys over the world's relief: see the module.
 pub struct Surveyed {
     world: Arc<dyn TerrainSource>,
+    world_credit: Option<Arc<str>>,
     surveys: Vec<Survey>,
     layer: LayerJson,
 }
@@ -63,11 +76,15 @@ pub struct Surveyed {
 impl Surveyed {
     /// `surveys`, the first that holds a tile serving it, over `world`
     /// whose `layer.json` is `world_layer`.
+    ///
+    /// Who each credits is read off its own `layer.json`, so nothing here
+    /// has to be told: see [`credit_of`] and [`Surveyed::credits_for`].
     pub fn new(
         world: Arc<dyn TerrainSource>,
         world_layer: LayerJson,
         surveys: Vec<Survey>,
     ) -> Self {
+        let world_credit = credit_of(&world_layer);
         let mut layer = world_layer;
         for survey in &surveys {
             let levels = survey.layer.available.len();
@@ -81,6 +98,7 @@ impl Surveyed {
         }
         Self {
             world,
+            world_credit,
             surveys,
             layer,
         }
@@ -137,6 +155,43 @@ impl TerrainSource for Surveyed {
             .filter(|s| s.has(coord))
             .find_map(|s| s.source.vertices_per_side(coord))
             .or_else(|| self.world.vertices_per_side(coord))
+    }
+
+    /// The world's credit where any drawn tile is the world's, then each
+    /// survey that holds one, in the order they are laid.
+    ///
+    /// By the same rule `fetch_tile` serves by — the first survey whose
+    /// `layer.json` holds the tile — so what is credited is what answered,
+    /// not what was chosen. A survey chosen whose footprint the camera has
+    /// left holds none of the drawn tiles and is not credited; the world
+    /// under it is, because it is what is being drawn there.
+    ///
+    /// The answer's order does not depend on `drawn`'s, which arrives as a
+    /// set: the world first, then the surveys as they are laid.
+    fn credits_for(&self, drawn: &[TileCoord]) -> Vec<Arc<str>> {
+        let mut laid: Vec<bool> = vec![false; self.surveys.len()];
+        let mut world = false;
+        for &coord in drawn {
+            match self.surveys.iter().position(|s| s.has(coord)) {
+                Some(at) => laid[at] = true,
+                None => world = true,
+            }
+        }
+        let mut credits: Vec<Arc<str>> = Vec::new();
+        let mut add = |credit: &Option<Arc<str>>| {
+            if let Some(credit) = credit {
+                if !credits.iter().any(|said| said == credit) {
+                    credits.push(Arc::clone(credit));
+                }
+            }
+        };
+        if world {
+            add(&self.world_credit);
+        }
+        for (_, survey) in self.surveys.iter().enumerate().filter(|(at, _)| laid[*at]) {
+            add(&credit_of(&survey.layer));
+        }
+        credits
     }
 }
 

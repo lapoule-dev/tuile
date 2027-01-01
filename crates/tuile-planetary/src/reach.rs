@@ -392,6 +392,14 @@ impl TerrainSource for DeferredTerrain {
     fn vertices_per_side(&self, coord: TileCoord) -> Option<usize> {
         self.held()?.vertices_per_side(coord)
     }
+
+    /// The source's once it is resolved, and nothing before: a relief not
+    /// yet reached is drawing nothing, so it is owed no line.
+    fn credits_for(&self, drawn: &[TileCoord]) -> Vec<std::sync::Arc<str>> {
+        self.held()
+            .map(|source| source.credits_for(drawn))
+            .unwrap_or_default()
+    }
 }
 
 /// The host's imagery `asset`, resolved when it can be, on the tiling
