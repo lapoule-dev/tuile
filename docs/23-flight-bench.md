@@ -5,10 +5,34 @@ every frame it draws, and finds every anomaly in every frame. Runs are kept by
 scenario and by engine version, so the same path can be compared from one version
 to the next.
 
-| Part | Status |
+**The bench runs.** `tuile-bench scenario | corridor | point | serve` and
+`tuile-bench-run run | check` are on `main`, with a scenario committed at
+`crates/tuile-bench/scenarios/pyrenees-low.toml`. What is still missing is
+named lot by lot in §7, which is the table to read; the summary below is only
+its shape.
+
+| Lot | State |
 |---|---|
-| Waypoints at a height above the ground (`agl=`) | **In review** (#494) |
-| Everything else in this document | **Specified here**, not started |
+| L0, L1a, L1b, L2, L3 | on `main` — budget and fetcher topics, pace and sampling by instant, headless capture, waypoints above the ground (#494, #496, #503, #515) |
+| L4 | written (#559): every drawn frame encoded while it is drawn, written as `/video` |
+| L6 | #517 (corridor format, shaped server), #558 (the bake) |
+| L7 | composer on `main` (#509, #514); flight topics #541 |
+| L8a, L9 | written: `tuile-bench-run check` and `run` — one finished `session.mcap` with its manifest, checked before it is stored |
+| L10, L11 | launching and the job's image written; federated identity and the CI workflow are not — a run is started by hand |
+| L12, L13 | #592 (worker and page), #614 and #542 (the lab); both wait on L8 for real anomalies |
+| L0x, L5 | not written — `/budget/exchanges`, and the aux targets that give `/aux/ids` |
+
+Until L5 writes `/aux/ids`, a real run's hole rows are left **unevaluated**
+rather than green: the checker says so in `validity.unevaluated`, and a summary
+that reports no holes has not yet looked for them.
+
+**A flight over a survey needs no change to the bench.** A corridor archive
+knows exactly two roles, `Terrain` and `Imagery`
+(`crates/tuile-raster-bake/src/corridor.rs`), and a scenario names a *corridor*,
+not a source (`corridor = "pyrenees-central"`). So flying LiDAR means baking a
+corridor from that survey and pointing a scenario at it — the bench neither
+knows nor cares which service the heights came from.
+
 
 Every field of the data contract below is marked **exists today** (with its file
 and line) or **to be written** (with the lot that writes it, §7). A lot codes to
