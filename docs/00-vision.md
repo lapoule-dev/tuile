@@ -10,13 +10,15 @@ exists:
 
 | Target | How it draws |
 |---|---|
-| **Browser** | the core in wasm in a Web Worker, decoding in worker threads; the same wgpu renderer on WebGPU or WebGL2, or a JavaScript scene library on the page |
+| **Browser** | the core in wasm in a Web Worker, decoding in worker threads; the same wgpu renderer on WebGPU or WebGL2 (a JavaScript scene library on the page is planned) |
 | **Desktop** | the native viewer (wgpu: Metal, Vulkan, DX12) |
 | **Mobile** | the same viewer embedded in a phone app, with budgets, threading and lifecycle sized for it |
 | **A host's renderer** | the same renderer drawing on a device, queue and targets the host owns (a game engine's render graph), sharing its depth |
 | **Headset** | two converged eyes from one scene: stereo frames, spatial video (MV-HEVC), and later live headset rendering |
 | **Film** | frame-exact offline rendering of a camera path, on a laptop or a farm of GPUs |
-| **Server** | the same geometry served to others: streaming over the wire, or static, cacheable 3D Tiles over HTTP |
+| **Server** | the same geometry served to others: streaming over the wire, or static, cacheable 3D Tiles over HTTP (planned: not built) |
+
+This table is the target, not an inventory: `03-roadmap.md` says what is built.
 
 **None of these is the product; the foundation is.** A film is one render mode
 among the others, not a specialisation. Interactive, film, headset and mobile
@@ -49,23 +51,25 @@ compiled for every target, and owned by no renderer.
 
 1. **A render-agnostic, I/O-agnostic core.** `tuile-core` holds the 3D Tiles
    and globe logic (parsing, screen-space-error traversal, scheduling, memory
-   cache) and depends on no GPU API, runtime or network stack. Fetching,
-   storing and drawing plug in through traits (`TileFetcher`,
-   `PrepareRenderResources`, `GeometryStream`). It compiles to
-   `wasm32-unknown-unknown` on every change.
+   cache) and depends on no GPU API, runtime or network stack. Fetching and
+   storing plug in through traits (`TileFetcher`, `ContentStore`, `TileTree`,
+   `TileLoader`), and drawing through the streaming protocol
+   (`GeometryStream`). That it compiles to `wasm32-unknown-unknown` is checked
+   on every pull request.
 2. **A logical geometry server.** Streaming is a core trait (`GeometryStream`),
-   not a networking matter. It has three bindings: in-process and decoded (the
-   viewers, the film renderer), over a WebSocket with glb on the wire (remote
-   hosts), and static HTTP pull (CDN interop and existing clients). The
+   not a networking matter. Three bindings exist: in-process and decoded (the
+   native viewers, the film renderer), a worker's messages (the browser), and
+   static HTTP pull (reading static files over HTTP). A fourth, over a
+   WebSocket with glb on the wire (remote hosts), is planned and not built. The
    geometry server owns the graphics budget and runs where that budget's inputs
    are: locally on interactive devices (desktop, phone, headset, browser), and
-   in a server session for a consumer that declares its budget (a render node,
-   a farm) — decided on 2026-10-19.
+   in a server session (planned) for a consumer that declares its budget (a
+   render node, a farm) — decided on 2026-10-19.
 3. **One renderer family.** wgpu is the reference backend, native and WebGPU.
    A host with its own wgpu renderer (a game engine) hands tuile its device,
    queue and targets, and tuile records its pass there. Other hosts
-   (OpenUSD/Hydra, platform scene graphs) get a specialised façade over the
-   geometry server. There is no generic FFI.
+   (OpenUSD/Hydra, and later platform scene graphs) get a specialised façade
+   over the geometry server. There is no generic FFI.
 4. **Precision by construction.** All geospatial arithmetic stays in f64 until
    the switch to a local frame. Raw Earth-centred coordinates never reach f32.
 5. **Embedded-first resource discipline.** Every cache, pool and queue is
@@ -99,16 +103,20 @@ compiled for every target, and owned by no renderer.
    - inside a host's own renderer (a game engine);
    - mobile;
    - stereo and spatial video;
-   - offline film (`tuile-film-*`).
+   - offline film (`tuile-film-*`);
+   - a terminal (`tuile-terminal`).
 4. **A physically grounded look shared by every mode**:
    - an atmosphere and sky that follow the time and the place (`tuile-atmosphere`);
    - radiometric calibration of imagery (`tuile-radiometry`);
    - per-frame light.
 5. **Serving** (`tuile-tile-server`, `tuile-pack-*`): the geometry server's
    network middleware, a tile store of PMTiles archives, and static 3D Tiles
-   over cacheable HTTP. Deployable as a native binary or at the edge.
+   over cacheable HTTP. Deployable as a native binary or at the edge. Built so
+   far: the tile store, the read API over it and a dataset catalogue
+   (`tuile-datasets`, `tuile-server`); neither the network middleware nor the
+   static 3D Tiles server.
 6. **Bridges to other ecosystems**, as consumers of the geometry server like
-   any other: OpenUSD export and Hydra (`tuile-usd`, `tuile-hydra`), later
+   any other: an OpenUSD stage and Hydra (`tuile-usd`, `tuile-hydra`), later
    platform-native façades.
 
 ## Non-goals (for now)
@@ -118,10 +126,11 @@ compiled for every target, and owned by no renderer.
   one exception: terrain from a heightfield (a grid or a function), which
   `tuile-terrain` encodes as quantized-mesh.
   Caching, re-packing and calibrating existing tiles are in scope.
+  The code now goes further than this exception: `tuile-raster-bake` bakes
+  GeoTIFF rasters, offline, into quantized-mesh terrain and imagery archives.
 - **No gRPC as the sole interface.** Static mode is HTTP GET (CDN-cacheable)
-  and streaming is a WebSocket. Connect RPC is the chosen path for a control
+  and streaming is to be a WebSocket (planned). Connect RPC is the chosen path for a control
   plane.
-- **No pnts point clouds** yet. They are a natural extension.
 - **No mode-specific fork of the engine.** A render mode that needs its own
   traversal, cache or shading is a design error to fix in the shared layers.
 
@@ -152,6 +161,6 @@ compiled for every target, and owned by no renderer.
 3. **A product** that needs the same scene interactive in its app, as a film
    for sharing, and in a headset, from one engine and one look.
 4. **Someone with a tileset** who wants to serve it cleanly: `tuile serve
-   ./my-tileset/` and that's it.
+   ./my-tileset/` and that's it (the target; no such command exists today).
 5. **A host ecosystem** (OpenUSD, platform scene graphs) that wants the
    geometry streamed in and drawn its own way.
