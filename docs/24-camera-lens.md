@@ -282,8 +282,13 @@ pull request that lands this, from `budget-sim`, not here.
 
 ```rust
 // tuile-camera — photographic
-pub enum LensProjection { Rectilinear, Fisheye { mapping: Fisheye, half_angle_rad: f64 } }
+pub enum LensProjection {
+    Rectilinear,
+    Fisheye { mapping: Fisheye, half_angle_rad: f64, circle: ImageCircle },
+}
 pub enum Fisheye { Equidistant, Equisolid, Stereographic, Orthographic }
+/// Where the image circle meets the frame: the two shapes a fisheye is made in.
+pub enum ImageCircle { Inscribed, Diagonal }
 
 // tuile-core — what culling and selection consume
 pub enum Projection {
@@ -293,6 +298,33 @@ pub enum Projection {
     Radial { half_angle_rad: f64, focal_px_per_rad: f64 },
 }
 ```
+
+**The mapping is named the way a lens names it**, and it is not a number to
+turn up. There are four, and a person picks one for what it keeps:
+
+| mapping | `r(θ)` | keeps | reaches |
+|---|---|---|---|
+| equidistant | `f · θ` | angle per pixel | 360° |
+| equisolid | `2f · sin(θ/2)` | solid angle per pixel (equal area) | 360° |
+| stereographic | `2f · tan(θ/2)` | angles between lines (conformal) | < 360° |
+| orthographic | `f · sin θ` | the sphere seen from infinity | 180°, and no further |
+
+The rectilinear mapping `r = f · tan θ` is the absent fifth, and the reason
+this section exists: `tan(π/2)` is not a number. That is not a numerical
+accident to be clamped around — it is what a plane *is*, and it is why no
+amount of widening the existing path reaches a fisheye.
+
+**`ImageCircle` is the other declaration, and it is not a crop.** `Inscribed`
+is a *circular* fisheye: the image circle sits inside the frame's shorter
+side, the whole field is in the picture, and the frame's corners are outside
+the lens's image. `Diagonal` is a *diagonal* (full-frame) fisheye: the circle
+sits on the frame's diagonal, the frame is filled corner to corner, and the
+stated field is reached only at the corners.
+
+What lies outside the image circle is **not ground that went missing**. The
+rule in `CLAUDE.md` is about ground, and every direction *inside* the circle
+is inside the cone, so it is selected, so it is drawn. A person who wants no
+blank frame at all asks for `Diagonal`, and there is none.
 
 Beyond a 180° field a rectilinear projection does not exist, and a frustum of
 four side planes cannot bound a field wider than 180° at all: the planes pass
@@ -349,24 +381,64 @@ This removes, rather than adds, the machinery a fisheye would otherwise need:
 no `cos_corner` floor (there is no corner — the field is radial), and no
 straddling case (a distance is never negative).
 
-The scale is in **pixels per radian**, and it is the *radial* scale, which is
-the larger of the two the camera computes:
+The scale is in **pixels per radian**, and it is the largest scale the image
+has anywhere — the larger of the two the mapping stretches by, maximised over
+the field. A radial mapping stretches the image in two directions that
+differ: *radially* (`dr/dθ`) and *tangentially* (`r/sin θ`, the azimuthal arc
+an angle subtends).
 
 ```
-equidistant     r = f θ          radial f              tangential f·sinθ/θ ≤ f
-equisolid       r = 2f sin(θ/2)  radial f·cos(θ/2)     tangential ≤ f
-stereographic   r = 2f tan(θ/2)  radial f/cos²(θ/2)    tangential f/cos²(θ/2) ≥ …
-orthographic    r = f sin θ      radial f·cos θ        tangential ≤ f
+                 r(θ)           radial dr/dθ      tangential r/sinθ   largest over [0,θmax]
+equidistant      f θ            f                 f·θ/sinθ            θ/sinθ       at the rim
+equisolid        2f sin(θ/2)    f·cos(θ/2)        f/cos(θ/2)          1/cos(θ/2)   at the rim
+stereographic    2f tan(θ/2)    f/cos²(θ/2)       f/cos²(θ/2)         1/cos²(θ/2)  at the rim
+orthographic     f sin θ        f·cos θ           f                   1            flat
 ```
+
+Stereographic's two agree because it is conformal; that is what conformal
+means, and it is the check that the column is right.
+
+> **Corrected, 2027-01-01.** This table previously gave the tangential scale
+> of the equidistant and the equisolid mappings as `f·sinθ/θ ≤ f` and `≤ f`,
+> which are the reciprocals. The rim of a fisheye is *magnified*
+> tangentially, not reduced, and the law's own stated intent — the largest
+> scale over the field, so no part of the frame is under-refined — needs the
+> larger of the two. The radial column was right. Measured in
+> `tuile_camera::optics`'s tests.
+
+**At the centre all four scales are exactly `f`**, which is what makes `f`
+the reference the price is stated against. With the image circle fixed by
+`ImageCircle`, `f` follows from the half angle and the viewport — `f =
+radius_px / (r(θmax)/f)` — and nothing else is declared.
+
+### The cap, and why there is one
 
 Taking the largest scale over the field makes the error an upper bound on
 what the image shows anywhere, so no part of the frame is under-refined — the
-same reasoning `ViewState::from_fov` already uses when it takes the sharper of
-a headset eye's two axes. With the image circle fixed to the frame's height,
-`f` follows from the half angle and the viewport, and nothing else is
-declared.
+same reasoning `ViewState::from_fov` already uses when it takes the sharper
+of a headset eye's two axes. Applied without a bound it is ruinous, and in
+two ways that the table above makes plain:
 
-### What a fisheye costs
+* `θ/sin θ` and `1/cos(θ/2)` **diverge** as the field approaches 360°. There
+  is no finite price at all.
+* `1/cos²(θ/2)` at a 340° stereographic field is **131**. Pricing every tile
+  at the rim's scale refines the middle of the frame — where most of the
+  picture is — for detail only the rim could ever show.
+
+So:
+
+```
+L-9:   focal_px_per_rad = f · min(largest stretch over the field, RADIAL_STRETCH_MAX)
+       RADIAL_STRETCH_MAX = 4
+```
+
+Two levels, capped at four for the same reason `BLUR_RELIEF_MAX` is (L-7):
+past two levels the estimate is no longer worth what it gives away. What it
+gives away here is the rim of a very wide field, **under-refined rather than
+absent** — the cone still selects it (L-8), so it is coarser ground and never
+no ground.
+
+### What a fisheye costs the selection
 
 It is the one of the three that costs, and it costs a great deal, because the
 field is the cost. A 180° fisheye from any altitude holds the whole visible
@@ -374,7 +446,106 @@ hemisphere, horizon included, where a 35° lens holds a patch. L-3 does not
 rescue it: L-3 compares two rectilinear fields at the same screen-space
 error, and a radial focal in pixels per radian is not a rectilinear focal —
 the count grows with the solid angle the frame covers, which is the whole
-point of the lens. The figures belong in the pull request, measured.
+point of the lens.
+
+It is bounded, and by the same expression L-3 bounds a rectilinear view with.
+With the image circle inscribed, the radial scale is `radius_px / θmax`, so
+the image holds at most `2 · (px/E) · (1 + CULL_MARGIN) + 2` tiles across —
+a function of the viewport and the error alone, with no lens in it. The
+measured counts rise with the field and stay under it.
+
+### How a renderer draws it — not a law, a recorded decision
+
+`§6` says the pixels are a renderer's business, and they are: a renderer that
+draws neither a blur nor a curve still selects correctly under both, which is
+what makes the laws above testable on their own. But the choice has been made
+once and badly before, so it is recorded here rather than rediscovered.
+
+**The cheap route is a trap.** Projecting vertices nonlinearly in the vertex
+stage — computing `θ` per vertex and placing the clip position at `r(θ)` —
+costs nothing and is wrong, because rasterisation interpolates *linearly
+between vertices*. A straight edge that should bow in the image stays a
+straight segment on screen, and the error is the sagitta of the arc, which is
+quadratic in the edge's angular length. The ground's grids are fine enough to
+hide it. Nothing else is: the backdrop shell is a handful of triangles, the
+sky is a full-screen triangle with no interior vertices at all, a 3D Tiles
+b3dm building is a box, and a splat is a quad. Those are precisely the
+surfaces a person looks at. It also fails outright where `θ` passes the
+mapping's limit inside a single triangle — a triangle spanning the eye has
+vertices whose image radii are on opposite sides of the rim — and it cannot
+clip, because there is no plane to clip against.
+
+**The route taken is cube faces and one remap.** Render the scene into six
+ordinary 90° frustums — the existing draw loop, the existing pipelines, the
+existing depth buffer, per face — then one full-screen pass that, for each
+output pixel, reads its radius `ρ` in the image circle, inverts the mapping
+to `θ = r⁻¹(ρ · r(θmax))`, builds the direction, and samples the face that
+direction lands on. It is **exact for any geometry**, because the curvature
+is applied per *pixel* and not per vertex, and it is indifferent to how
+finely anything is tessellated.
+
+The faces are a drawing device and nothing else. **Selection is not done per
+face**: one radial view, one cone, one traversal. Six face views would be six
+frustum culls per tile instead of one cone test, and — worse — six *different
+forward axes*, so the depth each face prices by would differ across a seam
+and the chosen level would step there, visibly, in a straight line down the
+picture. L-9 exists precisely to remove that: priced by distance, the level
+changes in rings about the eye and a seam is not a place.
+
+**How many faces, and what they cost.** A 90° frustum's inscribed cone is
+45°, so:
+
+| half angle `θmax` | faces |
+|---|---|
+| ≤ 45° (a 90° field) | 1 |
+| ≤ 90° (a 180° field) | 5 — the back face holds nothing |
+| > 90° | 6 |
+
+A face must be rendered finely enough that the remap never magnifies: a face
+of `N × N` resolves `N/2` pixels per radian at its own centre, which is its
+worst place, so `N = 2 · focal_px_per_rad` suffices everywhere. That gives
+the counter-intuitive shape of the cost, which is worth stating because it
+reads the other way round:
+
+| field, on a 1440 × 900 window, circle inscribed | faces | face side | shaded pixels vs the window |
+|---|---|---|---|
+| 90° | 1 | 1146 | ≈ 1.0 × |
+| 180° | 5 | 576 | ≈ 1.3 × |
+| 360° | 6 | 286 | ≈ 0.4 × |
+
+**The pixel cost peaks near 180° at about 1.3× and falls as the field
+widens**, because a wider field crams more world into the same disc and
+therefore needs less resolution per face. What does *not* fall is the number
+of passes: six pass encodings, six sets of uniforms, six depth clears. That,
+and not the pixels, is what a frame rate feels.
+
+**The seams.** A seam between two faces is a seam in *sampling*, never a gap
+in coverage: the six faces tile the sphere exactly, with no direction
+belonging to none of them, so every pixel inside the image circle reads from
+exactly one face and no pixel reads from nothing. A face that is not ready is
+not a hole either — the faces are rendered from one selection, with one set
+of resident tiles, so a face cannot be "behind" another. What a seam can show
+is a one-texel discontinuity in filtering, which is handled by clamping the
+sample to the face's interior and reading the adjacent face's edge texel for
+the other side.
+
+### What a fisheye still cannot do
+
+* **It does not cast.** `ViewState::casting` sweeps six planes toward the sun
+  to pick up the relief that shades what the frame shows; a cone has no
+  planes and no far bound, and a box holding "what stands between this ground
+  and the sun" is not a shape a field of up to 360° has. A radial view keeps
+  its own cone and casts nothing extra, exactly as a view whose sun is below
+  the horizon does. The cost is a shadow from a caster *outside* the image;
+  what is in the image is selected by the cone and still shades. No ground
+  goes missing for it.
+* **It does not compose with an aperture** (§6, unchanged): L-5 is written
+  for a rectilinear focal.
+* **It is not off-centre.** The mapping stays on the forward axis; a shifted
+  fisheye is not a thing lenses do.
+* **It does not replace a rectilinear lens near the axis** — it very nearly
+  *is* one, which is the test that the scale is right, and a reason to say
+  plainly that a narrow fisheye buys a person nothing but a name.
 
 ## 5. Where a lens is said, and changed
 
