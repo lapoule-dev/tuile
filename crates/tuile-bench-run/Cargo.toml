@@ -14,6 +14,13 @@ autotests = false
 [lints]
 workspace = true
 
+[features]
+# rav1e's own assembly in the software encoder. On a machine whose card's
+# encoder is not bound yet (Linux, lot L10) the capture goes through rav1e,
+# and without this it is what fills the readback buffer and makes a run
+# invalid. Off by default: it is no longer Rust alone.
+asm = ["tuile-film-native/asm"]
+
 # A tool, never linked by a renderer and by nothing else: it joins the viewer
 # to the film's encoders, so that neither depends on the other, and keeps
 # both out of `tuile-bench`'s test binaries.

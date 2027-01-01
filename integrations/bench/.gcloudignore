@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# What the bench image's build does NOT need, so that `gcloud builds submit`
+# uploads a source tree and not a workstation's history:
+#
+#   gcloud builds submit --ignore-file=integrations/bench/.gcloudignore …
+.git/
+.github/
+target/
+references/
+videos/
+reports/
+research_notes/
+lab/
+node_modules/
+**/node_modules/
+**/dist/
+*.mp4
+*.mcap

@@ -31,6 +31,13 @@ test = false
 name = "tuile-migrate-packs"
 path = "src/bin/tuile-migrate-packs.rs"
 
+# The flight bench's job side: it stages a scenario and a corridor, runs
+# `tuile-bench-run` and stores the session it made (docs/23-flight-bench.md).
+# Its unit tests run, so no `test = false`.
+[[bin]]
+name = "tuile-bench-job"
+path = "src/bin/tuile-bench-job.rs"
+
 [dependencies]
 # One client for every byte a job moves, and one we did not write.
 #
