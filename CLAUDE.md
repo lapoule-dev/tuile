@@ -163,7 +163,10 @@ run has exited green in ninety seconds having executed no step at all.
   draws or the budget runs them on demand, before it is marked ready, and links
   the runs in the pull request: `gh workflow run gpu-tests.yml --ref <branch>`,
   `gh workflow run budget-sim.yml --ref <branch>`, and for the slow tests that
-  do not render `gh workflow run slow-tests.yml --ref <branch>`.
+  do not render `gh workflow run slow-tests.yml --ref <branch>`. A branch that
+  changes what decoding a tile costs asks the same way, with
+  `gh workflow run gltf-bench.yml --ref <branch>`, and that run measures the
+  branch against what it left `main` at, on one runner.
 - `scripts/test-on-builder.sh` gives a look at a change from a remote machine.
   Nothing it prints stands in for the checks.
 
