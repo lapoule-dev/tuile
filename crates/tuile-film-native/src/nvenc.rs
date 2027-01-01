@@ -409,7 +409,8 @@ fn read(out: Out, output: &mut nvidia_video_codec_sdk::Bitstream<'_>) -> Result<
 
 /// A live film's H.264 by NVENC ([`LiveBackend`]): [`encode`] on a thread
 /// of its own, fed a picture at a time. No B-frames, no lookahead, a constant
-/// quantiser, an IDR on each picture asked to be a key frame and on no other.
+/// quantiser, an IDR on each picture asked to be a key frame (and on the
+/// session's own period, which is the same `gop`).
 ///
 /// The encoder holds the last few pictures it was handed, so a picture's
 /// packet comes a few pictures later, in the order they went in.
