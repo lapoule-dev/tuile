@@ -286,6 +286,26 @@ struct VsOut {
 const GROUND_PERIOD_M: f32 = 4096.0;
 const GROUND_LATTICE_M: f32 = 4.0;
 
+/// How far `p` — a point in render space — stands over the body, metres:
+/// the air's own sphere, which osculates the ellipsoid under the eye, so a
+/// length from its centre less its radius is a geodetic height
+/// (`tuile_atmosphere::AerialPerspective`).
+///
+/// One function for both stages on purpose. The vertex stage takes it at
+/// the ground the mesh states and the fragment stage at the surface
+/// actually drawn; their difference is the departure of one from the other
+/// (`DIAGNOSTIC_DEPARTURE`), and a difference of two heights over two
+/// different spheres would be the spheres and not the surfaces.
+fn height_over_body(p: vec3f) -> f32 {
+    if (atmosphere.shape.w != 0.0) {
+        // Over the physical atmosphere's sphere: its centre from the eye,
+        // and the eye from the origin.
+        let centre = atmosphere.centre.xyz + atmosphere.eye.xyz;
+        return length(p - centre) - atmosphere.centre.w;
+    }
+    return length(p - view.air.earth.xyz) - view.air.earth.w;
+}
+
 /// The lattice point the tile's model is placed against, modulo
 /// `GROUND_PERIOD_M` (`prepare::ground_anchor`, in the fine row's `w`).
 fn ground_anchor() -> vec3f {
@@ -312,14 +332,7 @@ fn vs_main(in: VsIn) -> VsOut {
     // vertex there. Two tiles sharing a pin have it at the same place: they
     // read the same ground.
     let ground = (tile.model * vec4f(in.position, 1.0)).xyz + tile.fine.xyz;
-    if (atmosphere.shape.w != 0.0) {
-        // Over the physical atmosphere's sphere: its centre from the eye,
-        // and the eye from the origin.
-        let centre = atmosphere.centre.xyz + atmosphere.eye.xyz;
-        out.height = length(ground - centre) - atmosphere.centre.w;
-    } else {
-        out.height = length(ground - view.air.earth.xyz) - view.air.earth.w;
-    }
+    out.height = height_over_body(ground);
     return out;
 }
 
@@ -669,6 +682,49 @@ const DIAGNOSTIC_SEA: f32 = 7.0;
 // shadow that is not there, or one that should not be.
 const DIAGNOSTIC_SHADOW: f32 = 8.0;
 
+// How far the surface actually drawn stands from the ground its own mesh
+// states, signed, in metres: the flat facet against the curve its vertices
+// sit on. Blue-to-white where the facet hangs **under** that ground —
+// what a chord does on a curved body, and what takes a band of sky out
+// from under the limb, which is nearly everywhere a cut facet is wide —
+// and yellow-to-red where it stands over it, which is the stitch sliding
+// an edge vertex onto a neighbour's line, and saddles. Grey is a facet on
+// the ground within what f32 can resolve there.
+//
+// It is the instrument for the cut (`tuile_simplify`) and for nothing
+// else: over a mesh at the grid's own resolution it is grey everywhere.
+// Descend and the departure fades as finer tiles land; climb and it
+// returns — the bound is the tile's own error and the tile is the
+// camera's, so the view shows the eye choosing the bound.
+//
+// The other half of a cut's departure — the bulge of a facet laid as a
+// supporting plane, standing over the body — is not here: it would have to
+// be measured against the body, and the mesh does not carry how far its
+// vertices were lifted off it. See `scene_light::VIEW_DEPARTURE`.
+const DIAGNOSTIC_DEPARTURE: f32 = 9.0;
+
+// The departure view's floor, metres: under it a facet is called on the
+// ground. Not taste — f32 resolves a length of 6 378 km to about three
+// quarters of a metre, and this difference is two of them.
+// `scene_light::DEPARTURE_FLOOR_M`.
+const DEPARTURE_FLOOR_M: f32 = 3.0;
+// How many decades of metres the ramp spans above the floor, so the legend
+// and the picture cannot disagree. `scene_light::DEPARTURE_DECADES`.
+const DEPARTURE_DECADES: f32 = 4.0;
+
+// The departure view's colour for `metres`, negative under the ground the
+// mesh states. A decade of metres is a fixed share of the ramp: the
+// quantity runs from centimetres inside a tile of a street to kilometres
+// inside the root's facets, and no linear ramp reads at both ends.
+fn departure_colour(metres: f32) -> vec3f {
+    let m = abs(metres);
+    if (m < DEPARTURE_FLOOR_M) { return vec3f(0.42); }
+    let decades = log(m / DEPARTURE_FLOOR_M) / log(10.0);
+    let t = clamp(decades / DEPARTURE_DECADES, 0.0, 1.0);
+    if (metres < 0.0) { return mix(vec3f(0.62, 0.93, 1.0), vec3f(0.04, 0.09, 0.85), t); }
+    return mix(vec3f(1.0, 0.94, 0.55), vec3f(0.85, 0.04, 0.04), t);
+}
+
 // A photograph draped as imagery, shaded rather than lit a second time,
 // where a look states it (`tuile_atmosphere::PhotoShade`, read from
 // `sun_map.photo*`): its own picture under a reference light — the sky and
@@ -926,6 +982,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     }
     if (mode == DIAGNOSTIC_CAP) {
         let c = cap_colour(material.levels.x, capped);
+        return vec4f(tile_marks(c, in.uv, role, lambert, uv_d), first);
+    }
+    // The departure of the surface drawn from the ground the mesh states:
+    // `in.world` is on the flat facet, `in.height` is the curve its
+    // vertices sit on, blended across it. Over a mesh at the grid's own
+    // resolution the two agree and the ground comes out grey.
+    if (mode == DIAGNOSTIC_DEPARTURE) {
+        let departure = height_over_body(in.world) - in.height;
+        let c = departure_colour(departure);
         return vec4f(tile_marks(c, in.uv, role, lambert, uv_d), first);
     }
     if (mode == DIAGNOSTIC_SEA) {
