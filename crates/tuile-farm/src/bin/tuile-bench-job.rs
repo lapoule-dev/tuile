@@ -217,11 +217,13 @@ async fn stage(
         return Err(format!("{prefix} holds nothing in the store"));
     }
     for entry in &entries {
+        // A corridor and a scenario are flat directories (§3.2): a key below
+        // one is not staged as if it belonged beside its siblings.
         let name = entry
             .key
-            .rsplit('/')
-            .next()
-            .ok_or_else(|| format!("{}: no file name", entry.key))?;
+            .strip_prefix(&format!("{prefix}/"))
+            .filter(|name| !name.is_empty() && !name.contains('/'))
+            .ok_or_else(|| format!("{} is not a file of {prefix}", entry.key))?;
         let bytes = store
             .get(&entry.key, &dir.join(name))
             .await
