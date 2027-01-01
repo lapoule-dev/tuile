@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+name: bench-run
+description: One family's flight-bench run, or the statement that it has none
+inputs:
+  family:
+    description: terrain, lidar or film
+    required: true
+  state:
+    description: what the plan job found (run, none, blocked)
+    required: true
+outputs:
+  run:
+    description: the key of the session the run stored
+    value: ${{ steps.run.outputs.run }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+    # A federated identity: a token for this job, and no key anywhere.
+    - if: inputs.state == 'run'
+      uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+      with:
+        workload_identity_provider: ${{ env.BENCH_WIF_PROVIDER }}
+        service_account: ${{ env.BENCH_CI_SERVICE_ACCOUNT }}
+    - if: inputs.state == 'run'
+      uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+    - if: inputs.state == 'run'
+      shell: bash
+      run: pip install --quiet mcap==1.7.0 lz4==4.4.5 zstandard==0.26.0
+    # No retry, here or in the job's definition: a retry is a second bill.
+    - id: run
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+      run: python3 scripts/bench-ci.py run "$FAMILY"
+    # Cancelling this workflow does not stop the machine that is flying.
+    - if: cancelled() && inputs.state == 'run'
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+      run: python3 scripts/bench-ci.py cancel "$FAMILY"

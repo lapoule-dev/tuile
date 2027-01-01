@@ -32,7 +32,7 @@ its shape.
 | L6 | #517 (corridor format, shaped server), #558 (the bake) |
 | L7 | composer on `main` (#509, #514); flight topics #541 |
 | L8a, L9 | written: `tuile-bench-run check` and `run` — one finished `session.mcap` with its manifest, checked before it is stored |
-| L10, L11 | launching and the job's image written; federated identity and the CI workflow are not — a run is started by hand |
+| L10, L11 | launching, the job's image and the CI workflow written (`.github/workflows/bench.yml`); the federated identity it uses is granted once by the owner (`scripts/bench-ci-identity.sh`) |
 | L12, L13 | #592 (worker and page), #614 and #542 (the lab); both wait on L8 for real anomalies |
 | L0x, L5 | not written — `/budget/exchanges`, and the aux targets that give `/aux/ids` |
 | The history server | written — one binary (`tuile-bench-history`) reading the store by ranges, and the page in Leptos (`tuile-bench-page`) it serves. Not deployed: §8.1 |
@@ -157,7 +157,7 @@ from the session's raw topics (§3.6).
 | Lifecycle topics | `tuile-budget` (records), `tuile-viewer` (tape sink), the fetchers (`/fetch/*`) | `BudgetObserver` (`crates/tuile-budget/src/observe.rs:167`), wired only in tests. `StepRecord` (`:93`), `FrameRecord` (`:134`), `BudgetEvent` (`:47`). Only `/budget/step` is on a tape, as aggregates (`crates/tuile-viewer/src/control/log.rs:153`). The planned topics are in `docs/explorations/graphics-budget-to-be-and-spec.md` (the MCAP session tape, §16). |
 | Corridor and shaped server | `tuile-bench` (bake); the runner (serve) | `tuile_terrain::Grid` and `HeightfieldSource` serve quantized-mesh terrain from a grid (`examples/heightfield-serve`). The viewer takes sources by address (`--terrain-url`, `--imagery-template`: `crates/tuile-viewer/src/start.rs:521`). |
 | Checker | `tuile-bench` | `tuile-record` diagnoses luma flicker and black ground (`crates/tuile-record/src/diagnose.rs`). `tuile_tape::scan::bare_ground` (`crates/tuile-tape/src/scan.rs:52`). |
-| Bucket, job, image build, CI launch | `integrations/bench/` | The job and its image are written, on the film's pattern (`docs/22-film-jobs.md`): `integrations/bench/Dockerfile`, `integrations/bench/cloudbuild.yaml`, and the job itself declared outside this repository, launched by `tuile-launch-job bench`, whose job side is `tuile-bench-job` (`crates/tuile-farm`). The launch from CI by federated identity is not written (L10). |
+| Bucket, job, image build, CI launch | `integrations/bench/` | The job and its image are written, on the film's pattern (`docs/22-film-jobs.md`): `integrations/bench/Dockerfile`, `integrations/bench/cloudbuild.yaml`, and the job itself declared outside this repository, launched by `tuile-launch-job bench`, whose job side is `tuile-bench-job` (`crates/tuile-farm`). CI launches it by federated identity from `.github/workflows/bench.yml` (L10). |
 | History server and comparison page | `crates/tuile-bench-history` (the binary), `crates/tuile-bench-page` (the page) | Written: the store read by ranges, the session's topics read chunk by chunk, the key and its refusals, the five figures with their medians and spreads, the strips, and the page in Leptos compiled to wasm. Not deployed (§8.1), and it does not serve the pictures yet (§7, L12). An Astro page under `integrations/bench/web` reads an earlier, four-segment key; it is not deployed and not extended, and it goes when this one covers what it covers. |
 | Notebooks | `lab/bench` (typed package, strict typing, `# %%` notebooks paired by role, as `lab/overzoom`); reads `session.mcap` only, with the `mcap` Python package | The package and its notebooks (#501). |
 
@@ -1285,7 +1285,7 @@ document holds it back.
 | L7 | `tuile-bench` crate; scenario composer, the flight as composed written into the tape (`/flight/*`) and copied into the session when it is flown | a synthetic ground: the path at `agl=300` stays at 300 m ± the follow tolerance; segments that do not join are refused | 6 | L3 | composer on `main` (#509, #514); flight topics #541 |
 | L8a–e | Checker, writing `/anomalies` and `tuile.bench.summary` into the session: lifecycle and `hole_missing`; `hole_coarse` and `hole_texture_late`; `flicker`; `texture_change`; `vertex_change` | each one: a synthetic session with one known hole, flicker or pop is found where it is, and a still one finds nothing | 5 × 5 | L0, L5 | L8a written: `tuile-bench-run check`, run by the runner before a run is stored (`crates/tuile-bench-run/src/check/`): `hole_missing` and `holes` from `/aux/ids` and `/camera`, `download_delay` from the waits, the summary, the completed manifest, `topics_dropped` judged; until L5 writes `/aux/ids`, a real run's hole rows are left unevaluated. L8b–e not written |
 | L9 | Runner beside the headless runner; `/server/requests` into the session; manifest; validity | a local directory store receives the layout of §3.2: one `session.mcap`, complete, carrying `tuile.bench.manifest` as its data section's last record; a session without it is listed as unfinished | 8 | L1b, L2, L4, L6 | written: `tuile-bench-run run` (`crates/tuile-bench-run/src/runner.rs`) stores one finished `session.mcap` with `/server/requests` and the manifest; `topics_dropped` is left in `validity.unevaluated` for the checker (L8); the pictures are `/video` (L4) |
-| L10 | Launch from CI: image built per commit, job run by federated identity | the launcher's assembled request for a commit; the batch API's dry run | 8 | L9 | launching is written: `tuile-launch-job bench` assembles the execution's environment (`crates/tuile-farm/src/launch/bench.rs`) and the image states the engine it was built from, so no launcher can claim another. Federated identity and the workflow that launches from CI are not written: a run is started by hand, by the farm's own identity |
+| L10 | Launch from CI: image built per commit, job run by federated identity | the launcher's assembled request for a commit; the batch API's dry run | 8 | L9 | launching is written: `tuile-launch-job bench` assembles the execution's environment (`crates/tuile-farm/src/launch/bench.rs`) and the image states the engine it was built from, so no launcher can claim another. CI: `.github/workflows/bench.yml` builds the commit's image and `scripts/bench-ci.py` launches a run a family on every push to `main`; `scripts/bench-ci-identity.sh` grants the identity, once. Terrain has a scenario; `lidar` has none; the film half has no runner |
 | L11 | `integrations/bench/`: bucket, job, access policy, image build | an apply previews with no change on a second run | 6 | L9 | job and image written: `integrations/bench/Dockerfile` (the runner and `tuile-bench-job` on Vulkan, the software encoder with rav1e's assembly), `integrations/bench/cloudbuild.yaml` (one image a commit, built in the cloud), and the job declared outside this repository (one L4 task in `europe-west1`, no retry, an hour at most). The store is a Google bucket named at deploy time, so the job needs no key of its own; the edge platform's bucket, its credentials and the access policy are still the owner's hand (§8) |
 | L12 | The history server and its page | the key a run is stored under, read back by the reader; the tape-instant alignment; one bad frame in a thousand surviving the strip | 18 | L8, L11 | written: one binary (`crates/tuile-bench-history`, `tuile-bench-history`) reading the store by ranges, and the page in Leptos compiled to wasm (`crates/tuile-bench-page`). It answers the flights in the store, each version's runs with the bench's own verdict on them, the five figures as medians and spreads, and a strip per detector over the shared tape axis. **Not in it**: the three-picture stack and its difference — `/video` is read by no route yet, so the page answers "did it, and where" and not "what it looked like" |
 | L13 | `lab/bench`: package and three notebooks, reading `session.mcap` only: the lifecycle waterfall per level across versions; deficit along the trajectory against speed and height above the ground; the anatomy of swaps (pop size against cause) | strict typing; a reader test on a small generated MCAP session | 8 | L8 | #614 (lab), #542 (reads `session.mcap`); waits on L8 for real anomalies |
@@ -1380,10 +1380,30 @@ TUILE_GCP_PROJECT=… TUILE_STORE_BUCKET=gs://<bucket> \
 returns once started, and `--attach <execution>` follows one already running.
 The job's last line is the key the session was stored under.
 
-The deployment itself goes through the repository's continuous delivery once
-L10 and L11 are written; until then nothing is deployed. No piece above is
-needed to run the bench's tests: the worker's are run in node over a bucket in
-memory, the page's against a directory (`npm run serve`).
+### 8.3 On every push to `main`
+
+`.github/workflows/bench.yml` builds the bench image of the commit, gives it to
+a job of CI's own and runs one family each. A family is one scenario file:
+
+| family | file in `crates/tuile-bench/scenarios/` | relief of the key |
+|---|---|---|
+| terrain | `*-ground.toml` | `ground` |
+| lidar | `*-lidar-hd.toml` | `lidar-hd` |
+| film | `*-film.toml` | none: the film half has no runner, and the job fails if the file exists |
+
+A file is run once it is frozen: its corridor baked and in the store
+(`corridors/<name>/<corridor_digest>/`, the digest written in the file) and the
+scenario composed by `tuile-bench scenario` and uploaded beside it. CI does not
+bake or compose. It flies the stored scenario that says the same values as the
+file, and fails when there is none. A family with no file is named as not run
+in the run's summary, and the workflow fails when no run was produced.
+
+Each job reads its `session.mcap` back and fails on no drawn frame, no video,
+no request, another commit's engine or a reason of invalidity. It does not look
+at the pictures: a run whose ground is drawn wrong passes this.
+
+A newer push cancels the run in flight and its execution. There is no retry.
+The identity is granted once, by `scripts/bench-ci-identity.sh`; no key exists.
 
 ## 9. Open risks, and what is not verified
 

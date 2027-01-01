@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The flight bench on every push to main (docs/23-flight-bench.md): the bench
+# image of the commit, then one run a family that has a scenario
+# (scripts/bench-ci.py). Nothing here holds a key: the jobs exchange GitHub's
+# token for a short-lived one, which the identity provider grants to this
+# workflow on main and to nothing else (scripts/bench-ci-identity.sh, run once).
+#
+# On a pull request that touches the bench's launch, the image is built and
+# nothing is pushed or flown.
+name: bench
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/bench.yml
+      - .github/actions/bench-run/**
+      - scripts/bench-ci.py
+      - integrations/bench/Dockerfile
+  workflow_dispatch:
+
+# A newer commit on main supersedes the run in flight: its execution is
+# cancelled too (the bench-run action), so it stops being billed.
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Repository variables, not secrets: they name things, they open nothing.
+env:
+  BENCH_GCP_PROJECT: ${{ vars.BENCH_GCP_PROJECT }}
+  BENCH_GCP_REGION: ${{ vars.BENCH_GCP_REGION }}
+  BENCH_JOB: ${{ vars.BENCH_JOB }}
+  BENCH_STORE: ${{ vars.BENCH_STORE }}
+  BENCH_IMAGE_REPO: ${{ vars.BENCH_IMAGE_REPO }}
+  BENCH_WIF_PROVIDER: ${{ vars.BENCH_WIF_PROVIDER }}
+  BENCH_CI_SERVICE_ACCOUNT: ${{ vars.BENCH_CI_SERVICE_ACCOUNT }}
+  BENCH_COMMIT: ${{ github.sha }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      any: ${{ steps.plan.outputs.any }}
+      terrain_state: ${{ steps.plan.outputs.terrain_state }}
+      terrain_title: ${{ steps.plan.outputs.terrain_title }}
+      lidar_state: ${{ steps.plan.outputs.lidar_state }}
+      lidar_title: ${{ steps.plan.outputs.lidar_title }}
+      film_state: ${{ steps.plan.outputs.film_state }}
+      film_title: ${{ steps.plan.outputs.film_title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: plan
+        run: python3 scripts/bench-ci.py plan
+
+  # One image a commit: a run is keyed by the engine that drew it, so a push
+  # that flew an older image would measure nothing of the push.
+  image:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: The deployment is named
+        if: github.event_name != 'pull_request'
+        run: |
+          missing=
+          for name in BENCH_GCP_PROJECT BENCH_GCP_REGION BENCH_JOB BENCH_STORE \
+              BENCH_IMAGE_REPO BENCH_WIF_PROVIDER BENCH_CI_SERVICE_ACCOUNT; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::repository variables not set:$missing (scripts/bench-ci-identity.sh)"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          docker build --file integrations/bench/Dockerfile \
+            --build-arg TUILE_COMMIT="$BENCH_COMMIT" \
+            --build-arg TUILE_ENGINE_VERSION="v$version-${BENCH_COMMIT:0:12}" \
+            --build-arg BENCH_BUILD_JOBS="$(nproc)" \
+            --tag tuile-bench:built .
+          df -h /
+      - if: github.event_name != 'pull_request'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ env.BENCH_WIF_PROVIDER }}
+          service_account: ${{ env.BENCH_CI_SERVICE_ACCOUNT }}
+      - if: github.event_name != 'pull_request'
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Push, and give the job this image
+        if: github.event_name != 'pull_request'
+        run: |
+          image="$BENCH_IMAGE_REPO/bench:${BENCH_COMMIT:0:12}"
+          gcloud auth configure-docker "${BENCH_IMAGE_REPO%%/*}" --quiet
+          docker tag tuile-bench:built "$image"
+          docker push --quiet "$image"
+          gcloud run jobs update "$BENCH_JOB" --image "$image" \
+            --region "$BENCH_GCP_REGION" --project "$BENCH_GCP_PROJECT" --quiet
+
+  terrain:
+    name: ${{ needs.plan.outputs.terrain_title }}
+    needs: [plan, image]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.plan.result == 'success' &&
+      (needs.plan.outputs.terrain_state != 'run' || needs.image.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      run: ${{ steps.bench.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: bench
+        uses: ./.github/actions/bench-run
+        with:
+          family: terrain
+          state: ${{ needs.plan.outputs.terrain_state }}
+
+  lidar:
+    name: ${{ needs.plan.outputs.lidar_title }}
+    needs: [plan, image]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.plan.result == 'success' &&
+      (needs.plan.outputs.lidar_state != 'run' || needs.image.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      run: ${{ steps.bench.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: bench
+        uses: ./.github/actions/bench-run
+        with:
+          family: lidar
+          state: ${{ needs.plan.outputs.lidar_state }}
+
+  film:
+    name: ${{ needs.plan.outputs.film_title }}
+    needs: [plan, image]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.plan.result == 'success' &&
+      (needs.plan.outputs.film_state != 'run' || needs.image.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      run: ${{ steps.bench.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: bench
+        uses: ./.github/actions/bench-run
+        with:
+          family: film
+          state: ${{ needs.plan.outputs.film_state }}
+
+  # Red unless every family that has a scenario named its run, and at least one
+  # did: a bench that launched nothing must not pass.
+  verdict:
+    needs: [plan, image, terrain, lidar, film]
+    if: "!cancelled() && github.event_name != 'pull_request'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TERRAIN_RUN: ${{ needs.terrain.outputs.run }}
+          LIDAR_RUN: ${{ needs.lidar.outputs.run }}
+          FILM_RUN: ${{ needs.film.outputs.run }}
+        run: python3 scripts/bench-ci.py verdict
