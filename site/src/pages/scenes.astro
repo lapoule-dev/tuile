@@ -27,11 +27,12 @@ const parts: [string, string][] = [
   ['authoring', 'An authoring tool’s own data: carried through, read by nothing, left out of the digest.'],
 ];
 
-const play = `# The window (a token for the public terrain and imagery, in the environment)
-cargo run --release --bin tuile-wgpu-viewer -- --scene crates/tuile-scene/tests/examples/walk.yaml
+const play = `# In a checkout of lapoule-dev/tuile-viewer, beside one of lapoule-dev/tuile.
+# The window (a token for the public terrain and imagery, in the environment)
+cargo run --release --bin tuile-wgpu-viewer -- --scene ../tuile/crates/tuile-scene/tests/examples/walk.yaml
 
 # The same viewer, drawn in the terminal
-cargo run --release --bin tuile -- --scene crates/tuile-scene/tests/examples/walk.yaml
+cargo run --release --bin tuile -- --scene ../tuile/crates/tuile-scene/tests/examples/walk.yaml
 
 # A film of it. It needs a run store, a tile store and the bake's sources, named in the
 # environment (the command's documentation lists them), and for H.264 a hardware

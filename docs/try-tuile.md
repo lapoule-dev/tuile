@@ -16,6 +16,10 @@ Four steps:
 3. [Put the token in a configuration file](#3-put-the-token-in-a-configuration-file).
 4. [Open the file in the application](#4-open-the-file-in-the-application).
 
+> The viewer, its applications, their release workflow and `scripts/release/`
+> are in [`lapoule-dev/tuile-viewer`](https://github.com/lapoule-dev/tuile-viewer); the
+> commands below that build or sign an application run there.
+
 ## 1. Download the application
 
 Every release is on the
@@ -44,7 +48,7 @@ token it uses.
 ## 3. Put the token in a configuration file
 
 1. Download the example file,
-   [`config.example.tuile`](../examples/wgpu-viewer/config.example.tuile).
+   [`config.example.tuile`](https://github.com/lapoule-dev/tuile-viewer/blob/main/examples/wgpu-viewer/config.example.tuile).
 2. Rename your copy so that it ends in **`.tuile`**, for example
    `my-tuile.tuile`. The extension is what makes your device open it in
    Tuile.

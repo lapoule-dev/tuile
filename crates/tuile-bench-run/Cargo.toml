@@ -30,7 +30,7 @@ nvenc-check = ["nvenc", "tuile-film-native/nvenc-check"]
 # to the film's encoders, so that neither depends on the other, and keeps
 # both out of `tuile-bench`'s test binaries.
 [dependencies]
-tuile-viewer = { version = "0.22.0", path = "../tuile-viewer", default-features = false, features = ["offscreen", "control"] }
+tuile-viewer = { workspace = true, features = ["offscreen", "control"] }
 tuile-film-native = { version = "0.22.0", path = "../tuile-film-native" }
 tuile-mp4 = { version = "0.22.0", path = "../tuile-mp4" }
 # The runner: the scenario, the corridor and its loopback server; the viewer's

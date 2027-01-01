@@ -20,6 +20,7 @@ const relief = `# Terminal 1: a synthetic relief, served as terrain and imagery
 cargo run --release -p tuile-heightfield-serve        # http://127.0.0.1:8092
 
 # Terminal 2: the viewer, on that relief — no catalog, no token
+# (in a checkout of lapoule-dev/tuile-viewer)
 cargo run --release --bin tuile-wgpu-viewer -- \\
   --terrain-url http://127.0.0.1:8092/terrain/layer.json \\
   --imagery-template 'http://127.0.0.1:8092/imagery/{z}/{x}/{y}.png' \\
@@ -32,7 +33,8 @@ CESIUM_ION_TOKEN=... cargo run --release --bin tuile-wgpu-viewer -- \\
 
 const compression = `cargo run --release --bin tuile-wgpu-viewer -- --imagery-compression auto   # or bc7, astc; off is the default`;
 
-const elsewhere = `scripts/try-viewer.sh web       # the page, http://localhost:8091/ (WebGPU, or WebGL2)
+const elsewhere = `git clone https://github.com/lapoule-dev/tuile-viewer && cd tuile-viewer
+scripts/try-viewer.sh web       # the page, http://localhost:8091/ (WebGPU, or WebGL2)
 scripts/try-viewer.sh mac       # the macOS application
 scripts/try-viewer.sh ios       # the iOS simulator
 scripts/try-viewer.sh android   # an Android emulator, or the phone on the cable`;
@@ -133,7 +135,8 @@ npm run preview      # serve dist/ locally`;
   <h2>The whole planet</h2>
 
   <p>
-    The <code>tuile-wgpu-viewer</code> binary uses the public connectors for terrain and
+    The <code>tuile-wgpu-viewer</code> binary, in the
+    <a href="https://github.com/lapoule-dev/tuile-viewer">viewer's repository</a>, uses the public connectors for terrain and
     imagery, with an access token you supply at run time and never commit (a configuration
     file works too, with <code>--config</code>):
   </p>
@@ -152,7 +155,7 @@ npm run preview      # serve dist/ locally`;
   <h2>The same viewer elsewhere</h2>
 
   <p>
-    One application on every platform. From the repository root, one command each — they read
+    One application on every platform. From that repository's root, one command each — they read
     the token from a <code>.env</code> file, and the page and the Android build never see
     it: they ask a local proxy that holds it.
   </p>
@@ -160,7 +163,7 @@ npm run preview      # serve dist/ locally`;
   <pre><code>{elsewhere}</code></pre>
 
   <p>
-    The page is the ES module in <code>packages/tuile-viewer</code>, which
+    The page is the ES module in that repository's <code>packages/tuile-viewer</code>, which
     <code>examples/web-viewer</code> imports. A program with its own tile service reuses
     the whole application — window, controls, scripting, packaging — by implementing one
     trait; the guide is <code>docs/16-embedding-the-viewer.md</code> in the repository.

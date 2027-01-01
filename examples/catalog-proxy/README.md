@@ -12,6 +12,10 @@ endpoints and tiles without it: see `tuile_cesium_ion::proxy` for what it
 answers and what it refuses. The same binary serves a developer's machine
 and production.
 
+The paths below are those of a checkout of
+[`tuile-viewer`](https://github.com/lapoule-dev/tuile-viewer), whose
+`scripts/try-viewer.sh web` does this.
+
 ```text
 TUILE_ION_TOKEN=… tuile-catalog-proxy --assets 1,2,3,3954
 tuile-catalog-proxy --env-file .env --assets 1,2,3,3954 \

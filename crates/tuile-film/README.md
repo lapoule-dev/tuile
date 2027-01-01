@@ -25,7 +25,7 @@ caller's.
 ## Where it sits
 
 Depends on `tuile-core`, `tuile-pack`, `tuile-terrain`, `tuile-atmosphere`,
-`tuile-overlay`, `tuile-scene` and `tuile-ui` (the font names are set in). Used by `tuile-film-gpu` (which draws what it plans),
+`tuile-overlay`, `tuile-scene` and `tuile-text` (the font names are set in). Used by `tuile-film-gpu` (which draws what it plans),
 `tuile-film-native`, `tuile-bake` and `tuile-pack-api`.
 
 ## Example

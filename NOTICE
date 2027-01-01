@@ -110,11 +110,11 @@ teams ask for.
 Bundled font
 ------------
 
-crates/tuile-ui/fonts/Inter-Regular.ttf is Inter 4.1, Regular, unmodified:
+crates/tuile-text/fonts/Inter-Regular.ttf is Inter 4.1, Regular, unmodified:
 
   Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
   Licensed under the SIL Open Font License, Version 1.1; the licence is in
-  crates/tuile-ui/fonts/Inter-OFL.txt.
+  crates/tuile-text/fonts/Inter-OFL.txt.
   Source: https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
   (extras/ttf/Inter-Regular.ttf)
   SHA-256: 40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82

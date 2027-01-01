@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The viewer lives in lapoule-dev/tuile-viewer, and this repository pins a
+# revision of it for the flight bench. That repository sends
+# `repository_dispatch` `viewer-updated` on every push to its main; this moves
+# the pin to that commit, flies the bench's own synthetic run with it (a whole
+# run, headless, every frame drawn and checked), and opens the pull request.
+# Merging it puts the new viewer on the bench of `main`.
+#
+# The secret VIEWER_PIN_TOKEN (fine-grained, this repository: "Contents" and
+# "Pull requests" read and write) opens the pull request so that its checks
+# run: one opened with GITHUB_TOKEN starts no workflow. Without it the branch
+# is still pushed and the job FAILS, naming what is missing.
+name: viewer updated
+
+on:
+  repository_dispatch:
+    types: [viewer-updated]
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: The viewer commit to pin (40 characters)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viewer-updated
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  fly:
+    runs-on: tuile-linux
+    env:
+      # Sent by another repository: never interpolated into a script.
+      REVISION: ${{ github.event.client_payload.revision || inputs.revision }}
+      TUILE_REQUIRE_GPU: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          cache-bin: false
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.148
+      - name: Move the pin
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a full commit id"; exit 1; }
+          sed -i -E "s#^(tuile-viewer = \{ git = \"https://github.com/lapoule-dev/tuile-viewer\", rev = \")[0-9a-f]{40}\"#\1$REVISION\"#" Cargo.toml
+          grep -q "rev = \"$REVISION\"" Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+      - name: The bench's runner, built and flown with it
+        run: cargo nextest run --workspace -E 'test(/^tuile_bench_run::/)'
+      - name: Push the branch and open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.VIEWER_PIN_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::VIEWER_PIN_TOKEN is not set: the pin to $REVISION flies but is not proposed"
+            exit 1
+          fi
+          command -v gh > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends gh; }
+          git diff --quiet && { echo "already pinned"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c bot/viewer-pin
+          git commit -qam "chore(bench): the viewer at ${REVISION:0:12}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/bot/viewer-pin
+          gh pr view bot/viewer-pin -R "$GITHUB_REPOSITORY" --json state -q .state 2> /dev/null | grep -qx OPEN && exit 0
+          gh pr create -R "$GITHUB_REPOSITORY" --head bot/viewer-pin --base main --label chore --label bench \
+            --title "chore(bench): move the viewer pin" \
+            --body "https://github.com/lapoule-dev/tuile-viewer/commit/${REVISION}"
