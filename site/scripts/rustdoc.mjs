@@ -15,7 +15,8 @@
  *
  * The output lands in `site/public/docs/api/`, which Astro copies verbatim into
  * `dist/` at build time, so it is served as plain files at `/docs/api/...` with
- * no route of our own in the way. It is gitignored: twenty-odd megabytes
+ * no route of our own in the way. Its colours are the design tokens'
+ * (`rustdoc-theme.mjs`). It is gitignored: twenty-odd megabytes
  * of machine-written HTML has no place in the history, and one command
  * regenerates it.
  *
@@ -27,10 +28,11 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, readFile, rm, readdir, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, readdir, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rustdocTheme } from './rustdoc-theme.mjs';
 
 const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(siteDir, '..');
@@ -73,9 +75,22 @@ const stageOnly = process.argv.includes('--stage-only');
 if (!stageOnly) {
   await rm(docDir, { recursive: true, force: true });
   console.log(`> cargo ${cargoArgs.join(' ')}`);
+  // The site's colours, appended to rustdoc's themes. Encoded flags, so that a
+  // path with a space in it stays one argument.
+  const theme = join(targetDir, 'tuile-rustdoc.css');
+  await mkdir(targetDir, { recursive: true });
+  await writeFile(theme, rustdocTheme(await readFile(join(siteDir, 'src', 'styles', 'tokens.css'), 'utf8')));
+  const flags = [
+    ...(process.env.CARGO_ENCODED_RUSTDOCFLAGS?.split('\x1f') ??
+      process.env.RUSTDOCFLAGS?.split(/\s+/) ??
+      []),
+    '--extend-css',
+    theme,
+  ].filter(Boolean);
   const r = spawnSync('cargo', cargoArgs, {
     cwd: repoRoot,
     stdio: 'inherit',
+    env: { ...process.env, CARGO_ENCODED_RUSTDOCFLAGS: flags.join('\x1f') },
   });
   if (r.error) {
     console.error(`cargo could not be started: ${r.error.message}`);

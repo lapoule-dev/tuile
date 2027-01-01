@@ -8,7 +8,6 @@ import Base from '../layouts/Base.astro';
 import walk from '../../../crates/tuile-scene/tests/examples/walk.yaml?raw';
 
 const repo = 'https://github.com/lapoule-dev/tuile/blob/main';
-const themes = { light: 'github-light', dark: 'github-dark' } as const;
 
 const parts: [string, string][] = [
   ['scene', 'The version of the language: 0. The one key a document must have.'],
@@ -83,7 +82,7 @@ field_deg: { lerp: { from: 50, to: 42, by: 0.5 } }         # a share of the way`
     repository gives this file to all five players and requires that each accept it.
   </p>
 
-  <Code code={walk} lang="yaml" themes={themes} defaultColor={false} />
+  <Code code={walk} lang="yaml" theme="css-variables" />
 
   <h2 id="play">Play it</h2>
 
@@ -92,11 +91,11 @@ field_deg: { lerp: { from: 50, to: 42, by: 0.5 } }         # a share of the way`
     the repository:
   </p>
 
-  <Code code={play} lang="bash" themes={themes} defaultColor={false} />
+  <Code code={play} lang="bash" theme="css-variables" />
 
   <p>In a web page, hand the text to the viewer’s <code>scene</code> option:</p>
 
-  <Code code={page} lang="js" themes={themes} defaultColor={false} />
+  <Code code={page} lang="js" theme="css-variables" />
 
   <h2 id="parts">What a document holds</h2>
 
@@ -132,7 +131,7 @@ field_deg: { lerp: { from: 50, to: 42, by: 0.5 } }         # a share of the way`
     <strong>the web page refuses them</strong>, and takes its sources from its own options.
   </p>
 
-  <Code code={own} lang="yaml" themes={themes} defaultColor={false} />
+  <Code code={own} lang="yaml" theme="css-variables" />
 
   <p>
     A document never holds a credential: an address carrying one is refused. The
@@ -151,7 +150,7 @@ field_deg: { lerp: { from: 50, to: 42, by: 0.5 } }         # a share of the way`
     that travels a line, <code>offset</code> for where it looks.
   </p>
 
-  <Code code={curves} lang="yaml" themes={themes} defaultColor={false} />
+  <Code code={curves} lang="yaml" theme="css-variables" />
 
   <h2 id="notations">Refusals, notations, digest</h2>
 

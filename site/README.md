@@ -22,7 +22,8 @@ floor; `engines` in `package.json` says so).
 | Command | What it does |
 |---|---|
 | `npm ci` | Install the locked dependencies. |
-| `npm run check` | `astro check`: types and templates. |
+| `npm run check` | The contrast check below, then `astro check`: types and templates. |
+| `npm run check:contrast` | Every text pair of the design tokens reaches WCAG AA, and no colour is written outside them. |
 | `npm run dev` | Development server on <http://localhost:4321>. |
 | `npm run docs:api` | `cargo doc --no-deps` for the published crates, then stage the result under `public/docs/api/`. |
 | `npm run build` | Static build into `dist/`. |
@@ -125,11 +126,22 @@ site/
 │   │   ├── releases.astro          /releases        published releases, linked
 │   │   ├── getting-started.astro   /getting-started the real cargo commands
 │   │   ├── docs/index.astro        /docs            rustdoc entry point
+│   │   ├── design.astro            /design          the design system, rendered
 │   │   └── 404.astro
 │   ├── lib/                # version, crates and support matrix, read from the repository
-│   └── styles/global.css   # every colour is a token; dark via prefers-color-scheme
+│   └── styles/
+│       ├── tokens.css      # every colour, size and timing, light and dark
+│       └── global.css      # the documentation's components
 └── public/docs/api/        # generated, gitignored
 ```
+
+## Design tokens
+
+`src/styles/tokens.css` is the one source of colour, type, spacing, shape and
+motion, for this site and for any page written beside it: import it, then style
+with its variables. It styles nothing by itself. `/design` renders it with the
+measured contrast of every pair, and `scripts/rustdoc.mjs` themes the API
+reference from it.
 
 ## Writing for this site
 

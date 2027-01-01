@@ -2,49 +2,11 @@
 /* Copyright (c) lapoule.dev */
 
 /*
- * One stylesheet, no framework. Every colour is a token defined on :root so
- * the dark block below only has to restate the tokens — never a rule.
+ * The documentation's components, built from the tokens. No colour is written
+ * here: `tokens.css` holds them all.
  */
 
-:root {
-  color-scheme: light dark;
-
-  --bg: #fcfcfb;
-  --bg-sunk: #f2f2ef;
-  --bg-raised: #ffffff;
-  --fg: #16181d;
-  --fg-muted: #5b6270;
-  --fg-faint: #868d99;
-  --border: #e0e0db;
-  --border-strong: #c9c9c2;
-  --accent: #a8451f;
-  --accent-soft: #f4e7e1;
-  --ok: #2f6f4f;
-
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
-    "Liberation Mono", monospace;
-
-  --measure: 42rem;
-  --gutter: 1.5rem;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #101214;
-    --bg-sunk: #0a0b0d;
-    --bg-raised: #171a1d;
-    --fg: #e4e6e9;
-    --fg-muted: #98a0aa;
-    --fg-faint: #6d757f;
-    --border: #262a2f;
-    --border-strong: #3a4046;
-    --accent: #e08a62;
-    --accent-soft: #2a1d17;
-    --ok: #6fbf94;
-  }
-}
+@import './tokens.css';
 
 * { box-sizing: border-box; }
 
@@ -58,8 +20,8 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.65;
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
   font-synthesis-weight: none;
   text-rendering: optimizeLegibility;
   display: flex;
@@ -68,11 +30,15 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--link);
   text-decoration: none;
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-bottom: var(--line) solid color-mix(in srgb, var(--link) 40%, transparent);
+  transition: color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
 }
-a:hover { border-bottom-color: var(--accent); }
+a:hover { border-bottom-color: var(--link); }
+
+:focus-visible { outline: var(--line-strong) solid var(--link); outline-offset: 2px; }
+::selection { background: var(--link-soft); color: var(--fg); }
 
 code, kbd, pre, samp { font-family: var(--font-mono); }
 
@@ -80,17 +46,17 @@ code {
   font-size: 0.875em;
   background: var(--bg-sunk);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   padding: 0.05em 0.34em;
 }
 
 pre {
   background: var(--bg-sunk);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   padding: 0.9rem 1rem;
   overflow-x: auto;
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   line-height: 1.6;
   margin: 1.2rem 0;
 }
@@ -105,7 +71,7 @@ pre code {
 
 .shell {
   width: 100%;
-  max-width: 64rem;
+  max-width: var(--width);
   margin-inline: auto;
   padding-inline: var(--gutter);
 }
@@ -117,6 +83,12 @@ pre code {
   position: sticky;
   top: 0;
   z-index: 10;
+}
+.masthead::before {
+  content: "";
+  display: block;
+  height: 3px;
+  background: var(--gradient-line);
 }
 
 .masthead-inner {
@@ -149,7 +121,7 @@ nav.primary {
   display: flex;
   gap: 1.15rem;
   flex-wrap: wrap;
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   font-family: var(--font-mono);
 }
 nav.primary a {
@@ -168,7 +140,7 @@ nav.primary a[aria-current="page"] {
 
 .repo-link {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--fg-faint);
   border: 0;
 }
@@ -180,7 +152,7 @@ main { flex: 1 0 auto; padding-block: 3.25rem 5rem; }
 
 .page-kicker {
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--fg-faint);
@@ -188,7 +160,7 @@ main { flex: 1 0 auto; padding-block: 3.25rem 5rem; }
 }
 
 h1 {
-  font-size: 1.9rem;
+  font-size: var(--text-h1);
   line-height: 1.2;
   letter-spacing: -0.021em;
   font-weight: 620;
@@ -196,14 +168,14 @@ h1 {
 }
 
 .lede {
-  font-size: 1.075rem;
+  font-size: var(--text-lede);
   color: var(--fg-muted);
   max-width: var(--measure);
   margin: 0 0 2.75rem;
 }
 
 h2 {
-  font-size: 1.1875rem;
+  font-size: var(--text-h2);
   letter-spacing: -0.012em;
   font-weight: 600;
   margin: 2.85rem 0 0.75rem;
@@ -212,7 +184,7 @@ h2 {
 }
 
 h3 {
-  font-size: 0.9375rem;
+  font-size: var(--text-lg);
   font-weight: 640;
   margin: 1.9rem 0 0.4rem;
 }
@@ -232,10 +204,10 @@ hr {
 }
 
 .note {
-  border-left: 2px solid var(--border-strong);
+  border-left: var(--line-strong) solid var(--link);
   padding: 0.1rem 0 0.1rem 1rem;
   color: var(--fg-muted);
-  font-size: 0.9375rem;
+  font-size: var(--text-lg);
   max-width: var(--measure);
   margin: 1.5rem 0;
 }
@@ -246,24 +218,24 @@ hr {
 .tag {
   display: inline-block;
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   letter-spacing: 0.03em;
   text-transform: uppercase;
   padding: 0.1rem 0.42rem;
   border: 1px solid var(--border-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   color: var(--fg-muted);
   vertical-align: 0.1em;
   white-space: nowrap;
 }
-.tag.shipping { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.tag.shipping { color: var(--ok); background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 .tag.planned { color: var(--fg-faint); }
 .tag.review { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 
 table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 0.875rem;
+  font-size: var(--text-md);
   margin: 1.35rem 0;
   display: block;
   overflow-x: auto;
@@ -276,7 +248,7 @@ th, td {
 }
 th {
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--fg-faint);
@@ -301,19 +273,19 @@ td code { white-space: nowrap; }
 .grid > * {
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-lg);
   padding: 1.05rem 1.15rem;
 }
 .grid h3 { margin: 0 0 0.3rem; }
 .grid p {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-md);
   color: var(--fg-muted);
   max-width: none;
 }
 .grid .name {
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   display: block;
   margin-bottom: 0.3rem;
@@ -327,7 +299,7 @@ td code { white-space: nowrap; }
   padding: 0.55rem 0;
   border-bottom: 1px solid var(--border);
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-md);
 }
 .crate-list .name { font-family: var(--font-mono); font-weight: 600; }
 .crate-list .what { color: var(--fg-muted); }
@@ -337,7 +309,7 @@ td code { white-space: nowrap; }
 
 .milestone {
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-lg);
   padding: 1.1rem 1.25rem;
   margin: 1.1rem 0;
   background: var(--bg-raised);
@@ -346,7 +318,7 @@ td code { white-space: nowrap; }
 .milestone > h3 { margin-top: 0; }
 .milestone p, .milestone ul { max-width: none; }
 .milestone .crit {
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   color: var(--fg-muted);
   border-top: 1px dashed var(--border);
   margin-top: 0.9rem;
@@ -366,10 +338,10 @@ td code { white-space: nowrap; }
   left: 0;
   top: 0.15rem;
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   color: var(--accent);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   width: 1.45rem;
   height: 1.45rem;
   display: grid;
@@ -384,26 +356,26 @@ td code { white-space: nowrap; }
 }
 .cta a {
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   padding: 0.45rem 0.9rem;
   color: var(--fg);
 }
-.cta a:hover { border-color: var(--accent); color: var(--accent); }
+.cta a:hover { border-color: var(--link); color: var(--link); }
 .cta a.solid {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--bg);
 }
-.cta a.solid:hover { opacity: 0.88; color: var(--bg); }
+.cta a.solid:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--bg); }
 
 .next {
   margin-top: 3.5rem;
   padding-top: 1.1rem;
   border-top: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   color: var(--fg-faint);
 }
 
@@ -412,7 +384,7 @@ td code { white-space: nowrap; }
 footer.site {
   border-top: 1px solid var(--border);
   padding-block: 1.6rem 2.4rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   color: var(--fg-faint);
   flex: 0 0 auto;
 }
@@ -426,15 +398,25 @@ footer.site a:hover { color: var(--fg); }
   ::view-transition-new(*) { animation: none !important; }
 }
 
-/* Highlighted code: the two themes' colours, picked by the reader's scheme. */
-.astro-code, .astro-code span { color: var(--shiki-light); }
-@media (prefers-color-scheme: dark) {
-  .astro-code, .astro-code span { color: var(--shiki-dark); }
+/* Highlighted code: the highlighter's variables, fed by the tokens. */
+:root {
+  --astro-code-foreground: var(--code-fg);
+  --astro-code-background: var(--bg-sunk);
+  --astro-code-token-comment: var(--code-comment);
+  --astro-code-token-keyword: var(--code-keyword);
+  --astro-code-token-string: var(--code-string);
+  --astro-code-token-string-expression: var(--code-string);
+  --astro-code-token-constant: var(--code-constant);
+  --astro-code-token-parameter: var(--code-fg);
+  --astro-code-token-function: var(--code-constant);
+  --astro-code-token-punctuation: var(--code-punct);
+  --astro-code-token-link: var(--link);
 }
 
 /* The support matrix: wide, so it scrolls in its own box. */
 .matrix { overflow-x: auto; }
-.matrix table { font-size: 0.8rem; }
-.matrix small { display: block; opacity: 0.7; overflow-wrap: anywhere; }
-.matrix td.refused { opacity: 0.75; }
+.matrix table { font-size: var(--text-sm); }
+.matrix small { display: block; color: var(--fg-faint); overflow-wrap: anywhere; }
+.matrix td.drawn { color: var(--ok); }
+.matrix td.refused { color: var(--fg-muted); }
 .matrix td.ignored { font-weight: 700; color: var(--accent); }

@@ -16,7 +16,8 @@
     "build:all": "npm run docs:api && npm run build",
     "check:links": "node ./scripts/check-links.mjs",
     "deploy": "wrangler deploy --domain docs.tuile.io --domain tuile.io",
-    "check": "astro check"
+    "check": "npm run check:contrast && astro check",
+    "check:contrast": "node ./scripts/check-contrast.mjs"
   },
   "dependencies": {
     "astro": "^7.4.2"
