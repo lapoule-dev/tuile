@@ -478,7 +478,7 @@ impl GlobeCamera {
         viewport: glam::DVec2,
         optics: crate::optics::Optics,
     ) -> ViewState {
-        match optics.projection.for_selection(viewport, self.fovy) {
+        match optics.projection.for_selection(viewport) {
             tuile_core::traversal::Projection::Rectilinear => self.view_state(viewport),
             tuile_core::traversal::Projection::Radial {
                 half_angle_rad,

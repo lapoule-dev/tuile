@@ -367,9 +367,12 @@ fn a_radial_view_never_culls_what_its_image_holds() {
             }
         }
         // And it refuses what is certainly outside — a small volume behind
-        // the rim by more than the culling margin. There is no such place
-        // at 180°, where the field is everything; that is the point of the
-        // shape, and the count below proves the other cases happened.
+        // the rim by more than the culling margin. Past a 240° field there
+        // is no such place at all: 150° of half angle widened by the margin
+        // is 187.5°, which is already more than a half turn from the axis,
+        // so the two widest fields here have no outside to test and only
+        // four of the six can cull anything. That is the point of the
+        // shape, not a gap in the test.
         let beyond = half * (1.0 + CULL_MARGIN) + f64::to_radians(20.0);
         if beyond < std::f64::consts::PI {
             let dir = axis * libm::cos(beyond) + dvec3(1.0, 0.0, 0.0) * libm::sin(beyond);
@@ -382,7 +385,7 @@ fn a_radial_view_never_culls_what_its_image_holds() {
         }
     }
     assert!(held > 5000, "only {held} volumes held");
-    assert!(refused >= 5, "only {refused} fields culled anything");
+    assert_eq!(refused, 4, "the fields with an outside did not cull it");
 }
 
 /// **L-8 — a 360° field is a shape a frustum does not have.**
@@ -460,11 +463,30 @@ fn a_fisheye_prices_two_equal_distances_alike() {
 /// This is that growth, measured on the plane the other laws are measured on
 /// — so the pull request quotes a figure instead of an adjective.
 ///
-/// What it asserts is the *shape* of the cost and not a frozen number: the
-/// count rises with the field, and a 180° fisheye stays inside the ceiling a
-/// viewport and an error give, which is what the budget sizes against.
+/// **And the claim this test refuted.** The contract first said a fisheye
+/// stays under the ceiling L-3 gives a rectilinear view —
+/// `(2·(h/E)·(1+margin)+2)²`, a function of the viewport and the error
+/// alone. It does not, and the first run of this test measured **30 004
+/// tiles against that ceiling of 26 244** at a 180° field. The reason is
+/// structural and is now the law:
+///
+/// > The rectilinear ceiling holds because a **frustum's footprint on a
+/// > plane is bounded**. A 180° cone's is not — it reaches the horizon. So
+/// > the count is not a function of the viewport and the error; it is
+/// > quadratic in the scale over the error, as the rectilinear one is, and
+/// > **logarithmic in the depth range the field spans**:
+/// >
+/// > ```
+/// > N ≈ 2π · (f/E)² · ln(d_far / d_near)
+/// > ```
+///
+/// What holds a fisheye finite on a globe is therefore not this expression
+/// but the **horizon and the [`Occluder`]**: `d_far` is where the ground
+/// stops, and on a planet it stops.
+///
+/// [`Occluder`]: crate::math::Occluder
 #[test]
-fn a_fisheyes_cost_is_its_field_and_it_stays_under_the_ceiling() {
+fn a_fisheyes_cost_is_its_field_and_the_depth_range_it_spans() {
     let tree = PlaneTree::new(1.0e6);
     let (px, config) = (1024.0, Config::default());
     let counts: Vec<(f64, usize)> = [30.0, 60.0, 90.0, 120.0, 180.0]
@@ -493,14 +515,39 @@ fn a_fisheyes_cost_is_its_field_and_it_stays_under_the_ceiling() {
         counts[4].1 > counts[0].1,
         "the field cost nothing: {counts:?}"
     );
-    // And it is bounded by the same expression L-3 bounds a rectilinear view
-    // with — the viewport and the error, with no lens in it. The radial
-    // scale is `radius/θmax` and the radius is `px/2`, so the image holds
-    // `2·(px/E)` tiles across at the most, as the flat lens does.
-    let across = 2.0 * (px / config.maximum_screen_space_error) * (1.0 + CULL_MARGIN) + 2.0;
-    let ceiling = (across * across) as usize;
-    let most = counts.iter().map(|(_, n)| *n).max().expect("a count");
-    assert!(most <= ceiling, "over the ceiling {ceiling}: {counts:?}");
+    // The law, per field: quadratic in the scale over the error and
+    // logarithmic in the depth range the cone spans. `f` is `radius/θmax`,
+    // the radius being `px/2`; the ground reaches `h/cos` of the widened
+    // half angle while that is under a right angle, and the whole plane past
+    // it.
+    //
+    // The closed form is an **estimate** and is stated as one: it treats the
+    // ground as rings about the eye, which the patch straight below the eye
+    // is not, and the factor of four over it is the quadtree's own
+    // quantisation — the same factor L-3 carries, and for the same reason.
+    // What this assertion catches is not a count off by a third: it is a
+    // count that grows as the *square* of the field instead of its
+    // logarithm, which is what pricing a radial view by depth (no L-9) or
+    // leaving the rim's stretch uncapped (no `RADIAL_STRETCH_MAX`) would do.
+    let e = config.maximum_screen_space_error;
+    let near = 4000.0;
+    let half_diagonal = 1.0e6 * std::f64::consts::SQRT_2 / 2.0;
+    for (deg, count) in &counts {
+        let half = f64::to_radians(*deg) / 2.0;
+        let focal = (px / 2.0) / half;
+        let widened = (half * (1.0 + CULL_MARGIN)).min(std::f64::consts::PI);
+        let far = if widened < std::f64::consts::FRAC_PI_2 {
+            near / libm::cos(widened)
+        } else {
+            half_diagonal
+        };
+        let law = std::f64::consts::TAU * (focal / e).powi(2) * libm::log(far / near);
+        let ceiling = (law * 4.0) as usize;
+        assert!(
+            *count <= ceiling,
+            "{deg}° cost {count} against {ceiling} (the law gives {law:.0}): {counts:?}"
+        );
+    }
 }
 
 /// **L-4, and the line the whole stack rests on: a camera with no mapping

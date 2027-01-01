@@ -387,9 +387,9 @@ impl LensProjection {
     /// only thing that crosses from the camera into the core.
     ///
     /// `viewport_px` is the viewport in **physical** pixels, as
-    /// `ViewState::viewport_px` is. `fovy_rad` is the camera's own field,
-    /// used only by the rectilinear arm — where there is nothing to convert,
-    /// because a rectilinear view already is what the core expects.
+    /// `ViewState::viewport_px` is. The camera's own field of view is *not*
+    /// an argument: a rectilinear view already is what the core expects, and
+    /// a fisheye's field is its own quantity and not the camera's (L-1).
     ///
     /// For a fisheye:
     ///
@@ -400,11 +400,7 @@ impl LensProjection {
     ///   capped at `RADIAL_STRETCH_MAX` times `f`.
     ///
     /// Nothing else crosses. The core never hears "equisolid".
-    pub fn for_selection(
-        self,
-        viewport_px: glam::DVec2,
-        fovy_rad: f64,
-    ) -> tuile_core::traversal::Projection {
+    pub fn for_selection(self, viewport_px: glam::DVec2) -> tuile_core::traversal::Projection {
         use tuile_core::traversal::{Projection, RADIAL_STRETCH_MAX};
         let LensProjection::Fisheye {
             mapping,
@@ -412,7 +408,6 @@ impl LensProjection {
             circle,
         } = self
         else {
-            let _ = (viewport_px, fovy_rad);
             return Projection::Rectilinear;
         };
         let radius_px = circle.radius_px(viewport_px.x, viewport_px.y);
@@ -705,8 +700,11 @@ mod tests {
             );
         }
         let at_90 = f64::to_radians(90.0);
-        // equidistant: (π/2)/sin(π/2) = 1.5708
-        assert!((Fisheye::Equidistant.stretch_at(at_90) - 1.5708).abs() < 1e-3);
+        // equidistant: (π/2)/sin(π/2), which is π/2 exactly — the rim of a
+        // 180° equidistant fisheye is magnified tangentially by 1.5708.
+        assert!(
+            (Fisheye::Equidistant.stretch_at(at_90) - std::f64::consts::FRAC_PI_2).abs() < 1e-9
+        );
         // equisolid: 1/cos(45°) = √2
         assert!((Fisheye::Equisolid.stretch_at(at_90) - std::f64::consts::SQRT_2).abs() < 1e-6);
         // stereographic: 1/cos²(45°) = 2
@@ -751,7 +749,7 @@ mod tests {
                 let lens = LensProjection::fisheye(mapping, fov, ImageCircle::Inscribed);
                 let Projection::Radial {
                     focal_px_per_rad, ..
-                } = lens.for_selection(viewport, fov)
+                } = lens.for_selection(viewport)
                 else {
                     panic!("{} gave no radial projection", mapping.name());
                 };
@@ -767,7 +765,7 @@ mod tests {
         // And a rectilinear lens converts to the core's rectilinear, with no
         // cone and no scale: a camera that says nothing says nothing.
         assert_eq!(
-            LensProjection::Rectilinear.for_selection(viewport, 0.6),
+            LensProjection::Rectilinear.for_selection(viewport),
             Projection::Rectilinear
         );
     }
@@ -782,7 +780,7 @@ mod tests {
         let scale = |mapping: Fisheye, deg: f64| {
             let fov = f64::to_radians(deg);
             match LensProjection::fisheye(mapping, fov, ImageCircle::Inscribed)
-                .for_selection(viewport, fov)
+                .for_selection(viewport)
             {
                 Projection::Radial {
                     focal_px_per_rad, ..

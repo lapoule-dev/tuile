@@ -70,11 +70,12 @@ pub struct ViewState {
 /// from a fisheye is a **culling shape** and a **scale**. Which mapping a
 /// person asked for is the camera's business; by the time it reaches here it
 /// is two numbers (L-0).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case")]
 pub enum Projection {
     /// A plane. Points divide by depth, the field is a frustum, and this is
     /// what every view is unless a lens says otherwise.
+    #[default]
     Rectilinear,
     /// A sphere. Points divide by distance, the field is a cone, and the
     /// field of view may pass 180° — which is the whole point.
@@ -93,12 +94,6 @@ pub enum Projection {
         /// narrows to nothing, which is a test.
         focal_px_per_rad: f64,
     },
-}
-
-impl Default for Projection {
-    fn default() -> Self {
-        Projection::Rectilinear
-    }
 }
 
 impl Projection {
@@ -555,7 +550,7 @@ impl ViewState {
     ///
     /// **For a radial view this is not the field** and nothing culls by it:
     /// a cone wider than `π/2` has no bounding frustum at all, so what comes
-    /// back is the 80° frustum of [`bounding_frustum`]. Ask
+    /// back is the 80° frustum of `bounding_frustum`. Ask
     /// [`ViewState::sees`], which asks the projection.
     pub fn frustum(&self) -> &Frustum {
         &self.frustum

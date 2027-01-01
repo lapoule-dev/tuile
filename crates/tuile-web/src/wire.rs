@@ -38,7 +38,7 @@ use tuile_core::protocol::{
 };
 use tuile_core::raster::{ImageryCoord, ImageryLayer};
 use tuile_core::source::TileId;
-use tuile_core::traversal::{Casting, Fov, TraversalStats, ViewState, ViewStateParams};
+use tuile_core::traversal::{Casting, Fov, Projection, TraversalStats, ViewState, ViewStateParams};
 
 /// A buffer that does not read back into a message.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -218,6 +218,22 @@ fn write_views(w: &mut Writer, views: &[ViewState]) {
             None => w.u8(0),
         }
         w.f64(p.widened);
+        // How directions become image points (L-8). A *field* added to a
+        // struct is not the compile error a *variant* is, so without this a
+        // fisheye would cross the worker boundary as a rectilinear view and
+        // the page would select for a frustum while drawing a disc — the
+        // exact silent drop this module's own documentation warns about.
+        match p.projection {
+            Projection::Rectilinear => w.u8(0),
+            Projection::Radial {
+                half_angle_rad,
+                focal_px_per_rad,
+            } => {
+                w.u8(1);
+                w.f64(half_angle_rad);
+                w.f64(focal_px_per_rad);
+            }
+        }
     }
 }
 
@@ -266,6 +282,19 @@ fn read_views(r: &mut Reader<'_>) -> Result<Vec<ViewState>, WireError> {
             }
         };
         params.widened = r.f64()?;
+        params.projection = match r.u8()? {
+            0 => Projection::Rectilinear,
+            1 => Projection::Radial {
+                half_angle_rad: r.f64()?,
+                focal_px_per_rad: r.f64()?,
+            },
+            tag => {
+                return Err(WireError::Tag {
+                    what: "a view's projection",
+                    tag,
+                })
+            }
+        };
         views.push(ViewState::from(params));
     }
     Ok(views)
@@ -2298,8 +2327,21 @@ mod tests {
         });
         assert!(casting.casts().is_some());
         let view = casting;
+        // And a fisheye (L-8): a field of 180 deg, which no frustum can hold,
+        // so the page and the worker agree on a cone or they agree on
+        // nothing.
+        let fisheye = ViewState::radial(
+            DVec3::new(6_400_000.0, 1.0, -2.0),
+            DVec3::new(-1.0, 0.0, 0.0),
+            DVec3::Z,
+            DVec2::new(1280.0, 720.0),
+            std::f64::consts::FRAC_PI_2,
+            229.2,
+        )
+        .with_scale(2.0);
+        assert!(fisheye.cone().is_some());
         let message = ClientMessage::ViewerState {
-            views: vec![view, eye],
+            views: vec![view, eye, fisheye],
             generation: 12,
         };
         let ClientMessage::ViewerState { views, generation } =
@@ -2309,14 +2351,15 @@ mod tests {
         };
         assert_eq!(generation, 12);
         let same = |views: &[ViewState]| {
-            assert_eq!(views.len(), 2);
-            for (sent, got) in [view, eye].iter().zip(views) {
+            assert_eq!(views.len(), 3);
+            for (sent, got) in [view, eye, fisheye].iter().zip(views) {
                 let (a, b) = (ViewStateParams::from(*sent), ViewStateParams::from(*got));
                 assert_eq!(
                     (a.position, a.direction, a.up),
                     (b.position, b.direction, b.up)
                 );
                 assert_eq!((a.viewport_px, a.fovy_rad), (b.viewport_px, b.fovy_rad));
+                assert_eq!(a.projection, b.projection);
                 assert_eq!((a.fov, a.scale, a.casting), (b.fov, b.scale, b.casting));
                 assert_eq!((a.fov, a.scale), (b.fov, b.scale));
                 assert_eq!(a.widened, b.widened);
@@ -2348,6 +2391,7 @@ mod tests {
                 )
                 .of_motion(tuile_core::pose::Motion::ZoomOut, 0.75),
                 AheadView::certain(eye, 2_000_000),
+                AheadView::certain(fisheye, 3_000_000),
             ],
             reach,
             model: 0xfeed_beef,
@@ -2365,7 +2409,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 (250_000, 900, false, tuile_core::pose::Motion::ZoomOut, 0.75),
-                (2_000_000, 1_000, true, tuile_core::pose::Motion::Mean, 0.0)
+                (2_000_000, 1_000, true, tuile_core::pose::Motion::Mean, 0.0),
+                (3_000_000, 1_000, true, tuile_core::pose::Motion::Mean, 0.0)
             ]
         );
         assert_eq!(views[0].spread.heading_rad, 0.5);

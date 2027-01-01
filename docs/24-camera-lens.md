@@ -448,11 +448,37 @@ error, and a radial focal in pixels per radian is not a rectilinear focal —
 the count grows with the solid angle the frame covers, which is the whole
 point of the lens.
 
-It is bounded, and by the same expression L-3 bounds a rectilinear view with.
-With the image circle inscribed, the radial scale is `radius_px / θmax`, so
-the image holds at most `2 · (px/E) · (1 + CULL_MARGIN) + 2` tiles across —
-a function of the viewport and the error alone, with no lens in it. The
-measured counts rise with the field and stay under it.
+**It is not bounded by the expression L-3 bounds a rectilinear view with**,
+and this document said it was until the test measured otherwise: at a 180°
+field, 1024 px and `E = 16`, a fisheye selects **30 004** tiles against L-3's
+ceiling of **26 244**. The reason is structural and not a matter of slack.
+
+> L-3's ceiling holds because a **frustum's footprint on a plane is
+> bounded**. A 180° cone's is not — it reaches the horizon. So a radial
+> field's count is not a function of the viewport and the error; it is
+> quadratic in the scale over the error, as the rectilinear one is, and
+> **logarithmic in the depth range the field spans**:
+>
+> ```
+> N ≈ 2π · (f/E)² · ln(d_far / d_near)
+> ```
+
+What holds a fisheye finite on a globe is therefore not an expression in the
+viewport but the **horizon and the `Occluder`**: `d_far` is where the ground
+stops, and on a planet it stops. Measured on the plane the other laws are
+measured on, at 1024 px and `E = 16`, looking straight down from 4 km:
+
+| field | tiles |
+|---|---|
+| 30° | 6 416 |
+| 60° | 8 224 |
+| 90° | 13 984 |
+| 120° | 18 736 |
+| 180° | 30 004 |
+
+**A factor of 4.7 from 30° to 180°**, where a focal length over a factor of
+43 in field costs nothing (L-3). That is the difference between a lens and a
+mapping, and it is what a budget must be told.
 
 ### How a renderer draws it — not a law, a recorded decision
 

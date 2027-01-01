@@ -305,7 +305,15 @@ impl Cone {
     pub fn intersects_sphere(&self, s: &Sphere) -> bool {
         // A field of a full sphere or more holds everything, and saves the
         // trigonometry on the way: a 360° fisheye culls nothing by its cone.
-        if !(self.half_angle_rad < std::f64::consts::PI) {
+        //
+        // **NaN holds everything too, and deliberately.** A half angle that
+        // is not a number is not a cone, and the only safe answer to "is
+        // this inside?" is yes: a cull that errs outward costs tiles, one
+        // that errs inward costs ground, and black ground is the rule above
+        // all the others. The NaN case is spelt out rather than left to
+        // `!(x < π)` so that nobody reads it as `x >= π`, which sends NaN
+        // the other way.
+        if self.half_angle_rad.is_nan() || self.half_angle_rad >= std::f64::consts::PI {
             return true;
         }
         let to_centre = s.center - self.apex;
