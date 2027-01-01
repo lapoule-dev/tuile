@@ -597,13 +597,17 @@ fn under_the_horizon(cam: &Camera, dir: DVec3) -> bool {
     dir.dot(cam.zenith) < -(dip + 1.0f64.to_radians()).sin()
 }
 
+/// The box open pixels lie in: rows first to last, then columns first to
+/// last. A count alone cannot tell a line along a seam from a band at the
+/// horizon or a hole in the middle of a tile, and those want different
+/// fixes.
+type OpenBox = ((u32, u32), (u32, u32));
+
 /// The pixels of `pixels` under the horizon that no ground covers, and the
-/// box they lie in — `(rows, cols)`, each first to last. A count alone
-/// cannot tell a line along a seam from a band at the horizon or a hole in
-/// the middle of a tile, and those want different fixes.
-fn open_pixels(pixels: &[u8], cam: &Camera) -> (u64, Option<((u32, u32), (u32, u32))>) {
+/// [`OpenBox`] they lie in.
+fn open_pixels(pixels: &[u8], cam: &Camera) -> (u64, Option<OpenBox>) {
     let mut open = 0;
-    let mut box_of: Option<((u32, u32), (u32, u32))> = None;
+    let mut box_of: Option<OpenBox> = None;
     for row in 0..HEIGHT {
         for col in 0..WIDTH {
             let i = ((row * WIDTH + col) * 4) as usize;
