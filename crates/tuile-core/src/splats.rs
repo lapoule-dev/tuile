@@ -68,7 +68,9 @@ pub enum SplatColourSpace {
 /// three colour channels adjacent — the order the extension states and the
 /// order every compressed stream uses, so no transposition is needed on the
 /// way in or out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+// `PartialEq` without `Eq`, as `DecodedSplats` is and for the same reason:
+// the turn below is four floats, and a float has no total equality.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SphericalHarmonics {
     /// 1, 2 or 3. A degree is all or nothing, and every lower degree is
     /// present: the extension forbids a partial one.
@@ -76,6 +78,18 @@ pub struct SphericalHarmonics {
     /// `coefficients_per_splat(degree) * 3` values a splat, splat after
     /// splat.
     pub coefficients: Vec<i8>,
+    /// The turn that carries the frame these coefficients were written in
+    /// into the frame the means and the rotations are in, as a unit
+    /// quaternion `(x, y, z, w)`. Identity when the two are the same frame.
+    ///
+    /// The extension says the coefficients "SHOULD be transformed by the
+    /// rotation component of the global transformation matrix of the glTF
+    /// node". Turning a band of real spherical harmonics is a Wigner
+    /// rotation — a 3×3, a 5×5 and a 7×7 built per field — and turning the
+    /// *direction* the other way gives the same colour for one quaternion
+    /// conjugation a splat. So the coefficients are left as written and the
+    /// turn is carried here, to be undone where they are read.
+    pub frame: [f32; 4],
 }
 
 impl SphericalHarmonics {
@@ -173,6 +187,19 @@ impl DecodedSplats {
     /// and the whole of it when no higher degree is carried.
     pub fn diffuse_colour(&self, splat: usize) -> [f32; 3] {
         self.sh0[splat].map(|c| (c * SH_C0 + SH_BIAS).clamp(0.0, 1.0))
+    }
+
+    /// The colour one splat shows along `direction`, the vector **from the
+    /// eye to the splat's mean** as the extension defines it, in the frame
+    /// the means are in.
+    ///
+    /// The bands are not evaluated yet: this is the diffuse colour, which is
+    /// what the field has been drawn with. See the tests beside it for what
+    /// that costs — a degree-0 term wide enough to clip is exactly what a
+    /// trained cloud carries.
+    pub fn colour_towards(&self, splat: usize, direction: [f32; 3]) -> [f32; 3] {
+        let _ = direction;
+        self.diffuse_colour(splat)
     }
 
     /// Builds the point cloud a field degrades to: one point a splat, at its

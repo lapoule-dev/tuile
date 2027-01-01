@@ -177,8 +177,209 @@ fn a_degree_carries_the_coefficients_the_extension_counts() {
     let sh = SphericalHarmonics {
         degree: 3,
         coefficients: vec![0; 45 * 7],
+        frame: [0.0, 0.0, 0.0, 1.0],
     };
     assert_eq!(sh.values_per_splat(), 45);
     assert_eq!(sh.len(), 7);
     assert!(!sh.is_empty());
+}
+
+// The view-dependent colour. Until now the higher bands were decoded, carried
+// and never evaluated, and the colour was the degree-0 term alone — clamped,
+// which is where a field's whites blow out and its blacks speckle. A trained
+// cloud's degree-0 term is deliberately *wide*: the format's own packer calls
+// it "wide RGB (allowing values that are a bit above 1 and below 0)", and the
+// bands are what bring it back for the direction the splat was fitted for.
+
+/// A field of one splat whose degree-0 term is `sh0` and whose bands are
+/// `coefficients`, quantised the way a compressed source carries them.
+fn one_splat_field(sh0: [f32; 3], degree: u8, coefficients: Vec<i8>) -> DecodedSplats {
+    DecodedSplats {
+        means: vec![[0.0, 0.0, 0.0]],
+        rotations: vec![[0.0, 0.0, 0.0, 1.0]],
+        scales: vec![[1.0, 1.0, 1.0]],
+        opacities: vec![1.0],
+        sh0: vec![sh0],
+        sh_rest: (degree > 0).then(|| SphericalHarmonics {
+            degree,
+            coefficients,
+            frame: [0.0, 0.0, 0.0, 1.0],
+        }),
+        colour_space: SplatColourSpace::SrgbRec709Display,
+        centre: [0.0, 0.0, 0.0],
+        radius: 0.0,
+        extent: 1.0,
+    }
+}
+
+#[test]
+fn a_field_with_no_bands_is_its_degree_zero_term_towards_every_direction() {
+    let field = one_splat_field([1.0, -0.5, 0.0], 0, Vec::new());
+    for direction in [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [-0.577, -0.577, -0.577],
+    ] {
+        let seen = field.colour_towards(0, direction);
+        assert_eq!(
+            seen,
+            field.diffuse_colour(0),
+            "no band, so no direction changes it: {direction:?}"
+        );
+    }
+}
+
+#[test]
+fn the_bands_bring_a_colour_too_wide_for_the_screen_back_into_range() {
+    // 3.33 is what the widest colour byte a compressed source writes decodes
+    // to: (255/255 − 0.5) / 0.15. On its own that is 3.33 × 0.282095 + 0.5 =
+    // 1.44, which a screen cannot show and a clamp turns into flat white —
+    // the blown highlights a field comes out with when the bands are ignored.
+    let wide = 0.5 / 0.15;
+    assert!((wide * SH_C0 + SH_BIAS - 1.44).abs() < 0.01, "1.44");
+
+    // A degree-1 band that subtracts along +y. At m = −1 the basis is
+    // y × −0.4886, so a positive coefficient darkens the direction +y.
+    let band = 127; // ≈ 1.0 once dequantised by 128.
+    let field = one_splat_field(
+        [wide, wide, wide],
+        1,
+        vec![band, band, band, 0, 0, 0, 0, 0, 0],
+    );
+
+    // The degree-0 term alone is off the top of the range, and clamped flat.
+    assert_eq!(field.diffuse_colour(0), [1.0, 1.0, 1.0]);
+
+    // Towards +y the band pulls it back under white, so the splat has a
+    // colour again rather than a clipped white square.
+    let pulled = field.colour_towards(0, [0.0, 1.0, 0.0]);
+    for c in pulled {
+        assert!(c < 1.0, "the band brings it back under white: {pulled:?}");
+        assert!(c > 0.0, "and not past black: {pulled:?}");
+    }
+
+    // Towards −y the same band adds, and the colour is still clamped — which
+    // is correct: that direction really is beyond what the screen shows.
+    let pushed = field.colour_towards(0, [0.0, -1.0, 0.0]);
+    assert_eq!(pushed, [1.0, 1.0, 1.0]);
+    assert!(
+        pulled[0] < pushed[0],
+        "the colour depends on the direction: {pulled:?} vs {pushed:?}"
+    );
+}
+
+#[test]
+fn each_band_is_evaluated_at_the_constant_the_extension_tabulates() {
+    // One band at a time, each with its coefficient at +1 in red only, read
+    // along a direction chosen to leave that band's basis at its own
+    // constant. The expected numbers are the extension's Appendix A, written
+    // out rather than recomputed here.
+    let unit = 127i8;
+    let quantised = f32::from(unit) / 128.0;
+    let cases: [(u8, usize, [f32; 3], f32); 6] = [
+        // Degree 1, m = −1: y × −0.4886025119029199, read along +y.
+        (1, 0, [0.0, 1.0, 0.0], -0.488_602_51),
+        // Degree 1, m = 0: z × +0.4886025119029199, along +z.
+        (1, 1, [0.0, 0.0, 1.0], 0.488_602_51),
+        // Degree 1, m = +1: x × −0.4886025119029199, along +x.
+        (1, 2, [1.0, 0.0, 0.0], -0.488_602_51),
+        // Degree 2, m = 0: (2z² − x² − y²) × 0.31539156, along +z, where the
+        // bracket is 2.
+        (2, 3, [0.0, 0.0, 1.0], 2.0 * 0.315_391_57),
+        // Degree 2, m = +2: (x² − y²) × 0.54627421, along +x, bracket 1.
+        (2, 7, [1.0, 0.0, 0.0], 0.546_274_2),
+        // Degree 3, m = 0: z(2z² − 3x² − 3y²) × 0.37317633, along +z,
+        // bracket 2.
+        (3, 11, [0.0, 0.0, 1.0], 2.0 * 0.373_176_33),
+    ];
+    for (degree, coefficient, direction, basis) in cases {
+        let mut coefficients = vec![0i8; SphericalHarmonics::coefficients_per_splat(degree) * 3];
+        // Red only: the channels are adjacent, red first.
+        coefficients[coefficient * 3] = unit;
+        let field = one_splat_field([0.0, 0.0, 0.0], degree, coefficients);
+        let seen = field.colour_towards(0, direction);
+        let want = (quantised * basis + SH_BIAS).clamp(0.0, 1.0);
+        assert!(
+            (seen[0] - want).abs() < 1e-5,
+            "degree {degree} coefficient {coefficient} towards {direction:?}: {} not {want}",
+            seen[0]
+        );
+        // Green and blue carried no coefficient, so they are the bias alone.
+        assert!(
+            (seen[1] - SH_BIAS).abs() < 1e-5,
+            "green untouched: {seen:?}"
+        );
+        assert!((seen[2] - SH_BIAS).abs() < 1e-5, "blue untouched: {seen:?}");
+    }
+}
+
+#[test]
+fn an_odd_band_reverses_with_the_direction_and_an_even_one_does_not() {
+    // A real spherical harmonic of odd degree is an odd function of the
+    // direction and one of even degree is even. That is a property of the
+    // basis rather than of this code, and it catches a band written at the
+    // wrong order or with the wrong sign, which a single direction does not.
+    for (degree, coefficient) in [(1u8, 0usize), (1, 1), (1, 2), (2, 3), (2, 7), (3, 11)] {
+        let mut coefficients = vec![0i8; SphericalHarmonics::coefficients_per_splat(degree) * 3];
+        coefficients[coefficient * 3] = 127;
+        let field = one_splat_field([0.0, 0.0, 0.0], degree, coefficients);
+        let towards = [0.37, -0.48, 0.79];
+        let away = towards.map(|c: f32| -c);
+        // Read either side of the bias, so the sign is the band's own.
+        let here = field.colour_towards(0, towards)[0] - SH_BIAS;
+        let there = field.colour_towards(0, away)[0] - SH_BIAS;
+        if degree % 2 == 1 {
+            assert!(
+                (here + there).abs() < 1e-5,
+                "degree {degree} is odd: {here} and {there} should cancel"
+            );
+        } else {
+            assert!(
+                (here - there).abs() < 1e-5,
+                "degree {degree} is even: {here} and {there} should agree"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_direction_is_read_in_the_frame_the_coefficients_were_written_in() {
+    // The means and the rotations are turned into the tile's frame at decode;
+    // the coefficients are not, because turning them means a Wigner rotation
+    // of every band. The field carries that turn instead, and a direction is
+    // brought back through it. A quarter turn about +z carries +y to −x, so
+    // a band that darkens +y in its own frame darkens −x in the tile's.
+    let band = 127;
+    let mut field = one_splat_field([0.0, 0.0, 0.0], 1, vec![band, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let own = field.colour_towards(0, [0.0, 1.0, 0.0])[0];
+    assert!(own < SH_BIAS, "the band darkens +y in its own frame: {own}");
+
+    // glam's (x, y, z, w): a quarter turn about +z.
+    let quarter = std::f32::consts::FRAC_1_SQRT_2;
+    if let Some(sh) = field.sh_rest.as_mut() {
+        sh.frame = [0.0, 0.0, quarter, quarter];
+    }
+    let turned = field.colour_towards(0, [-1.0, 0.0, 0.0])[0];
+    assert!(
+        (turned - own).abs() < 1e-5,
+        "the same band, reached along the turned direction: {turned} not {own}"
+    );
+    // And +y in the tile's frame is no longer the darkened direction.
+    let elsewhere = field.colour_towards(0, [0.0, 1.0, 0.0])[0];
+    assert!(
+        (elsewhere - SH_BIAS).abs() < 1e-5,
+        "+y is now across the band, not along it: {elsewhere}"
+    );
+}
+
+#[test]
+fn a_direction_of_no_length_falls_back_to_the_diffuse_colour() {
+    // A splat at the eye has no direction to be seen along. It is given the
+    // colour it has without the bands rather than a normalisation by zero,
+    // because a splat that came out NaN is a hole in the picture.
+    let field = one_splat_field([1.0, 1.0, 1.0], 1, vec![127; 9]);
+    let seen = field.colour_towards(0, [0.0, 0.0, 0.0]);
+    assert_eq!(seen, field.diffuse_colour(0));
+    assert!(seen.iter().all(|c| c.is_finite()), "{seen:?}");
 }
