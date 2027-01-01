@@ -11,6 +11,7 @@
 //! a product: a planned run), so the verbs and the shared flags live here, in
 //! [`CommonArgs`], and every launcher's command line reads the same.
 
+pub mod bench;
 pub mod tuile;
 
 use std::path::{Path, PathBuf};
