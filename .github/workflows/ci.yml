@@ -186,6 +186,15 @@ jobs:
       TUILE_REQUIRE_GPU: 1
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The glTF 2.1 test assets. Here, because this is where the tests
+          # RUN: the conformance test opens those files at runtime, and
+          # compiling it does not read one. Fetching them in `build` put them
+          # on the machine that did not need them and left them off the
+          # machine that did.
+          #
+          # Shallow, by `shallow = true` in `.gitmodules`.
+          submodules: true
       - uses: ./.github/actions/test-archive
 
   # The slow tests that render (`slow: gpu:`), on every push to main, from the
