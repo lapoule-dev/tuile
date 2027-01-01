@@ -189,17 +189,25 @@ A corridor is one directory of the bucket (§3.2):
   - `name`;
   - a `[bounds]` table (degrees: `west`, `south`, `east`, `north`);
   - per layer: `role` (`terrain` or `imagery`), `source`, `licence`,
-    `attribution`, `min_level`, `max_level` (30 at most), `archive` (key),
-    `sha256`, and optionally its own `bounds` as an inline table (the
-    corridor's when left out). A layer's name is its archive's file stem: lower
-    case letters, digits and `-`, unique in the corridor.
+    `attribution`, `min_level`, `max_level` (30 at most), and optionally its
+    own `bounds` as an inline table (the corridor's when left out);
+  - per layer, where its tiles come from — `address`, the address of one tile
+    with `{z}`, `{x}` and `{y}` in it, with `token_var` and `token_header`
+    where the service takes a credential, and `name`, the layer's own: lower
+    case letters, digits and `-`, unique in the corridor. This is how a run
+    reads its ground;
   - at least one terrain layer and one imagery layer.
-- One archive per layer, PMTiles, tiles stored as they are served (no tile
-  compression; the header says so and is checked at opening):
-  - terrain tiles as quantized-mesh with the `octvertexnormals` extension, on
-    the geographic grid, stored one level down as the tile server's own
-    archives are;
-  - imagery as JPEG on the web-mercator grid.
+
+A layer may instead state `archive` (a `<layer>.pmtiles` beside
+`corridor.toml`, the layer's name its file stem) with its `sha256`, checked
+when it is staged. That form is what the bake of §7 writes from local files
+and what a corridor of synthetic tiles is made of in the tests; it is not how
+a deployed run is served, and a layer states one of the two, never both.
+Where an archive is used its tiles are stored as they are served (no tile
+compression; the header says so and is checked at opening): terrain as
+quantized-mesh with the `octvertexnormals` extension on the geographic grid,
+stored one level down as the tile server's own archives are, imagery as JPEG
+on the web-mercator grid — which is also what the service answers with.
 
 The corridor's digest is the first 16 hex digits of the SHA-256 of the raw
 bytes of its `corridor.toml`, which names the archives by digest. A corridor is
@@ -1176,6 +1184,14 @@ computed from the lifecycle read from the session's topics (§3.6).
     that a small answer is not held behind a large one.
   - What the queue and the link add depends on what else is in flight, so it
     differs from run to run; the record states the three apart (§3.1).
+  - The shaped link sits **in front of** the service, so what a run measures
+    is the shaped latency plus whatever the service took to answer, and that
+    second part is the machine's distance to it and the service's own cache,
+    not the engine. Two runs of one engine version therefore differ by more
+    than the seed here, which is why a figure is read as a median over
+    repetitions with its spread, and why the first tile of a level — the one
+    a service answers slowest — is a figure of the deployment, not of the
+    engine.
 - **Repetitions.** Three runs per (scenario, mode, variant, engine version).
   Each figure is shown as its median and its spread (min–max).
   - Two versions differ on a figure only when their ranges do not overlap.
