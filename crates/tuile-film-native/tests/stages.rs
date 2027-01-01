@@ -107,6 +107,8 @@ async fn a_time_lapse_is_baked_rendered_and_joined_lit_by_its_instants() {
         night: Default::default(),
         substitute: None,
         sources: None,
+        catalogue: None,
+        surveys: Vec::new(),
         addressed: Default::default(),
         detail: Vec::new(),
     };
