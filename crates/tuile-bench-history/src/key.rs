@@ -310,6 +310,19 @@ mod tests {
         assert_eq!(RunKey::parse(&k.prefix()), Some(k));
     }
 
+    /// The key a finished run is actually stored under, as the job writes it
+    /// (`crates/tuile-farm/src/bin/tuile-bench-job.rs`, `stored_key`): the
+    /// half and the relief come first, before the scenario and its digest.
+    /// The reading half reads what the writing half writes, or it lists
+    /// nothing at all.
+    #[test]
+    fn the_reader_reads_the_key_the_job_stores_a_run_under() {
+        let stored = "runs/viewer/ground/pyrenees-low-ground/4b956cc2a761cc12\
+                      /v0.22.0-7a331841fb41/20270101T141621Z-r1-502bf7/session.mcap";
+        let key = RunKey::parse(stored).expect("a stored run's key is a run's key");
+        assert_eq!(key.session(), stored);
+    }
+
     #[test]
     fn a_key_of_the_wrong_shape_is_no_key() {
         // Five segments: the old, two-axis key. It is not read as a run.
