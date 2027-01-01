@@ -121,7 +121,16 @@ impl Service {
                     .headers()
                     .get(reqwest::header::ETAG)
                     .and_then(|v| v.to_str().ok())
-                    .map(|v| v.trim_matches('"').to_owned());
+                    // An entity tag, strong or weak: `W/"…"` and `"…"` name
+                    // the same bytes, so the record holds neither form's
+                    // punctuation.
+                    .map(|v| {
+                        v.trim()
+                            .trim_start_matches("W/")
+                            .trim_matches('"')
+                            .to_owned()
+                    })
+                    .filter(|v| !v.is_empty());
                 match response.bytes().await {
                     // What the service says this tile is: the version it
                     // states, and failing that the digest of the bytes
