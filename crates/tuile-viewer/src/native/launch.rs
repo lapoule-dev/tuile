@@ -70,6 +70,14 @@ pub(crate) struct Started {
     pub runtime: tokio::runtime::Handle,
     /// The session's scene: the globe, and each tileset switched on.
     pub scene: tuile_core::Composite,
+    /// The tag the globe stands under in the scene. Zero to start with, as
+    /// a standalone globe's tiles carry; another one once the globe has been
+    /// composed again under the session ([`Started::compose_globe_again`]),
+    /// which is a second source joining the scene while the first draws.
+    pub globe_tag: u8,
+    /// Where decoding and resampling run: kept so that a globe composed
+    /// again goes to the same threads rather than opening a pool of its own.
+    decode: Arc<dyn tuile_core::offload::Offload>,
     /// What a tileset switched on later is opened with: the host's sources,
     /// and the launch's plan for its traversal.
     pub sources: Arc<dyn crate::embed::Sources>,
@@ -108,6 +116,78 @@ impl Started {
             let _ = tx.send(opened);
         });
         rx
+    }
+
+    /// Composes the globe again under the running session — the surveys were
+    /// switched — and joins it to the scene under `tag`, with the imagery
+    /// layer `opening` draped and held as `imagery_plan` says.
+    ///
+    /// The surveys it lays are the ones the host answers with now
+    /// (`ViewerHost::surveys`), which the caller has already set
+    /// (`ViewerHost::lay_surveys`): that one call is where a survey switched
+    /// off stops existing, so nothing downstream resolves it, selects a tile
+    /// of it or sends a request to its service.
+    ///
+    /// `tag` is the caller's to choose, and the window hides it before asking:
+    /// the new globe loads behind the picture and draws nothing until it takes
+    /// over (`crate::app::surveys`). The answer arrives on the receiver — the
+    /// globe's `layer.json` and its opening drape are a round trip to the
+    /// host's service, never the window's thread.
+    pub(crate) fn compose_globe_again(
+        &self,
+        tag: u8,
+        opening: usize,
+        imagery_plan: tuile_core::texels::ImageryPlan,
+    ) -> tokio::sync::oneshot::Receiver<Result<Joined, String>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sources = Arc::clone(&self.sources);
+        let store = self.store.clone().map(|s| s as Arc<dyn ContentStore>);
+        let decode = Arc::clone(&self.decode);
+        let (scene, gate) = (self.scene.clone(), self.gate.clone());
+        let plan = self.plan.clone();
+        self.runtime.spawn(async move {
+            let surveys = plan.host.surveys();
+            let composed = crate::globe::assemble(
+                sources,
+                store,
+                &plan.terrain,
+                &surveys,
+                plan.layers,
+                opening,
+                decode,
+                plan.stored_imagery,
+            )
+            .await
+            .map_err(|e| format!("{e:#}"));
+            let joined = composed.and_then(|globe| {
+                // Before it joins the scene, so its first tile is already
+                // held as the person chose.
+                globe.plan.set(imagery_plan);
+                join_the_globe(&scene, &gate, tag, globe)
+            });
+            // A closed channel means the window is gone, and with it the
+            // point of saying how it went.
+            let _ = tx.send(joined);
+        });
+        rx
+    }
+
+    /// Takes the globe composed again as the session's: what the window asks
+    /// for the frame it shows it in. The globe it replaces is the caller's to
+    /// hide and to take out of the scene, in that order.
+    pub(crate) fn take_on_the_globe(&mut self, globe: Joined) {
+        self.globe_tag = globe.tag;
+        self.heights = globe.heights;
+        self.layer_budget = globe.layer_budget;
+        self.imagery_plan = globe.imagery_plan;
+        self.switcher.layers = globe.layers;
+    }
+
+    /// Takes the globe under `tag` out of the scene: nothing of it is
+    /// traversed, selected or asked for from the next pass, and the budget
+    /// lets go of what it held as of any tile the view left.
+    pub(crate) fn leave_the_scene(&self, tag: u8) {
+        self.scene.remove(tag);
     }
 
     /// Tells the loader how imagery is held from now on — for a JPEG or PNG
@@ -309,7 +389,7 @@ async fn bring_up_now(
         &plan.host.surveys(),
         plan.layers,
         plan.opening,
-        decode,
+        Arc::clone(&decode) as Arc<dyn tuile_core::offload::Offload>,
         plan.stored_imagery,
     )
     .await
@@ -318,16 +398,10 @@ async fn bring_up_now(
     // the person chose.
     globe.plan.set(plan.imagery_plan);
     let gate = Gate::default();
-    let loader: Arc<dyn TileLoader> = Arc::new(Gated {
-        inner: globe.loader,
-        gate: gate.clone(),
-    });
     // One scene: the globe under tag 0 (its tiles' ids those of a globe
     // alone), the tilesets beside it as they are switched on.
     let scene = tuile_core::Composite::new();
-    scene
-        .add_at(0, globe.tree, loader, tuile_core::SourceOptions::default())
-        .map_err(|e| format!("the globe could not join the scene: {e}"))?;
+    let globe = join_the_globe(&scene, &gate, GLOBE_TAG, globe)?;
     let (stream, server) = tuile_core::runtime::in_process_composite(
         scene.clone(),
         plan.config.clone(),
@@ -360,8 +434,8 @@ async fn bring_up_now(
         server: Some(server),
         meter,
         heights: globe.heights,
-        layer_budget: globe.budget,
-        imagery_plan: globe.plan,
+        layer_budget: globe.layer_budget,
+        imagery_plan: globe.imagery_plan,
         switcher: Switcher {
             layers: globe.layers,
             runtime: runtime.clone(),
@@ -371,8 +445,74 @@ async fn bring_up_now(
         gate,
         runtime,
         scene,
+        globe_tag: globe.tag,
+        decode,
         sources,
         plan,
+    })
+}
+
+/// The tag the globe joins an empty scene under: zero, so that its tiles
+/// keep the ids a standalone globe gives them.
+const GLOBE_TAG: u8 = 0;
+
+/// A tag a globe composed again may join the scene under: the lowest one
+/// the scene neither holds nor has retired — a retired tag still names the
+/// tiles of the source that left it until the session has let go of them.
+///
+/// `None` where there is no room: sixteen sources, which is a session with
+/// fifteen tilesets open beside its globe.
+pub(crate) fn free_tag(scene: &tuile_core::Composite) -> Option<u8> {
+    free_tag_among(&scene.tags(), &scene.retired())
+}
+
+fn free_tag_among(live: &[u8], retired: &[u8]) -> Option<u8> {
+    // MAX_SOURCES is 16: every tag is a u8.
+    (0..tuile_core::source::MAX_SOURCES as u8)
+        .find(|tag| !live.contains(tag) && !retired.contains(tag))
+}
+
+/// A globe in the scene: the tag its tiles carry, and everything the window
+/// takes from it.
+pub(crate) struct Joined {
+    pub tag: u8,
+    pub heights: Arc<TerrainHeights>,
+    pub layer_budget: Budget,
+    pub imagery_plan: tuile_planetary::ImageryPlanHandle,
+    pub layers: Layers,
+}
+
+/// Joins `globe` to `scene` under `tag`, its loads behind the session's
+/// gate as a tileset's are.
+///
+/// The same call for the globe a session opens on and for one composed again
+/// under it: the second is one more source of the same scene, which is the
+/// whole reason the swap can be made without a new session
+/// (`crate::survey_terrain`).
+fn join_the_globe(
+    scene: &tuile_core::Composite,
+    gate: &Gate,
+    tag: u8,
+    globe: crate::globe::Globe,
+) -> Result<Joined, String> {
+    let loader: Arc<dyn TileLoader> = Arc::new(Gated {
+        inner: globe.loader,
+        gate: gate.clone(),
+    });
+    scene
+        .add_at(
+            tag,
+            globe.tree,
+            loader,
+            tuile_core::SourceOptions::default(),
+        )
+        .map_err(|e| format!("the globe could not join the scene: {e}"))?;
+    Ok(Joined {
+        tag,
+        heights: globe.heights,
+        layer_budget: globe.budget,
+        imagery_plan: globe.plan,
+        layers: globe.layers,
     })
 }
 
@@ -430,6 +570,125 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use web_time::Instant;
+
+    /// **A globe composed again joins the scene beside the one on screen,
+    /// and that one leaves it** — which is the whole of what makes a switch
+    /// of the surveys live: no new session, no new server, no frame with no
+    /// ground. Its tiles carry its own tag, so the floor each holds can be
+    /// counted apart (`ContentPump::prepared_through_level_of`).
+    #[test]
+    fn a_globe_composed_again_joins_the_scene_and_the_old_one_leaves_it() {
+        let scene = tuile_core::Composite::new();
+        let gate = Gate::default();
+        let standing = futures_executor::block_on(ellipsoid_globe());
+        let standing =
+            join_the_globe(&scene, &gate, GLOBE_TAG, standing).expect("the globe joined");
+        assert_eq!(standing.tag, 0, "a globe alone keeps a globe's tile ids");
+        assert_eq!(scene.tags(), vec![0]);
+
+        // The tag the next one takes: not the one in use, and not a tag
+        // still naming a source the session has not let go of.
+        let tag = free_tag(&scene).expect("a free tag");
+        assert_eq!(tag, 1);
+        let composed = futures_executor::block_on(ellipsoid_globe());
+        let composed = join_the_globe(&scene, &gate, tag, composed).expect("the globe joined");
+        assert_eq!(scene.tags(), vec![0, 1], "both, while the swap is made");
+        assert_ne!(
+            composed.tag, standing.tag,
+            "its tiles are told from the other globe's"
+        );
+
+        // Shown, the old one leaves; its tag stays taken until the session
+        // has let go of everything it held of it.
+        assert!(scene.remove(standing.tag));
+        assert_eq!(scene.tags(), vec![1], "the globe composed again, alone");
+        assert_eq!(scene.retired(), vec![0]);
+        assert_eq!(
+            free_tag(&scene),
+            Some(2),
+            "a retired tag is nobody's until it is released"
+        );
+        assert!(scene.release(0));
+        assert_eq!(free_tag(&scene), Some(0), "released, it is free again");
+    }
+
+    /// The globe's relief on the ellipsoid and no imagery layer resolved:
+    /// enough of a globe to join a scene.
+    async fn ellipsoid_globe() -> crate::globe::Globe {
+        struct Bare;
+        struct Plain;
+        #[async_trait::async_trait]
+        impl tuile_core::raster::ImageryProvider for Plain {
+            fn tiling_scheme(&self) -> tuile_core::raster::TilingScheme {
+                tuile_core::raster::TilingScheme::web_mercator()
+            }
+            async fn fetch_tile_bytes(
+                &self,
+                _coord: tuile_core::raster::ImageryCoord,
+            ) -> Result<tuile_core::fetch::Fetched<bytes::Bytes>, tuile_core::raster::RasterError>
+            {
+                Ok(tuile_core::fetch::Fetched::undated(
+                    bytes::Bytes::from_static(b"jpeg"),
+                ))
+            }
+        }
+        #[async_trait::async_trait]
+        impl crate::embed::Sources for Bare {
+            async fn terrain(
+                &self,
+                _asset: i64,
+            ) -> Result<
+                (
+                    tuile_terrain::LayerJson,
+                    Arc<dyn tuile_terrain::TerrainSource>,
+                ),
+                String,
+            > {
+                Ok((
+                    tuile_terrain::Ellipsoid::layer(),
+                    Arc::new(tuile_terrain::Ellipsoid),
+                ))
+            }
+            async fn imagery(
+                &self,
+                _asset: i64,
+            ) -> Result<Arc<dyn tuile_core::raster::ImageryProvider>, String> {
+                Ok(Arc::new(Plain))
+            }
+        }
+        crate::globe::assemble(
+            Arc::new(Bare) as Arc<dyn crate::embed::Sources>,
+            None,
+            &TerrainChoice {
+                asset: 1,
+                cache: "t".into(),
+            },
+            &[],
+            &[ImageryChoice::new("aerial", "Aerial", 2, "©")],
+            0,
+            Arc::new(tuile_core::offload::Inline),
+            tuile_core::texels::StoredPlan::OFF,
+        )
+        .await
+        .expect("a globe")
+    }
+
+    /// The tag a globe composed again takes: the lowest the scene neither
+    /// holds nor has retired, and none at all where there is no room.
+    #[test]
+    fn a_free_tag_is_neither_live_nor_retired() {
+        assert_eq!(free_tag_among(&[], &[]), Some(0));
+        assert_eq!(free_tag_among(&[0], &[]), Some(1));
+        assert_eq!(free_tag_among(&[0], &[1]), Some(2));
+        assert_eq!(free_tag_among(&[1, 2], &[0]), Some(3));
+        let full: Vec<u8> = (0..tuile_core::source::MAX_SOURCES as u8).collect();
+        assert_eq!(
+            free_tag_among(&full, &[]),
+            None,
+            "fifteen tilesets and a globe"
+        );
+        assert_eq!(free_tag_among(&full[1..], &[0]), None);
+    }
 
     /// A host serving one tileset from a file, and nothing else.
     struct OneTileset(url::Url);

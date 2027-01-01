@@ -543,6 +543,16 @@ pub trait ViewerHost: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// Lays `chosen` from now on, of the surveys [`Self::survey_listing`]
+    /// offers: what the LiDAR menu asks for under a running session, before
+    /// the globe is composed again around the answer
+    /// ([`Self::surveys`], `crate::survey_terrain`).
+    ///
+    /// Nothing by default — a host whose surveys are fixed has nothing to
+    /// choose, and [`Self::surveys`] goes on answering as it always did.
+    /// Called from the window's thread, never on the network's.
+    fn lay_surveys(&self, _chosen: &crate::survey_terrain::SurveyTerrain) {}
+
     /// Finds the host's credentials and answers with its sources.
     ///
     /// Called once, on the session's async runtime, before the window exists.

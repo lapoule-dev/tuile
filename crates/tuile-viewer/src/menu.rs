@@ -448,9 +448,13 @@ pub(crate) enum Entry {
 /// and the dearest to ask for — one request a tile, from services that
 /// refuse a flood — so nothing of a survey nobody asked for is resolved,
 /// selected or asked for at all. One that cannot be chosen is listed greyed
-/// with what it waits for, as a layer is in the Imagery menu. See
-/// `crate::survey_terrain`, which also says why a switch here takes hold
-/// when the viewer next opens.
+/// with what it waits for, as a layer is in the Imagery menu.
+///
+/// A switch here takes hold on the globe in front of the person: it is
+/// composed again around the surveys chosen, and the globe on screen keeps
+/// drawing until the new one covers it (`crate::survey_terrain`). So the
+/// section says nothing about another session — there is nothing to wait
+/// for.
 #[cfg_attr(
     not(any(
         all(any(target_os = "macos", target_os = "ios"), feature = "application"),
@@ -482,7 +486,7 @@ fn lidar_section(surveys: &[SurveyChoice]) -> Option<Vec<Entry>> {
         .collect();
     lidar.push(Entry::Separator);
     lidar.push(Entry::Note {
-        title: "Ground mesh".to_owned(),
+        title: "Ground mesh — from the next time this viewer opens".to_owned(),
     });
     lidar.extend(
         crate::ground_mesh::OFFERED
@@ -493,10 +497,6 @@ fn lidar_section(surveys: &[SurveyChoice]) -> Option<Vec<Entry>> {
                 key: None,
             }),
     );
-    lidar.push(Entry::Separator);
-    lidar.push(Entry::Note {
-        title: "Laid from the next time this viewer opens".to_owned(),
-    });
     Some(lidar)
 }
 
@@ -1377,18 +1377,21 @@ mod tests {
             [(2, -13), (0, -11)],
             "the Austrian provider first, each switching the host's own place"
         );
-        // **Nothing about a next session.** A survey switched here is laid
-        // over the globe in front of the person, which is composed again
-        // around it (`crate::survey_terrain`); a menu that tells them to
-        // come back later is telling them something untrue.
+        // **Nothing about a next session over the surveys.** A survey
+        // switched here is laid over the globe in front of the person, which
+        // is composed again around it (`crate::survey_terrain`); a menu that
+        // tells them to come back later is telling them something untrue.
+        // The ground mesh is the one thing here that still waits, and the
+        // only note that may say so names it.
         for entry in &lidar {
             let said = match entry {
                 Entry::Item { title, .. } | Entry::Note { title } => title.as_str(),
                 Entry::Separator => continue,
             };
+            let waits = said.contains("next time") || said.contains("next session");
             assert!(
-                !said.contains("next time") && !said.contains("next session"),
-                "the LiDAR menu still puts the switch off to another session: {said:?}"
+                !waits || said.starts_with("Ground mesh"),
+                "the LiDAR menu still puts a survey off to another session: {said:?}"
             );
         }
         // Off until switched on, as a tileset is, and several at once.

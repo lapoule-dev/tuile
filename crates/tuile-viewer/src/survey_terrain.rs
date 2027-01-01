@@ -35,7 +35,7 @@
 //! by the shell between sessions, and on a phone the switch of its settings
 //! page — else off.
 //!
-//! # Why a switch takes hold when the viewer next opens
+//! # How a switch takes hold, at once
 //!
 //! Imagery is switched under a running session because the globe is built
 //! over a switch (`tuile_planetary::SwitchableImagery`) and a drape is a
@@ -46,21 +46,40 @@
 //! - The tree refines on one shared `tuile_terrain::Availability`, which
 //!   **only grows**: ranges fold in as tiles reveal their descendants and are
 //!   never withdrawn. A survey's tiles, once advertised, cannot be taken back
-//!   out of the tree — so a survey switched off would go on being selected,
-//!   found absent, and answered by the world's relief: exactly the work this
-//!   setting exists to avoid.
+//!   out of *that* tree — so a survey switched off in the tree it was
+//!   switched on in would go on being selected, found absent, and answered by
+//!   the world's relief: exactly the work this setting exists to avoid.
 //! - How deep the tree may divide at all is settled once, from the merged
 //!   `layer.json`, when `tuile_planetary::globe_on` builds it.
 //!
-//! Changing the set therefore means a new tree, a new loader and new
-//! heights — recomposing the globe, which is what opening a session does. So
-//! a switch here records the choice and says when it takes hold, rather than
-//! half-laying a survey into a globe already standing. Making it live asks
-//! for a withdrawable availability and a switchable terrain; neither exists
-//! yet, and both are their own change.
+//! So the switch does not bend the globe that is standing: it **composes
+//! another one**, with a tree, a loader and heights of its own, and the two
+//! stand in the same scene for as long as the swap takes
+//! (`crate::app::surveys`, `crate::shell::Started::compose_globe_again`). A
+//! scene takes sources under tags of its own (`tuile_core::Composite`), and
+//! the globe is one of them — so a second globe is one more source, joined
+//! while the first keeps drawing.
+//!
+//! Two globes of the same world, both drawn, would be two coplanar surfaces
+//! fighting for the same pixels. They never are: the new one joins the scene
+//! **hidden** (`ContentPump::hide_source`) and loads behind the picture, and
+//! the one frame in which it is shown is the frame in which the old one is
+//! hidden and leaves the scene — new first, old after, as the order for
+//! swapping a surface requires. Until that frame the person is looking at the
+//! globe they were already looking at; at no point is there neither.
+//!
+//! When that frame comes is settled by the floor the session pins, which is
+//! what every fallback lands on: the new globe takes over once it holds as
+//! much of that floor as the globe it replaces — at worst coarse ground,
+//! which is always better than no ground — and never while it holds none of
+//! it, whatever the clock says. Past a bounded patience it takes over on
+//! less, because a survey switched off must stop being asked for. The tiles
+//! come from the store rather than the network wherever the relief did not
+//! change, which is everywhere a survey does not reach.
 //!
 //! A host that hands the viewer surveys of its own (`ViewerHost::surveys`)
-//! has named them itself, and this setting does not take them away.
+//! has named them itself, and this setting does not take them away: only
+//! what `ViewerHost::lay_surveys` is told changes.
 
 /// Which of the catalogue's survey terrains a session lays. See the module.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -176,11 +195,34 @@ pub(crate) fn chosen(
     said.or_else(kept).unwrap_or_default()
 }
 
-/// What the viewer says when the surveys are switched: the globe in front of
-/// the person was composed without them, and the next one is composed with
-/// them. See the module for why.
-pub(crate) const TAKES_EFFECT_NEXT_SESSION: &str =
-    "survey terrain (LiDAR) is laid from the next time this viewer opens";
+/// How long a globe composed again is given to hold the floor before it is
+/// shown anyway, holding less of it than the globe it replaces.
+///
+/// Not a deadline for the swap: a globe that holds **none** of the floor
+/// never takes over, whatever the clock says (see [`takes_over`]). It is the
+/// bound on how long a survey switched off may go on being asked for, which
+/// is the guarantee the switch exists to give.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the globe composed again takes the place of the one on screen,
+/// from what each holds of the pinned floor and how long the swap has been
+/// waiting.
+///
+/// The rule is the one that governs every surface swap here: **never a frame
+/// with no ground**. So the new globe takes over when it holds as much of the
+/// floor as the old one — every place the old one could draw, the new one can
+/// draw too, if only coarsely — and, past [`PATIENCE`], when it holds any of
+/// it at all rather than let a survey switched off go on being fetched. With
+/// nothing held it does not take over, however long it has been: an empty
+/// globe shown is a black globe.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn takes_over(new_holds: usize, old_holds: usize, waited: std::time::Duration) -> bool {
+    if new_holds == 0 {
+        return false;
+    }
+    new_holds >= old_holds || waited >= PATIENCE
+}
 
 #[cfg(test)]
 mod tests {
@@ -272,5 +314,27 @@ mod tests {
         );
         // Switching on one already on changes nothing.
         assert_eq!(one.with("de.by.dgm1", true, &listed), one);
+    }
+
+    /// **A globe with no floor never takes the screen**, however long the
+    /// swap has waited: that frame would be the black ground the whole
+    /// design exists to prevent. One that holds as much of the floor as the
+    /// globe it replaces takes over at once; one that holds less takes over
+    /// when the patience is spent, because a survey switched off must stop
+    /// being asked for.
+    #[test]
+    fn a_globe_with_no_floor_never_takes_the_screen() {
+        let late = PATIENCE + std::time::Duration::from_secs(1);
+        let soon = std::time::Duration::from_millis(50);
+        assert!(!takes_over(0, 12, soon));
+        assert!(!takes_over(0, 12, late), "nothing held is nothing to draw");
+        assert!(!takes_over(0, 0, late), "nor when neither holds anything");
+        assert!(takes_over(12, 12, soon), "as much floor: at once");
+        assert!(takes_over(13, 12, soon));
+        assert!(!takes_over(4, 12, soon), "less floor: not yet");
+        assert!(
+            takes_over(4, 12, late),
+            "less floor, but the survey must go"
+        );
     }
 }
