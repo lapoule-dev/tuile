@@ -69,12 +69,110 @@ fn gzipped(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().expect("finish")
 }
 
+/// The same splat as [`one_splat`] but written the way version 3 and 4 write
+/// a rotation: the three smallest components in one word. This one leaves out
+/// component 3, `w`, and carries x, y and z at zero.
+fn one_splat_v3() -> Runs {
+    Runs {
+        rotations: (3u32 << 30).to_le_bytes().to_vec(),
+        ..one_splat()
+    }
+}
+
+/// How a version 4 file lays its streams out, as the arguments a test varies.
+struct V4 {
+    splats: u32,
+    degree: u8,
+    fractional_bits: u8,
+    flags: u8,
+    /// The plaintext extension zone, between the header and the table of
+    /// contents. Its length moves the table's offset.
+    zone: Vec<u8>,
+    /// Bytes appended after the last stream's Zstd frame and counted in that
+    /// stream's compressed size, as extension frames are.
+    trailer: Vec<u8>,
+}
+
+impl Default for V4 {
+    fn default() -> Self {
+        Self {
+            splats: 1,
+            degree: 0,
+            fractional_bits: 12,
+            flags: 0,
+            zone: Vec::new(),
+            trailer: Vec::new(),
+        }
+    }
+}
+
+/// Assembles a version 4 file: the 32-byte header, the plaintext zone, the
+/// table of contents, then each non-empty run as its own Zstd frame.
+///
+/// The frames are written by the reference C library, so what the reader is
+/// handed is a real frame rather than this project's idea of one.
+fn v4_file(at: &V4, runs: &Runs) -> Vec<u8> {
+    let plain: Vec<&[u8]> = [
+        &runs.positions,
+        &runs.alphas,
+        &runs.colours,
+        &runs.scales,
+        &runs.rotations,
+        &runs.harmonics,
+    ]
+    .into_iter()
+    .map(Vec::as_slice)
+    .filter(|run| !run.is_empty())
+    .collect();
+    let mut squeezed: Vec<Vec<u8>> = plain
+        .iter()
+        .map(|run| zstd::encode_all(*run, 3).expect("zstd"))
+        .collect();
+    if let Some(last) = squeezed.last_mut() {
+        last.extend_from_slice(&at.trailer);
+    }
+
+    let toc_at = 32 + at.zone.len();
+    let mut out = Vec::new();
+    out.extend_from_slice(&MAGIC.to_le_bytes());
+    out.extend_from_slice(&4u32.to_le_bytes());
+    out.extend_from_slice(&at.splats.to_le_bytes());
+    let streams = u8::try_from(plain.len()).expect("few streams");
+    out.extend_from_slice(&[at.degree, at.fractional_bits, at.flags, streams]);
+    out.extend_from_slice(&u32::try_from(toc_at).expect("small file").to_le_bytes());
+    out.extend_from_slice(&[0u8; 12]);
+    out.extend_from_slice(&at.zone);
+    for (frame, run) in squeezed.iter().zip(&plain) {
+        out.extend_from_slice(&(frame.len() as u64).to_le_bytes());
+        out.extend_from_slice(&(run.len() as u64).to_le_bytes());
+    }
+    for frame in &squeezed {
+        out.extend_from_slice(frame);
+    }
+    out
+}
+
+/// One extension frame: a Zstd skippable frame carrying `payload`, which every
+/// Zstd decoder steps over. `0x184d2a53` is the magic the format chose from
+/// the sixteen the standard reserves for these.
+fn extension_frame(payload: &[u8]) -> Vec<u8> {
+    let mut out = 0x184d_2a53u32.to_le_bytes().to_vec();
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
 #[test]
 fn a_degree_says_how_many_coefficients_sit_above_the_direct_term() {
     assert_eq!(dimensions_for_degree(0), 0);
     assert_eq!(dimensions_for_degree(1), 3);
     assert_eq!(dimensions_for_degree(2), 8);
     assert_eq!(dimensions_for_degree(3), 15);
+    assert_eq!(dimensions_for_degree(4), 24);
+    // Above the highest degree the format stores there is no answer to give.
+    // A caller that asks anyway is told nothing rather than the count of some
+    // other degree, which is what a catch-all arm would hand back.
+    assert_eq!(dimensions_for_degree(5), 0);
 }
 
 #[test]
@@ -88,10 +186,24 @@ fn a_stream_that_does_not_open_on_ngsp_is_refused_by_what_it_opens_on() {
 }
 
 #[test]
-fn version_four_is_refused_by_name_and_not_guessed_at() {
-    let bytes = stream(4, 0, 0, 12, 0, &Runs::default());
+fn a_version_above_four_is_refused_by_name_and_not_guessed_at() {
+    let bytes = stream(5, 0, 0, 12, 0, &Runs::default());
     let error = decode_plain(&bytes).expect_err("refused");
-    assert!(matches!(error, SpzError::Version(4)), "{error}");
+    assert!(matches!(error, SpzError::Version(5)), "{error}");
+}
+
+#[test]
+fn a_version_four_file_too_short_to_hold_its_own_header_is_refused() {
+    // A version 4 header is 32 bytes where versions 1 to 3 have 16. These are
+    // the 16 of a legacy header with 4 in the version word: not a short
+    // legacy file but a version 4 file that stops inside its header.
+    let bytes = stream(4, 0, 0, 12, 0, &Runs::default());
+    assert_eq!(bytes.len(), 16);
+    let error = decode_plain(&bytes).expect_err("refused");
+    assert!(
+        matches!(error, SpzError::Truncated { needed: 32, .. }),
+        "{error}"
+    );
 }
 
 #[test]
@@ -114,10 +226,19 @@ fn a_header_that_asks_for_more_than_is_there_says_both_numbers() {
 }
 
 #[test]
-fn a_degree_above_three_is_refused() {
-    let bytes = stream(3, 0, 4, 12, 0, &Runs::default());
+fn a_degree_above_four_is_refused() {
+    let bytes = stream(3, 0, 5, 12, 0, &Runs::default());
     let error = decode_plain(&bytes).expect_err("refused");
-    assert!(matches!(error, SpzError::Degree(4)), "{error}");
+    assert!(matches!(error, SpzError::Degree(5)), "{error}");
+
+    // Four is read, in a legacy container as much as in a version 4 one. The
+    // format's writer warns that an old reader will not take a degree 4 cloud
+    // in a legacy container, but it writes one, so this reads one.
+    let mut runs = one_splat();
+    runs.harmonics = vec![128; 24 * 3];
+    let cloud = decode_plain(&stream(2, 1, 4, 12, 0, &runs)).expect("degree four");
+    assert_eq!(cloud.sh_degree, 4);
+    assert_eq!(cloud.sh_rest.len(), 72);
 }
 
 #[test]
@@ -346,4 +467,197 @@ fn the_runs_of_a_real_tiles_shape_add_up_to_the_bytes_it_holds() {
     // read to the end of what happens to be there.
     let error = decode_plain(&bytes[..INFLATED - 1]).expect_err("refused");
     assert!(matches!(error, SpzError::Truncated { .. }), "{error}");
+}
+
+// Version 4: the same numbers, a different container. Each attribute travels
+// as its own Zstd stream behind a table of contents, so what is new here is
+// the bookkeeping — which streams are present, where they start, how long
+// each one is — and not the arithmetic, which the tests above already pin.
+//
+// There is no published version 4 file to read: the format's two sample
+// clouds are both legacy gzip, and its own tests write version 4 into a
+// temporary directory at run time. So the fixtures are assembled here, with
+// their Zstd frames written by the reference C library.
+
+#[test]
+fn a_version_four_file_reads_exactly_as_the_same_cloud_in_a_gzip_member() {
+    let runs = one_splat_v3();
+    let legacy = decode(&gzipped(&stream(3, 1, 0, 12, 0, &runs))).expect("legacy");
+    let modern = decode(&v4_file(&V4::default(), &runs)).expect("version four");
+    assert_eq!(legacy, modern);
+    assert_eq!(modern.len(), 1);
+}
+
+#[test]
+fn a_version_four_file_is_read_from_its_own_bytes_and_not_from_a_gzip_member() {
+    // Versions 1 to 3 are a gzip member and open on gzip's two bytes. A
+    // version 4 file is plaintext to the table of contents and opens on the
+    // magic itself, so the two are told apart by what the first bytes are and
+    // never by trying one reader and then the other.
+    let bytes = v4_file(&V4::default(), &one_splat_v3());
+    assert_eq!(&bytes[..4], b"NGSP");
+    assert_eq!(
+        decode(&bytes).expect("decode"),
+        decode_plain(&bytes).expect("decode")
+    );
+}
+
+#[test]
+fn the_harmonics_stream_is_absent_when_the_cloud_has_no_harmonics() {
+    // At degree 0 there are five streams, not six: the format omits an empty
+    // one rather than writing a stream of nothing.
+    let bytes = v4_file(&V4::default(), &one_splat_v3());
+    assert_eq!(bytes[15], 5, "five streams at degree 0");
+
+    let mut runs = one_splat_v3();
+    runs.harmonics = vec![128; 3 * 3];
+    let at = V4 {
+        degree: 1,
+        ..V4::default()
+    };
+    let bytes = v4_file(&at, &runs);
+    assert_eq!(bytes[15], 6, "six streams at degree 1");
+    let cloud = decode(&bytes).expect("decode");
+    assert_eq!(cloud.sh_degree, 1);
+    assert_eq!(cloud.sh_rest, vec![0.0; 9]);
+}
+
+#[test]
+fn a_file_that_counts_a_stream_the_cloud_does_not_have_is_refused() {
+    let mut bytes = v4_file(&V4::default(), &one_splat_v3());
+    // Six streams claimed where the cloud, at degree 0, has five. The count
+    // is checked against what the cloud needs and not taken on trust: a
+    // reader that trusted it would read the table of contents one entry past
+    // its end and take the first stream's bytes for a sixth entry.
+    bytes[15] = 6;
+    let error = decode(&bytes).expect_err("refused");
+    assert!(
+        matches!(error, SpzError::StreamCount { held: 6, wanted: 5 }),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_table_of_contents_that_does_not_account_for_every_byte_is_refused() {
+    let whole = v4_file(&V4::default(), &one_splat_v3());
+
+    // One byte more than the table accounts for. The format requires the
+    // streams to end exactly where the file does, so a reader that stopped at
+    // the last stream would read a file with something appended and say
+    // nothing about it.
+    let mut longer = whole.clone();
+    longer.push(0);
+    let error = decode(&longer).expect_err("refused");
+    assert!(
+        matches!(error, SpzError::StreamsDoNotFill { .. }),
+        "{error}"
+    );
+
+    // One byte fewer: the last stream runs past the end.
+    let error = decode(&whole[..whole.len() - 1]).expect_err("refused");
+    assert!(
+        matches!(
+            error,
+            SpzError::StreamsDoNotFill { .. } | SpzError::Truncated { .. }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_stream_that_does_not_stand_for_the_run_its_size_claims_is_refused() {
+    let at = V4::default();
+    let runs = one_splat_v3();
+    let bytes = v4_file(&at, &runs);
+    // The first entry's uncompressed size is the positions run: one splat,
+    // nine bytes. Saying ten makes the entry disagree with what a splat's
+    // positions take, which is the check that keeps a short stream from being
+    // read as a whole cloud of zeroes.
+    let toc = 32;
+    let mut tampered = bytes.clone();
+    tampered[toc + 8..toc + 16].copy_from_slice(&10u64.to_le_bytes());
+    let error = decode(&tampered).expect_err("refused");
+    match error {
+        SpzError::StreamSize {
+            stream,
+            said,
+            wanted,
+        } => assert_eq!((stream, said, wanted), (0, 10, 9)),
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn a_table_of_contents_that_would_sit_inside_the_header_is_refused() {
+    let mut bytes = v4_file(&V4::default(), &one_splat_v3());
+    bytes[16..20].copy_from_slice(&16u32.to_le_bytes());
+    let error = decode(&bytes).expect_err("refused");
+    assert!(matches!(error, SpzError::TocInHeader(16)), "{error}");
+}
+
+#[test]
+fn extension_records_before_the_table_of_contents_are_stepped_over() {
+    // The plaintext zone between the header and the table holds
+    // vendor-specific records. A reader that knows none of them still reads
+    // the cloud: the table's offset says where they end, so they are skipped
+    // by length and never parsed.
+    let at = V4 {
+        flags: 0x2,
+        zone: b"some vendor's record, in a shape this reader has never seen".to_vec(),
+        ..V4::default()
+    };
+    let with = decode(&v4_file(&at, &one_splat_v3())).expect("with a zone");
+    let without = decode(&v4_file(&V4::default(), &one_splat_v3())).expect("without");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn extension_frames_after_the_last_stream_are_stepped_over() {
+    // An extension too large for the plaintext zone is appended after the
+    // last stream's Zstd frame, as skippable frames counted in that stream's
+    // compressed size. Every Zstd decoder steps over a skippable frame, so
+    // decompressing the last stream whole yields its own data and nothing
+    // else — which is what makes a file with extensions readable by a reader
+    // that has never heard of them.
+    let at = V4 {
+        trailer: extension_frame(&[0xab; 64]),
+        ..V4::default()
+    };
+    let with = decode(&v4_file(&at, &one_splat_v3())).expect("with a trailer");
+    let without = decode(&v4_file(&V4::default(), &one_splat_v3())).expect("without");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn a_version_four_file_carries_harmonics_up_to_degree_four() {
+    let mut runs = one_splat_v3();
+    // 24 coefficients a channel at degree 4, red then green then blue for
+    // each: 72 bytes a splat, the widest run the format writes.
+    runs.harmonics = (0..72u16).map(|i| (i * 2) as u8).collect();
+    let at = V4 {
+        degree: 4,
+        ..V4::default()
+    };
+    let cloud = decode(&v4_file(&at, &runs)).expect("degree four");
+    assert_eq!(cloud.sh_degree, 4);
+    assert_eq!(cloud.sh_rest.len(), 72);
+    // (0 − 128) / 128 and (142 − 128) / 128: the same arithmetic as any other
+    // band, over a run the legacy container is warned about carrying.
+    assert_eq!(cloud.sh_rest[0], -1.0);
+    assert_eq!(cloud.sh_rest[71], 14.0 / 128.0);
+}
+
+#[test]
+fn a_version_four_file_with_no_splats_holds_no_streams() {
+    // Every run is empty, so every stream is omitted and the table of
+    // contents is empty with it. A cloud of nothing is a cloud, not an error.
+    let at = V4 {
+        splats: 0,
+        ..V4::default()
+    };
+    let bytes = v4_file(&at, &Runs::default());
+    assert_eq!(bytes[15], 0);
+    let cloud = decode(&bytes).expect("empty");
+    assert!(cloud.is_empty());
+    assert_eq!(cloud.len(), 0);
 }
