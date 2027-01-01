@@ -28,7 +28,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tuile_cesium_ion::{IonClient, IonHttp};
 use tuile_raster_bake::corridor::{
-    archive_coord, digest_of, hex, write_archive_streaming, Bounds, Layer, Role, Spec,
+    archive_coord, digest_of, hex, write_archive_streaming, Bounds, Layer, Role, Spec, Tiles,
     CORRIDOR_FILE,
 };
 use tuile_terrain::{LayerJson, TileCoord};
@@ -230,9 +230,19 @@ fn layer_of(description: &LayerDescription, corridor: Bounds) -> Layer {
         min_level: description.min_level,
         max_level: description.max_level,
         bounds: description.bounds.unwrap_or(corridor),
-        archive: format!("{}.pmtiles", description.name),
-        sha256: "0".repeat(64),
+        tiles: Tiles::Archive {
+            file: format!("{}.pmtiles", description.name),
+            sha256: "0".repeat(64),
+        },
     }
+}
+
+/// A layer this module built: it mirrors into an archive, so it always has one.
+fn archive_of(layer: &Layer) -> &str {
+    layer
+        .tiles
+        .archive()
+        .expect("a layer this module builds is an archive")
 }
 
 /// Every tile the layer declares, in the order the archive takes them.
@@ -353,7 +363,7 @@ pub async fn mirror<H: IonHttp>(
                 ))
             }
         };
-        let path = staging.join(&layer.archive);
+        let path = staging.join(archive_of(&layer));
         let tiles = mirror_layer(source, &layer, path.clone(), jobs).await?;
         let (sha256, archive_bytes) = checksum(&path)?;
         corridor.push_str(&format!(
@@ -371,7 +381,7 @@ pub async fn mirror<H: IonHttp>(
         }
         corridor.push_str(&format!(
             "archive = {}\nsha256 = {}\n",
-            quoted(&layer.archive),
+            quoted(archive_of(&layer)),
             quoted(&sha256)
         ));
         layers.push(MirroredLayer {
