@@ -1,0 +1,154 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* Copyright (c) lapoule.dev */
+
+/*
+ * THE DESIGN TOKENS. This file is the only place a colour, a size or a timing
+ * is written; every page, of this site and of any other, reads them from here.
+ * It styles nothing, so a site takes it without taking the documentation's look.
+ *
+ * TO CHANGE A COLOUR, edit its one line: `light-dark(<light>, <dark>)`, as
+ * six-digit hex. Then run `npm run check:contrast`, which reads this file and
+ * fails on any text pair under 4.5:1. The page /design shows the result.
+ *
+ * The three colours are the planet seen from above, and each has one job.
+ *
+ *   OCEAN  (blue)        where you can go: links, focus, selection, notes.
+ *   LEAF   (green)       what works: shipped, drawn, passed.
+ *   EARTH  (terracotta)  where you stand and what to do: the mark, the current
+ *                        page, the one primary action, what is owed a fix.
+ *
+ * Use the ROLE names (--link, --ok, --accent) in a component. Use the hue names
+ * (--ocean-field, ...) only for large colour areas, where the hue is the point.
+ *
+ * Theme: follows the reader's system. Any element can force one, with
+ * `color-scheme: light` or `dark` (classes .theme-light and .theme-dark).
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ------------------------------------------------------------ surfaces -- */
+  --bg:            light-dark(#fcfcfb, #0f1418);
+  --bg-sunk:       light-dark(#f2f2ef, #0a0e11);
+  --bg-raised:     light-dark(#ffffff, #161d23);
+
+  /* --------------------------------------------------------------- text -- */
+  --fg:            light-dark(#16181d, #e4e6e9);
+  --fg-muted:      light-dark(#525966, #a3abb5);
+  --fg-faint:      light-dark(#646a75, #87909b);
+
+  /* -------------------------------------------------- lines (decorative) -- */
+  --border:        light-dark(#e0e0db, #252d34);
+  --border-strong: light-dark(#c9c9c2, #3a454e);
+
+  /* -------------------------------------------- the three, as text/lines -- */
+  --ocean:         light-dark(#1a5f8f, #74b6e2);
+  --leaf:          light-dark(#2c6a4b, #6fbf94);
+  --earth:         light-dark(#a8451f, #e08a62);
+
+  /* ---------------------------------------------- the three, as a tint -- */
+  --ocean-soft:    light-dark(#e5eff6, #122736);
+  --leaf-soft:     light-dark(#e6f1ea, #13281e);
+  --earth-soft:    light-dark(#f4e7e1, #2a1d17);
+
+  /* ------------------------- the three, as a field: large areas of colour -- */
+  --ocean-field:   light-dark(#10456b, #0e3450);
+  --leaf-field:    light-dark(#215339, #183e2c);
+  --earth-field:   light-dark(#8c3a1a, #6c2d16);
+  /* The sky above the limb: the darkest field, for an opening or a close. */
+  --night-field:   light-dark(#0b1b2b, #070d14);
+
+  /* What is written on a field. */
+  --on-field:       light-dark(#fbf8f2, #f1eee8);
+  --on-field-muted: light-dark(#d6dde0, #c3ccd2);
+
+  /* --------------------------------------------------------------- roles -- */
+  --link:          var(--ocean);
+  --link-soft:     var(--ocean-soft);
+  --ok:            var(--leaf);
+  --ok-soft:       var(--leaf-soft);
+  --accent:        var(--earth);
+  --accent-soft:   var(--earth-soft);
+  /* The primary button under the pointer. */
+  --accent-hover:  light-dark(#8c3a1a, #eda482);
+
+  /* ---------------------------------------------------------------- code -- */
+  --code-fg:       var(--fg);
+  --code-comment:  var(--fg-faint);
+  --code-keyword:  var(--earth);
+  --code-string:   var(--leaf);
+  --code-constant: var(--ocean);
+  --code-punct:    var(--fg-muted);
+
+  /* ----------------------------------------------------------- gradients -- */
+  /* From orbit down to the ground. Large areas only; text on it is --on-field. */
+  --gradient-horizon: linear-gradient(180deg,
+    var(--night-field) 0%, var(--ocean-field) 45%,
+    var(--leaf-field) 75%, var(--earth-field) 100%);
+  /* The same three as a hairline: a signature, never behind text. */
+  --gradient-line: linear-gradient(90deg, var(--ocean), var(--leaf), var(--earth));
+
+  /* ---------------------------------------------------------------- type -- */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  --text-2xs:     0.6875rem;  /* labels, tags, table heads */
+  --text-xs:      0.75rem;
+  --text-sm:      0.8125rem;  /* navigation, code blocks, buttons */
+  --text-md:      0.875rem;   /* tables, cards */
+  --text-lg:      0.9375rem;  /* h3, notes */
+  --text-base:    1rem;       /* prose */
+  --text-lede:    1.075rem;
+  --text-h2:      1.1875rem;
+  --text-h1:      1.9rem;
+  --text-title:   clamp(1.75rem, 1.2rem + 2.2vw, 2.75rem);  /* a landing section */
+  --text-display: clamp(2.5rem, 1.4rem + 4.6vw, 4.75rem);   /* a landing opening */
+
+  --leading-tight: 1.15;
+  --leading-code:  1.6;
+  --leading-body:  1.65;
+
+  /* ------------------------------------------------------------- spacing -- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 5rem;
+
+  --measure: 42rem;   /* the widest a line of prose gets */
+  --width:   64rem;   /* the widest a documentation page gets */
+  --gutter:  var(--space-5);
+
+  /* -------------------------------------------------------- shape, depth -- */
+  --radius-sm: 3px;    /* inline code, tags */
+  --radius-md: 4px;    /* buttons, code blocks */
+  --radius-lg: 5px;    /* cards */
+  --radius-xl: 14px;   /* fields on a landing page */
+  --line:      1px;
+  --line-strong: 2px;
+
+  /* Documentation is flat. A shadow is for something lifted over a picture. */
+  --shadow-lifted: 0 18px 50px -20px rgb(4 14 24 / 45%);
+
+  /* -------------------------------------------------------------- motion -- */
+  --duration-fast: 120ms;  /* a hover */
+  --duration:      220ms;  /* a state change */
+  --duration-slow: 700ms;  /* something arriving on a landing page */
+  --ease:          cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.theme-light { color-scheme: light; }
+.theme-dark  { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration: 0ms;
+    --duration-slow: 0ms;
+  }
+}
