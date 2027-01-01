@@ -204,6 +204,7 @@ fn cross_both_edges(height: f64, stops: f64, white: f64) {
 // step, for a picture moved by a hundredth of the height.
 
 #[test]
+#[ignore = "slow: from 400 km the day enters the frame without a jump, ~20 s on the CI runner"]
 fn from_400_km_the_day_enters_the_frame_without_a_jump() {
     cross_both_edges(4.0e5, 1.462, 0.0685);
 }

@@ -338,6 +338,7 @@ fn won_by(pixels: &[u8], lo: u32, hi: u32, replacing: bool) -> u64 {
 /// replacing surface's and none the ground's; and the ground must still
 /// cover what lies beyond it.
 #[test]
+#[ignore = "slow: gpu: a replacing surface takes every pixel it draws and no other, ~12 s on the CI runner"]
 fn a_replacing_surface_takes_every_pixel_it_draws_and_no_other() {
     let Some(gpu) = gpu() else { return };
 

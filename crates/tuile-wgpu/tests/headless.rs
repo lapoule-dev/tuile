@@ -426,6 +426,7 @@ fn without_a_day_and_night_the_light_follows_the_sun() {
 /// it moves by at most what the stated curve's steepest part moves over
 /// half a degree, and a level of rounding.
 #[test]
+#[ignore = "slow: gpu: a steep face under a high sun is in the day and the edge is continuous, ~13 s on the CI runner"]
 fn a_steep_face_under_a_high_sun_is_in_the_day_and_the_edge_is_continuous() {
     let Some(steep) = ground_under_a_sun(Some(DAY_NIGHT), 0.0, 80.0, &[30.0, 60.0]) else {
         return;
@@ -1008,6 +1009,7 @@ fn contrast(row: &[f32]) -> f32 {
 /// reads there is still a texel, and the bands stand whole; read over two
 /// metres, they are one tone. Level ground wears them whichever is asked.
 #[test]
+#[ignore = "slow: gpu: a cliff read over metres has no streaks from close, ~13 s on the CI runner"]
 fn a_cliff_read_over_metres_has_no_streaks_from_close() {
     let bands: fn(u32) -> u8 = |i| if i / 2 % 2 == 0 { 220 } else { 60 };
     let levels = SteepFaces {
@@ -1033,6 +1035,7 @@ fn a_cliff_read_over_metres_has_no_streaks_from_close() {
 /// of imagery under a sun to the side: with no relief the face is one tone,
 /// with it the blocks turned to the sun are lighter than those turned away.
 #[test]
+#[ignore = "slow: gpu: a cliffs relief takes the light, ~13 s on the CI runner"]
 fn a_cliffs_relief_takes_the_light() {
     let plain: fn(u32) -> u8 = |_| 160;
     let flat = SteepFaces {

@@ -451,6 +451,7 @@ fn all_ground(picture: &[u8]) -> bool {
 /// the border from its own faces only: there the light must step, or the
 /// fixture cannot see what it guards.
 #[test]
+#[ignore = "slow: gpu: the light does not jump at a tile border, ~21 s on the CI runner"]
 fn the_light_does_not_jump_at_a_tile_border() {
     let Some(gpu) = gpu() else { return };
     let west = TileId::from_terrain(12, 2_120, 1_500);
@@ -611,6 +612,7 @@ fn border_normals(pump: &ContentPump, tiles: &[TileId], lon: f64) -> Vec<(f64, V
 ///
 /// Every case is printed before the verdict.
 #[test]
+#[ignore = "slow: gpu: a point on a level change is lit as beside its level, ~301 s on the CI runner"]
 fn a_point_on_a_level_change_is_lit_as_beside_its_level() {
     let Some(gpu) = gpu() else { return };
     let west = TileId::from_terrain(12, 2_120, 1_500);

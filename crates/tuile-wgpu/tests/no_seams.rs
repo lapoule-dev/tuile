@@ -1258,6 +1258,7 @@ fn a_band_part_way_folds_nothing_over_its_seam() {
 /// Seen from both sides of the seam; bare of the stitch, the fixture opens
 /// it from the lower side.
 #[test]
+#[ignore = "slow: gpu: a tile beside a stand in shows no seam, ~13 s on the CI runner"]
 fn a_tile_beside_a_stand_in_shows_no_seam() {
     let Some(gpu) = gpu() else { return };
     let ancestor = TileId::from_terrain(4, 17, 10);

@@ -220,9 +220,9 @@ split-debuginfo = "packed"
 # The CI's single test build (`.github/actions/test-build`): every test binary
 # of the workspace, built once and run by the test jobs from a nextest archive.
 #
-# Optimised like `release`, so the tests spend their time testing rather than
-# in unoptimised code, but with `debug-assertions` and overflow checks ON: the
-# set of tests that run is selected by `cfg(debug_assertions)` (the budget's
+# Optimised where the tests spend their time (see below), with
+# `debug-assertions` and overflow checks ON: the set of tests that run is
+# selected by `cfg(debug_assertions)` (the budget's
 # release-only scenarios are ignored and its debug-only comparisons run, the
 # budget's ancestry checks are compiled in), so this build runs exactly the
 # tests a `dev` build runs. Plain `release` would silently run another suite.
@@ -235,6 +235,7 @@ split-debuginfo = "packed"
 inherits = "release"
 debug-assertions = true
 overflow-checks = true
+opt-level = 1
 lto = false
 incremental = false
 debug = "line-tables-only"
@@ -242,6 +243,46 @@ split-debuginfo = "off"
 
 [profile.ci-test.package."*"]
 debug = false
+opt-level = 3
+
+# What the build of the tests costs is code generation that no compile cache
+# keeps: the test harness of every crate, the one integration binary, the
+# executables and the examples, rebuilt by every run. Measured with cargo's
+# timings (`scripts/ci-build-timings.py` prints them in every `build` log),
+# linking is a small part of it. So the workspace's own code is optimised
+# little, and the dependencies (cached, and where a render test spends its
+# time: wgpu, naga) stay at 3 above. The crates below do the arithmetic the
+# tests wait on, and stay at 3. Debug assertions and overflow checks are on at
+# either level: the same tests run, and check the same things.
+[profile.ci-test.package.tuile-core]
+opt-level = 3
+
+[profile.ci-test.package.tuile-atmosphere]
+opt-level = 3
+
+[profile.ci-test.package.tuile-budget]
+opt-level = 3
+
+[profile.ci-test.package.tuile-budget-sim]
+opt-level = 3
+
+[profile.ci-test.package.tuile-terrain]
+opt-level = 3
+
+[profile.ci-test.package.tuile-planetary]
+opt-level = 3
+
+[profile.ci-test.package.tuile-ground]
+opt-level = 3
+
+[profile.ci-test.package.tuile-wgpu]
+opt-level = 3
+
+[profile.ci-test.package.tuile-radiometry]
+opt-level = 3
+
+[profile.ci-test.package.tuile-raster]
+opt-level = 3
 
 # The graphics budget's simulation, built beside the single test build (the
 # `build` job of ci.yml on main, `budget-sim.yml` on demand): `ci-test` with
@@ -263,9 +304,11 @@ debug = false
 
 [profile.ci-budget.package.tuile-budget]
 debug-assertions = false
+opt-level = 3
 
 [profile.ci-budget.package.tuile-budget-sim]
 debug-assertions = false
+opt-level = 3
 
 # `pmtiles` with public accessors for directory entries and header sections
 # (lapoule-dev fork, branch `tuile-accessors`, one commit on top of v0.24.0).

@@ -351,6 +351,7 @@ fn the_level_view_edge_is_a_pixel_and_a_half_on_every_side() {
 /// there — the level views painted the whole wall dark, dark ridges along
 /// every seam between two levels.
 #[test]
+#[ignore = "slow: gpu: a skirt is not painted as an edge in the level views, ~11 s on the CI runner"]
 fn a_skirt_is_not_painted_as_an_edge_in_the_level_views() {
     let Some(gpu) = gpu_with(tuile_wgpu::ImageryCompression::Off) else {
         return;

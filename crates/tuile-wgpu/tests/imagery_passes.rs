@@ -282,6 +282,7 @@ const GREEN: [u8; 3] = [20, 220, 20];
 /// a full-width green layer would still be "the last one wins" if the passes
 /// were merged, and the test would pass for the wrong reason.
 #[test]
+#[ignore = "slow: gpu: a layer past the first batch is drawn where it covers, ~12 s on the CI runner"]
 fn a_layer_past_the_first_batch_is_drawn_where_it_covers() {
     for (plan, compression) in PLANS {
         let Some(gpu) = gpu_with(compression) else {

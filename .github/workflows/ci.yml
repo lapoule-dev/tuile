@@ -60,6 +60,7 @@ concurrency:
 #   static
 #   build ──┬── test
 #           ├── gpu-tests      (push to main only)
+#           ├── slow-tests     (push to main only)
 #           └── budget-sim     (push to main only)
 #   wasm
 #
@@ -259,6 +260,23 @@ jobs:
       - uses: actions/checkout@v4
       - id: filter
         run: echo "expr=$(scripts/slow-tests-filter.sh gpu)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/test-archive
+        with:
+          profile: slow
+          run-ignored: only
+          filter: ${{ steps.filter.outputs.expr }}
+
+  # The slow tests that do not render (`slow:` without `gpu:`), on every push
+  # to main, from the same archive: nothing a pull request does not run is
+  # left to a workflow someone has to remember to start.
+  slow-tests:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: tuile-linux
+    steps:
+      - uses: actions/checkout@v4
+      - id: filter
+        run: echo "expr=$(scripts/slow-tests-filter.sh cpu)" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/test-archive
         with:
           profile: slow
@@ -563,3 +581,70 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
 
+  # Stop at the first red job of a pull request: GitHub leaves the other jobs
+  # of a run going, on runners paid by the hour, after the answer is known.
+  # One small job per job watched, because a job waits for ALL it `needs`.
+  # It is a job of its own, not a last step of the failing one: a job that
+  # cancels its own run ends `cancelled` itself and its red cross is lost.
+  # This way the job that failed stays `failure`; the run as a whole reads
+  # `cancelled`, which is the price, and the summary says why. Pull requests
+  # only: on main every suite runs to its end, or one red suite would keep
+  # the others from ever reporting. A fork's token cannot cancel: its run
+  # goes on to the end. Hosted runners: seconds, free on a public repository,
+  # and no wait for a build machine.
+
+  stop-after-static:
+    needs: static
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps: &stop-the-run
+      - name: Cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED: ${{ toJSON(needs) }}
+          RUN: ${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          job=$(jq -r 'keys | join(", ")' <<< "$FAILED")
+          {
+            echo "### \`$job\` failed, or what it needed did: the rest of this run is cancelled"
+            echo
+            echo "The other jobs were stopped because of that failure, not by a person."
+            echo "What they would have said is not known: they run again at the next push."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=The run is cancelled::$job failed; the other jobs are stopped because of it"
+          curl -sS --fail-with-body -X POST -H "Authorization: Bearer $GH_TOKEN" "$RUN/cancel" \
+            || echo "::warning::the run could not be cancelled: the other jobs run to their end"
+
+  stop-after-build:
+    needs: build
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps: *stop-the-run
+
+  stop-after-test:
+    needs: test
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps: *stop-the-run
+
+  stop-after-wasm:
+    needs: wasm
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps: *stop-the-run
+
+  stop-after-scene-python:
+    needs: scene-python
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps: *stop-the-run

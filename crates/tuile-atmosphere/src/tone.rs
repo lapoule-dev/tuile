@@ -609,6 +609,7 @@ mod tests {
     /// than a nearer one**, over the knobs' whole range: strength 0 to 0.9,
     /// clamp 0 to 4 stops, latitude 0 to 3 stops.
     #[test]
+    #[ignore = "slow: local contrast never inverts the distance order, ~21 s on the CI runner"]
     fn local_contrast_never_inverts_the_distance_order() {
         let scenes = ridge_scenes();
         for k in [0.0, 0.25, 0.5, 0.75, 0.9] {

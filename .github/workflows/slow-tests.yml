@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) lapoule.dev
 #
-# The tests tagged `#[ignore = "slow: ..."]` that need no GPU, on demand
-# (Actions > slow-tests > Run workflow, or
-# `gh workflow run slow-tests.yml --ref <branch>`). No schedule.
+# The tests tagged `#[ignore = "slow: ..."]` that need no GPU, on demand for a
+# branch (Actions > slow-tests > Run workflow, or
+# `gh workflow run slow-tests.yml --ref <branch>`). On every push to main they
+# run as the `slow-tests` job of ci.yml. No schedule.
 # The rendering ones are `gpu-tests.yml`. Their filterset is derived from the
 # source (scripts/slow-tests-filter.sh). The same test build as ci.yml
 # (`.github/actions/test-build`), then the run from its archive.

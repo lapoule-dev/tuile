@@ -151,6 +151,7 @@ fn seen(air: &LutAtmosphere, elevation: f64) -> Seen {
 }
 
 #[test]
+#[ignore = "slow: the disc outshines its aureole by orders of magnitude, ~14 s on the CI runner"]
 fn the_disc_outshines_its_aureole_by_orders_of_magnitude() {
     for aod in [AOD[1], AOD[2]] {
         let air = air(aod);

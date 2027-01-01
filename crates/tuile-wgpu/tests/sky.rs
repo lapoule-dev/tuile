@@ -557,6 +557,7 @@ fn france_is_lit_while_australia_is_dark_in_one_frame() {
 }
 
 #[test]
+#[ignore = "slow: gpu: svalbard has the midnight sun in june and the polar night in december, ~13 s on the CI runner"]
 fn svalbard_has_the_midnight_sun_in_june_and_the_polar_night_in_december() {
     let Some(gpu) = gpu() else { return };
     let (lon, lat) = (15.6, 78.2);
@@ -613,6 +614,7 @@ fn svalbard_has_the_midnight_sun_in_june_and_the_polar_night_in_december() {
 /// The camera's own sky follows where it is: at one instant, a blue sky
 /// over France and a dark one over Australia.
 #[test]
+#[ignore = "slow: gpu: the cameras sky is its own places, ~14 s on the CI runner"]
 fn the_cameras_sky_is_its_own_places() {
     let Some(gpu) = gpu() else { return };
     let instant = utc(2026, 6, 21, 12, 0);
@@ -716,6 +718,7 @@ fn a_jump_of_the_clock_is_lit_at_once() {
 /// twenty minutes of the clock, and a place on its equator has noon, then a
 /// night half a day later — the same per-point light, another sun.
 #[test]
+#[ignore = "slow: gpu: a fictional day turns its sun and lights its ground, ~13 s on the CI runner"]
 fn a_fictional_day_turns_its_sun_and_lights_its_ground() {
     let Some(gpu) = gpu() else { return };
     let lights = tuile_wgpu::Lights::orbit(1200.0);
@@ -941,6 +944,7 @@ fn frame_time_with_and_without_the_atmosphere() {
 /// over the slope nothing changes, and where the slope is taken away the
 /// stars that were behind it show.
 #[test]
+#[ignore = "slow: gpu: the terrain hides the stars behind it, ~23 s on the CI runner"]
 fn the_terrain_hides_the_stars_behind_it() {
     let Some(gpu) = gpu() else { return };
     let instant = utc(2026, 6, 22, 0, 0);
@@ -1120,6 +1124,7 @@ fn baked_paving_under(
 /// darker with the sun low; and a stated brightness honoured. Lit again as
 /// a reflectance it was lit twice: pale stone clipped to white.
 #[test]
+#[ignore = "slow: gpu: a surface carrying its light is its photograph under the reference light, ~18 s on the CI runner"]
 fn a_surface_carrying_its_light_is_its_photograph_under_the_reference_light() {
     let Some(gpu) = gpu() else { return };
     let shown = baked_paving(&gpu, 45.0, BakedFilter::default(), "baked-reference");
@@ -1157,6 +1162,7 @@ fn a_surface_carrying_its_light_is_its_photograph_under_the_reference_light() {
 /// of the look's own exposure leaves it as it was, its brightness being set
 /// against that exposure.
 #[test]
+#[ignore = "slow: gpu: a compensation moves the photographed ground an exposure does not, ~16 s on the CI runner"]
 fn a_compensation_moves_the_photographed_ground_an_exposure_does_not() {
     let Some(gpu) = gpu() else { return };
     let look = tuile_atmosphere::SkyLook::default();
@@ -1193,6 +1199,7 @@ fn a_compensation_moves_the_photographed_ground_an_exposure_does_not() {
 /// own grey (`GROUND`, about 79 in the target), and the air's night leaves
 /// it far darker.
 #[test]
+#[ignore = "slow: gpu: an atmosphere set cleared and set again takes effect at the next frame, ~20 s on the CI runner"]
 fn an_atmosphere_set_cleared_and_set_again_takes_effect_at_the_next_frame() {
     let Some(gpu) = gpu() else { return };
     let (tiles, origin, eye) = pic_du_midi(&gpu);
@@ -1236,6 +1243,7 @@ fn an_atmosphere_set_cleared_and_set_again_takes_effect_at_the_next_frame() {
 /// ground is the same whether a day and a night are stated or not. Without
 /// the air, the same statement does change it: the test can see one.
 #[test]
+#[ignore = "slow: gpu: a day and night change nothing under the air, ~24 s on the CI runner"]
 fn a_day_and_night_change_nothing_under_the_air() {
     let Some(gpu) = gpu() else { return };
     let (tiles, origin, eye) = pic_du_midi(&gpu);
@@ -1279,6 +1287,7 @@ fn a_day_and_night_change_nothing_under_the_air() {
 /// an eye that sees far over low ground, the meter meets other ground and
 /// the frame is exposed otherwise.
 #[test]
+#[ignore = "slow: gpu: the ground the meter reads over is a value a host states, ~20 s on the CI runner"]
 fn the_ground_the_meter_reads_over_is_a_value_a_host_states() {
     let Some(gpu) = gpu() else { return };
     let eye = eye_at(PIC_LON, PIC_LAT, 2_877.0, 270.0, -4.0);

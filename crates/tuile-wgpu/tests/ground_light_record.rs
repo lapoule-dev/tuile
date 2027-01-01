@@ -411,6 +411,7 @@ fn degrees(a: DVec3, b: DVec3) -> f64 {
 /// vertical inside the tile and on its sides, and how much of that lean
 /// points to the tile's centre.
 #[test]
+#[ignore = "slow: gpu: record a coarse tile among its level and on a level boundary, ~37 s on the CI runner"]
 fn record_a_coarse_tile_among_its_level_and_on_a_level_boundary() {
     let Some(gpu) = gpu() else { return };
     let tile = TileId::from_terrain(2, 3, 2);
@@ -527,6 +528,7 @@ fn record_a_coarse_tile_among_its_level_and_on_a_level_boundary() {
 /// neighbouring degrees, against the same for the reference. And the
 /// uploaded normals at the pole itself.
 #[test]
+#[ignore = "slow: gpu: record the light round the pole under a low sun, ~67 s on the CI runner"]
 fn record_the_light_round_the_pole_under_a_low_sun() {
     let Some(gpu) = gpu() else { return };
     let pole_lat = std::f64::consts::FRAC_PI_2;
@@ -725,6 +727,7 @@ fn by_the_relief(
 /// on the plane are recorded too, against the plane's: inside the tile and
 /// on its sides, and how much they lean to its centre.
 #[test]
+#[ignore = "slow: gpu: record relief on a coarse tile under a low sun, ~76 s on the CI runner"]
 fn record_relief_on_a_coarse_tile_under_a_low_sun() {
     let Some(gpu) = gpu() else { return };
     let tile = TileId::from_terrain(9, 520, 380);
@@ -1046,6 +1049,7 @@ fn drawn_stitched(
 /// tile; and per tile the uploaded normals' lean at the centre vertex and
 /// the corners.
 #[test]
+#[ignore = "slow: gpu: record minimal ocean tiles on and off an ancestor border, ~494 s on the CI runner"]
 fn record_minimal_ocean_tiles_on_and_off_an_ancestor_border() {
     let Some(gpu) = gpu() else { return };
     let blocks = [("on the borders", 14u64, 14u64), ("inside", 9, 17)];
@@ -1225,6 +1229,7 @@ fn record_minimal_ocean_tiles_on_and_off_an_ancestor_border() {
 /// the luminance at the centre, mid-sides and corners, and the steps across
 /// the column's east side.
 #[test]
+#[ignore = "slow: gpu: record a deep column of fans under the air, ~42 s on the CI runner"]
 fn record_a_deep_column_of_fans_under_the_air() {
     let Some(gpu) = gpu() else { return };
     let ids: Vec<TileId> = (14..18u64)
@@ -1367,6 +1372,7 @@ fn drawn_beside(
 /// border tiles after stitching: where it is drawn against where its source
 /// put it, its height over the ellipsoid and over the air's sphere.
 #[test]
+#[ignore = "slow: gpu: record fine fans beside a coarser ancestor, ~177 s on the CI runner"]
 fn record_fine_fans_beside_a_coarser_ancestor() {
     let Some(gpu) = gpu() else { return };
     let t = TileId::from_terrain;
@@ -1541,6 +1547,7 @@ fn record_fine_fans_beside_a_coarser_ancestor() {
 /// physical atmosphere, against the control. Recorded, for the border
 /// tiles: centre, mid-sides and corners.
 #[test]
+#[ignore = "slow: gpu: record fine fans beside a coarser ancestor from afar, ~109 s on the CI runner"]
 fn record_fine_fans_beside_a_coarser_ancestor_from_afar() {
     let Some(gpu) = gpu() else { return };
     // Open ocean's albedo when TUILE_RECORD_DARK is set: a few percent.
