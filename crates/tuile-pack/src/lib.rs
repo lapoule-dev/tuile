@@ -2256,6 +2256,53 @@ mod tests {
         open.end();
     }
 
+    /// **A pack says what relief it was baked with, in words.**
+    ///
+    /// Until it did, the only answer was the tile store's layer — a number,
+    /// and for a relief that is neither an asset nor an address a number
+    /// worked out from a hash. A film baked over a LiDAR survey and one
+    /// baked over the world's coarse relief were then told apart by
+    /// nothing a person could read, and neither could be baked again from
+    /// what the pack said.
+    ///
+    /// An **embedded** pack says it too, and is the one that most needs
+    /// to: it has no store layer at all to say it for it.
+    #[test]
+    fn a_pack_says_what_relief_it_was_baked_with() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let relief = Relief {
+            ground: "catalogue:a.relief@1f2e3d4c5b6a7988".into(),
+            surveyed: vec!["catalogue:a.survey@1f2e3d4c5b6a7988".into()],
+        };
+        let mut w = PackWriter::new("s", [0.0; 3], dir.path().join("blob"))
+            .expect("writer")
+            .with_relief(relief.clone());
+        w.frame(1, a_view(0.0), [a_tile(1, 9)]);
+        let path = dir.path().join("p.tuilepack");
+        w.finish_to(&path).expect("finish");
+        let bytes = std::fs::read(&path).expect("read");
+        let pack = Pack::open(&bytes).expect("open");
+        assert_eq!(pack.content(), Content::Embedded, "an embedded pack");
+        assert_eq!(pack.relief(), relief);
+        assert_eq!(
+            pack.relief().to_string(),
+            "catalogue:a.relief@1f2e3d4c5b6a7988 + catalogue:a.survey@1f2e3d4c5b6a7988"
+        );
+    }
+
+    /// **A pack that does not say reads as unknown, never as a default.**
+    /// Every pack written before this could say it is such a pack, and one
+    /// that answered "the world's relief" for them would be claiming a
+    /// relief it was not baked with.
+    #[test]
+    fn a_pack_that_does_not_say_its_relief_reads_as_unknown() {
+        let bytes = written_at(*READABLE.end(), &[1, 2, 3, 4]);
+        let relief = Pack::open(&bytes).expect("open").relief();
+        assert!(relief.is_unsaid(), "{relief:?}");
+        assert_eq!(relief, Relief::unsaid());
+        assert_eq!(relief.to_string(), "(the pack does not say)");
+    }
+
     fn a_view(km_east: f64) -> BakedView {
         BakedView {
             position: [4_700_959.9 + km_east * 1000.0, 186_133.4, 4_314_027.3],

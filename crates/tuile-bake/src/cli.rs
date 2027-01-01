@@ -1833,6 +1833,104 @@ fn first_difference(a: &BakedTile, b: &BakedTile) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{parse_from, Job};
+
+    /// The arguments every bake needs, and `extra` after them.
+    fn with(extra: &[&str]) -> Vec<String> {
+        [
+            "--tape",
+            "t.mcap",
+            "--out",
+            "o.tuilepack",
+            "--frames",
+            "1:2",
+        ]
+        .iter()
+        .chain(extra)
+        .map(|word| (*word).to_owned())
+        .collect()
+    }
+
+    /// The bake `extra` asks for, beside a tape and a frame range.
+    fn baked(extra: &[&str]) -> Result<super::Args, String> {
+        match parse_from(with(extra))? {
+            Job::Bake(args) => Ok(args),
+            _ => Err("not a bake".to_owned()),
+        }
+    }
+
+    /// Why `extra` is refused, said in the words the command line says it.
+    fn refused(extra: &[&str]) -> String {
+        parse_from(with(extra))
+            .err()
+            .expect("the command line is refused")
+    }
+
+    /// **The command line names a relief in a catalogue**, beside the asset
+    /// it has always named, and names the reliefs surveyed from the air
+    /// laid over it in the order they are laid. Until this, a bake could
+    /// name a relief by an asset number of one service and by nothing
+    /// else: a film of a national LiDAR survey was a film the viewer could
+    /// draw and the bake could not.
+    #[test]
+    fn the_command_line_names_a_relief_in_a_catalogue() {
+        let args = baked(&[
+            "--catalogue",
+            "sources.toml",
+            "--relief",
+            "a.relief",
+            "--surveyed",
+            "a.survey",
+            "--surveyed",
+            "b.survey",
+        ])
+        .expect("a relief named in a catalogue");
+        assert_eq!(
+            args.catalogue.as_deref(),
+            Some(std::path::Path::new("sources.toml"))
+        );
+        assert_eq!(args.relief.as_deref(), Some("a.relief"));
+        assert_eq!(args.surveyed, ["a.survey", "b.survey"]);
+        assert_eq!(args.terrain, None);
+    }
+
+    /// **The asset the bake has always taken still works exactly as it
+    /// did**, and a command line that names no catalogue names no survey:
+    /// nothing is laid that was not asked for.
+    #[test]
+    fn an_asset_is_still_named_as_it_always_was() {
+        let args = baked(&["--terrain", "3956", "--imagery", "3954"]).expect("an asset relief");
+        assert_eq!(args.terrain, Some(3956));
+        assert_eq!(args.imagery, Some(3954));
+        assert_eq!(args.catalogue, None);
+        assert_eq!(args.relief, None);
+        assert!(args.surveyed.is_empty());
+    }
+
+    /// **A relief named in a catalogue is named once, and in a catalogue
+    /// the bake has.** Neither is read as a silent default: a bake that
+    /// quietly drew the world's coarse relief where a survey was asked for
+    /// would give a film nothing could tell from a correct one.
+    #[test]
+    fn a_catalogue_relief_needs_its_catalogue_and_is_named_once() {
+        let why = refused(&["--relief", "a.relief"]);
+        assert!(why.contains("--catalogue"), "{why}");
+        let why = refused(&["--surveyed", "a.survey"]);
+        assert!(why.contains("--catalogue"), "{why}");
+        let why = refused(&[
+            "--catalogue",
+            "sources.toml",
+            "--relief",
+            "a.relief",
+            "--terrain",
+            "3956",
+        ]);
+        assert!(
+            why.contains("--relief") && why.contains("--terrain"),
+            "{why}"
+        );
+    }
+
     /// Une trajectoire rejouée depuis un pack est la trajectoire du pack.
     ///
     /// C'est le seul enregistrement exact d'un tracé que le générateur ne

@@ -616,6 +616,140 @@ mod tests {
         }
     }
 
+    /// A catalogue a bake may name its relief in: the world's relief and
+    /// one relief surveyed from the air, neither read with a credential.
+    const CATALOGUE: &str = r#"
+schema_version = 1
+
+[[source]]
+id = "example.relief"
+name = "World relief"
+kind = "terrain"
+reader = "quantized-mesh"
+url = "https://t.example.org/layer.json"
+vertical_datum = "ellipsoid"
+licence = "CC-BY-4.0"
+attribution = "(c) Relief"
+
+[[source]]
+id = "example.survey"
+name = "Survey relief"
+kind = "terrain"
+reader = "wms"
+url = "https://s.example.org/wms"
+service_version = "1.3.0"
+layers = "EXAMPLE.TERRAIN"
+format = "image/x-bil;bits=32"
+crs = 4326
+elevation_encoding = "float32"
+elevation_no_data = -9999.0
+vertical_datum = "ellipsoid"
+zoom = [12, 18]
+tile_steps = { steps = 152, sample_spacing_m = 0.5 }
+bbox = [2.0, 42.4, 3.2, 42.9]
+licence = "etalab-2.0"
+attribution = "(c) Survey"
+"#;
+
+    fn catalogue() -> tuile_catalogue::Catalogue {
+        let loaded =
+            tuile_catalogue::Catalogue::read(CATALOGUE.as_bytes()).expect("the document reads");
+        assert!(loaded.refusals.is_empty(), "{:?}", loaded.refusals);
+        loaded.catalogue
+    }
+
+    /// **What a pack was baked with is named, not numbered.**
+    ///
+    /// A store layer is a number, and a catalogue entry's number comes out
+    /// of a hash of its id: a pack that said only that could not name the
+    /// relief it drew, and a film nobody can name is a film nobody can
+    /// make again. The entry is named with the **revision** of the
+    /// document it was read from, because the same id names another relief
+    /// in a later document.
+    #[test]
+    fn what_a_bake_was_baked_with_is_named_not_numbered() {
+        let catalogue = catalogue();
+        let revision = catalogue.revision().digest.clone();
+        let baked = TapeBake {
+            terrain: Some(tuile_catalogue_sources::asset_of("example.relief")),
+            surveys: vec![tuile_catalogue_sources::asset_of("example.survey")],
+            catalogue: Some(catalogue),
+            ..bake()
+        };
+        assert_eq!(
+            baked.baked_with(),
+            tuile_pack::Relief {
+                ground: format!("catalogue:example.relief@{revision}"),
+                surveyed: vec![format!("catalogue:example.survey@{revision}")],
+            }
+        );
+        // An asset is named as an asset, and a bake that is asked for none
+        // still says the number it baked: never nothing.
+        assert_eq!(
+            TapeBake {
+                terrain: Some(3956),
+                ..bake()
+            }
+            .baked_with(),
+            tuile_pack::Relief {
+                ground: "asset:3956".into(),
+                surveyed: Vec::new(),
+            }
+        );
+        assert!(!bake().baked_with().is_unsaid(), "a bake always says");
+    }
+
+    /// **A pack never carries a key.** A relief named by an address may
+    /// hold one in its query or in its user info, and a pack travels:
+    /// written on one machine, pushed to a bucket, handed to whoever the
+    /// film is handed to. What is left still says which service and which
+    /// layer, which is what baking it again needs.
+    #[test]
+    fn an_addressed_relief_is_named_without_what_it_carries() {
+        let baked = TapeBake {
+            addressed: crate::addressed::Addressed {
+                terrain: Some(
+                    url::Url::parse("https://user:pw@t.example.org/v1/layer.json?key=SECRET#f")
+                        .expect("an address"),
+                ),
+                imagery: None,
+            },
+            ..bake()
+        };
+        let named = baked.baked_with().ground;
+        assert_eq!(named, "url:https://t.example.org/v1/layer.json");
+        assert!(!named.contains("SECRET"), "{named}");
+        assert!(!named.contains("pw"), "{named}");
+    }
+
+    /// **A ground with a survey laid over it is not the ground alone.**
+    /// Its tiles are other geometry, and a pack, a tile cache and a tile
+    /// store all keep a source's tiles under its number: sharing one, a
+    /// bake that laid a survey would publish its tiles as the plain
+    /// ground's and the next render of the plain ground would draw them —
+    /// a relief nobody asked for, and nothing saying so. It is therefore
+    /// another source, under another number, and another scene.
+    #[test]
+    fn a_ground_under_a_survey_is_another_source_and_another_scene() {
+        let plain = TapeBake {
+            terrain: Some(3956),
+            catalogue: Some(catalogue()),
+            ..bake()
+        };
+        let laid = TapeBake {
+            surveys: vec![tuile_catalogue_sources::asset_of("example.survey")],
+            ..plain.clone()
+        };
+        assert_ne!(laid.layers().0, plain.layers().0, "another store layer");
+        assert_ne!(laid.scene(), plain.scene(), "another scene");
+        assert_ne!(laid.packs(), plain.packs(), "another place for its packs");
+        // And what it says it was baked with is the relief, not the laying:
+        // the number the globe asks for is the laid ground's, and that
+        // number names nothing.
+        assert_eq!(laid.baked_with().ground, "asset:3956");
+        assert_eq!(laid.baked_with().surveyed.len(), 1);
+    }
+
     /// **A detail area is part of what a pack is the bake of**: a scene
     /// with one is another, and one without names what it always named.
     #[test]

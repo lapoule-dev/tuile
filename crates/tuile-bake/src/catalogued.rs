@@ -163,3 +163,180 @@ impl Sources for Catalogued {
         self.sources().await?.tileset(asset).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tuile_catalogue_sources::asset_of;
+
+    /// Entries of each shape that matters here: the world's relief as a
+    /// mesh service, a relief surveyed from the air read from a coverage
+    /// service as the national surveys are, an imagery, and one relief
+    /// read with a credential.
+    const DOCUMENT: &str = r#"
+schema_version = 1
+
+[[source]]
+id = "example.relief"
+name = "World relief"
+kind = "terrain"
+reader = "quantized-mesh"
+url = "https://t.example.org/layer.json"
+vertical_datum = "ellipsoid"
+licence = "CC-BY-4.0"
+attribution = "(c) Relief"
+
+[[source]]
+id = "example.survey"
+name = "Survey relief"
+kind = "terrain"
+reader = "wms"
+url = "https://s.example.org/wms"
+service_version = "1.3.0"
+layers = "EXAMPLE.TERRAIN"
+format = "image/x-bil;bits=32"
+crs = 4326
+elevation_encoding = "float32"
+elevation_no_data = -9999.0
+vertical_datum = "ellipsoid"
+zoom = [12, 18]
+tile_steps = { steps = 152, sample_spacing_m = 0.5 }
+bbox = [2.0, 42.4, 3.2, 42.9]
+licence = "etalab-2.0"
+attribution = "(c) Survey"
+
+[[source]]
+id = "example.ortho"
+name = "An imagery"
+kind = "imagery"
+reader = "tile-template"
+template = "https://o.example.org/{z}/{x}/{y}.jpg"
+crs = 3857
+licence = "etalab-2.0"
+attribution = "(c) Ortho"
+
+[[source]]
+id = "example.keyed"
+name = "Keyed relief"
+kind = "terrain"
+reader = "quantized-mesh"
+url = "https://k.example.org/layer.json"
+vertical_datum = "ellipsoid"
+credential = { name = "EXAMPLE_KEY", header = "X-Key" }
+licence = "proprietary"
+attribution = "(c) Keyed"
+"#;
+
+    fn catalogue() -> Catalogue {
+        let loaded = Catalogue::read(DOCUMENT.as_bytes()).expect("the document reads");
+        // A fixture whose entries the document itself refuses proves
+        // nothing about what a bake does with them.
+        assert!(loaded.refusals.is_empty(), "{:?}", loaded.refusals);
+        loaded.catalogue
+    }
+
+    /// **A bake lays a relief named in a catalogue**, the relief and the
+    /// surveys over it each asked for by the number its id gives, in the
+    /// order the surveys are named. Until this, a bake could name a relief
+    /// only by an asset number of one service: a film of a national survey
+    /// was not a film anybody could bake.
+    #[test]
+    fn a_relief_and_its_surveys_are_named_in_the_catalogue() {
+        let catalogue = catalogue();
+        let (ground, surveys) = numbers_of(
+            &catalogue,
+            Some("example.relief"),
+            &["example.survey".to_owned()],
+        )
+        .expect("a relief and a survey of the catalogue");
+        assert_eq!(ground, Some(asset_of("example.relief")));
+        assert_eq!(surveys, vec![asset_of("example.survey")]);
+        // Nothing named, nothing laid: a bake lays what it is asked for.
+        assert_eq!(
+            numbers_of(&catalogue, None, &[]).expect("nothing"),
+            (None, Vec::new())
+        );
+    }
+
+    /// **A survey is laid over the ground and is never the ground.** It
+    /// has no tile at all below the level it begins at, so a globe whose
+    /// relief were one would have nothing coarse to draw anywhere: black,
+    /// everywhere. Named as the ground it is refused, and the refusal says
+    /// where to name it instead.
+    #[test]
+    fn a_survey_is_laid_over_the_ground_and_is_never_the_ground() {
+        let catalogue = catalogue();
+        let why = numbers_of(&catalogue, Some("example.survey"), &[])
+            .expect_err("a survey is no ground")
+            .to_string();
+        assert!(why.contains("--surveyed"), "{why}");
+        let why = numbers_of(&catalogue, None, &["example.relief".to_owned()])
+            .expect_err("the world's relief is no survey")
+            .to_string();
+        assert!(why.contains("no survey"), "{why}");
+        // And neither is an imagery a relief.
+        let why = numbers_of(&catalogue, Some("example.ortho"), &[])
+            .expect_err("an imagery is no relief")
+            .to_string();
+        assert!(why.contains("no relief"), "{why}");
+        // An id the catalogue does not hold is said by name.
+        let why = numbers_of(&catalogue, Some("example.absent"), &[])
+            .expect_err("no such entry")
+            .to_string();
+        assert!(why.contains("example.absent"), "{why}");
+    }
+
+    /// **An entry read with a credential is refused by the credential's
+    /// name**, before a frame is selected and without its value: a bake
+    /// runs where nobody is there to be asked for one, and a pack and a
+    /// log travel.
+    #[test]
+    fn an_entry_read_with_a_credential_is_refused_by_name() {
+        let why = numbers_of(&catalogue(), Some("example.keyed"), &[])
+            .expect_err("a bake carries no credential")
+            .to_string();
+        assert!(why.contains("EXAMPLE_KEY"), "{why}");
+        assert!(why.contains("example.keyed"), "{why}");
+    }
+
+    /// **A ground with a survey laid over it is other geometry than the
+    /// ground alone**, and every store of tiles keeps a source's tiles
+    /// under its number. Sharing a number, a bake that laid a survey would
+    /// publish its tiles as the plain ground's and the next render of the
+    /// plain ground would read them back, drawing a relief nobody asked
+    /// for and saying nothing.
+    #[test]
+    fn a_ground_under_a_survey_takes_a_number_of_its_own() {
+        let ground = 3956;
+        let one = asset_of("example.survey");
+        let two = asset_of("example.relief");
+        assert_eq!(
+            surveyed_asset(ground, &[]),
+            ground,
+            "nothing laid, nothing moved"
+        );
+        let laid = surveyed_asset(ground, &[one]);
+        assert_ne!(laid, ground);
+        assert_ne!(laid, one);
+        assert_eq!(
+            laid,
+            surveyed_asset(ground, &[one]),
+            "the same laying, the same number"
+        );
+        // The order they are laid in decides what is drawn, so it decides
+        // the number too.
+        assert_ne!(
+            surveyed_asset(ground, &[one, two]),
+            surveyed_asset(ground, &[two, one])
+        );
+        // And the range is its own: no asset, no catalogue entry and no
+        // address ever lands on it.
+        for number in [laid, surveyed_asset(ground, &[one, two])] {
+            assert!(number <= SURVEYED_ASSETS, "{number}");
+            assert!(
+                number as f64 as i64 == number,
+                "{number} is exact in an f64"
+            );
+        }
+    }
+}
