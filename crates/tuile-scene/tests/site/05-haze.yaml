@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# A sky: thick summer air. `use: clear` is the other preset.
+scene: 0
+time:
+  at: "2026-06-21T11:00:00Z"
+camera:
+  pose:
+    eye: { lon: 10.0, lat: 33.0, height_m: 700000 }
+    heading_deg: 0
+    pitch_deg: 24
+atmosphere:
+  use: hazy

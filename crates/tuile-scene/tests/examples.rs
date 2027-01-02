@@ -530,3 +530,35 @@ fn every_existing_tileset_still_replaces_the_ground() {
         "the fixtures' tilesets were read: {tilesets}"
     );
 }
+
+/// The scenes the documentation site runs in a page: each reads, compiles and
+/// names no source of its own, since a page draws its own and refuses a scene
+/// that names one. What else a page refuses is the viewer's to say, in its own
+/// repository.
+#[test]
+fn every_scene_of_the_site_reads_and_names_no_source() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/site");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        // A directory listing also yields whatever the filesystem left there.
+        if path.extension().is_none_or(|kind| kind != "yaml") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let document = from_yaml(&text).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        assert!(document.ground.is_none(), "{}", path.display());
+        assert!(document.compile().tilesets.is_empty(), "{}", path.display());
+        assert!(
+            !document.to_canonical_json().contains(r#""kind":"imagery""#),
+            "{}",
+            path.display()
+        );
+        seen += 1;
+    }
+    // The count is spelled out, not merely `> 0`: a scene that disappears from
+    // the page is the failure this test exists to catch, and a run that read one
+    // file out of nine would otherwise pass exactly like a run that read them
+    // all. When the page gains or loses a scene, this number moves with it.
+    assert_eq!(seen, 9, "the site's scenes, in {dir}");
+}

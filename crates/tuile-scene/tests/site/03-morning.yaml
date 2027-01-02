@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# A time of day: the sun low in the east, and the air in front of it.
+scene: 0
+time:
+  at: "2026-06-21T05:00:00Z"
+camera:
+  pose:
+    eye: { lon: -2.0, lat: 40.0, height_m: 900000 }
+    heading_deg: 80
+    pitch_deg: 30
+atmosphere:
+  use: clear
