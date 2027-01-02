@@ -43,6 +43,9 @@ image = { workspace = true }
 # wall time or an instant may come back one unit in the last place off.
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+# A stored session is protobuf: its messages are decoded from the schemas the
+# file embeds (`message`), the crate the session's writer builds them with.
+prost-reflect = { version = "0.16", features = ["serde"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

@@ -21,6 +21,7 @@
 //! prints every message of one topic, a line each: a run read step by step.
 
 use serde_json::Value;
+use tuile_tape::message::Decoder;
 
 /// The budget's classes, in the order its per-class signals are written.
 const CLASSES: [&str; 5] = ["terrain mesh", "3D Tiles mesh", "drape", "overlay", "sea"];
@@ -115,10 +116,11 @@ fn steps_over(values: &[f64], bound: f64) -> usize {
 /// The steps of one topic, parsed.
 fn topic(bytes: &[u8], name: &str) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let mut out = Vec::new();
+    let mut decoder = Decoder::default();
     for message in mcap::MessageStream::new(bytes)? {
         let message = message?;
         if message.channel.topic == name {
-            out.push(serde_json::from_slice(&message.data)?);
+            out.push(decoder.document(&message.channel, &message.data)?);
         }
     }
     Ok(out)
@@ -128,9 +130,15 @@ fn dump(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read(path)?;
     let mut seen: std::collections::BTreeMap<String, (usize, String, String)> =
         std::collections::BTreeMap::new();
+    let mut decoder = Decoder::default();
     for message in mcap::MessageStream::new(&bytes)? {
         let message = message?;
-        let text = String::from_utf8_lossy(&message.data).into_owned();
+        // A channel that does not decode (a raw plane, say) is shown as
+        // that: its topic, its encoding and why.
+        let text = match decoder.text(&message.channel, &message.data) {
+            Ok(text) => text.into_owned(),
+            Err(e) => e.to_string(),
+        };
         let short: String = text.chars().take(8_000).collect();
         let entry = seen
             .entry(message.channel.topic.clone())
@@ -148,10 +156,11 @@ fn dump(path: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// step by step, by whatever reads lines of JSON.
 fn lines(path: &str, topic: &str) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read(path)?;
+    let mut decoder = Decoder::default();
     for message in mcap::MessageStream::new(&bytes)? {
         let message = message?;
         if message.channel.topic == topic {
-            println!("{}", String::from_utf8_lossy(&message.data));
+            println!("{}", decoder.text(&message.channel, &message.data)?);
         }
     }
     Ok(())

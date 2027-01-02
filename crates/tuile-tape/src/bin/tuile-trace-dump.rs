@@ -59,6 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read(&path)?;
     let mut index = 0usize;
     let mut written = 0usize;
+    let mut decoder = tuile_tape::message::Decoder::default();
     for message in mcap::MessageStream::new(&bytes)? {
         let message = message?;
         if message.channel.topic != "/frame" {
@@ -68,8 +69,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !(index - 1).is_multiple_of(every) {
             continue;
         }
-        let text = std::str::from_utf8(&message.data)?;
-        let png = base64_decode(field(text, "\"data\":\"").ok_or("no image data")?)?;
+        let text = decoder.text(&message.channel, &message.data)?;
+        let png = base64_decode(field(&text, "\"data\":\"").ok_or("no image data")?)?;
         let out = format!("{prefix}.{index}.png");
         std::fs::write(&out, &png)?;
         written += 1;
