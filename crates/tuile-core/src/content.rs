@@ -3,55 +3,107 @@
 
 //! Tile content: the [`TileContent`] type and the raw → decoded transition.
 //!
-//! `TileContent::Raw` (glb/b3dm bytes) is the only form that ever crosses a
-//! wire; `TileContent::Decoded` is what renderers consume and only exists
-//! in the consumer's memory (`docs/01-architecture.md`).
+//! `TileContent::Raw` (the payload's own bytes) is the only form that ever
+//! crosses a wire; `TileContent::Decoded` is what renderers consume and only
+//! exists in the consumer's memory (`docs/01-architecture.md`).
 //!
-//! [`decode`] is a free, blocking, I/O-free function: callers place it where
-//! it belongs for their runtime (spawn_blocking, a worker, rayon, …).
+//! **This crate knows no content format.** It states what a format must
+//! answer — [`ContentCodec`] — and keeps the vocabulary a decode produces
+//! ([`DecodedTileContent`], [`DecodedMesh`], [`DecodedTexture`],
+//! [`crate::points::DecodedPoints`]). A host registers the codecs it wants in
+//! a [`Codecs`] registry and hands it to the session; the registry recognises
+//! a payload by asking its codecs, and nothing here names glTF, b3dm or pnts.
+//! This is the same inversion as [`crate::fetch::TileFetcher`] for I/O and
+//! `PrepareRenderResources` for drawing.
+//!
+//! [`Codecs::decode`] is blocking and does no I/O: callers place it where it
+//! belongs for their runtime (spawn_blocking, a worker, rayon, …).
 
 use bytes::Bytes;
 use glam::{DMat4, DVec3, Mat4};
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ContentError {
+    /// No registered codec recognises this payload.
+    ///
+    /// Said by name, and with how many codecs were registered, because a host
+    /// that registers none decodes *everything* into this error. That is the
+    /// one way this engine draws nothing while nothing is broken, so it is
+    /// never passed off as an empty tile — and a session over 3D Tiles
+    /// refuses to be built with an empty registry at all
+    /// ([`crate::runtime::SessionError::NoCodecs`]).
+    #[error("no registered codec reads this content ({head}); {registered} registered")]
+    NoCodec { head: String, registered: usize },
     #[error("unsupported content format: {0}")]
     Unsupported(String),
     #[error("truncated or malformed {0} payload")]
     Malformed(&'static str),
-    #[error("glTF error: {0}")]
-    Gltf(#[from] gltf::Error),
-    #[error("b3dm container: {0}")]
-    B3dm(#[from] tuile_b3dm::B3dmError),
-    #[error("pnts point cloud: {0}")]
-    Pnts(#[from] tuile_pnts::PntsError),
-    #[error("compressed glTF primitive: {0}")]
-    Compressed(#[from] tuile_pnts::compressed::CompressedError),
-    #[error("compressed gaussian splat field: {0}")]
-    Spz(#[from] tuile_spz::SpzError),
+    /// What a codec could not read, in its own words: the format names itself
+    /// ([`ContentCodec::name`]) and the message is its reader's.
+    #[error("{format}: {message}")]
+    Codec {
+        format: &'static str,
+        message: String,
+    },
+    /// A container unwrapped into a payload nothing else would unwrap
+    /// ([`Decoding::Unwrapped`]) more times than [`Codecs::MAX_UNWRAP`]
+    /// allows: a stranger's file is not bound by a specification that forbids
+    /// a cycle.
+    #[error("a container unwrapped more than {0} times")]
+    UnwrapTooDeep(usize),
     #[error("unsupported texture format {0:?}")]
     Texture(String),
-    /// The glTF lists an extension in `extensionsRequired` that this crate
-    /// does not implement: the tile cannot be drawn as its author meant, and
-    /// is refused by that name (its parent stays drawn).
-    #[error("required glTF extension {0} is not supported")]
-    RequiredExtension(String),
+    /// The payload requires a feature of its own format that its codec does
+    /// not implement — a glTF `extensionsRequired` entry, for one: the tile
+    /// cannot be drawn as its author meant, and is refused by that name (its
+    /// parent stays drawn).
+    #[error("{format} requires {name}, which is not supported")]
+    Required { format: &'static str, name: String },
 }
 
-/// Wire-level format of a raw content payload.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContentFormat {
-    /// Binary glTF (3D Tiles 1.1 direct content).
-    Glb,
-    /// Batched 3D model (legacy 1.0), wraps a glb.
-    B3dm,
-    /// Point cloud (legacy 1.0): points, no glb.
-    Pnts,
+impl ContentError {
+    /// What `format`'s reader said it could not read.
+    pub fn codec(format: &'static str, message: impl std::fmt::Display) -> Self {
+        Self::Codec {
+            format,
+            message: message.to_string(),
+        }
+    }
+
+    /// `format` needs `name` and its codec does not implement it.
+    pub fn required(format: &'static str, name: impl Into<String>) -> Self {
+        Self::Required {
+            format,
+            name: name.into(),
+        }
+    }
+}
+
+/// Wire-level format of a raw content payload: the name of the codec that
+/// reads it ([`ContentCodec::name`]).
+///
+/// **An open set, deliberately.** It was an enum of three variants — glb,
+/// b3dm, pnts — which made the set of formats this engine can carry a
+/// property of the core, and adding a format a change to a protocol type. A
+/// name instead: the codecs a host registers decide what exists, a payload
+/// still says what it is on a wire, and the core stays ignorant of the list.
+///
+/// The cost, stated plainly: there is no exhaustive `match` over formats any
+/// more, so a reader of [`TileContent::Raw`] compares names, and a name this
+/// host registered no codec for is a name it could not have decoded either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ContentFormat(pub &'static str);
+
+impl std::fmt::Display for ContentFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
 }
 
 /// The content of a tile, under its two forms. `Decoded` IS a `TileContent`:
 /// the same `Content` protocol message carries either, only the form varies
-/// with the binding (in-process = decoded, network = raw glb).
+/// with the binding (in-process = decoded, network = raw bytes).
 #[derive(Debug, Clone)]
 #[allow(
     clippy::large_enum_variant,
@@ -61,20 +113,6 @@ pub enum ContentFormat {
 pub enum TileContent {
     Raw { format: ContentFormat, bytes: Bytes },
     Decoded(DecodedTileContent),
-}
-
-/// Identifies a payload from its magic bytes. `i3dm`/`cmpt` are recognized
-/// but unsupported (typed error, never a panic).
-pub fn sniff(bytes: &[u8]) -> Result<ContentFormat, ContentError> {
-    match bytes.get(0..4) {
-        Some(b"glTF") => Ok(ContentFormat::Glb),
-        Some(b"b3dm") => Ok(ContentFormat::B3dm),
-        Some(b"pnts") => Ok(ContentFormat::Pnts),
-        Some(m @ (b"i3dm" | b"cmpt")) => Err(ContentError::Unsupported(
-            String::from_utf8_lossy(m).into_owned(),
-        )),
-        _ => Err(ContentError::Unsupported("unknown magic".into())),
-    }
 }
 
 /// Decode-time context: where the tile sits in the world and which local
@@ -711,22 +749,6 @@ impl Default for MaterialDesc {
     }
 }
 
-/// glTF is Y-up; the tileset frame is Z-up. The spec mandates this implicit
-/// rotation on glTF content (+90° around X): (x, y, z) → (x, -z, y).
-fn y_up_to_z_up() -> DMat4 {
-    DMat4::from_rotation_x(std::f64::consts::FRAC_PI_2)
-}
-
-/// Decodes a raw payload (glb, b3dm or pnts) into render-ready geometry.
-///
-/// Blocking, no I/O. The b3dm and pnts `RTC_CENTER`, the Y-up→Z-up rotation
-/// (glTF only), the glTF node hierarchy and the tile transform are all
-/// composed in f64, then positions are rebased onto `hints.origin_ecef` and
-/// cast to f32.
-pub fn decode(bytes: &[u8], hints: &ContentHints) -> Result<DecodedTileContent, ContentError> {
-    decode_with_report(bytes, hints).map(|(content, _)| content)
-}
-
 /// The bytes of the external files a glTF 2.1 asset refers to, keyed by the
 /// absolute URL each reference resolves to.
 ///
@@ -737,6 +759,15 @@ pub fn decode(bytes: &[u8], hints: &ContentHints) -> Result<DecodedTileContent, 
 /// The decode does no I/O. Fetching is the traversal's, which owns the
 /// fetcher and the budget; this is how it hands over what it fetched.
 pub type ExternalFiles = std::collections::BTreeMap<String, Vec<u8>>;
+
+/// How deep a chain of external references is followed, by the fetch that
+/// gathers them and by the decode that walks them.
+///
+/// A specification may forbid a cycle; a stranger's file is not bound by it.
+/// The reference set is also a graph rather than a tree, so a diamond is
+/// legal and must still terminate: a depth bound does both, and costs nothing
+/// to check.
+pub const MAX_EXTERNAL_DEPTH: usize = 8;
 
 /// What a decode has in hand for the external files an asset refers to, and
 /// the URL its own references are relative to.
@@ -770,117 +801,278 @@ impl Externals<'_> {
     }
 }
 
-/// The external files `bytes` refers to, as the asset wrote them.
-///
-/// Only the files some `externalAssets` entry names: a `files` entry nothing
-/// refers to is a declaration, not a dependency, and fetching it would spend
-/// a request on bytes no node can draw.
-///
-/// Reads the JSON chunk alone -- not the buffers, not the images -- because
-/// this runs on every tile before anything is known about it, and a tile is
-/// megabytes of geometry around a few hundred bytes of answer.
-pub fn external_refs(bytes: &[u8]) -> Result<Vec<String>, ContentError> {
-    #[derive(serde::Deserialize)]
-    struct Refs {
-        #[serde(default)]
-        files: Vec<RefFile>,
-        #[serde(default, rename = "externalAssets")]
-        external_assets: Vec<RefExternal>,
-    }
-    #[derive(serde::Deserialize)]
-    struct RefFile {
-        #[serde(default)]
-        uri: Option<String>,
-    }
-    #[derive(serde::Deserialize)]
-    struct RefExternal {
-        file: usize,
-    }
-
-    let glb = match sniff(bytes)? {
-        ContentFormat::Glb => bytes,
-        ContentFormat::B3dm => tuile_b3dm::parse(bytes)?.glb,
-        // A pnts tile has no glTF JSON at all.
-        ContentFormat::Pnts => return Ok(Vec::new()),
-    };
-    let container = gltf::Glb::from_slice(glb)?;
-    let refs: Refs = match serde_json::from_slice(&container.json) {
-        Ok(refs) => refs,
-        // Malformed JSON is the decode's to report, with its own error and
-        // its own message. Saying "no external files" here lets it get there.
-        Err(_) => return Ok(Vec::new()),
-    };
-
-    let mut out = Vec::new();
-    for external in &refs.external_assets {
-        let Some(file) = refs.files.get(external.file) else {
-            continue;
-        };
-        // A file held in a buffer view needs no fetch: its bytes are already
-        // inside this asset.
-        let Some(uri) = file.uri.as_deref() else {
-            continue;
-        };
-        if !out.iter().any(|seen| seen == uri) {
-            out.push(uri.to_owned());
-        }
-    }
-    Ok(out)
-}
-
-/// [`decode_with_report`], with the external files the asset refers to
-/// already fetched.
-///
-/// A node that names an external asset is drawn by walking that asset's own
-/// scene underneath the node's transform. An asset that refers to a file not
-/// in `files` draws what it can: a missing external asset is a piece of the
-/// scene that did not arrive, not a reason to lose the pieces that did.
-pub fn decode_with_externals(
-    bytes: &[u8],
-    hints: &ContentHints,
-    externals: Externals<'_>,
-) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
-    decode_inner(bytes, hints, externals)
-}
-
 /// What a decode refused without failing the tile: the textures it drew as
 /// the stand-in, each by name.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DecodeReport {
-    pub refused_textures: Vec<crate::gltf_textures::TextureRefusal>,
+    pub refused_textures: Vec<crate::images::TextureRefusal>,
 }
 
-/// [`decode`], and the textures it could not read (the tile is drawn
-/// all the same, with the stand-in in their place).
-pub fn decode_with_report(
-    bytes: &[u8],
-    hints: &ContentHints,
-) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
-    decode_inner(bytes, hints, Externals::none())
+/// What a codec is given to decode a payload: where the tile sits in the
+/// world, and the files the traversal fetched for it.
+#[derive(Clone, Copy)]
+pub struct DecodeContext<'a> {
+    pub hints: ContentHints,
+    /// The external files this payload's references resolve to, and the URL
+    /// they are relative to. [`Externals::none`] for a payload decoded from
+    /// bytes alone, and for every format that refers to no file.
+    pub externals: Externals<'a>,
 }
 
-fn decode_inner(
-    bytes: &[u8],
-    hints: &ContentHints,
-    externals: Externals<'_>,
-) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
-    match sniff(bytes)? {
-        ContentFormat::Pnts => Ok((
-            DecodedTileContent::of_points(
-                crate::points::decode_pnts(bytes, hints)?,
-                hints.origin_ecef,
-            ),
-            DecodeReport::default(),
-        )),
-        ContentFormat::Glb => decode_glb(bytes, hints, DVec3::ZERO, externals, 0),
-        ContentFormat::B3dm => {
-            let b3dm = tuile_b3dm::parse(bytes)?;
-            let rtc = b3dm
-                .rtc_center()?
-                .map(|[x, y, z]| DVec3::new(x, y, z))
-                .unwrap_or(DVec3::ZERO);
-            decode_glb(b3dm.glb, hints, rtc, externals, 0)
+impl<'a> DecodeContext<'a> {
+    /// A decode of bytes alone: no external file, and nowhere to resolve one
+    /// from.
+    pub fn new(hints: ContentHints) -> DecodeContext<'static> {
+        DecodeContext {
+            hints,
+            externals: Externals::none(),
         }
+    }
+
+    /// The same context, with `externals` in hand.
+    pub fn with_externals(mut self, externals: Externals<'a>) -> Self {
+        self.externals = externals;
+        self
+    }
+
+    /// The context a container's payload is decoded in: the container's own
+    /// translation composed into the world transform, under which the inner
+    /// payload's own frame then composes.
+    fn within(mut self, translation: DVec3) -> Self {
+        self.hints.world_transform *= DMat4::from_translation(translation);
+        self
+    }
+}
+
+/// One content format this engine can read: named, recognised from its own
+/// bytes, and decoded into the core's vocabulary.
+///
+/// A codec belongs to its format, not to this crate. Implementations live in
+/// the crate named for the format they read and are registered by the host
+/// ([`Codecs`]), exactly as a [`TileFetcher`](crate::fetch::TileFetcher) is.
+pub trait ContentCodec: Send + Sync + std::fmt::Debug {
+    /// The format's name: what an error says and what a
+    /// [`TileContent::Raw`] carries. Short and lowercase, as the format is
+    /// written in its own specification (`glb`, `b3dm`, `pnts`).
+    fn name(&self) -> &'static str;
+
+    /// Whether this codec reads a payload beginning with `head`.
+    ///
+    /// Asked with the payload's first bytes and nothing more, at every tile:
+    /// it compares a magic, it does not parse. A codec that needs the whole
+    /// payload to know answers `false` and is not a codec for it.
+    fn recognises(&self, head: &[u8]) -> bool;
+
+    /// Decode, or unwrap into the payload another codec reads.
+    ///
+    /// The two outcomes are not a convenience: a container like b3dm carries
+    /// a glb and knows nothing about glTF, and a codec that could only return
+    /// a finished mesh would have to link the codec of whatever it wraps.
+    fn decode(&self, bytes: &[u8], cx: &DecodeContext<'_>) -> Result<Decoding, ContentError>;
+
+    /// The external files this payload refers to, as it wrote them —
+    /// relative to the payload's own URL, which the caller resolves.
+    ///
+    /// Asked before the decode, because fetching belongs to the traversal
+    /// (which owns the fetcher and the budget) and a decode does no I/O. The
+    /// default is none: a format whose payloads are self-contained refers to
+    /// nothing.
+    fn external_refs(&self, _bytes: &[u8]) -> Result<Vec<String>, ContentError> {
+        Ok(Vec::new())
+    }
+
+    /// The payload this container wraps, for a question the registry must ask
+    /// of the *inner* payload before anything is decoded — which today is
+    /// [`Self::external_refs`].
+    ///
+    /// A container answers this and [`Decoding::Unwrapped`] from the same
+    /// reading; they must agree. Without it a container answers "no external
+    /// files" on behalf of a payload it cannot read, and a glTF 2.1 asset
+    /// inside a legacy container would lose the files it refers to with
+    /// nobody told — the kind of silent hole this engine does not allow.
+    ///
+    /// `None` — the default — for a format that wraps nothing.
+    fn unwrap(&self, _bytes: &[u8]) -> Result<Option<Bytes>, ContentError> {
+        Ok(None)
+    }
+}
+
+/// What a codec made of a payload.
+#[derive(Debug)]
+pub enum Decoding {
+    /// Render-ready content, and what the decode refused without failing the
+    /// tile.
+    Done(Box<DecodedTileContent>, DecodeReport),
+    /// A container: the payload it holds, which another registered codec
+    /// reads, and the translation the container declared for it (a b3dm's
+    /// `RTC_CENTER`, `DVec3::ZERO` for a container that declares none).
+    ///
+    /// The bytes are owned, so unwrapping copies the inner payload once. The
+    /// alternative was a borrowing form, which would have made every caller
+    /// of a decode hold the payload in a refcounted buffer; a memcpy of a
+    /// legacy container's glb is noise beside the decode that follows it.
+    Unwrapped { bytes: Bytes, translation: DVec3 },
+}
+
+impl Decoding {
+    /// Decoded content with nothing refused.
+    pub fn done(content: DecodedTileContent) -> Self {
+        Self::Done(Box::new(content), DecodeReport::default())
+    }
+
+    /// Decoded content, and what it refused.
+    pub fn reported(content: DecodedTileContent, report: DecodeReport) -> Self {
+        Self::Done(Box::new(content), report)
+    }
+}
+
+/// The content formats a host taught this engine to read.
+///
+/// **Empty by default, and empty means nothing decodes.** The core ships no
+/// codec: a host registers the formats it wants, and the set it registers is
+/// the set its session can draw. An empty registry is not a quiet
+/// half-working engine — every payload comes back
+/// [`ContentError::NoCodec`] with the count in the message, and a 3D Tiles
+/// session refuses to be built over one
+/// ([`crate::runtime::SessionError::NoCodecs`]).
+#[derive(Clone, Default)]
+pub struct Codecs {
+    codecs: Vec<Arc<dyn ContentCodec>>,
+}
+
+impl std::fmt::Debug for Codecs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.names()).finish()
+    }
+}
+
+impl Codecs {
+    /// How many times a container may unwrap into another payload before the
+    /// chain is refused: a stranger's file is not bound by the specification
+    /// that forbids a cycle, and a bound costs nothing to check.
+    pub const MAX_UNWRAP: usize = 4;
+
+    /// No codec: nothing decodes. See the type's own note.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `codec` added, after the ones already registered. Recognition asks
+    /// them in that order, so the first to recognise a payload reads it.
+    #[must_use]
+    pub fn with(mut self, codec: Arc<dyn ContentCodec>) -> Self {
+        self.codecs.push(codec);
+        self
+    }
+
+    /// Whether no codec is registered.
+    pub fn is_empty(&self) -> bool {
+        self.codecs.is_empty()
+    }
+
+    /// How many are registered.
+    pub fn len(&self) -> usize {
+        self.codecs.len()
+    }
+
+    /// The registered formats, in the order they are asked.
+    pub fn names(&self) -> Vec<&'static str> {
+        self.codecs.iter().map(|c| c.name()).collect()
+    }
+
+    /// The codec that reads `bytes`, or `None`.
+    pub fn reader(&self, bytes: &[u8]) -> Option<&dyn ContentCodec> {
+        let head = &bytes[..bytes.len().min(16)];
+        self.codecs
+            .iter()
+            .find(|c| c.recognises(head))
+            .map(|c| &**c)
+    }
+
+    /// What format `bytes` are, as the codec that reads them names itself.
+    ///
+    /// This is what identified a payload from hard-coded magic bytes before:
+    /// recognition is the registry's now, and what it can name is what it can
+    /// decode — which is the only honest answer.
+    pub fn format(&self, bytes: &[u8]) -> Result<ContentFormat, ContentError> {
+        self.reader(bytes)
+            .map(|c| ContentFormat(c.name()))
+            .ok_or_else(|| self.no_codec(bytes))
+    }
+
+    /// The external files `bytes` refers to, asked of the codec that reads
+    /// them — through any container they sit in
+    /// ([`ContentCodec::unwrap`]).
+    pub fn external_refs(&self, bytes: &[u8]) -> Result<Vec<String>, ContentError> {
+        let mut held: Option<Bytes> = None;
+        for _ in 0..=Self::MAX_UNWRAP {
+            let payload: &[u8] = held.as_deref().unwrap_or(bytes);
+            // Not a reason to fail a fetch: the decode reports the refusal,
+            // with its own error and its own message.
+            let Some(codec) = self.reader(payload) else {
+                return Ok(Vec::new());
+            };
+            match codec.unwrap(payload)? {
+                Some(inner) => held = Some(inner),
+                None => return codec.external_refs(payload),
+            }
+        }
+        Err(ContentError::UnwrapTooDeep(Self::MAX_UNWRAP))
+    }
+
+    /// Decodes `bytes`, following a container to the payload it wraps.
+    pub fn decode(
+        &self,
+        bytes: &[u8],
+        cx: &DecodeContext<'_>,
+    ) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
+        let mut cx = *cx;
+        // Owned only once something unwraps: the common case reads the
+        // caller's bytes and copies nothing.
+        let mut held: Option<Bytes> = None;
+        for _ in 0..=Self::MAX_UNWRAP {
+            let payload: &[u8] = held.as_deref().unwrap_or(bytes);
+            let codec = self.reader(payload).ok_or_else(|| self.no_codec(payload))?;
+            match codec.decode(payload, &cx)? {
+                Decoding::Done(content, report) => return Ok((*content, report)),
+                Decoding::Unwrapped { bytes, translation } => {
+                    cx = cx.within(translation);
+                    held = Some(bytes);
+                }
+            }
+        }
+        Err(ContentError::UnwrapTooDeep(Self::MAX_UNWRAP))
+    }
+
+    /// [`Self::decode`], keeping the content alone.
+    pub fn decode_content(
+        &self,
+        bytes: &[u8],
+        cx: &DecodeContext<'_>,
+    ) -> Result<DecodedTileContent, ContentError> {
+        self.decode(bytes, cx).map(|(content, _)| content)
+    }
+
+    /// Nothing reads these bytes: what they begin with, and how many codecs
+    /// were asked.
+    fn no_codec(&self, bytes: &[u8]) -> ContentError {
+        ContentError::NoCodec {
+            head: head_of(bytes),
+            registered: self.codecs.len(),
+        }
+    }
+}
+
+/// How a payload's first four bytes are named in an error: as text when they
+/// are printable — which every 3D Tiles container's magic is — and as hex
+/// otherwise.
+fn head_of(bytes: &[u8]) -> String {
+    match bytes.get(0..4) {
+        None => format!("{} bytes", bytes.len()),
+        Some(head) if head.iter().all(|b| b.is_ascii_graphic()) => {
+            String::from_utf8_lossy(head).into_owned()
+        }
+        Some(head) => head.iter().map(|b| format!("{b:02x}")).collect(),
     }
 }
 
@@ -901,507 +1093,6 @@ impl DecodedTileContent {
             transform_local: Mat4::IDENTITY,
         }
     }
-}
-
-/// What a walk of a glTF's nodes reads, and what it fills.
-struct Walk<'a> {
-    hints: &'a ContentHints,
-    buffers: &'a [gltf::buffer::Data],
-    doc: &'a gltf::Document,
-    /// Per glTF material, the slot of its base colour among the textures.
-    material_slots: &'a [Option<usize>],
-    raw: crate::points::RawPoints,
-    /// Whether `node.visible` is honoured, which is so only once the asset
-    /// declares it needs glTF 2.1 -- see `walk_node`.
-    visibility_binds: bool,
-    /// The external files the traversal fetched, and this asset's own URL.
-    /// Empty for every glTF 2.0 tile, which refers to none.
-    externals: Externals<'a>,
-    /// How many external assets deep this walk already is.
-    depth: usize,
-    meshes: Vec<DecodedMesh>,
-    points: Vec<crate::points::DecodedPoints>,
-    /// How many textures this asset owns. A grafted asset's textures land
-    /// after them, so it is half of the offset a merged material's slot takes.
-    own_textures: usize,
-    /// Textures an external asset brought with it, appended after this
-    /// asset's own, with the merged materials' slots already offset.
-    extra_textures: Vec<DecodedTexture>,
-    /// What the external assets refused, folded into this tile's report.
-    extra_refusals: Vec<crate::gltf_textures::TextureRefusal>,
-}
-
-/// How deep a chain of external assets is followed.
-///
-/// The specification forbids a cycle, and a stranger's file is not bound by
-/// it. The reference set is also a graph rather than a tree, so a diamond is
-/// legal and must still terminate: a depth bound does both, and costs nothing
-/// to check.
-pub const MAX_EXTERNAL_DEPTH: usize = 8;
-
-fn decode_glb(
-    glb: &[u8],
-    hints: &ContentHints,
-    rtc_center: DVec3,
-    externals: Externals<'_>,
-    depth: usize,
-) -> Result<(DecodedTileContent, DecodeReport), ContentError> {
-    // Skip glTF semantic validation: 3D Tiles content routinely carries
-    // custom vertex attributes (`_BATCHID`, `_FEATURE_ID_0`, …) that the
-    // strict validator rejects but that we simply ignore. We still load
-    // buffers and images exactly like `import_slice` does.
-    let gltf::Gltf {
-        document: doc,
-        // The first BIN chunk; the resolution below reads the chunk list
-        // instead, which holds that one and any others.
-        blob: _,
-        chunks,
-    } = gltf::Gltf::from_slice_without_validation(glb)?;
-    // Once, here, and lent to everything below that needs it.
-    //
-    // Both the point scan and the texture pass used to split the container
-    // and build their own `serde_json::Value` of the whole document. That is
-    // the single most expensive thing either of them did, it was done on
-    // bytes already in hand, and for a point tile it was done twice.
-    //
-    // The typed model does not stand in for it: the texture pass reads an
-    // image's extensions by name, including ones no version of this crate has
-    // a field for.
-    let json: serde_json::Value = serde_json::from_slice(&gltf::Glb::from_slice(glb)?.json)
-        .map_err(|_| ContentError::Malformed("glTF JSON"))?;
-    // Before the buffers: a compressed point primitive's buffer may be a
-    // fallback with no data, and is refused by name, not by a load error.
-    let raw = crate::points::RawPoints::of(&json, &doc)?;
-    if let Some(name) = &raw.refused {
-        return Err(ContentError::Unsupported(name.clone()));
-    }
-    crate::gltf_textures::check_required(&doc)?;
-    // Through the chunks, not the blob: a glTF 2.1 container may hold several
-    // BIN chunks in any order, and a buffer names the one it wants with
-    // `chunk`. A version 2 container is parsed into chunks too -- its BIN
-    // chunk is chunk 1, which is what a buffer naming none refers to -- so
-    // this is the same resolution for a 2.0 tile, from the same bytes.
-    let buffers = gltf::import_buffers_from_chunks(&doc, None, &chunks)?;
-    // The images are read here, not by the glTF reader: it knows PNG and
-    // JPEG only and fails the whole tile on any other.
-    let crate::gltf_textures::Textures {
-        textures,
-        material_slots,
-        refused,
-    } = crate::gltf_textures::read(&json, &doc, &buffers, hints.stored)?;
-
-    // tile world × RTC translation × Y-up→Z-up; glTF node transforms
-    // compose underneath.
-    let content_world =
-        hints.world_transform * DMat4::from_translation(rtc_center) * y_up_to_z_up();
-
-    let scene = doc
-        .default_scene()
-        .or_else(|| doc.scenes().next())
-        .ok_or(ContentError::Malformed("glb without scene"))?;
-    let mut walk = Walk {
-        hints,
-        buffers: &buffers,
-        doc: &doc,
-        material_slots: &material_slots,
-        raw,
-        // Read once: it parses a version string, and a tile may hold
-        // thousands of nodes.
-        visibility_binds: doc.targets_2_1(),
-        externals,
-        depth,
-        own_textures: textures.len(),
-        meshes: Vec::new(),
-        points: Vec::new(),
-        extra_textures: Vec::new(),
-        extra_refusals: Vec::new(),
-    };
-    for node in scene.nodes() {
-        walk_node(&node, content_world, &mut walk)?;
-    }
-    let Walk {
-        meshes,
-        points,
-        extra_textures,
-        extra_refusals,
-        ..
-    } = walk;
-    let mut textures = textures;
-    textures.extend(extra_textures);
-    let mut refused = refused;
-    refused.extend(extra_refusals);
-
-    let copyright: Option<std::sync::Arc<str>> = doc
-        .as_json()
-        .asset
-        .copyright
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-        .map(std::sync::Arc::from);
-
-    let content = DecodedTileContent {
-        shed: Vec::new(),
-        apart: None,
-        water: None,
-        withheld_drape: None,
-        copyright,
-        meshes,
-        points,
-        textures,
-        // glTF content carries its own texturing; draping happens above.
-        imagery: Vec::new(),
-        local_origin_ecef: hints.origin_ecef,
-        transform_local: Mat4::IDENTITY,
-    };
-    Ok((
-        content,
-        DecodeReport {
-            refused_textures: refused,
-        },
-    ))
-}
-
-/// The box a node declares it occupies, in the frame the decode puts its
-/// positions in.
-///
-/// `None` unless the asset asked for glTF 2.1 by its `minVersion`. A bounding
-/// volume is a producer's claim, and a claim that under-covers is geometry
-/// culled while it is on screen -- the one failure this project does not
-/// allow. Gating it on `minVersion` is the same rule `node.visible` follows,
-/// and for the same reason: a feature that can *remove* coverage binds only
-/// once the asset asks for the version that defines it.
-///
-/// `None` too for a shape that is neither a box nor a sphere. The axis-
-/// aligned box over a capsule or a convex mesh is computable, but a wrong one
-/// is worse than none, and nothing reads this yet that could check it.
-fn declared_bound(
-    node: &gltf::Node<'_>,
-    world: DMat4,
-    origin: DVec3,
-    binds: bool,
-) -> Option<MeshBound> {
-    if !binds {
-        return None;
-    }
-    // The volume's own corners, in the node's local frame. A sphere is taken
-    // as the box around it, which is what an axis-aligned bound of a sphere
-    // is; a rotated box is taken by its corners, so the box over them covers
-    // it whatever the rotation.
-    let corners: Vec<DVec3> = match node.bounding_volume()? {
-        gltf::scene::BoundingVolume::Box {
-            half_extents,
-            rotation,
-            translation,
-        } => {
-            let turn = glam::DQuat::from_xyzw(
-                f64::from(rotation[0]),
-                f64::from(rotation[1]),
-                f64::from(rotation[2]),
-                f64::from(rotation[3]),
-            )
-            .normalize();
-            let half = DVec3::new(
-                f64::from(half_extents[0]),
-                f64::from(half_extents[1]),
-                f64::from(half_extents[2]),
-            );
-            let at = DVec3::new(
-                f64::from(translation[0]),
-                f64::from(translation[1]),
-                f64::from(translation[2]),
-            );
-            (0..8)
-                .map(|corner| {
-                    let sign = |bit: u32| if corner & (1 << bit) == 0 { -1.0 } else { 1.0 };
-                    at + turn * (half * DVec3::new(sign(0), sign(1), sign(2)))
-                })
-                .collect()
-        }
-        gltf::scene::BoundingVolume::Sphere {
-            radius,
-            translation,
-        } => {
-            let r = f64::from(radius);
-            let at = DVec3::new(
-                f64::from(translation[0]),
-                f64::from(translation[1]),
-                f64::from(translation[2]),
-            );
-            (0..8)
-                .map(|corner| {
-                    let sign = |bit: u32| if corner & (1 << bit) == 0 { -r } else { r };
-                    at + DVec3::new(sign(0), sign(1), sign(2))
-                })
-                .collect()
-        }
-    };
-
-    MeshBound::over(corners.into_iter().map(|c| {
-        let local = world.transform_point3(c) - origin;
-        [local.x as f32, local.y as f32, local.z as f32]
-    }))
-}
-
-/// Draws the glTF asset a node stands in for, underneath that node.
-///
-/// Nothing here fails the tile. A missing file, a chain too deep, a payload
-/// that will not parse: each is a piece of the scene that did not arrive, and
-/// the pieces that did are still worth drawing. A hole is better than a black
-/// frame, and refusing the whole tile is how one piece takes the rest with it.
-fn graft_external(
-    external: &gltf::json::file::ExternalAsset,
-    world: DMat4,
-    walk: &mut Walk<'_>,
-) -> Result<(), ContentError> {
-    if walk.depth >= MAX_EXTERNAL_DEPTH {
-        return Ok(());
-    }
-    let Some(file) = walk.doc.files().nth(external.file.value()) else {
-        return Ok(());
-    };
-    let Some(uri) = file.uri.as_deref() else {
-        // Held in a buffer view rather than a file of its own. Reading it
-        // needs the buffer, which is resolved above this walk; not yet done,
-        // and a node that draws nothing is better than one that panics.
-        return Ok(());
-    };
-    // Against this asset's own URL, which is what the reference is relative
-    // to -- the asset two directories down writes its own `shared.bin`.
-    let key = walk.externals.key(uri);
-    let Some(bytes) = walk.externals.files.get(&key) else {
-        return Ok(());
-    };
-
-    // The external asset's own hints: the same world and origin, because its
-    // geometry is rebased onto this tile's origin exactly as this asset's is.
-    // Its node transforms compose underneath `world`, which already carries
-    // the grafting node's.
-    let hints = ContentHints {
-        world_transform: world,
-        ..*walk.hints
-    };
-    // The external asset resolves its own references against its own URL, not
-    // against ours: a file it names sits beside it, not beside us.
-    let base = url::Url::parse(&key).ok();
-    let externals = Externals {
-        base: base.as_ref(),
-        files: walk.externals.files,
-    };
-    let Ok((content, report)) = decode_glb(bytes, &hints, DVec3::ZERO, externals, walk.depth + 1)
-    else {
-        return Ok(());
-    };
-
-    // The sub-asset indexed its textures from zero. They are appended after
-    // this asset's own *and* after whatever an earlier graft already added, so
-    // every merged material's slot moves by the sum of the two.
-    //
-    // Counting only the grafts is how a grafted surface came out wearing one
-    // of the host asset's textures.
-    let offset = walk.own_textures + walk.extra_textures.len();
-    walk.extra_textures.extend(content.textures);
-    walk.extra_refusals.extend(report.refused_textures);
-    walk.meshes
-        .extend(content.meshes.into_iter().map(|mut mesh| {
-            if let Some(slot) = mesh.material.base_color_texture.as_mut() {
-                *slot += offset;
-            }
-            mesh
-        }));
-    walk.points.extend(content.points);
-    Ok(())
-}
-
-fn walk_node(
-    node: &gltf::Node<'_>,
-    parent_world: DMat4,
-    walk: &mut Walk<'_>,
-) -> Result<(), ContentError> {
-    let origin = walk.hints.origin_ecef;
-    let buffers = walk.buffers;
-    // In f64 as the JSON writes it: content placed in ECEF carries millions
-    // of metres here, which f32 rounds by up to a quarter of a metre.
-    let local = DMat4::from_cols_array_2d(&node.transform_f64().matrix());
-    let world = parent_world * local;
-
-    // `node.visible` is the one promoted feature of glTF 2.1 that can *remove*
-    // coverage, and a hole in the ground is indistinguishable from a rendering
-    // fault. So it binds only once the asset declares, through
-    // `asset.minVersion`, that it needs 2.1 -- unlike the encodings
-    // (quantization, WebP, texture-coordinate gaps), which can only turn
-    // missing ground into drawn ground and are read whatever the asset says.
-    //
-    // Returning here drops the subtree, which is what inheritance means: a
-    // node is drawn only if it and every ancestor is visible. Nothing else in
-    // this decode depends on a node that draws nothing -- there is no
-    // skinning, no animation and no joint hierarchy in a tile's content -- so
-    // there is nothing left for the walk to collect below.
-    if walk.visibility_binds && !node.visible() {
-        return Ok(());
-    }
-
-    // A node may stand in for a whole glTF asset held in another file, which
-    // glTF 2.1 adds. Its scene is walked underneath this node's transform, so
-    // the external asset is placed exactly where the node puts it.
-    //
-    // The bytes are already in hand: fetching them is the traversal's, which
-    // owns the fetcher and the budget. The decode stays synchronous and does
-    // no I/O, which is what keeps it callable from a worker, from wasm, and
-    // from inside a render that cannot await.
-    if let Some(external) = node.external_asset() {
-        graft_external(external, world, walk)?;
-        // The node's own mesh is not drawn beside it: the specification
-        // forbids a node from having both, and drawing both would place two
-        // surfaces in the same spot -- the z-fighting that is never allowed.
-        return Ok(());
-    }
-
-    if let Some(mesh) = node.mesh() {
-        let normal_matrix = glam::DMat3::from_mat4(world).inverse().transpose();
-        // What the asset says this node occupies, in the frame the positions
-        // below end up in. Read once per node, not once per primitive.
-        let declared = declared_bound(node, world, origin, walk.visibility_binds);
-        for prim in mesh.primitives() {
-            let Some(mode) = prim.try_mode() else {
-                // glTF 2.1 allows a "Custom Topology Type": any integer, which
-                // an extension may define and this crate cannot draw. Skip the
-                // primitive rather than fail — or panic on — the whole tile.
-                continue;
-            };
-            if mode == gltf::mesh::Mode::Points {
-                let raw = (
-                    walk.raw.custom(mesh.index(), prim.index()),
-                    walk.raw.compressed(mesh.index(), prim.index()),
-                    walk.raw.splats(mesh.index(), prim.index()),
-                );
-                if let Some(points) =
-                    crate::points::gltf_points(&prim, world, walk.hints, buffers, raw, walk.doc)?
-                {
-                    walk.points.push(points);
-                }
-                continue;
-            }
-            if mode != gltf::mesh::Mode::Triangles {
-                // Lines are not drawn; skip rather than fail the whole tile.
-                continue;
-            }
-            let compressed = walk.raw.compressed(mesh.index(), prim.index());
-            let Some(geometry) = triangles(&prim, compressed, walk.doc, buffers)? else {
-                continue;
-            };
-            let positions: Vec<[f32; 3]> = geometry
-                .positions
-                .iter()
-                .map(|p| {
-                    let local = world.transform_point3(*p) - origin;
-                    [local.x as f32, local.y as f32, local.z as f32]
-                })
-                .collect();
-
-            let normals = geometry.normals.map(|ns| {
-                ns.iter()
-                    .map(|n| {
-                        let wn = (normal_matrix * *n).normalize_or_zero();
-                        [wn.x as f32, wn.y as f32, wn.z as f32]
-                    })
-                    .collect::<Vec<_>>()
-            });
-
-            let uvs = geometry.uvs;
-
-            let indices = geometry
-                .indices
-                .unwrap_or_else(|| (0..positions.len() as u32).collect());
-
-            let pbr = prim.material().pbr_metallic_roughness();
-            let material = MaterialDesc {
-                base_color_factor: pbr.base_color_factor(),
-                base_color_texture: prim
-                    .material()
-                    .index()
-                    .and_then(|m| walk.material_slots.get(m).copied().flatten()),
-                unlit: prim.material().unlit(),
-            };
-
-            walk.meshes.push(DecodedMesh {
-                positions,
-                normals,
-                uvs,
-                indices,
-                material,
-                bound: declared,
-            });
-        }
-    }
-
-    for child in node.children() {
-        walk_node(&child, world, walk)?;
-    }
-    Ok(())
-}
-
-/// A triangle primitive's geometry in its own frame, read by the glTF
-/// reader, or decoded from its stream when it is compressed. Indices `None`
-/// when the primitive has none (its vertices taken in order).
-struct Triangles {
-    positions: Vec<DVec3>,
-    normals: Option<Vec<DVec3>>,
-    uvs: Option<Vec<[f32; 2]>>,
-    indices: Option<Vec<u32>>,
-}
-
-/// `prim`'s geometry; `None` for a primitive without positions.
-fn triangles(
-    prim: &gltf::Primitive<'_>,
-    compressed: Option<&crate::points::Compressed>,
-    doc: &gltf::Document,
-    buffers: &[gltf::buffer::Data],
-) -> Result<Option<Triangles>, ContentError> {
-    if let Some(c) = compressed {
-        return Ok(
-            crate::points::compressed_triangles(prim, c, doc, buffers)?.map(|t| Triangles {
-                positions: t.positions,
-                normals: t.normals,
-                uvs: t.uvs,
-                indices: Some(t.indices),
-            }),
-        );
-    }
-    // The set the material asks for, not set 0. glTF has always allowed a
-    // material to name another, and at 2.1 the indices may have gaps, so set 0
-    // need not even exist: reading it blindly gave an untextured surface
-    // wherever a producer used TEXCOORD_1.
-    let uv_set = prim
-        .material()
-        .pbr_metallic_roughness()
-        .base_color_texture()
-        .map_or(0, |info| info.tex_coord());
-    // The reader would narrow a 64-bit integer into `f32` without saying so,
-    // which is the jitter the precision protocol exists to avoid: such a
-    // primitive is not drawn.
-    use gltf::accessor::DataType;
-    if prim
-        .get(&gltf::Semantic::Positions)
-        // `component_type`, not `data_type`: the second panics on a type the
-        // reader does not know, and an undefined one is a file's to declare.
-        .is_some_and(|a| matches!(a.component_type(), Some(DataType::I64 | DataType::U64)))
-    {
-        return Ok(None);
-    }
-    let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
-    let Some(positions) = reader.read_positions() else {
-        return Ok(None);
-    };
-    let vec3 = |v: [f32; 3]| DVec3::from_array(v.map(f64::from));
-    Ok(Some(Triangles {
-        positions: positions.map(vec3).collect(),
-        normals: reader.read_normals().map(|ns| ns.map(vec3).collect()),
-        uvs: reader
-            .read_tex_coords(uv_set)
-            .map(|tc| tc.into_f32().collect()),
-        indices: reader.read_indices().map(|idx| idx.into_u32().collect()),
-    }))
 }
 
 #[cfg(test)]
@@ -1480,96 +1171,73 @@ pub(crate) mod tests {
     use super::*;
     use glam::dvec3;
 
-    /// Builds a minimal valid glb: one triangle with asymmetric vertices
-    /// (1,0,0), (0,2,0), (0,0,3) so up-axis mistakes are visible.
-    pub(crate) fn test_glb() -> Vec<u8> {
-        glb_with_asset(serde_json::json!({ "version": "2.0" }))
+    /// The fixture format this crate's own tests drive a session with.
+    ///
+    /// **The core's tests read no real format, and that is the point.** They
+    /// used to build a glb and decode it, which made every test of traversal,
+    /// selection and the budget depend on a glTF reader to produce bytes it
+    /// never asserted anything about. A session is driven with this instead:
+    /// a magic, a payload, and one triangle out the other side.
+    pub(crate) const FIXTURE_MAGIC: &[u8; 4] = b"tfix";
+
+    /// A payload the [`FixtureCodec`] reads: one triangle with asymmetric
+    /// vertices (1,0,0), (0,2,0), (0,0,3), so an axis mistake is visible.
+    pub(crate) fn test_payload() -> Vec<u8> {
+        FIXTURE_MAGIC.to_vec()
     }
 
-    /// [`test_glb`], with `asset` as its glTF `asset` object.
-    fn glb_with_asset(asset: serde_json::Value) -> Vec<u8> {
-        glb_with(
-            asset,
-            serde_json::json!({ "pbrMetallicRoughness": { "baseColorFactor": [1.0, 0.5, 0.25, 1.0] } }),
-        )
-    }
+    /// Reads [`test_payload`] and nothing else.
+    #[derive(Debug, Default, Clone, Copy)]
+    pub(crate) struct FixtureCodec;
 
-    /// [`test_glb`], with `asset` as its glTF `asset` object and `material`
-    /// as its one material.
-    fn glb_with(asset: serde_json::Value, material: serde_json::Value) -> Vec<u8> {
-        glb_with_node(asset, material, serde_json::json!({ "mesh": 0 }))
-    }
-
-    /// [`glb_with`], its one node `node` (which names mesh 0).
-    fn glb_with_node(
-        asset: serde_json::Value,
-        material: serde_json::Value,
-        node: serde_json::Value,
-    ) -> Vec<u8> {
-        let positions: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]];
-        let indices: [u16; 3] = [0, 1, 2];
-
-        let mut bin = Vec::new();
-        for p in &positions {
-            for c in p {
-                bin.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-        let idx_offset = bin.len();
-        for i in &indices {
-            bin.extend_from_slice(&i.to_le_bytes());
-        }
-        while !bin.len().is_multiple_of(4) {
-            bin.push(0);
+    impl ContentCodec for FixtureCodec {
+        fn name(&self) -> &'static str {
+            "tfix"
         }
 
-        let json = serde_json::json!({
-            "asset": asset,
-            "scene": 0,
-            "scenes": [{ "nodes": [0] }],
-            "nodes": [node],
-            "meshes": [{ "primitives": [{
-                "attributes": { "POSITION": 0 },
-                "indices": 1,
-                "material": 0
-            }]}],
-            "materials": [material],
-            "buffers": [{ "byteLength": bin.len() }],
-            "bufferViews": [
-                { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset, "target": 34962 },
-                { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6, "target": 34963 }
-            ],
-            "accessors": [
-                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
-                  "min": [0.0, 0.0, 0.0], "max": [1.0, 2.0, 3.0] },
-                { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
-            ]
-        });
-        let mut json_bytes = serde_json::to_vec(&json).expect("glb json");
-        while !json_bytes.len().is_multiple_of(4) {
-            json_bytes.push(b' ');
+        fn recognises(&self, head: &[u8]) -> bool {
+            head.starts_with(FIXTURE_MAGIC)
         }
 
-        let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
-        let mut glb = Vec::with_capacity(total);
-        glb.extend_from_slice(b"glTF");
-        glb.extend_from_slice(&2u32.to_le_bytes());
-        glb.extend_from_slice(&(total as u32).to_le_bytes());
-        glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
-        glb.extend_from_slice(b"JSON");
-        glb.extend_from_slice(&json_bytes);
-        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-        glb.extend_from_slice(b"BIN\0");
-        glb.extend_from_slice(&bin);
-        glb
+        fn decode(&self, _bytes: &[u8], cx: &DecodeContext<'_>) -> Result<Decoding, ContentError> {
+            let at = |p: DVec3| {
+                let local = cx.hints.world_transform.transform_point3(p) - cx.hints.origin_ecef;
+                [local.x as f32, local.y as f32, local.z as f32]
+            };
+            Ok(Decoding::done(DecodedTileContent {
+                meshes: vec![DecodedMesh {
+                    positions: vec![
+                        at(dvec3(1.0, 0.0, 0.0)),
+                        at(dvec3(0.0, 2.0, 0.0)),
+                        at(dvec3(0.0, 0.0, 3.0)),
+                    ],
+                    normals: None,
+                    uvs: None,
+                    indices: vec![0, 1, 2],
+                    material: MaterialDesc::default(),
+                    bound: None,
+                }],
+                points: Vec::new(),
+                textures: Vec::new(),
+                imagery: Vec::new(),
+                shed: Vec::new(),
+                apart: None,
+                water: None,
+                withheld_drape: None,
+                copyright: None,
+                local_origin_ecef: cx.hints.origin_ecef,
+                transform_local: Mat4::IDENTITY,
+            }))
+        }
     }
 
-    /// Wraps a glb in a b3dm with the given feature-table JSON.
-    pub(crate) fn wrap_b3dm(glb: &[u8], feature_table: &str) -> Vec<u8> {
-        tuile_b3dm::encode(glb, feature_table)
+    /// A registry holding the fixture codec alone: what this crate's session
+    /// tests are built with.
+    pub(crate) fn test_codecs() -> Codecs {
+        Codecs::new().with(Arc::new(FixtureCodec))
     }
 
-    fn hints(origin: DVec3) -> ContentHints {
+    pub(crate) fn test_hints(origin: DVec3) -> ContentHints {
         ContentHints {
             world_transform: DMat4::IDENTITY,
             origin_ecef: origin,
@@ -1578,232 +1246,188 @@ pub(crate) mod tests {
         }
     }
 
-    fn pos(d: &DecodedTileContent, i: usize) -> DVec3 {
-        let p = d.meshes[0].positions[i];
-        dvec3(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))
+    /// **An empty registry refuses every payload by name, and says how many
+    /// codecs were asked.**
+    ///
+    /// This is the hole the whole inversion opens, so it is the one nailed
+    /// shut first. The core ships no codec; a host that registers none
+    /// decodes nothing. What must never happen is that decoding nothing
+    /// *looks* like decoding an empty tile — a content with no mesh is a
+    /// drawn tile to every counter there is, and that is how a globe comes
+    /// out blank with every instrument green.
+    #[test]
+    fn an_empty_registry_refuses_by_name_and_says_it_is_empty() {
+        let empty = Codecs::new();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        let cx = DecodeContext::new(test_hints(DVec3::ZERO));
+        let refused = empty
+            .decode(&test_payload(), &cx)
+            .expect_err("nothing reads anything");
+        let said = refused.to_string();
+        assert!(said.contains("tfix"), "the payload is named: {said}");
+        assert!(said.contains("0 registered"), "the count is said: {said}");
+        assert!(matches!(refused, ContentError::NoCodec { .. }));
     }
 
+    /// **A registry names, and decodes, exactly what was registered.** The
+    /// recognition that was a hard-coded `match` on four magics inside this
+    /// crate is the codecs' own answer now.
     #[test]
-    fn sniff_identifies_formats() {
-        assert_eq!(sniff(b"glTFxxxx").ok(), Some(ContentFormat::Glb));
-        assert_eq!(sniff(b"b3dmxxxx").ok(), Some(ContentFormat::B3dm));
-        assert_eq!(sniff(b"pntsxxxx").ok(), Some(ContentFormat::Pnts));
-        for unsupported in [&b"i3dmxxxx"[..], b"cmptxxxx", b"nope"] {
-            assert!(matches!(
-                sniff(unsupported),
-                Err(ContentError::Unsupported(_))
-            ));
+    fn a_registry_reads_what_was_registered_and_refuses_the_rest() {
+        let codecs = test_codecs();
+        assert_eq!(codecs.names(), vec!["tfix"]);
+        assert_eq!(codecs.format(&test_payload()).expect("named").0, "tfix");
+        let cx = DecodeContext::new(test_hints(DVec3::ZERO));
+        let (content, report) = codecs.decode(&test_payload(), &cx).expect("decodes");
+        assert_eq!(content.meshes.len(), 1);
+        assert_eq!(report, DecodeReport::default());
+        // A format nobody registered, named as it presented itself.
+        let refused = codecs.format(b"b3dmxxxx").expect_err("not registered");
+        assert!(refused.to_string().contains("b3dm"), "{refused}");
+    }
+
+    /// **A container unwraps into the payload another codec reads, and the
+    /// translation it declared is composed under that payload's own frame.**
+    ///
+    /// This is the outcome a codec trait has to be able to express: a
+    /// container knows it wraps something and knows nothing about what. The
+    /// test wraps the fixture format in a container that knows neither the
+    /// fixture's magic nor its geometry.
+    #[test]
+    fn a_container_unwraps_and_its_translation_is_composed() {
+        #[derive(Debug)]
+        struct Wrapper;
+        impl ContentCodec for Wrapper {
+            fn name(&self) -> &'static str {
+                "twrap"
+            }
+            fn recognises(&self, head: &[u8]) -> bool {
+                head.starts_with(b"twrp")
+            }
+            fn decode(
+                &self,
+                bytes: &[u8],
+                _cx: &DecodeContext<'_>,
+            ) -> Result<Decoding, ContentError> {
+                Ok(Decoding::Unwrapped {
+                    bytes: Bytes::copy_from_slice(&bytes[4..]),
+                    translation: dvec3(10.0, 20.0, 30.0),
+                })
+            }
         }
+        let mut wrapped = b"twrp".to_vec();
+        wrapped.extend_from_slice(&test_payload());
+
+        let codecs = test_codecs().with(Arc::new(Wrapper));
+        let cx = DecodeContext::new(test_hints(DVec3::ZERO));
+        let (content, _) = codecs.decode(&wrapped, &cx).expect("unwraps then decodes");
+        // The triangle's first vertex is (1, 0, 0) in the payload's own
+        // frame: the container's translation put it at (11, 20, 30).
+        assert_eq!(content.meshes[0].positions[0], [11.0, 20.0, 30.0]);
     }
 
-    /// **A node placed in ECEF lands where its JSON puts it, to the
-    /// millimetre.** The root node of photogrammetry content carries the
-    /// tile's ECEF position, millions of metres, in its matrix; read in f32
-    /// it moved each tile by up to a quarter of a metre (here 187 mm), and
-    /// neighbouring tiles stepped against each other.
+    /// **A container that unwraps for ever is refused, not followed for
+    /// ever.** A specification may forbid a cycle; a stranger's file is not
+    /// bound by it.
     #[test]
-    fn a_node_placed_in_ecef_is_read_to_the_millimetre() {
-        let (tx, ty, tz) = (
-            4_624_583.441_704_027,
-            4_376_484.187_169_384,
-            -116_507.929_162_296,
-        );
-        // Y-up to Z-up in the node, as such content carries it, and the
-        // translation; and the same as translation and rotation.
-        let half = std::f64::consts::FRAC_1_SQRT_2;
-        let nodes = [
-            serde_json::json!({ "mesh": 0, "matrix": [
-                1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, tx, ty, tz, 1.0
-            ] }),
-            serde_json::json!({ "mesh": 0, "translation": [tx, ty, tz],
-                "rotation": [-half, 0.0, 0.0, half] }),
-        ];
-        for node in nodes {
-            let glb = glb_with_node(
-                serde_json::json!({ "version": "2.0" }),
-                serde_json::json!({}),
-                node,
-            );
-            // Vertex (1, 0, 0): (tx + 1, ty, tz) in the node's parent, then
-            // Y-up to Z-up (x, y, z) → (x, -z, y).
-            let expected = dvec3(tx + 1.0, -tz, ty);
-            let origin = dvec3(4_624_580.0, 116_500.0, 4_376_480.0);
-            let d = decode(&glb, &hints(origin)).expect("decode");
-            let error = (origin + pos(&d, 0) - expected).length();
-            assert!(
-                error < 1e-3,
-                "vertex 0 is {:.1} mm from its place",
-                error * 1e3
-            );
+    fn an_endless_container_is_refused() {
+        #[derive(Debug)]
+        struct Forever;
+        impl ContentCodec for Forever {
+            fn name(&self) -> &'static str {
+                "tloop"
+            }
+            fn recognises(&self, head: &[u8]) -> bool {
+                head.starts_with(b"tlop")
+            }
+            fn decode(
+                &self,
+                bytes: &[u8],
+                _cx: &DecodeContext<'_>,
+            ) -> Result<Decoding, ContentError> {
+                Ok(Decoding::Unwrapped {
+                    bytes: Bytes::copy_from_slice(bytes),
+                    translation: DVec3::ZERO,
+                })
+            }
+            fn unwrap(&self, bytes: &[u8]) -> Result<Option<Bytes>, ContentError> {
+                Ok(Some(Bytes::copy_from_slice(bytes)))
+            }
         }
-    }
-
-    /// **Every other way content reaches ECEF keeps the millimetre too**:
-    /// the tile's `transform` and a b3dm's `RTC_CENTER`, each carrying the
-    /// whole of an ECEF position. The project's rule — f64 until the rebase
-    /// onto the tile's origin — guarded on each path, not only the node's.
-    #[test]
-    fn a_tile_transform_and_an_rtc_centre_in_ecef_keep_the_millimetre() {
-        let at = dvec3(
-            4_624_583.441_704_027,
-            116_507.929_162_296,
-            4_376_484.187_169_384,
-        );
-        let origin = dvec3(4_624_580.0, 116_500.0, 4_376_480.0);
-        // Vertex (1, 0, 0) after Y-up to Z-up is (1, 0, 0).
-        let expected = at + dvec3(1.0, 0.0, 0.0);
-        let by_transform = decode(
-            &test_glb(),
-            &ContentHints {
-                world_transform: DMat4::from_translation(at),
-                origin_ecef: origin,
-                geometric_error: 0.0,
-                stored: crate::texels::StoredPlan::OFF,
-            },
-        )
-        .expect("decode");
-        let rtc = format!(
-            r#"{{"BATCH_LENGTH":0,"RTC_CENTER":[{},{},{}]}}"#,
-            at.x, at.y, at.z
-        );
-        let by_rtc = decode(&wrap_b3dm(&test_glb(), &rtc), &hints(origin)).expect("decode");
-        for (what, d) in [("transform", by_transform), ("RTC_CENTER", by_rtc)] {
-            let error = (origin + pos(&d, 0) - expected).length();
-            assert!(
-                error < 1e-3,
-                "through the {what}, vertex 0 is {:.1} mm from its place",
-                error * 1e3
-            );
-        }
-    }
-
-    #[test]
-    fn glb_decodes_with_up_axis_rotation() {
-        let d = decode(&test_glb(), &hints(DVec3::ZERO)).expect("decode");
-        assert_eq!(d.meshes.len(), 1);
-        // glTF Y-up → Z-up: (x, y, z) → (x, -z, y).
-        assert!((pos(&d, 0) - dvec3(1.0, 0.0, 0.0)).length() < 1e-6);
-        assert!((pos(&d, 1) - dvec3(0.0, 0.0, 2.0)).length() < 1e-6);
-        assert!((pos(&d, 2) - dvec3(0.0, -3.0, 0.0)).length() < 1e-6);
-        assert_eq!(d.meshes[0].indices, vec![0, 1, 2]);
-        assert_eq!(
-            d.meshes[0].material.base_color_factor,
-            [1.0, 0.5, 0.25, 1.0]
-        );
-    }
-
-    /// The credit a glTF payload names in `asset.copyright` comes out with
-    /// the content, trimmed; a payload that names nobody gives `None`, and so
-    /// does an empty one.
-    #[test]
-    fn the_copyright_a_glb_states_is_kept() {
-        let named = glb_with_asset(serde_json::json!({
-            "version": "2.0",
-            "copyright": " Data SIO, NOAA; Landsat / Copernicus "
-        }));
-        let d = decode(&named, &hints(DVec3::ZERO)).expect("decode");
-        assert_eq!(
-            d.copyright.as_deref(),
-            Some("Data SIO, NOAA; Landsat / Copernicus")
-        );
-        let silent = decode(&test_glb(), &hints(DVec3::ZERO)).expect("decode");
-        assert_eq!(silent.copyright, None);
-        let empty = glb_with_asset(serde_json::json!({ "version": "2.0", "copyright": "  " }));
-        let d = decode(&empty, &hints(DVec3::ZERO)).expect("decode");
-        assert_eq!(d.copyright, None);
-    }
-
-    /// A material that declares `KHR_materials_unlit` is decoded as unlit —
-    /// what the photorealistic 3D Tiles declare, and require — and one that
-    /// does not, as lit.
-    #[test]
-    fn an_unlit_material_is_decoded_unlit() {
-        let unlit = glb_with(
-            serde_json::json!({ "version": "2.0" }),
-            serde_json::json!({
-                "pbrMetallicRoughness": { "baseColorFactor": [1.0, 1.0, 1.0, 1.0] },
-                "extensions": { "KHR_materials_unlit": {} }
-            }),
-        );
-        let d = decode(&unlit, &hints(DVec3::ZERO)).expect("decode");
-        assert!(d.meshes[0].material.unlit);
-        let lit = decode(&test_glb(), &hints(DVec3::ZERO)).expect("decode");
-        assert!(!lit.meshes[0].material.unlit);
-    }
-
-    #[test]
-    fn b3dm_matches_equivalent_glb() {
-        let glb = test_glb();
-        let from_glb = decode(&glb, &hints(DVec3::ZERO)).expect("glb");
-        let b3dm = wrap_b3dm(&glb, r#"{"BATCH_LENGTH":0}"#);
-        let from_b3dm = decode(&b3dm, &hints(DVec3::ZERO)).expect("b3dm");
-        assert_eq!(from_glb.meshes[0].positions, from_b3dm.meshes[0].positions);
-    }
-
-    #[test]
-    fn b3dm_rtc_center_translates() {
-        let glb = test_glb();
-        let b3dm = wrap_b3dm(&glb, r#"{"BATCH_LENGTH":0,"RTC_CENTER":[10.0,20.0,30.0]}"#);
-        let d = decode(&b3dm, &hints(DVec3::ZERO)).expect("b3dm");
-        // RTC translation applies in tile space, before the up-axis rotation
-        // of the glTF payload: vertex0 = rtc + yup2zup * (1,0,0).
-        assert!((pos(&d, 0) - dvec3(11.0, 20.0, 30.0)).length() < 1e-6);
-    }
-
-    #[test]
-    fn rebasing_subtracts_origin_in_f64() {
-        let origin = dvec3(6.4e6, 1.0e6, 2.0e6);
-        let h = ContentHints {
-            world_transform: DMat4::from_translation(origin),
-            origin_ecef: origin,
-            geometric_error: 0.0,
-            stored: crate::texels::StoredPlan::OFF,
-        };
-        let d = decode(&test_glb(), &h).expect("decode");
-        // World position is origin + rotated vertex; rebased = rotated vertex,
-        // exactly representable in f32 (this is the anti-jitter protocol).
-        assert!((pos(&d, 0) - dvec3(1.0, 0.0, 0.0)).length() < 1e-6);
-        assert_eq!(d.local_origin_ecef, origin);
-    }
-
-    #[test]
-    fn malformed_b3dm_is_a_typed_error_never_a_panic() {
-        // Truncated header (full container validation lives in tuile-b3dm;
-        // here we check the error surfaces through decode() as a typed error).
+        let codecs = Codecs::new().with(Arc::new(Forever));
+        let cx = DecodeContext::new(test_hints(DVec3::ZERO));
         assert!(matches!(
-            decode(b"b3dm\x01\x00\x00\x00", &hints(DVec3::ZERO)),
-            Err(ContentError::B3dm(_))
+            codecs.decode(b"tlop", &cx),
+            Err(ContentError::UnwrapTooDeep(_))
         ));
-        // Header with table lengths overflowing the payload.
-        let mut bad = Vec::new();
-        bad.extend_from_slice(b"b3dm");
-        bad.extend_from_slice(&1u32.to_le_bytes());
-        bad.extend_from_slice(&28u32.to_le_bytes()); // byteLength
-        bad.extend_from_slice(&9999u32.to_le_bytes()); // ftJson overflows
-        bad.extend_from_slice(&[0u8; 12]);
+        // And the question asked before any decode is bounded the same way.
         assert!(matches!(
-            decode(&bad, &hints(DVec3::ZERO)),
-            Err(ContentError::B3dm(_))
+            codecs.external_refs(b"tlop"),
+            Err(ContentError::UnwrapTooDeep(_))
         ));
-        // Valid header, garbage glb inside.
-        let garbage = wrap_b3dm(b"glTFgarbage-not-a-real-payload", "{}");
-        assert!(decode(&garbage, &hints(DVec3::ZERO)).is_err());
     }
 
+    /// **The files a payload refers to are asked of its codec through any
+    /// container it sits in.**
+    ///
+    /// A container answering "no external files" on behalf of a payload it
+    /// cannot read is a set of files nobody fetches and nobody is told
+    /// about: pieces of a scene missing with every instrument green.
     #[test]
-    fn normals_are_rotated_with_the_content() {
-        // Add normals pointing +Y in glTF space: after Y-up→Z-up they must
-        // point +Z in world space.
-        let d = decode(&test_glb(), &hints(DVec3::ZERO)).expect("decode");
-        assert!(d.meshes[0].normals.is_none(), "test glb has no normals");
-        // (The rotation itself is covered through positions; a normal-equipped
-        // fixture lands with the wgpu crate's quad fixture.)
-    }
-
-    #[test]
-    fn byte_size_accounts_geometry() {
-        let d = decode(&test_glb(), &hints(DVec3::ZERO)).expect("decode");
-        assert_eq!(d.byte_size(), 3 * 12 + 3 * 4);
+    fn external_refs_are_asked_through_a_container() {
+        #[derive(Debug)]
+        struct Refers;
+        impl ContentCodec for Refers {
+            fn name(&self) -> &'static str {
+                "trefs"
+            }
+            fn recognises(&self, head: &[u8]) -> bool {
+                head.starts_with(b"tref")
+            }
+            fn decode(
+                &self,
+                _bytes: &[u8],
+                _cx: &DecodeContext<'_>,
+            ) -> Result<Decoding, ContentError> {
+                Ok(Decoding::done(DecodedTileContent::of_points(
+                    crate::points::DecodedPoints::default(),
+                    DVec3::ZERO,
+                )))
+            }
+            fn external_refs(&self, _bytes: &[u8]) -> Result<Vec<String>, ContentError> {
+                Ok(vec!["next.bin".to_owned()])
+            }
+        }
+        #[derive(Debug)]
+        struct Wrapper;
+        impl ContentCodec for Wrapper {
+            fn name(&self) -> &'static str {
+                "twrap"
+            }
+            fn recognises(&self, head: &[u8]) -> bool {
+                head.starts_with(b"twrp")
+            }
+            fn decode(
+                &self,
+                bytes: &[u8],
+                _cx: &DecodeContext<'_>,
+            ) -> Result<Decoding, ContentError> {
+                Ok(Decoding::Unwrapped {
+                    bytes: Bytes::copy_from_slice(&bytes[4..]),
+                    translation: DVec3::ZERO,
+                })
+            }
+            fn unwrap(&self, bytes: &[u8]) -> Result<Option<Bytes>, ContentError> {
+                Ok(Some(Bytes::copy_from_slice(&bytes[4..])))
+            }
+        }
+        let codecs = Codecs::new().with(Arc::new(Wrapper)).with(Arc::new(Refers));
+        assert_eq!(
+            codecs.external_refs(b"twrptref").expect("asked through"),
+            vec!["next.bin".to_owned()],
+            "the container asked the payload's codec, not itself"
+        );
     }
 
     /// A 256² texture with its whole chain encoded: 87,408 bytes of blocks.

@@ -456,13 +456,40 @@ const DEFAULT_PAN_HEIGHTS_PER_S: f64 = 3.0;
 pub fn in_process<F: TileFetcher + 'static>(
     tileset: Tileset,
     fetcher: Arc<F>,
+    codecs: crate::content::Codecs,
     config: Config,
     budget: BudgetConfig,
-) -> Result<(InProcessStream, GeometryServer), ConfigError> {
+) -> Result<(InProcessStream, GeometryServer), SessionError> {
+    // A 3D Tiles session with no codec fetches every tile and decodes none.
+    // Every tile would then be refused by name — loudly, and correctly — but
+    // a session that cannot draw anything it fetches is a session nobody
+    // meant to ask for, and the cheapest place to say so is here, before a
+    // single request is spent.
+    if codecs.is_empty() {
+        return Err(SessionError::NoCodecs);
+    }
     let arena = Arc::new(RwLock::new(tileset));
     let tree: Box<dyn TileTree> = Box::new(TilesetTree::new(Arc::clone(&arena)));
-    let loader: Arc<dyn TileLoader> = Arc::new(TilesetLoader::new(arena, fetcher));
-    in_process_with(tree, loader, config, budget)
+    let loader: Arc<dyn TileLoader> = Arc::new(TilesetLoader::new(arena, fetcher, codecs));
+    Ok(in_process_with(tree, loader, config, budget)?)
+}
+
+/// A session that cannot be opened.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    Budget(#[from] ConfigError),
+    /// A 3D Tiles session was asked for with an empty codec registry.
+    ///
+    /// The core ships no codec and defaults to none, so the formats a
+    /// session reads are the ones its host registered. Refused here rather
+    /// than drawn as an empty scene: a globe that fetches everything and
+    /// decodes nothing is indistinguishable from a broken one, and this is
+    /// the one place that knows before any tile is asked for.
+    #[error(
+        "a 3D Tiles session was asked for with no content codec registered:          it would fetch every tile and decode none"
+    )]
+    NoCodecs,
 }
 
 /// Creates a geometry server over **any** tile source: a [`TileTree`] for the
@@ -3173,8 +3200,14 @@ mod tests {
             uniform_detail: true,
             ..Config::default()
         };
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), config, roomy()).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            config,
+            roomy(),
+        )
+        .expect("budget");
         let mut server = Box::pin(server.run());
         let mut consumer = Consumer::default();
         CHECKED.with(|c| c.set((0, 0)));
@@ -3220,8 +3253,14 @@ mod tests {
             max_visits: 3,
             ..Config::default()
         };
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), config, roomy()).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            config,
+            roomy(),
+        )
+        .expect("budget");
         let mut server = Box::pin(server.run());
         let mut consumer = Consumer::default();
 
@@ -3319,7 +3358,7 @@ mod tests {
     }
 
     fn write_fixture(dir: &std::path::Path) -> Url {
-        let glb = crate::content::tests::test_glb();
+        let glb = crate::content::tests::test_payload();
         std::fs::write(dir.join("root.glb"), &glb).expect("write root");
         std::fs::write(dir.join("a.glb"), &glb).expect("write a");
         std::fs::write(dir.join("b.glb"), &glb).expect("write b");
@@ -3348,7 +3387,7 @@ mod tests {
     /// enough that selecting the leaves leaves an ancestor (the root) outside
     /// the pinned band.
     fn write_deep_fixture(dir: &std::path::Path) -> Url {
-        let glb = crate::content::tests::test_glb();
+        let glb = crate::content::tests::test_payload();
         for name in ["root", "m0", "m1", "l0", "l1", "l2", "l3"] {
             std::fs::write(dir.join(format!("{name}.glb")), &glb).expect("write glb");
         }
@@ -3399,8 +3438,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let tileset = deep_tileset(dir.path());
         let leaves = leaves_of(&tileset);
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), Config::default(), roomy()).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            Config::default(),
+            roomy(),
+        )
+        .expect("budget");
         let mut server = Box::pin(server.run());
         let mut consumer = Consumer::default();
         look(&stream, near_view(), 1);
@@ -3422,8 +3467,14 @@ mod tests {
     fn nothing_is_drawn_before_its_ack() {
         let dir = tempfile::tempdir().expect("tempdir");
         let tileset = deep_tileset(dir.path());
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), Config::default(), roomy()).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            Config::default(),
+            roomy(),
+        )
+        .expect("budget");
         let mut server = Box::pin(server.run());
         let mut consumer = Consumer {
             hold_back: true,
@@ -3458,8 +3509,14 @@ mod tests {
         let bytes = std::fs::read(url.to_file_path().expect("path")).expect("read");
         let tileset = Tileset::from_json_bytes(&bytes, &url).expect("tileset");
         let root = tileset.root();
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), Config::default(), roomy()).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            Config::default(),
+            roomy(),
+        )
+        .expect("budget");
         let mut server = Box::pin(server.run());
         let mut consumer = Consumer::default();
         look(&stream, near_view(), 1);
@@ -3496,8 +3553,14 @@ mod tests {
         let mut batch = BudgetConfig::batch();
         batch.pinned_level = None;
         assert_eq!(batch.policy, Policy::Batch);
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), Config::default(), batch).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            Config::default(),
+            batch,
+        )
+        .expect("budget");
         let mut server = Box::pin(server.run());
         let waker = futures_util::task::noop_waker();
         let mut cx = std::task::Context::from_waker(&waker);
@@ -3646,7 +3709,11 @@ mod tests {
         let tree: Box<dyn TileTree> = Box::new(TilesetTree::new(Arc::clone(&arena)));
         let asked = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let loader = Counting(
-            TilesetLoader::new(arena, Arc::new(FsFetcher)),
+            TilesetLoader::new(
+                arena,
+                Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
+            ),
             Arc::clone(&asked),
         );
         let (mut stream, server) =
@@ -3736,8 +3803,14 @@ mod tests {
         let tileset = deep_tileset(dir.path());
         let mut batch = BudgetConfig::batch();
         batch.pinned_level = None;
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), Config::default(), batch).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            Config::default(),
+            batch,
+        )
+        .expect("budget");
         let seen = Arc::new(Mutex::new(Vec::new()));
         let server = server.with_observer(Box::new(Watch(Arc::clone(&seen))));
         let mut server = Box::pin(server.run());
@@ -3795,8 +3868,14 @@ mod tests {
             let leaves = leaves_of(&tileset);
             let mut batch = BudgetConfig::batch();
             batch.pinned_level = None;
-            let (mut stream, server) =
-                in_process(tileset, Arc::new(FsFetcher), Config::default(), batch).expect("budget");
+            let (mut stream, server) = in_process(
+                tileset,
+                Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
+                Config::default(),
+                batch,
+            )
+            .expect("budget");
             let mut server = Box::pin(server.run());
             let mut consumer = Consumer::default();
             if ahead {
@@ -3849,8 +3928,14 @@ mod tests {
         let tileset = deep_tileset(dir.path());
         let mut batch = BudgetConfig::batch();
         batch.pinned_level = None;
-        let (mut stream, server) =
-            in_process(tileset, Arc::new(FsFetcher), Config::default(), batch).expect("budget");
+        let (mut stream, server) = in_process(
+            tileset,
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+            Config::default(),
+            batch,
+        )
+        .expect("budget");
         let mut server = Box::pin(server.run());
         let mut consumer = Consumer::default();
         look(&stream, near_view(), 1);
@@ -3904,8 +3989,11 @@ mod tests {
             let (root, leaves) = (tileset.root(), leaves_of(&tileset));
             let arena = Arc::new(RwLock::new(tileset));
             let tree: Box<dyn TileTree> = Box::new(AsGround(TilesetTree::new(Arc::clone(&arena))));
-            let loader: Arc<dyn TileLoader> =
-                Arc::new(TilesetLoader::new(arena, Arc::new(FsFetcher)));
+            let loader: Arc<dyn TileLoader> = Arc::new(TilesetLoader::new(
+                arena,
+                Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
+            ));
             let (stream, server) =
                 in_process_with(tree, loader, Config::default(), budget).expect("budget");
             let seen: Seen = Arc::new(Mutex::new(Vec::new()));
@@ -4160,7 +4248,11 @@ mod tests {
         let meshes = Arc::new(AtomicUsize::new(0));
         let drapes = Arc::new(Mutex::new(Vec::new()));
         let loader: Arc<dyn TileLoader> = Arc::new(Draped {
-            inner: TilesetLoader::new(Arc::clone(&arena), Arc::new(FsFetcher)),
+            inner: TilesetLoader::new(
+                Arc::clone(&arena),
+                Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
+            ),
             arena,
             epoch: Arc::clone(&epoch),
             meshes: Arc::clone(&meshes),
@@ -4486,7 +4578,11 @@ mod tests {
                 0,
                 Box::new(AsGround(TilesetTree::new(Arc::clone(&arena)))),
                 Arc::new(Draped {
-                    inner: TilesetLoader::new(Arc::clone(&arena), Arc::new(FsFetcher)),
+                    inner: TilesetLoader::new(
+                        Arc::clone(&arena),
+                        Arc::new(FsFetcher),
+                        crate::content::tests::test_codecs(),
+                    ),
                     arena,
                     epoch: Arc::new(AtomicU64::new(1)),
                     meshes: Arc::new(AtomicUsize::new(0)),
@@ -4509,7 +4605,11 @@ mod tests {
         ));
         (
             Box::new(TilesetTree::new(Arc::clone(&arena))),
-            Arc::new(TilesetLoader::new(arena, Arc::new(FsFetcher))),
+            Arc::new(TilesetLoader::new(
+                arena,
+                Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
+            )),
         )
     }
 
@@ -4620,7 +4720,7 @@ mod tests {
                 tempfile::tempdir().expect("tempdir"),
             );
             let scene = grounded_scene(ground_dir.path());
-            let glb = crate::content::tests::test_glb();
+            let glb = crate::content::tests::test_payload();
             std::fs::write(surface_dir.path().join("root.glb"), &glb).expect("glb");
             // Over the equator at the prime meridian, where the ground's
             // footprints are (`Draped::rect`), 200 km round.
@@ -4641,7 +4741,11 @@ mod tests {
             scene
                 .add(
                     Box::new(TilesetTree::new(Arc::clone(&arena))),
-                    Arc::new(TilesetLoader::new(arena, Arc::new(FsFetcher))),
+                    Arc::new(TilesetLoader::new(
+                        arena,
+                        Arc::new(FsFetcher),
+                        crate::content::tests::test_codecs(),
+                    )),
                     crate::source::SourceOptions {
                         covers_ground,
                         ..crate::source::SourceOptions::default()
@@ -4766,6 +4870,7 @@ mod tests {
                     .expect("tileset"),
                 )),
                 Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
             ))
         };
         let one = scene
@@ -5312,7 +5417,11 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         let loader = Stalled {
             draped: Draped {
-                inner: TilesetLoader::new(Arc::clone(&arena), Arc::new(FsFetcher)),
+                inner: TilesetLoader::new(
+                    Arc::clone(&arena),
+                    Arc::new(FsFetcher),
+                    crate::content::tests::test_codecs(),
+                ),
                 arena,
                 epoch: Arc::new(AtomicU64::new(1)),
                 meshes: Arc::new(AtomicUsize::new(0)),
@@ -5680,9 +5789,14 @@ mod tests {
             let tileset = deep_tileset(dir.path());
             let pauses = Arc::new(AtomicUsize::new(0));
             let counted = Arc::clone(&pauses);
-            let (mut stream, server) =
-                in_process(tileset, Arc::new(FsFetcher), Config::default(), roomy())
-                    .expect("budget");
+            let (mut stream, server) = in_process(
+                tileset,
+                Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
+                Config::default(),
+                roomy(),
+            )
+            .expect("budget");
             let server = server.with_breather(
                 every,
                 Arc::new(move || {
@@ -5774,7 +5888,11 @@ mod tests {
         let arena = Arc::new(RwLock::new(tileset));
         let tree: Box<dyn TileTree> = Box::new(TilesetTree::new(Arc::clone(&arena)));
         let loader: Arc<dyn TileLoader> = Arc::new(Gated {
-            inner: TilesetLoader::new(arena, Arc::new(FsFetcher)),
+            inner: TilesetLoader::new(
+                arena,
+                Arc::new(FsFetcher),
+                crate::content::tests::test_codecs(),
+            ),
             leaves: leaves.clone(),
             gate: Arc::clone(&gate),
         });
@@ -5819,8 +5937,11 @@ mod tests {
         let host = tileset.root();
         let arena = Arc::new(RwLock::new(tileset));
         let tree: Box<dyn TileTree> = Box::new(TilesetTree::new(Arc::clone(&arena)));
-        let loader: Arc<dyn TileLoader> =
-            Arc::new(TilesetLoader::new(Arc::clone(&arena), Arc::new(FsFetcher)));
+        let loader: Arc<dyn TileLoader> = Arc::new(TilesetLoader::new(
+            Arc::clone(&arena),
+            Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
+        ));
         let (mut stream, server) =
             in_process_with(tree, loader, Config::default(), roomy()).expect("budget");
         let mut server = Box::pin(server.run());
@@ -5847,7 +5968,7 @@ mod tests {
     }
 
     fn write_external(dir: &std::path::Path) -> Url {
-        let glb = crate::content::tests::test_glb();
+        let glb = crate::content::tests::test_payload();
         std::fs::write(dir.join("a.glb"), &glb).expect("write a");
         std::fs::write(
             dir.join("sub.json"),

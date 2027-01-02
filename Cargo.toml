@@ -24,6 +24,7 @@ members = [
     "crates/tuile-catalogue-sources",
     "crates/tuile-datasets",
     "crates/tuile-geoid",
+    "crates/tuile-gltf",
     "crates/tuile-native-fetchers",
     "crates/tuile-core",
     "crates/tuile-metrics",

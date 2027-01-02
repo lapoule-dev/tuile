@@ -3,6 +3,8 @@
 
 #![doc = include_str!("../README.md")]
 
+pub mod codec;
+
 use serde_json::Value;
 
 pub const HEADER_LEN: usize = 28;

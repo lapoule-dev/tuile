@@ -8185,8 +8185,11 @@ dependencies = [
 name = "tuile-b3dm"
 version = "0.22.0"
 dependencies = [
+ "bytes",
+ "glam 0.33.2",
  "serde_json",
  "thiserror 2.0.18",
+ "tuile-core",
 ]
 
 [[package]]
@@ -8380,15 +8383,11 @@ version = "0.22.0"
 dependencies = [
  "async-trait",
  "bytes",
- "criterion",
- "draco-core",
- "flate2",
  "futures-channel",
  "futures-core",
  "futures-executor",
  "futures-util",
  "glam 0.33.2",
- "gltf",
  "half",
  "image",
  "libm",
@@ -8402,11 +8401,8 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "tuile-b3dm",
  "tuile-budget",
  "tuile-overlay",
- "tuile-pnts",
- "tuile-spz",
  "url",
 ]
 
@@ -8482,6 +8478,29 @@ dependencies = [
  "tuile-terrain",
  "tuile-wgpu",
  "wgpu",
+]
+
+[[package]]
+name = "tuile-gltf"
+version = "0.22.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "draco-core",
+ "flate2",
+ "glam 0.33.2",
+ "gltf",
+ "half",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "tuile-b3dm",
+ "tuile-core",
+ "tuile-pnts",
+ "tuile-spz",
+ "url",
 ]
 
 [[package]]
@@ -8629,8 +8648,11 @@ name = "tuile-pnts"
 version = "0.22.0"
 dependencies = [
  "draco-core",
+ "glam 0.33.2",
  "serde_json",
  "thiserror 2.0.18",
+ "tracing",
+ "tuile-core",
  "wasm-bindgen-test",
 ]
 
@@ -8895,6 +8917,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tuile-atmosphere",
+ "tuile-b3dm",
  "tuile-bevy",
  "tuile-budget",
  "tuile-budget-fixtures",
@@ -8905,6 +8928,7 @@ dependencies = [
  "tuile-core",
  "tuile-extension",
  "tuile-geoid",
+ "tuile-gltf",
  "tuile-ground",
  "tuile-module",
  "tuile-native-fetchers",
@@ -9021,10 +9045,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tuile-atmosphere",
+ "tuile-b3dm",
  "tuile-core",
  "tuile-extension",
+ "tuile-gltf",
  "tuile-overlay",
  "tuile-planetary",
+ "tuile-pnts",
  "tuile-sea",
  "tuile-tape",
  "tuile-terrain",

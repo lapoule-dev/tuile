@@ -15,7 +15,13 @@ a local origin (the anti-jitter protocol of `docs/01-architecture.md`).
 Module map (see `docs/10-crate-core.md`):
 - [`tileset`] — tileset.json (1.0/1.1) serde types + flat tile arena
 - [`implicit`] — implicit-tiling types (subtree decoding lands in M2)
-- [`content`] — glb / b3dm → [`content::DecodedTileContent`]
+- [`content`] — the content seam: [`content::ContentCodec`], the
+  [`content::Codecs`] registry a host fills, and the vocabulary a decode
+  produces ([`content::DecodedTileContent`]). **No format is read here**: the
+  formats live in the crates named for them (`tuile-gltf`, `tuile-b3dm`,
+  `tuile-pnts`), and a host registers the ones it wants
+- [`images`] — encoded images → textures (PNG, JPEG, WebP, KTX 2.0), for
+  whatever format carried them
 - [`geo`] — the body's ellipsoid (the Earth's WGS84 by default, or any [`geo::Body`]) ↔ body-fixed Cartesian, regions → OBB
 - [`math`] — f64 OBB / sphere / frustum / distances
 - [`raster`] — imagery overlays: providers, tiling schemes, UV mapping

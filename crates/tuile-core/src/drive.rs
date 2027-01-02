@@ -362,7 +362,7 @@ mod tests {
     use url::Url;
 
     fn write_fixture(dir: &std::path::Path) -> Url {
-        let glb = crate::content::tests::test_glb();
+        let glb = crate::content::tests::test_payload();
         for name in ["root", "a", "b"] {
             std::fs::write(dir.join(format!("{name}.glb")), &glb).expect("write");
         }
@@ -514,6 +514,7 @@ mod tests {
         let (mut stream, server) = in_process(
             tileset,
             Arc::new(FsFetcher),
+            crate::content::tests::test_codecs(),
             Config::default(),
             crate::budget::BudgetConfig::interactive(crate::budget::Bytes::mib(256)),
         )

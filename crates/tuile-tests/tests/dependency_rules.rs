@@ -235,3 +235,110 @@ fn the_lists_name_crates_that_exist() {
         assert!(!why.trim().is_empty(), "{name} is allowed for no reason");
     }
 }
+
+/// The content formats: a crate or a third-party library that reads one
+/// concrete encoding of tile content.
+///
+/// **Adding a format is one line here**, and the line is what keeps the core
+/// out of it. These are not connectors — they speak a published standard, not
+/// one service's protocol — but they are governed by the same rule for the
+/// same reason: a crate that names one cannot be built without it.
+const FORMATS: &[&str] = &[
+    // Binary glTF.
+    "gltf",
+    "tuile-gltf",
+    // The legacy (3D Tiles 1.0) containers.
+    "tuile-b3dm",
+    "tuile-pnts",
+    // The compressed gaussian-splat container, carried by a glTF extension.
+    "tuile-spz",
+    // The compressed-geometry decoder a glTF extension carries.
+    "draco-core",
+];
+
+/// **`tuile-core` names no content format, as a dependency or through
+/// another crate.**
+///
+/// The core hard-depended on four of them. It decoded glb, b3dm and pnts
+/// itself, which made the set of formats this engine can read a property of
+/// the engine: a host could not add one, could not leave one out, and every
+/// consumer of the core — a wasm build, a server, a host's own renderer —
+/// linked a glTF reader whether or not it would ever see a glTF.
+///
+/// It states [`tuile_core::content::ContentCodec`] now, and a host registers
+/// the formats it wants. What a failure of this test means: the abstraction
+/// is in the wrong place. The vocabulary a decode produces belongs in the
+/// core; reading a format belongs in the crate named for that format.
+///
+/// The core's **own** dev-dependencies count, as they do above: the core's
+/// tests drive a session with a fixture codec of their own, and a format
+/// crate among them would be a format crate the core cannot be tested
+/// without — which is how the tests of traversal, selection and the budget
+/// came to need a glTF reader to produce bytes they asserted nothing about.
+#[test]
+fn the_core_reaches_no_content_format() {
+    let root = workspace_root();
+    let members = members(&root);
+    assert!(members.contains_key("tuile-core"), "tuile-core is a member");
+
+    // Follows the graph, not one manifest: a format laundered through
+    // another crate of the core's graph would be just as unbuildable
+    // without it, and reads just as innocent in the core's own manifest.
+    let mut seen: Vec<String> = vec!["tuile-core".to_owned()];
+    let mut queue: Vec<Vec<String>> = vec![vec!["tuile-core".to_owned()]];
+    let mut faults: Vec<String> = Vec::new();
+    while let Some(chain) = queue.pop() {
+        let at = chain.last().expect("a chain has an end").clone();
+        let at_path = match members.get(&at) {
+            Some(p) => p.clone(),
+            // Not a workspace member: a third-party library, already
+            // checked as a dependency name below.
+            None => continue,
+        };
+        for dependency in declared(&root, &at_path, at == "tuile-core") {
+            if FORMATS.contains(&dependency.as_str()) {
+                let mut chain = chain.clone();
+                chain.push(dependency);
+                faults.push(chain.join(" → "));
+                continue;
+            }
+            if !members.contains_key(&dependency) || seen.contains(&dependency) {
+                continue;
+            }
+            seen.push(dependency.clone());
+            let mut next = chain.clone();
+            next.push(dependency);
+            queue.push(next);
+        }
+    }
+    faults.sort();
+    assert!(
+        faults.is_empty(),
+        "tuile-core reaches a content format, and so cannot be built without it:\n  {}\n\n\
+         The core reads no format: it states `ContentCodec`, a host registers \
+         the codecs it wants, and the crate named for a format is where that \
+         format is read. Move the vocabulary into the core and the reading \
+         into the format's crate; do not add the format to this test to make \
+         it pass.",
+        faults.join("\n  ")
+    );
+}
+
+/// Every format named above is a crate of this workspace or a dependency
+/// some crate of it declares: a list that has outlived what it names
+/// excuses a dependency nobody meant to allow.
+#[test]
+fn the_format_list_names_crates_that_are_depended_on() {
+    let root = workspace_root();
+    let members = members(&root);
+    let mut declared_anywhere: Vec<String> = Vec::new();
+    for path in members.values() {
+        declared_anywhere.extend(declared(&root, path, true));
+    }
+    for name in FORMATS {
+        assert!(
+            members.contains_key(*name) || declared_anywhere.iter().any(|d| d == name),
+            "no crate depends on the format {name}: the list has outlived it"
+        );
+    }
+}

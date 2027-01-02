@@ -14,7 +14,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use tuile_core::gltf_textures::decode_image;
+use tuile_core::images::decode_image;
 use tuile_core::texels::{ImageryEncode, ImageryFormat, ImageryPlan, StoredPlan, Texels};
 
 fn samples() -> Option<PathBuf> {

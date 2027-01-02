@@ -20,6 +20,7 @@ use std::task::Poll;
 
 use glam::{dvec2, dvec3};
 use tuile_core::budget::{BudgetConfig, Bytes};
+use tuile_core::content::Codecs;
 use tuile_core::fetch::FsFetcher;
 use tuile_core::metrics::metrics;
 use tuile_core::{
@@ -134,6 +135,7 @@ fn every_arrival_is_waited_on_once_and_siblings_share_a_pass() {
     let (mut stream, server) = in_process(
         tileset(dir.path()),
         Arc::new(FsFetcher),
+        Codecs::new().with(tuile_gltf::GltfCodec::shared()),
         Config::default(),
         budget,
     )

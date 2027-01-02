@@ -8,11 +8,10 @@
 
 use glam::{DMat4, DVec3};
 use texcomp::ktx2;
-use tuile_core::content::{
-    decode, decode_with_report, ContentError, ContentHints, DecodedTileContent,
-};
-use tuile_core::gltf_textures::{decode_image, TextureError};
+use tuile_core::content::{ContentError, ContentHints, DecodedTileContent};
+use tuile_core::images::{decode_image, TextureError};
 use tuile_core::texels::{BlockFormat, ImageryFormat, StoredPlan, Texels};
+use tuile_gltf::{decode, decode_with_report};
 
 const PNG: &[u8] = include_bytes!("fixtures/gltf-textures/png.glb");
 const WEBP: &[u8] = include_bytes!("fixtures/gltf-textures/webp.glb");
@@ -196,7 +195,10 @@ fn a_core_source_beside_a_texture_nothing_transcodes_is_the_way_out() {
 #[test]
 fn a_required_extension_that_is_not_implemented_is_refused_by_name() {
     match decode(REQUIRED_UNKNOWN, &hints(StoredPlan::OFF)) {
-        Err(ContentError::RequiredExtension(name)) => assert_eq!(name, "EXT_texture_future"),
+        Err(ContentError::Required { format, name }) => {
+            assert_eq!(format, "glb");
+            assert_eq!(name, "EXT_texture_future");
+        }
         other => panic!("{other:?}"),
     }
 }

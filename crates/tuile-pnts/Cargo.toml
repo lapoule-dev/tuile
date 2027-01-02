@@ -15,6 +15,12 @@ categories.workspace = true
 workspace = true
 
 [dependencies]
+glam = { workspace = true }
+tracing = { workspace = true }
+# The core's vocabulary, and the seam this crate's codec plugs into. The
+# dependency runs this way round on purpose: the core knows no format, and a
+# format knows the core (`codec`).
+tuile-core = { version = "0.22.0", path = "../tuile-core" }
 # The decoder of the standard's compressed geometry (point clouds and
 # triangle meshes): pure Rust, no unsafe, decodes on the calling thread, and
 # builds for wasm32. Pinned exactly; the workspace patches it to the

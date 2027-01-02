@@ -6,16 +6,17 @@
 //! stream by the decoder's own encoder), but one: a compressed tile of the
 //! reference encoder, from tuile-pnts' fixtures (source and licence there).
 
-use super::*;
-use crate::content::{decode, ContentHints, DecodedTileContent};
-use glam::dvec3;
+use glam::{dvec3, DMat4, DVec3};
+use tuile_core::content::{ContentError, ContentHints};
+use tuile_core::points::{DecodedPoints, Values};
+use tuile_gltf::decode;
 
 fn hints(world: DMat4, origin: DVec3, geometric_error: f64) -> ContentHints {
     ContentHints {
         world_transform: world,
         origin_ecef: origin,
         geometric_error,
-        stored: crate::texels::StoredPlan::OFF,
+        stored: tuile_core::texels::StoredPlan::OFF,
     }
 }
 
@@ -331,7 +332,8 @@ fn a_splat_primitive_requiring_an_unread_compression_is_refused_by_name() {
         "KHR_gaussian_splatting_compression_lgsc",
     ]);
     match decode(&glb_bytes, &hints(DMat4::IDENTITY, DVec3::ZERO, 0.0)) {
-        Err(ContentError::RequiredExtension(name)) => {
+        Err(ContentError::Required { format, name }) => {
+            assert_eq!(format, "glb");
             assert_eq!(name, "KHR_gaussian_splatting_compression_lgsc");
         }
         other => panic!("refused by name, got {other:?}"),
@@ -490,7 +492,11 @@ fn a_splat_primitive_whose_stream_is_not_spz_is_refused() {
         .expect("a gzip member");
     glb_bytes[at] = 0x1e;
     match decode(&glb_bytes, &hints(DMat4::IDENTITY, DVec3::ZERO, 0.0)) {
-        Err(ContentError::Spz(_)) => {}
+        // Named by the extension that carries the stream, under the format
+        // that could not be read: SPZ never arrives as a payload of its own.
+        Err(ContentError::Codec { format, message })
+            if format == "glb"
+                && message.starts_with("KHR_gaussian_splatting_compression_spz_2") => {}
         other => panic!("refused as an SPZ stream, got {other:?}"),
     }
 }
@@ -844,101 +850,6 @@ fn a_cut_compressed_primitive_is_an_error() {
     assert!(err.to_string().contains("compressed"), "{err}");
 }
 
-#[test]
-fn spacing_is_the_geometric_error_else_the_points_own() {
-    assert_eq!(spacing_of(3.5, &[[0.0; 3]]), 3.5);
-    // Eight points in a 2 m cube: one cubic metre each.
-    let cube: Vec<[f32; 3]> = (0..8)
-        .map(|i| {
-            [
-                (i & 1) as f32 * 2.0,
-                ((i >> 1) & 1) as f32 * 2.0,
-                ((i >> 2) & 1) as f32 * 2.0,
-            ]
-        })
-        .collect();
-    assert!((spacing_of(0.0, &cube) - 1.0).abs() < 1e-6);
-    // Four points over a flat 4 m square: four square metres each.
-    let flat = [
-        [0.0, 0.0, 0.0],
-        [4.0, 0.0, 0.0],
-        [0.0, 4.0, 0.0],
-        [4.0, 4.0, 0.0],
-    ];
-    assert!((spacing_of(0.0, &flat) - 2.0).abs() < 1e-6);
-    assert_eq!(spacing_of(0.0, &[[1.0, 2.0, 3.0]]), 0.0);
-    assert_eq!(spacing_of(0.0, &[]), 0.0);
-}
-
-fn cloud() -> DecodedPoints {
-    DecodedPoints {
-        positions: vec![[0.0; 3]; 3],
-        colours: None,
-        normals: None,
-        columns: vec![PointColumn {
-            name: Arc::from("Intensity"),
-            components: 1,
-            values: Values::U16(vec![0, 50, 100]),
-        }],
-        spacing: 1.0,
-        translucent: false,
-        splats: None,
-    }
-}
-
-#[test]
-fn points_are_coloured_as_stated_or_by_a_property() {
-    let c = cloud();
-    assert_eq!(
-        c.colours_by(&PointColour::Stated),
-        vec![[255; 4]; 3],
-        "white where none is stated"
-    );
-    let by = |range| PointColour::Property {
-        name: Arc::from("Intensity"),
-        range,
-    };
-    assert_eq!(
-        c.colours_by(&by(None)),
-        vec![[0, 0, 0, 255], [128, 128, 128, 255], [255, 255, 255, 255]],
-        "across the column's own range"
-    );
-    assert_eq!(
-        c.colours_by(&by(Some([50.0, 150.0]))),
-        vec![[0, 0, 0, 255], [0, 0, 0, 255], [128, 128, 128, 255]],
-        "across the range stated, clamped"
-    );
-    let missing = PointColour::Property {
-        name: Arc::from("nope"),
-        range: None,
-    };
-    assert_eq!(
-        c.colours_by(&missing),
-        vec![[255; 4]; 3],
-        "no point dropped"
-    );
-}
-
-/// A point cloud is charged its vertex buffer and its uniform beside the
-/// tile's, never a CPU copy; its decoded copy counts every column.
-#[test]
-fn a_point_cloud_is_charged_what_it_uploads() {
-    let content = DecodedTileContent::of_points(cloud(), DVec3::ZERO);
-    let bare = DecodedTileContent {
-        points: Vec::new(),
-        ..content.clone()
-    };
-    let points = crate::budget::cost::points_cost(3, POINT_STRIDE);
-    assert_eq!(content.cost_held(false), bare.cost_held(false).plus(points));
-    assert_eq!(content.cost_held(true), bare.cost_held(true).plus(points));
-    assert_eq!(content.byte_size(), 3 * 12 + 3 * 2);
-}
-
-// ---- Compressed triangle primitives --------------------------------------
-//
-// Here beside the compressed points: the same stream, the same decoder, the
-// same twin method; only the triangles are new.
-
 const GRID: usize = 8;
 const UV_BITS: i32 = 12;
 
@@ -1070,7 +981,7 @@ fn grid_glb(stream: Option<&[u8]>) -> Vec<u8> {
     glb(&json, &bin)
 }
 
-fn mesh_of(glb: &[u8]) -> crate::content::DecodedMesh {
+fn mesh_of(glb: &[u8]) -> tuile_core::content::DecodedMesh {
     let mut content = decode(glb, &hints(DMat4::IDENTITY, DVec3::ZERO, 0.0)).expect("decode");
     assert!(content.points.is_empty());
     assert_eq!(content.meshes.len(), 1);

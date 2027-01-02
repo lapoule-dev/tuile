@@ -34,8 +34,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glam::{DMat4, DVec3};
-use tuile_core::content::{decode, ContentError, ContentHints};
+use tuile_core::content::{ContentError, ContentHints};
 use tuile_core::texels::StoredPlan;
+use tuile_gltf::decode;
 
 /// The files tuile cannot read yet, each with what it would take.
 ///

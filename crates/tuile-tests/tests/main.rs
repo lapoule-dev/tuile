@@ -22,6 +22,7 @@ mod tuile_budget_sim;
 mod tuile_cesium_ion;
 mod tuile_core;
 mod tuile_extension;
+mod tuile_gltf;
 mod tuile_ground;
 mod tuile_module;
 mod tuile_overlay;

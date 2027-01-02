@@ -26,8 +26,9 @@
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use glam::{DMat4, DVec3};
-use tuile_core::content::{decode, ContentHints};
+use tuile_core::content::ContentHints;
 use tuile_core::texels::StoredPlan;
+use tuile_gltf::decode;
 
 /// Vertex counts worth telling apart: a terrain patch, a photogrammetry tile,
 /// and one of the large ones that make a frame late.
