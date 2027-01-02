@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The rustdoc artifact of one given commit, on demand. The documentation site
+# documents pinned revisions, and `ci.yml` only uploads what it checks today:
+# a pin older than that step, or whose artifact has expired (GitHub keeps one
+# 90 days at most, and re-runs a run for 30), is made again here.
+name: rustdoc
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: The commit to document (full SHA)
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  rustdoc:
+    runs-on: tuile-linux
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          ref: ${{ inputs.revision }}
+      - uses: ./.github/actions/linux-host
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: rm -rf "${CARGO_TARGET_DIR:-target}/doc"
+      - run: cargo doc --workspace --no-deps
+      - name: Where the rustdoc landed
+        id: rustdoc
+        run: echo "dir=${CARGO_TARGET_DIR:-target}/doc" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustdoc-${{ steps.checkout.outputs.commit }}
+          path: ${{ steps.rustdoc.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 90
