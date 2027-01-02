@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# A layer: names written on the globe.
+scene: 0
+define:
+  cairo: { lon: 31.24, lat: 30.04, height_m: 0, name: "Cairo" }
+  dakar: { lon: -17.45, lat: 14.69, height_m: 0, name: "Dakar" }
+  oslo: { lon: 10.75, lat: 59.91, height_m: 0, name: "Oslo" }
+camera:
+  pose:
+    eye: { lon: 8.0, lat: 37.0, height_m: 12000000 }
+    heading_deg: 0
+    pitch_deg: 90
+layers:
+  - name: cairo
+    kind: text
+    from: { ref: cairo }
+    text: { get: name }
+    size_ln: 30
+    colour: "#ffffff"
+  - name: dakar
+    kind: text
+    from: { ref: dakar }
+    text: { get: name }
+    size_ln: 30
+    colour: "#ffffff"
+  - name: oslo
+    kind: text
+    from: { ref: oslo }
+    text: { get: name }
+    size_ln: 30
+    colour: "#ffffff"

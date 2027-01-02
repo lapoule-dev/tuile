@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) lapoule.dev
+#
+# The same ground seen sideways: lower, and pitched up to the limb.
+scene: 0
+camera:
+  pose:
+    eye: { lon: 8.0, lat: 32.0, height_m: 900000 }
+    heading_deg: 0
+    pitch_deg: 30            # degrees below the horizontal
