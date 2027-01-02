@@ -28,9 +28,6 @@ futures-util = { workspace = true }
 glam = { workspace = true }
 # The ellipsoid's sin/cos/atan2: the same bits on every target (`geo`).
 libm = { workspace = true }
-# `KHR_materials_unlit`: content that carries its light in its texture
-# (photogrammetry) says so, and is drawn without shading by its facets.
-gltf = { workspace = true, features = ["KHR_materials_unlit"] }
 half = { workspace = true }
 image = { workspace = true }
 png = { workspace = true }
@@ -48,12 +45,6 @@ thiserror = { workspace = true }
 # crate was built is worse than no log line, and the flag bought nothing —
 # it was declared and never used.
 tracing = { workspace = true }
-tuile-b3dm = { version = "0.22.0", path = "../tuile-b3dm" }
-# The legacy point-cloud tile's codec: no workspace dependency, wasm-clean.
-tuile-pnts = { version = "0.22.0", path = "../tuile-pnts" }
-# The compressed gaussian splat container every real splat asset carries:
-# gzip over pure Rust, wasm-clean, nothing to link.
-tuile-spz = { version = "0.22.0", path = "../tuile-spz" }
 # The graphics budget, re-exported whole as `budget` (and its `TileId` from
 # `source`): pure, wasm-clean, at the bottom of the graph.
 tuile-budget = { version = "0.22.0", path = "../tuile-budget" }
@@ -69,24 +60,12 @@ reqwest = { workspace = true, optional = true }
 # wasm build have none — see `runtime::Spawn`.
 tokio = { workspace = true, optional = true, features = ["sync"] }
 
-[[bench]]
-name = "gltf_decode"
-harness = false
-
 [dev-dependencies]
-# The glTF decode benchmark; run in Actions, never judged from a laptop.
-criterion = { workspace = true }
 futures-executor = { workspace = true }
-# Compressed glTF primitives written by the decoder's own encoder, each
-# checked against its uncompressed twin.
-draco-core = { workspace = true, features = ["encoder"] }
 # Proving that the determinism trace really is machine-readable: a JSON
 # subscriber is installed in a test and its output parsed back.
 tracing-subscriber = { workspace = true }
 tempfile = { workspace = true }
-# Splat fixtures: an SPZ stream assembled byte by byte and gzipped, as a real
-# splat asset carries it.
-flate2 = { workspace = true }
 
 [features]
 default = []

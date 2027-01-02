@@ -17,6 +17,7 @@ mod support;
 mod backdrop;
 mod batched_uploads;
 mod close_to_the_ground;
+mod codecs_decode;
 mod compressed_imagery;
 mod covering_surfaces;
 mod drawn_surface;

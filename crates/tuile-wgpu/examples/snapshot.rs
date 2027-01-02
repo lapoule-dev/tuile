@@ -81,6 +81,13 @@ fn main() {
     let (mut stream, server) = in_process(
         tileset,
         Arc::new(FsFetcher),
+        // The formats this example reads. The core ships none: what a
+        // session can draw is what its host registered, and a session over
+        // an empty registry is refused rather than drawn empty.
+        tuile_core::content::Codecs::new()
+            .with(tuile_gltf::GltfCodec::shared())
+            .with(tuile_b3dm::codec::B3dmCodec::shared())
+            .with(tuile_pnts::codec::PntsCodec::shared()),
         Config::default(),
         tuile_core::budget::BudgetConfig::batch(),
     )

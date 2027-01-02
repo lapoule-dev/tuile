@@ -16,8 +16,9 @@
 //! while `loads_in_flight` sat pinned at its ceiling of 64. Sixty-four loads in
 //! flight, one core doing them, the rest of the machine asleep.
 //!
-//! So the seam. [`decode`](crate::content::decode) and friends stay free,
-//! blocking, I/O-free functions; this says where the caller puts them. The
+//! So the seam. [`ContentCodec::decode`](crate::content::ContentCodec::decode)
+//! and friends stay free, blocking, I/O-free functions; this says where the
+//! caller puts them. The
 //! default is [`Inline`], which is what wasm needs (no threads to hand work to)
 //! and what a test wants (deterministic, no runtime). A native host installs
 //! one backed by its own pool — `tokio::task::spawn_blocking`, rayon, a thread

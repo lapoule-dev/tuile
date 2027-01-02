@@ -422,7 +422,7 @@ fn a_field_from_a_file_is_drawn_and_written_out() {
         geometric_error: 0.0,
         stored: tuile_core::texels::StoredPlan::OFF,
     };
-    let content = tuile_core::content::decode(&bytes, &hints).expect("a decoded glb");
+    let content = tuile_gltf::decode(&bytes, &hints).expect("a decoded glb");
     let field = content
         .points
         .iter()

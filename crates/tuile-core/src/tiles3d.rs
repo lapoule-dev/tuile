@@ -11,7 +11,7 @@
 //! across an `.await`: the loader reads what it needs, releases, fetches, then
 //! re-locks to decode or graft.
 
-use crate::content::{self, ContentHints, DecodedTileContent};
+use crate::content::{self, Codecs, ContentHints, DecodedTileContent};
 use crate::fetch::TileFetcher;
 use crate::source::{LoadError, Loaded, TileId, TileLoader, TileProperties, TileTree};
 use crate::texels::StoredPlan;
@@ -100,11 +100,19 @@ impl TileTree for TilesetTree {
 }
 
 /// Fetches + decodes 3D Tiles content for the shared arena. Binary content
-/// (glb/b3dm) decodes to [`Loaded::Content`]; an external tileset is grafted
-/// into the arena and reported as [`Loaded::Expanded`].
+/// decodes to [`Loaded::Content`] through the codecs it was built with; an
+/// external tileset is grafted into the arena and reported as
+/// [`Loaded::Expanded`].
 pub struct TilesetLoader<F: TileFetcher> {
     arena: SharedTileset,
     fetcher: Arc<F>,
+    /// The content formats this loader can read. **Not optional, and there
+    /// is no default**: a loader is built with the registry its host chose,
+    /// so a host cannot *forget* to register a codec — it can only hand over
+    /// an empty registry, deliberately, and then every tile comes back
+    /// [`ContentError::NoCodec`](crate::content::ContentError::NoCodec) by
+    /// name rather than as a tile that drew nothing.
+    codecs: Codecs,
     /// Asked at every decode, so a consumer that changes its choice under a
     /// running session is obeyed from the next tile on.
     stored: StoredPlanSource,
@@ -114,12 +122,20 @@ pub struct TilesetLoader<F: TileFetcher> {
 pub type StoredPlanSource = Arc<dyn Fn() -> StoredPlan + Send + Sync>;
 
 impl<F: TileFetcher> TilesetLoader<F> {
-    pub fn new(arena: SharedTileset, fetcher: Arc<F>) -> Self {
+    /// A loader over `arena`, fetching with `fetcher` and reading the
+    /// formats `codecs` holds.
+    pub fn new(arena: SharedTileset, fetcher: Arc<F>, codecs: Codecs) -> Self {
         Self {
             arena,
             fetcher,
+            codecs,
             stored: Arc::new(|| StoredPlan::OFF),
         }
+    }
+
+    /// The formats it reads.
+    pub fn codecs(&self) -> &Codecs {
+        &self.codecs
     }
 
     /// Which block formats the consumer's device holds, for the textures a
@@ -204,7 +220,7 @@ impl<F: TileFetcher + 'static> TilesetLoader<F> {
     /// draws the rest, because a hole beats a lost tile.
     async fn fetch_externals(&self, base: &Url, bytes: &[u8]) -> content::ExternalFiles {
         let mut files = content::ExternalFiles::new();
-        let Ok(refs) = content::external_refs(bytes) else {
+        let Ok(refs) = self.codecs.external_refs(bytes) else {
             return files;
         };
         if refs.is_empty() {
@@ -231,7 +247,7 @@ impl<F: TileFetcher + 'static> TilesetLoader<F> {
                 let Ok(payload) = self.fetcher.fetch(&url).await else {
                     continue;
                 };
-                let next = content::external_refs(&payload).unwrap_or_default();
+                let next = self.codecs.external_refs(&payload).unwrap_or_default();
                 files.insert(key, payload.to_vec());
                 if !next.is_empty() && depth + 1 < content::MAX_EXTERNAL_DEPTH {
                     pending.push((depth + 1, url, next));
@@ -260,16 +276,13 @@ impl<F: TileFetcher> TilesetLoader<F> {
                 stored: (self.stored)(),
             }
         };
-        content::decode_with_externals(
-            bytes,
-            &hints,
-            content::Externals {
-                base: Some(url),
-                files,
-            },
-        )
-        .map(|(content, _)| content)
-        .map_err(|e| LoadError::Failed(e.to_string()))
+        let cx = content::DecodeContext::new(hints).with_externals(content::Externals {
+            base: Some(url),
+            files,
+        });
+        self.codecs
+            .decode_content(bytes, &cx)
+            .map_err(|e| LoadError::Failed(e.to_string()))
     }
 }
 

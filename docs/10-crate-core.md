@@ -11,8 +11,11 @@ tuile_core
 ├── tileset      # serde types of tileset.json (1.0 + 1.1), the tile arena, external tilesets grafted in
 ├── tiles3d      # TilesetTree + TilesetLoader: a tileset driven as a TileTree/TileLoader
 ├── implicit     # implicit tiling: serde types only — subtree decoding is planned
-├── content      # TileContent { Raw, Decoded }; glb / b3dm / pnts → DecodedTileContent; DrapeContent
-├── points       # point clouds (pnts, glTF POINTS) → DecodedPoints: rebased positions, colours, typed columns
+├── content      # the content seam: ContentCodec + the Codecs registry a host fills;
+│                #   TileContent { Raw, Decoded }; DecodedTileContent; DrapeContent. No format read here
+├── images       # encoded images → textures (PNG, JPEG, WebP, KTX 2.0), for whatever format carried them
+├── points       # the point-cloud vocabulary: DecodedPoints (rebased positions, colours, typed
+│                #   columns), Placement, spacing_of. Read by the codecs, written by none of them
 ├── texels       # the imagery format seam: Texels (RGBA8 or BC7/ASTC blocks), ImageryCompression,
 │                #   GpuTextureCaps → ImageryPlan, select(), the CPU encoder entry point
 ├── stored       # imagery stored compressed (KTX2: UASTC, BC7, ASTC) — transcode only
@@ -48,9 +51,31 @@ There is no `cache` module and no `render` module any more: residency belongs to
 
 ```rust
 pub enum TileContent {
-    Raw { format: ContentFormat, bytes: Bytes }, // glb/b3dm — the only form that crosses a wire
-    Decoded(DecodedTileContent),                 // what a renderer consumes — never serialized as glb
+    Raw { format: ContentFormat, bytes: Bytes }, // the only form that crosses a wire
+    Decoded(DecodedTileContent),                 // what a renderer consumes — never serialized
 }
+
+/// What the engine can read a payload as. The core states it; the crate named
+/// for a format implements it; a host registers the ones it wants. The
+/// registry is EMPTY by default: no codec, nothing decodes.
+pub trait ContentCodec: Send + Sync + Debug {
+    fn name(&self) -> &'static str;               // "glb", "b3dm", "pnts", …
+    fn recognises(&self, head: &[u8]) -> bool;    // replaces the core's hard-coded magics
+    fn decode(&self, bytes: &[u8], cx: &DecodeContext<'_>) -> Result<Decoding, ContentError>;
+    fn external_refs(&self, bytes: &[u8]) -> Result<Vec<String>, ContentError> { … }
+    fn unwrap(&self, bytes: &[u8]) -> Result<Option<Bytes>, ContentError> { … }
+}
+
+/// What a codec made of a payload. Two outcomes, because a container (b3dm)
+/// holds a payload (a glb) it cannot itself read.
+pub enum Decoding {
+    Done(Box<DecodedTileContent>, DecodeReport),
+    Unwrapped { bytes: Bytes, translation: DVec3 },
+}
+
+/// `ContentFormat` is a NAME, not an enum of variants: the set of formats is
+/// the host's, not the core's.
+pub struct ContentFormat(pub &'static str);
 
 pub struct DecodedTileContent {
     pub meshes: Vec<DecodedMesh>,          // LOCAL f32 positions (already rebased)

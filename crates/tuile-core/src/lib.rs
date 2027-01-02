@@ -12,8 +12,8 @@ pub mod empty_imagery;
 pub mod fade;
 pub mod fetch;
 pub mod geo;
-pub mod gltf_textures;
 pub mod ground;
+pub mod images;
 pub mod implicit;
 mod indexed;
 pub mod math;
@@ -48,7 +48,10 @@ pub mod unchosen;
 pub mod wcs;
 pub mod wms;
 
-pub use content::{ContentFormat, DecodedTileContent, DrapeContent, TileContent};
+pub use content::{
+    Codecs, ContentCodec, ContentFormat, DecodeContext, DecodedTileContent, Decoding, DrapeContent,
+    TileContent,
+};
 pub use drive::{drive_until_complete, BulkFrame, SceneState};
 pub use protocol::{
     ClientMessage, GeometryStream, InProcessStream, ResourceContent, ServerMessage,

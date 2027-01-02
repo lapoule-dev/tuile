@@ -5,6 +5,7 @@
 
 use serde_json::{Map, Value};
 
+pub mod codec;
 pub mod compressed;
 
 /// The header's length: magic, version, byte length, and the four table

@@ -240,7 +240,7 @@ pub trait GeometryStream: Send {
 
 /// The content of a tile, in its two forms.
 pub enum TileContent {
-    Raw { format: ContentFormat, bytes: Bytes }, // glb/b3dm/pnts — the form meant to cross wires
+    Raw { format: ContentFormat, bytes: Bytes }, // named by the codec that reads it — crosses wires
     Decoded(DecodedTileContent),                 // the form a renderer consumes
 }
 ```
@@ -252,7 +252,7 @@ Bindings, one protocol:
 1. **`InProcessStream` — shipped.** The `GeometryServer` runs in the consumer's process; messages cross a channel pair, nothing is serialised. Consumers: the native viewer, the film bake, the headless harnesses, and the Hydra plugin of `tuile-openusd`.
 2. **The worker binding — shipped.** In a browser the geometry server runs in a Web Worker, and each message crosses `postMessage` as one transferred buffer (`tuile-web::wire`, a private format between two halves of the same wasm module, read back into the same types). Consumer: the web viewer.
 3. **Static HTTP pull — shipped, without a type of its own.** A `GeometryServer` on the consumer's side over an HTTP `TileFetcher` reading static files is the "static mode" seen from the consumer; it is how the interactive viewers read terrain, imagery and tilesets over the network today. The `HttpPullStream` type of the original plan was never needed.
-4. **`WsStream` — planned.** A remote `GeometryServer` per session in a network middleware (planned in `tuile-server`), geometry on the wire as glb, decoded on the client by the core's `content::decode`. Not built; its transport is an open decision (D-T1, `12-crate-server.md`).
+4. **`WsStream` — planned.** A remote `GeometryServer` per session in a network middleware (planned in `tuile-server`), geometry on the wire as glb, decoded on the client by a `Codecs` registry holding `tuile-gltf`'s codec (the core reads no format itself). Not built; its transport is an open decision (D-T1, `12-crate-server.md`).
 
 **Where the `GeometryServer` runs** (decided 2026-10-19, `explorations/graphics-budget-architecture.md` D-A5). It owns the graphics budget, and runs where that budget's inputs are. On an interactive device — desktop, phone, headset, browser — it runs locally (`InProcessStream`, or a Web Worker on the web): memory pressure must act at once, the local store's presence index is synchronous, and a head-rate rotation cannot wait a round trip. For a consumer that declares its budget — a render node, a farm, a consumer that cannot link the core — it would run in a server session (planned), its budget fed by the declared memory and the consumer's `Ack` bytes.
 

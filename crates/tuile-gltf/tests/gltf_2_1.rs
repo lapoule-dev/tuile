@@ -22,8 +22,9 @@
 
 use glam::{DMat4, DVec3};
 use image::ImageEncoder;
-use tuile_core::content::{decode, ContentHints, ExternalFiles};
+use tuile_core::content::{ContentHints, ExternalFiles};
 use tuile_core::texels::StoredPlan;
+use tuile_gltf::decode;
 
 /// Three vertices and the triangle over them, as glTF writes them.
 const POSITIONS: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]];
@@ -766,7 +767,7 @@ fn decode_at(
     files: &ExternalFiles,
 ) -> tuile_core::content::DecodedTileContent {
     let url = url::Url::parse(base).expect("base url");
-    tuile_core::content::decode_with_externals(
+    tuile_gltf::decode_with_externals(
         bytes,
         &hints(),
         tuile_core::content::Externals {
@@ -878,7 +879,7 @@ fn the_files_nothing_refers_to_are_not_fetched() {
         .push(serde_json::json!({ "uri": "unused.glb", "mimeType": "model/gltf-binary" }));
     let bytes = glb(&json, &[]);
 
-    let refs = tuile_core::content::external_refs(&bytes).expect("the references read");
+    let refs = tuile_gltf::external_refs(&bytes).expect("the references read");
     assert_eq!(
         refs,
         vec!["sub.glb".to_string()],
