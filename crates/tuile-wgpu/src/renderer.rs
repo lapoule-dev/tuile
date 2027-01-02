@@ -6,6 +6,7 @@
 
 use crate::context::{GpuContext, SunMaps};
 use crate::ground_paint::{GroundPaint, GroundPaintUniform, PaintRefusal, PaintSheets};
+use crate::ground_pipelines::{ground_shader, Ground, GroundRecipe};
 use crate::host::TargetLayout;
 use crate::paint_sheets::{Laying, PaintTexture};
 use crate::prepare::{PreparedTile, Vertex};
@@ -142,7 +143,7 @@ pub struct LineVertex {
 /// default reference is 0, so an unset pass would stamp 0 and the fallback's
 /// `NotEqual` test would then be false everywhere — the fallback would draw
 /// nothing at all, which is a hole, which is black ground.
-const OWNED: u32 = 1;
+pub(crate) const OWNED: u32 = 1;
 
 /// The mark a surface that **replaces** the ground stamps, besides
 /// [`OWNED`]: a 3D Tiles mesh of the whole surface — buildings, trees and
@@ -155,7 +156,7 @@ const OWNED: u32 = 1;
 /// absent, whatever their depth. Where the replacing surface has nothing —
 /// not loaded yet, or not covering — the globe is drawn exactly as without
 /// it, so the ground is never bare.
-const REPLACED: u32 = 2;
+pub(crate) const REPLACED: u32 = 2;
 
 /// The mark a surface stamps instead, where the ground is cut along its
 /// footprint ([`TileRenderer::set_ground_cut`]). None of the ground is left
@@ -163,36 +164,20 @@ const REPLACED: u32 = 2;
 /// things — and it must: [`REPLACED`] gives the surface its pixels whatever
 /// stands in front, and a cliff's overhangs were seen through the snow
 /// slope before it. The mark only keeps the surface's stand-ins out of it.
-const SURFACE: u32 = 4;
+pub(crate) const SURFACE: u32 = 4;
 /// The sun's map's depth: 32 bits, as the film's, for a map that spans
 /// kilometres.
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-/// The pipelines the ground is drawn with: one set a shader module.
-struct Ground {
-    pipeline: wgpu::RenderPipeline,
-    /// Draws without touching depth — see [`TileRenderer::render_background`].
-    background: wgpu::RenderPipeline,
-    /// Redraws geometry the main pipeline already drew, to spend imagery layers
-    /// one draw could not bind. See [`TileRenderer::render`].
-    layers: wgpu::RenderPipeline,
-    /// Draws ancestors standing in for ground that is not theirs: tests depth,
-    /// never writes it, drawn last. See `Pass::Fallback`.
-    fallback: wgpu::RenderPipeline,
-    /// Draws a surface that replaces the ground where it is drawn, and its
-    /// stand-ins. See [`REPLACED`] and [`TileRenderer::paint_replacing`].
-    replacing: wgpu::RenderPipeline,
-    replacing_fallback: wgpu::RenderPipeline,
-    wireframe: Option<wgpu::RenderPipeline>,
-}
-
 pub struct TileRenderer {
-    /// The ground's pipelines, the sea's code in them.
+    /// The ground's pipelines, without the sea's code: what is drawn while
+    /// no sea is set, which is what a host that asks for nothing gets.
     ground: Ground,
-    /// The same without the sea's code, drawn with while no sea is set —
-    /// where the context asked for them
-    /// ([`GpuContext::with_ground_without_sea`]).
-    dry: Option<Ground>,
+    /// The same with the sea's code, made when a sea is first set
+    /// ([`Self::set_sea`]) and drawn with while one is.
+    sea_ground: std::sync::OnceLock<Ground>,
+    /// What either set of ground pipelines is made from.
+    recipe: GroundRecipe,
     /// Whether a sea is set ([`Self::set_sea`]).
     sea_set: std::sync::atomic::AtomicBool,
     /// See [`TileRenderer::set_ground_cut`].
@@ -490,23 +475,8 @@ impl TileRenderer {
         // plumbing calls into both fragments.
         let sun_maps = SunMaps::of(&gpu.device, gpu.shadow_unit);
         let sheets = PaintSheets::of(gpu.paint_unit);
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("tuile ground"),
-                source: wgpu::ShaderSource::Wgsl(
-                    ground_wgsl(gpu.imagery_slots, true, sun_maps, sheets).into(),
-                ),
-            });
-        let dry_shader = gpu.ground_without_sea.then(|| {
-            gpu.device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("tuile ground, no sea"),
-                    source: wgpu::ShaderSource::Wgsl(
-                        ground_wgsl(gpu.imagery_slots, false, sun_maps, sheets).into(),
-                    ),
-                })
-        });
+        let shader = ground_shader(&gpu.device, gpu.imagery_slots, false, sun_maps, sheets);
+        let module = &shader.module;
         // The physical atmosphere: the ground reads its tables (group 3),
         // the sky its sky-view besides.
         let ground_air_bgl =
@@ -542,218 +512,19 @@ impl TileRenderer {
                 immediate_size: 0,
             });
 
-        // Three shapes of the same pipeline, differing only in how they meet
-        // the depth buffer and what they do to the colour already there.
-        #[derive(Clone, Copy, PartialEq)]
-        enum Pass {
-            /// Writes depth, tests `Less`, replaces the colour. The scene.
-            Solid,
-            /// Neither writes nor tests depth. What is behind everything.
-            Backdrop,
-            /// An ancestor standing in for ground that is not its own, over
-            /// ground it shares with finer tiles. One alone on its ground is
-            /// drawn as `Solid`: see [`TileRenderer::render_fallback`].
-            ///
-            /// It **tests** depth and never **writes** it, and it is drawn after
-            /// the surfaces that own their ground. Testing is what keeps it on
-            /// the near side of the planet: a skirt is a vertical wall, so on the
-            /// far side of the globe its outward face still points at the camera
-            /// and back-face culling does not remove it. Drawn with `Always` —
-            /// which is right for the shell, and was wrong here — such a wall
-            /// paints straight through the Earth, and that is exactly what it
-            /// looked like: pale ribbons crossing the ocean at angles, brightest
-            /// at the limb, because a fragment that far away comes back as pure
-            /// haze.
-            ///
-            /// Not writing is what keeps it from blocking anything: it colours
-            /// the ground nothing else reached and leaves the depth buffer as
-            /// the surfaces that own their ground left it.
-            Fallback,
-            /// The same geometry a `Solid` pass already drew, carrying the next
-            /// batch of imagery layers.
-            ///
-            /// `LessOrEqual` rather than `Less`, because the fragments are at
-            /// *exactly* the depth the first pass wrote and `Less` would reject
-            /// every one of them — the pass would compile, bind, draw, and
-            /// change nothing. Alpha blending composes it over what is there,
-            /// which is what makes an uncovered fragment keep the pass beneath
-            /// it rather than be painted with untextured ground.
-            Layers,
-            /// A surface that replaces the ground where it is drawn: depth
-            /// as `Solid`, and the [`REPLACED`] mark, which the ground's own
-            /// passes then keep out of.
-            Replacing,
-            /// An ancestor standing in for the replacing surface where none
-            /// of its own tiles is ready: only where no replacing tile
-            /// drew, and then replacing as they do.
-            ReplacingFallback,
-        }
-        /// How a pass treats the ownership mark. See `stencil` below.
-        fn stencil_face(kind: Pass) -> wgpu::StencilFaceState {
-            // The comparison is `reference OP (stored & read_mask)`.
-            let face = |compare, pass_op| wgpu::StencilFaceState {
-                compare,
-                fail_op: wgpu::StencilOperation::Keep,
-                depth_fail_op: wgpu::StencilOperation::Keep,
-                pass_op,
-            };
-            match kind {
-                // Owns its ground: stamp the mark — except where a replacing
-                // surface drew (read through the REPLACED bit alone, against
-                // a reference that does not carry it).
-                Pass::Solid | Pass::Layers => face(
-                    wgpu::CompareFunction::Equal,
-                    wgpu::StencilOperation::Replace,
-                ),
-                // Borrows it: draw only where nobody stamped anything.
-                Pass::Fallback => {
-                    face(wgpu::CompareFunction::Greater, wgpu::StencilOperation::Keep)
-                }
-                // Replaces it: stamp both marks, unconditionally.
-                Pass::Replacing => face(
-                    wgpu::CompareFunction::Always,
-                    wgpu::StencilOperation::Replace,
-                ),
-                // Stands in for it: only where the replacing surface has
-                // not stamped yet, and stamp as it does.
-                Pass::ReplacingFallback => face(
-                    wgpu::CompareFunction::Greater,
-                    wgpu::StencilOperation::Replace,
-                ),
-                Pass::Backdrop => wgpu::StencilFaceState::IGNORE,
-            }
-        }
-        let make_pipeline = |shader: &wgpu::ShaderModule,
-                             polygon_mode: wgpu::PolygonMode,
-                             kind: Pass| {
-            gpu.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("tuile tiles"),
-                    layout: Some(&layout),
-                    vertex: wgpu::VertexState {
-                        module: shader,
-                        entry_point: Some("vs_main"),
-                        compilation_options: Default::default(),
-                        buffers: &[Some(Vertex::LAYOUT)],
-                    },
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        cull_mode: Some(wgpu::Face::Back),
-                        polygon_mode,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: depth_format,
-                        // A background neither writes depth nor tests against
-                        // it. It is not geometry competing for a place in the
-                        // scene — it is what is behind everything, and saying
-                        // so is the whole difference between a backstop that
-                        // works and one that has to guess how deep to sit.
-                        //
-                        // Guessing was tried: a shell five hundred metres under
-                        // the ellipsoid was shredded by the terrain's own
-                        // triangles, which cut chords through the sphere and
-                        // dip kilometres below it at coarse levels. There is no
-                        // depth at which that stops being true for every level
-                        // at once.
-                        depth_write_enabled: Some(matches!(
-                            kind,
-                            Pass::Solid | Pass::Layers | Pass::Replacing | Pass::ReplacingFallback
-                        )),
-                        depth_compare: Some(match kind {
-                            Pass::Backdrop => wgpu::CompareFunction::Always,
-                            Pass::Solid
-                            | Pass::Fallback
-                            | Pass::Replacing
-                            | Pass::ReplacingFallback => direction.nearer(),
-                            Pass::Layers => direction.nearer_or_level(),
-                        }),
-                        // **The mark that says who owns this ground.**
-                        //
-                        // A surface the traversal chose writes 1. A fallback —
-                        // an ancestor borrowing ground that is not its own —
-                        // draws only where the mark is *not* 1, so it covers
-                        // everything nobody owns and can never take a pixel from
-                        // a surface that does.
-                        //
-                        // Depth cannot express that, and the failure is not
-                        // subtle: over real relief a coarse tessellation rises
-                        // *above* the fine tiles under it, passes `Less`, and
-                        // paints over them — measured at 16384 pixels of 16384
-                        // in `tests/no_two_surfaces.rs`, and on a globe as sharp
-                        // and blurry imagery interleaved in ragged outlines that
-                        // follow the terrain. Every comparison that would reject
-                        // the fallback there also rejects it over bare ground,
-                        // where it is the only thing covering — so the two cases
-                        // are not separable by depth at all.
-                        //
-                        // A stand-in makes it worse and is why this could not
-                        // wait: a stand-in *is* `tuile_terrain::upsample` of an
-                        // ancestor, so a drawn stand-in and its drawn ancestor
-                        // are one surface submitted twice, and the winner is
-                        // decided by float equality. Measured in the viewer at
-                        // 34 such pairs, stable while nothing was loading.
-                        //
-                        // `Backdrop` writes nothing and tests nothing: it is
-                        // behind everything by construction and must not disturb
-                        // the mark.
-                        //
-                        // A surface that replaces the ground adds a second
-                        // bit, [`REPLACED`]: see there.
-                        stencil: wgpu::StencilState {
-                            front: stencil_face(kind),
-                            back: stencil_face(kind),
-                            read_mask: match kind {
-                                Pass::Solid | Pass::Layers => REPLACED,
-                                Pass::Fallback => OWNED | REPLACED,
-                                Pass::ReplacingFallback => OWNED | REPLACED | SURFACE,
-                                Pass::Replacing | Pass::Backdrop => 0,
-                            },
-                            write_mask: match kind {
-                                Pass::Solid | Pass::Layers => OWNED,
-                                Pass::Replacing | Pass::ReplacingFallback => {
-                                    OWNED | REPLACED | SURFACE
-                                }
-                                Pass::Backdrop | Pass::Fallback => 0,
-                            },
-                        },
-                        bias: Default::default(),
-                    }),
-                    multisample: wgpu::MultisampleState {
-                        count: samples,
-                        ..Default::default()
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: shader,
-                        entry_point: Some("fs_main"),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: target_format,
-                            blend: (kind == Pass::Layers)
-                                .then_some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
+        let recipe = GroundRecipe {
+            device: gpu.device.clone(),
+            layout,
+            target_format,
+            depth_format,
+            direction,
+            samples,
+            slots: gpu.imagery_slots,
+            sun_maps,
+            sheets,
         };
-        let fill = wgpu::PolygonMode::Fill;
-        let ground_of = |shader: &wgpu::ShaderModule| Ground {
-            pipeline: make_pipeline(shader, fill, Pass::Solid),
-            background: make_pipeline(shader, fill, Pass::Backdrop),
-            layers: make_pipeline(shader, fill, Pass::Layers),
-            fallback: make_pipeline(shader, fill, Pass::Fallback),
-            replacing: make_pipeline(shader, fill, Pass::Replacing),
-            replacing_fallback: make_pipeline(shader, fill, Pass::ReplacingFallback),
-            wireframe: gpu
-                .device
-                .features()
-                .contains(wgpu::Features::POLYGON_MODE_LINE)
-                .then(|| make_pipeline(shader, wgpu::PolygonMode::Line, Pass::Solid)),
-        };
-        let ground = ground_of(&shader);
-        let dry = dry_shader.as_ref().map(ground_of);
+        // Without the sea's code: the sea's is made when one is first set.
+        let ground = recipe.pipelines(&shader);
 
         // The sun's map: the same vertices through the sun's view, depth
         // only, both faces — a tile seen edge-on by the sun still casts.
@@ -772,7 +543,7 @@ impl TileRenderer {
                     label: Some("tuile sun map"),
                     layout: Some(&sun_layout),
                     vertex: wgpu::VertexState {
-                        module: &shader,
+                        module,
                         entry_point: Some("vs_sun"),
                         compilation_options: Default::default(),
                         buffers: &[Some(Vertex::LAYOUT)],
@@ -785,7 +556,7 @@ impl TileRenderer {
                     depth_stencil: Some(sun_map_depth()),
                     multisample: Default::default(),
                     fragment: cut.then(|| wgpu::FragmentState {
-                        module: &shader,
+                        module,
                         entry_point: Some("fs_sun"),
                         compilation_options: Default::default(),
                         targets: &[],
@@ -798,7 +569,7 @@ impl TileRenderer {
         let shapes = crate::scene_shapes::ShapePipelines::new(
             gpu,
             &crate::scene_shapes::ShapeStage {
-                shader: &shader,
+                shader: module,
                 air: &ground_air_bgl,
                 target,
                 depth_format,
@@ -1020,7 +791,8 @@ impl TileRenderer {
 
         Self {
             ground,
-            dry,
+            sea_ground: std::sync::OnceLock::new(),
+            recipe,
             sea_set: std::sync::atomic::AtomicBool::new(false),
             ground_cut: std::sync::atomic::AtomicBool::new(false),
             ground_pictures: Pictures::default(),
@@ -1427,6 +1199,11 @@ impl TileRenderer {
     /// the default, which leaves the imagery as it is. The field is packed
     /// from the frame's render origin, so call it with the frame's own
     /// (`tuile_sea::SeaUniform::of`).
+    ///
+    /// The sea's code is not in the ground's pipelines until a sea is set:
+    /// the first call with one makes a second set, here, before it returns,
+    /// so the frame that states the sea draws it. A host that cannot afford
+    /// that in a frame calls this once before its first.
     pub fn set_sea(&self, queue: &wgpu::Queue, sea: Option<&SeaFrame<'_>>) {
         let uniform = match sea {
             Some(frame) => tuile_sea::SeaUniform::of(
@@ -1439,16 +1216,25 @@ impl TileRenderer {
             ),
             None => tuile_sea::SeaUniform::default(),
         };
+        if sea.is_some() {
+            self.sea_ground.get_or_init(|| self.recipe.with_sea());
+        }
         queue.write_buffer(&self.sea_buf, 0, bytemuck::bytes_of(&uniform));
         self.sea_set
             .store(sea.is_some(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// The pipelines this frame's ground is drawn with: those without the
-    /// sea's code while no sea is set, where the context asked for them.
+    /// Whether the ground drawn next has the sea's code in it: only while a
+    /// sea is set ([`Self::set_sea`]).
+    pub fn ground_draws_sea(&self) -> bool {
+        self.ground().with_sea
+    }
+
+    /// The pipelines this frame's ground is drawn with: the sea's while a
+    /// sea is set.
     fn ground(&self) -> &Ground {
-        match &self.dry {
-            Some(dry) if !self.sea_set.load(std::sync::atomic::Ordering::Relaxed) => dry,
+        match self.sea_ground.get() {
+            Some(wet) if self.sea_set.load(std::sync::atomic::Ordering::Relaxed) => wet,
             _ => &self.ground,
         }
     }
@@ -2064,8 +1850,8 @@ fn sun_blocker(i: u32, uv: vec2f, z: f32, shape: vec4f) -> f32 {
 ///
 /// Without the sea, `sea_here` answers no water at once and the sea's surface
 /// is not in the fragment stage at all: what a renderer draws with while no
-/// sea is set ([`GpuContext::with_ground_without_sea`]). The bindings are
-/// the same, so are the pipeline layouts.
+/// sea is set ([`TileRenderer::set_sea`]). The bindings are the same, so are
+/// the pipeline layouts.
 ///
 /// With `sun_maps` bound, the ground reads them ([`SunMaps`]); without, it
 /// declares neither maps nor sampler — not a texture unit more than the

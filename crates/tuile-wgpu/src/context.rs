@@ -363,9 +363,6 @@ pub struct GpuContext {
     /// Whether its stage has one more for a host's paint ([`paint_unit`]):
     /// without it the ground is built with no paint to read.
     pub(crate) paint_unit: bool,
-    /// Whether renderers hold ground pipelines without the sea's code. See
-    /// [`Self::with_ground_without_sea`].
-    pub(crate) ground_without_sea: bool,
     /// How this context holds imagery: the consumer's plan, RGBA8 unless it
     /// chose otherwise. See [`Self::with_imagery_plan`].
     imagery_plan: ImageryPlan,
@@ -656,7 +653,6 @@ impl GpuContext {
             imagery_slots,
             shadow_unit,
             paint_unit,
-            ground_without_sea: false,
             imagery_plan: ImageryPlan::RGBA8,
             texture_caps: GpuTextureCaps::default(),
             compressor: None,
@@ -699,18 +695,6 @@ impl GpuContext {
     /// How point clouds are coloured: what [`Self::with_point_colour`] set.
     pub fn point_colour(&self) -> &tuile_core::points::PointColour {
         &self.point_colour
-    }
-
-    /// Has the renderers made on this context hold a second set of ground
-    /// pipelines, compiled without the sea's code, and draw with it while no
-    /// sea is set ([`crate::TileRenderer::set_sea`]). The picture is the
-    /// same: with no sea the code's result is thrown away — but a GPU that
-    /// runs both sides of a branch pays for it at every pixel (40 % of the
-    /// draw on an Adreno 540, OpenGL ES). Costs the making of those
-    /// pipelines; off, the default, changes nothing.
-    pub fn with_ground_without_sea(mut self) -> Self {
-        self.ground_without_sea = true;
-        self
     }
 
     /// Holds imagery as `plan` says: the consumer's
