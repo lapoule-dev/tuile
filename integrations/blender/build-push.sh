@@ -2,59 +2,24 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) lapoule.dev
 #
-# Builds a farm image on the k8s builder and pushes it where the workers are.
+# Builds the film image (integrations/film/Dockerfile) on a buildx builder and
+# pushes it to Artifact Registry, where Cloud Run pulls it.
 #
-# # Why more than one registry
+#   ./integrations/blender/build-push.sh film
 #
-# The images are built in Europe and pulled by whatever rents us a GPU.
-# Measured on a cold US-IL host pulling blender-globe from the home registry:
-# **seventeen minutes still downloading**, before a single frame — at
-# $0.74/h that is a quarter of a dollar of rent paid to a network, and it is
-# paid again on every worker. An image one region away from the worker instead
-# of one ocean is the whole point.
-#
-# So: **the home registry (`$TUILE_REGISTRY`) is the source of truth** for the layered stack — the base
-# images and their build cache live there, and nothing pulls them at run time.
-# The others are delivery mirrors, each next to a place we can rent a card:
-#
-#   ecr     us-west-1, Northern California — next to the RunPod pods
-#   gar     europe-west1, Belgium — next to the Cloud Run L4s
-#
-# # The ECR wrinkle worth knowing before it bites
-#
-# A private ECR repository cannot be pulled anonymously — no repository policy
-# makes it public — and its authorisation token **expires after 12 hours**. A
-# RunPod registry credential holding a stale token fails the pull with a
-# generic "unauthorized", which reads like a wrong image name. So `--runpod`
-# re-registers the credential with a fresh token as part of the push, and a
-# job launched more than twelve hours later must push (or refresh) again.
-#
-# Google's token expires too (one hour), but nothing stores it: Cloud Run pulls
-# with the job's own service account, which holds `artifactregistry.reader`
-# permanently. There is no credential to go stale.
-#
-#   ./integrations/blender/build-push.sh shared-usd          # the base, → registry
-#   ./integrations/blender/build-push.sh globe --gcp         # → ECR + GAR
-#   ./integrations/blender/build-push.sh globe --runpod      # → ECR, refresh cred
-#   ./integrations/blender/build-push.sh globe --registry    # …and mirror the registry
+# The Blender images this script also built moved to tuile-openusd with their
+# Dockerfiles.
 #
 # # Configuration
 #
 # Nothing about the deployment is baked in; it all comes from the environment.
 #
 #   TUILE_BUILDER        buildx builder to build on                  (always)
-#   TUILE_REGISTRY       home registry, with any namespace, e.g.
-#                        `registry.example.com/team` — the base images
-#                        live there and every Dockerfile is built with
-#                        `--build-arg REGISTRY=$TUILE_REGISTRY`         (always)
-#   TUILE_REPO_PREFIX    optional namespace prepended to the ECR repository
-#   TUILE_AWS_PROFILE    AWS CLI profile                             (ecr)
-#   TUILE_AWS_REGION     ECR region, default us-west-1               (ecr)
-#   TUILE_ECR_ACCOUNT    AWS account id owning the ECR repositories  (ecr)
-#   TUILE_GCP_PROJECT    Google Cloud project                        (gar)
+#   TUILE_REGISTRY       home registry, passed as build arg REGISTRY (always)
+#   TUILE_GCP_PROJECT    Google Cloud project
 #   TUILE_GCP_REGION     Artifact Registry region, default europe-west1
 #   TUILE_GCP_REPO       Artifact Registry repository, default tuile
-#   TUILE_RUNPOD_CRED    name of the RunPod registry credential      (--runpod)
+#   TUILE_FILM_TAG       image tag, default the short commit
 #
 # The shared compilation cache, all optional (integrations/docker/sccache-env.sh);
 # with no bucket or no key the images compile as they always did:
@@ -88,28 +53,6 @@ GAR_HOST="${GCP_REGION}-docker.pkg.dev"
 # version de Blender puis celle de l'USD contre lequel il est lié — 5.2-2603,
 # c'est Blender 5.2.2 sur OpenUSD 26.03.
 case "${1:-}" in
-    shared-usd)
-        DOCKERFILE=integrations/blender/Dockerfile.blender-shared-usd
-        IMAGE=blender-shared-usd
-        TAG=5.2-2605
-        CONTEXT=.
-        # A base image. No worker ever pulls it, so it needs no mirror.
-        DESTS=(registry)
-        ;;
-    globe)
-        DOCKERFILE=integrations/blender/Dockerfile.globe
-        IMAGE=blender-globe
-        TAG="${TUILE_GLOBE_TAG:-5.1-su}"
-        CONTEXT=.
-        DESTS=(ecr)
-        ;;
-    render)
-        DOCKERFILE=integrations/blender/Dockerfile
-        IMAGE=blender-render
-        TAG=5.1
-        CONTEXT=integrations/blender
-        DESTS=(ecr)
-        ;;
     film)
         # The wgpu film, not Blender: it lives here because this is where the
         # farm's images are built and pushed. Its build jobs are its own
@@ -122,7 +65,7 @@ case "${1:-}" in
         DESTS=(gar)
         ;;
     *)
-        echo "usage: $0 {shared-usd|globe|render|film} [--gcp] [--runpod] [--registry]" >&2
+        echo "usage: $0 {film} [--gcp] [--runpod] [--registry]" >&2
         exit 2
         ;;
 esac
@@ -137,17 +80,8 @@ REGISTRY="$TUILE_REGISTRY"
 REPO="${TUILE_REPO_PREFIX:+${TUILE_REPO_PREFIX}/}${IMAGE}"
 
 WITH_RUNPOD=0
-BASE_OVERRIDE=""
-prev=""
 for arg in "$@"; do
-    # `--base <tag>` : construire `globe` sur une autre base que celle du
-    # Dockerfile. Sert quand la base suivante est encore en compilation et
-    # qu'on veut livrer avec celle d'avant — ce qui est arrivé le 16 septembre,
-    # une base instrumentée mettant une heure et demie pendant qu'un rendu
-    # attendait.
-    if [ "$prev" = "--base" ]; then BASE_OVERRIDE="$arg"; prev=""; continue; fi
     case "$arg" in
-        --base)   prev="--base" ;;
         --gcp)    DESTS+=(gar) ;;
         --registry) DESTS+=(registry) ;;
         --runpod) DESTS+=(ecr); WITH_RUNPOD=1 ;;
@@ -236,10 +170,6 @@ echo "== build sur $BUILDER"
 printf '   → %s\n' "${IMAGES[@]}"
 t0=$(date +%s)
 BUILD_ARGS=(--build-arg "REGISTRY=${REGISTRY}")
-if [ -n "$BASE_OVERRIDE" ]; then
-    BUILD_ARGS+=(--build-arg "BASE=${REGISTRY}/blender-shared-usd:${BASE_OVERRIDE}")
-    echo "   base forcée: ${BASE_OVERRIDE}"
-fi
 # Extra `--build-arg` pairs, because the job counts belong to the machine and
 # not to the recipe.
 #

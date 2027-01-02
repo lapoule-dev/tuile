@@ -20,7 +20,6 @@ __pycache__/
 
 # Session scratch.
 claude.session
-/integrations/hydra/build/
 
 # Les rendus. Un film de deux minutes pèse sept cents mégaoctets, et il est
 # reproductible : le pack et la trajectoire sont dans R2 et dans le code, ce

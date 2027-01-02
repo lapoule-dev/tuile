@@ -54,7 +54,7 @@ const libraries = Object.values(documentedList.libraries).flat();
 const programs = documentedList.programs;
 
 // Held back for a later publication: tuile-tape and tuile-farm with all their
-// tools, the tool of tuile-usd, and the examples other than the viewer (whose
+// tools, and the examples other than the viewer (whose
 // library, `tuile-wgpu-viewer`, is documented above: its binary is a few
 // lines over it and shares its crate name).
 
