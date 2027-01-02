@@ -475,7 +475,7 @@ impl TileRenderer {
         // plumbing calls into both fragments.
         let sun_maps = SunMaps::of(&gpu.device, gpu.shadow_unit);
         let sheets = PaintSheets::of(gpu.paint_unit);
-        let shader = ground_shader(&gpu.device, gpu.imagery_slots, true, sun_maps, sheets);
+        let shader = ground_shader(&gpu.device, gpu.imagery_slots, false, sun_maps, sheets);
         let module = &shader.module;
         // The physical atmosphere: the ground reads its tables (group 3),
         // the sky its sky-view besides.
