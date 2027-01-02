@@ -9,6 +9,7 @@ mod context;
 mod encode;
 mod frame_timing;
 mod ground_paint;
+mod ground_pipelines;
 mod host;
 mod in_place;
 mod ops;

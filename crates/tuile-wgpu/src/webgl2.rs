@@ -82,15 +82,19 @@ fn every_viewer_shader_runs_on_webgl2() {
         webgl2_slots(),
         tuile_core::raster::USEFUL_IMAGERY_SLOTS,
     ] {
-        webgl2(
-            &format!("ground ({slots} slots)"),
-            &crate::renderer::ground_wgsl(
-                slots,
-                true,
-                crate::context::SunMaps::Unbound,
-                PaintSheets::Unbound,
-            ),
-        );
+        // Without the sea's code, what a host that states no sea draws
+        // with, and with it.
+        for with_sea in [false, true] {
+            webgl2(
+                &format!("ground ({slots} slots, sea {with_sea})"),
+                &crate::renderer::ground_wgsl(
+                    slots,
+                    with_sea,
+                    crate::context::SunMaps::Unbound,
+                    PaintSheets::Unbound,
+                ),
+            );
+        }
     }
     webgl2("overlay", include_str!("overlay.wgsl"));
     // A stencil-less host's depth, into tuile's companion and back: one

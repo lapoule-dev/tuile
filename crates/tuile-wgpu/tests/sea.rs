@@ -370,6 +370,48 @@ fn a_frame_that_states_no_sea_leaves_a_water_tile_as_its_imagery() {
     assert_eq!(silent_water, silent_unsaid);
 }
 
+/// **Nothing gets a sea unasked, and a host that asks gets it**: the sea's
+/// code is not in the ground a renderer draws with until a sea is set, is
+/// there while one is, and is gone with it — the imagery back to the bit.
+#[test]
+fn the_sea_is_in_the_ground_only_while_one_is_set() {
+    let Some(gpu) = gpu() else { return };
+    let renderer = TileRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert!(
+        !renderer.ground_draws_sea(),
+        "a renderer nothing was asked of draws the sea's code"
+    );
+    let water = prepare(
+        &gpu,
+        &quad(Some(WaterMask::Uniform(WaterMask::WATER))),
+        ORIGIN,
+    );
+    let before = render(&gpu, &renderer, &water, None, 0.0);
+    assert!(
+        !renderer.ground_draws_sea(),
+        "no sea stated, its code drawn"
+    );
+
+    let asked = render(&gpu, &renderer, &water, Some(&sea_at(3.0)), 0.0);
+    assert!(
+        renderer.ground_draws_sea(),
+        "a sea asked for is not in the ground"
+    );
+    let [r, g, b, _] = centre(&asked);
+    assert!(
+        b > r && b > g,
+        "the sea asked for is drawn: {:?}",
+        [r, g, b]
+    );
+
+    let after = render(&gpu, &renderer, &water, None, 0.0);
+    assert!(
+        !renderer.ground_draws_sea(),
+        "the sea withdrawn, its code drawn"
+    );
+    assert_eq!(before, after, "the imagery is back");
+}
+
 #[test]
 fn the_sea_moves_with_the_time_and_is_still_without_it() {
     let Some(gpu) = gpu() else { return };
