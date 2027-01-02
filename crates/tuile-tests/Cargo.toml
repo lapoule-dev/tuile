@@ -131,7 +131,6 @@ tuile-record = { path = "../tuile-record" }
 tuile-repository = { path = "../tuile-repository" }
 tuile-scene = { path = "../tuile-scene" }
 tuile-sea = { path = "../tuile-sea", features = ["wgpu"] }
-tuile-star-catalogue = { path = "../tuile-star-catalogue" }
 tuile-tape = { path = "../tuile-tape" }
 tuile-terrain = { path = "../tuile-terrain" }
 tuile-tile-server = { path = "../tuile-tile-server" }

@@ -35,7 +35,6 @@ mod tuile_raster_bake;
 mod tuile_record;
 mod tuile_repository;
 mod tuile_scene;
-mod tuile_star_catalogue;
 mod tuile_tape;
 mod tuile_terrain;
 mod tuile_tile_server;

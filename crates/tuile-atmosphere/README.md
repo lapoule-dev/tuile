@@ -41,7 +41,7 @@ parameters; a backend draws with them.
   which sphere it is laid on.
 - [`stars`] — the stars of the Bright Star Catalogue: each one's light
   from its magnitude, its colour from its B−V, and the binned table
-  (`stars.table`, made by the `tuile-star-catalogue` tool) that the sky
+  (`stars.table`, made by the [`tuile-star-catalogue`](https://github.com/lapoule-dev/tuile-tools) tool) that the sky
   reads them from. They are always drawn: the air dims them and the
   camera decides whether they show.
 - [`planets`] — Mercury to Uranus: VSOP87 places, Mallama & Hilton's

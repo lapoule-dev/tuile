@@ -203,7 +203,7 @@ Every crate whose manifest does not say `publish = false`. Not published:
 
 | Crate | Why |
 |---|---|
-| `tuile-viewer`, `tuile-viewer-bundle`, `tuile-record`, `tuile-star-catalogue` | the applications, their packager and their tools |
+| `tuile-viewer`, `tuile-viewer-bundle`, `tuile-record` | the applications, their packager and their tools |
 | `tuile-pack-api` | a deployed service, one binary |
 | `tuile-scene-web`, `tuile-scene-python` | the scene model's bindings, sub-crates of `tuile-scene`, shipped inside the npm and Python packages beside them, not as crates |
 | everything under `examples/` | examples and benches |
