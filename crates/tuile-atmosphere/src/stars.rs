@@ -312,7 +312,7 @@ impl StarTable {
     /// The catalogue's table, as `tuile-star-catalogue` made it from the
     /// Bright Star Catalogue: read once.
     ///
-    /// The tool lives in https://github.com/lapoule-dev/tuile-tools. Nothing in this repository holds the table
+    /// The tool lives in <https://github.com/lapoule-dev/tuile-tools>. Nothing in this repository holds the table
     /// against the catalogue: after any change to the binning or the layout
     /// here, make it again with that tool's `table` program, as its README
     /// says, and commit it with the change.

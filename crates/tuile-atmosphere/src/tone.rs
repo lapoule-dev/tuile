@@ -545,7 +545,7 @@ mod tests {
     }
 
     /// The veil fit's tables (`tuile-air-calibration veil --ridges`, in
-    /// https://github.com/lapoule-dev/tuile-tools): each
+    /// <https://github.com/lapoule-dev/tuile-tools>): each
     /// ridge's Weber contrast against the sky as the air leaves it
     /// (`C0 · T`), nearest first, at the three acceptance views, and at
     /// twilight, where the sky is lit and the ground under it is not.
