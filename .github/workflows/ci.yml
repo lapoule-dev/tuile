@@ -190,9 +190,24 @@ jobs:
       - name: Every test file is in a test binary
         run: python3 scripts/check-test-modules.py
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # rustdoc never deletes a page: a restored target directory must not
+      # put an old one in the artifact below.
+      - run: rm -rf "${CARGO_TARGET_DIR:-target}/doc"
       # After clippy: rustdoc reads the dependencies' metadata clippy has
       # just checked, so they are not checked twice.
       - run: cargo doc --workspace --no-deps
+      # The documentation site (lapoule-dev/tuile-site) serves this tree: the
+      # one just checked, never compiled a second time. A pull request's is
+      # kept a day, to show the step works; `main`'s as long as GitHub allows.
+      - name: Where the rustdoc landed
+        id: rustdoc
+        run: echo "dir=${CARGO_TARGET_DIR:-target}/doc" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustdoc-${{ github.sha }}
+          path: ${{ steps.rustdoc.outputs.dir }}
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && '1' || '90' }}
       - uses: ./.github/actions/rust-toolchain
         with:
           toolchain: msrv
