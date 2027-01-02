@@ -20,15 +20,21 @@ use std::collections::BTreeSet;
 use budget_common::*;
 use tuile_budget::{Micros, Need, NeedSet, PoseUse, ResourceId, TileId, UseKind, CERTAIN};
 
-/// The drawn ground: the level-13 tiles around `(x, y)` within one tile.
-fn drawn_around(x: u64, y: u64) -> Vec<TileId> {
+/// The drawn ground: the `side` × `side` block of level-13 tiles whose
+/// north-west corner is `(x, y)`.
+fn drawn_block(x: u64, y: u64, side: u64) -> Vec<TileId> {
     let mut out = Vec::new();
-    for dx in 0..2 {
-        for dy in 0..2 {
+    for dx in 0..side {
+        for dy in 0..side {
             out.push(t(13, x + dx, y + dy));
         }
     }
     out
+}
+
+/// The drawn ground: the level-13 tiles around `(x, y)` within one tile.
+fn drawn_around(x: u64, y: u64) -> Vec<TileId> {
+    drawn_block(x, y, 2)
 }
 
 /// The need of a still view drawing `drawn` at level 13, every entry
@@ -53,9 +59,13 @@ fn still_view(drawn: &[TileId], pose: PoseUse) -> NeedSet {
         let (l, ..) = a.terrain_coord();
         ns.ancestors.push((a, draped(a, l)));
     }
-    let (_, x0, y0) = drawn[0].terrain_coord();
-    for x in x0 - 2..x0 + 4 {
-        for y in y0 - 2..y0 + 4 {
+    let coords = || drawn.iter().map(|d| d.terrain_coord());
+    let x0 = coords().map(|(_, x, _)| x).min().unwrap_or(0);
+    let x1 = coords().map(|(_, x, _)| x).max().unwrap_or(0);
+    let y0 = coords().map(|(.., y)| y).min().unwrap_or(0);
+    let y1 = coords().map(|(.., y)| y).max().unwrap_or(0);
+    for x in x0 - 2..=x1 + 2 {
+        for y in y0 - 2..=y1 + 2 {
             let id = t(13, x, y);
             if set.contains(&id) {
                 continue;
@@ -175,13 +185,21 @@ fn predicted_candidates_are_preloaded_with_their_drapes() {
 }
 
 /// The present need's loads before the preloads no pose asks for: while a
-/// drawn tile's load is in flight or waits to start, the reachable floor's
-/// candidates start nothing — no mesh, no drape — whatever slots and room
-/// are free. No load completes here, so the drawn tiles' stay in flight.
+/// drawn tile's load waits to start, the reachable floor's candidates start
+/// nothing — no mesh, no drape — whatever slots and room are free. No load
+/// completes here, so the drawn tiles' stay in flight.
+///
+/// The view draws more tiles than the mesh class has slots, so a drawn
+/// mesh is refused its start every step and the gate stays shut. The
+/// drapes are the class the gate must be read on: the drawn tiles' hold a
+/// fraction of their own quota, so the floor's are refused on the gate and
+/// on nothing else. A 2 × 2 view instead proves nothing here — its loads
+/// all start, the gate never shuts, and the floor's drapes stop only where
+/// the drape quota is small enough for the chain's preloads to fill it.
 #[test]
 fn the_reachable_floor_waits_for_the_present_needs_loads() {
     let mut r = Rig::interactive();
-    let drawn = drawn_around(4_100, 2_900);
+    let drawn = drawn_block(4_100, 2_900, 5);
     let reachable = PoseUse {
         kind: UseKind::Reachable,
         p: u16::try_from(CERTAIN).unwrap_or(u16::MAX),
@@ -193,11 +211,24 @@ fn the_reachable_floor_waits_for_the_present_needs_loads() {
         let d = r.step(&need);
         started.extend(d.start.iter().map(|s| s.resource));
     }
+    let drawn_meshes = drawn
+        .iter()
+        .filter(|d| started.contains(&ResourceId::Mesh(**d)))
+        .count();
     assert!(
-        drawn
-            .iter()
-            .all(|d| started.contains(&ResourceId::Mesh(*d))),
-        "the fixture is wrong: a drawn mesh was not started"
+        drawn_meshes > 0 && drawn_meshes < drawn.len(),
+        "the fixture is wrong: {drawn_meshes} of {} drawn meshes started, so none waits to start",
+        drawn.len()
+    );
+    let drawn_drapes = drawn
+        .iter()
+        .filter(|d| started.contains(&dr(**d, 13)))
+        .count();
+    assert!(
+        drawn_drapes == drawn.len(),
+        "the fixture is wrong: the drape class has no free slot left for the floor \
+         ({drawn_drapes} of {} drawn drapes started)",
+        drawn.len()
     );
     let early: Vec<ResourceId> = started
         .iter()
