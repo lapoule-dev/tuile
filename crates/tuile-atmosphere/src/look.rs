@@ -270,31 +270,13 @@ mod tests {
     use super::*;
 
     /// The roll-off at a knee of one half, each channel cut at one, against
-    /// a table generated once from it. Its other copy is
-    /// `film::tests::the_roll_off_is_the_renderers` in tuile-radiometry,
-    /// which holds its film model to the same numbers without depending on
-    /// this crate — the two change together.
+    /// the table tuile-radiometry's film model is held to as well
+    /// (`film::tests::the_roll_off_is_the_renderers`), without either crate
+    /// depending on the other.
     #[test]
     fn the_roll_off_meets_its_reference_table() {
-        let table: [([f64; 3], [f64; 3]); 5] = [
-            ([0.1, 0.2, 0.05], [0.1, 0.2, 0.05]),
-            (
-                [0.6, 0.5, 0.4],
-                [0.5999956941644066, 0.49999641180367216, 0.39999712944293775],
-            ),
-            (
-                [3.0, 0.8, 0.1],
-                [1.0, 0.6219479883003514, 0.07774349853754392],
-            ),
-            (
-                [1.2, 1.0, 0.6],
-                [1.0, 0.8744796683928173, 0.5246878010356903],
-            ),
-            (
-                [9e3, 2e3, 1e2],
-                [1.0, 0.5968332017945857, 0.029841660089729286],
-            ),
-        ];
+        let table: [([f64; 3], [f64; 3]); 5] =
+            include!("../../tuile-radiometry/tests/shared/roll_off.in");
         for (c, want) in table {
             let got = roll_off(c, 0.5).map(|v| v.clamp(0.0, 1.0));
             for k in 0..3 {

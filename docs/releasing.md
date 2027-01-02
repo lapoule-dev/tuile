@@ -222,7 +222,7 @@ intentional: cargo strips it from the package.
 topological order of the dependency graph:
 
 ```text
-tuile-b3dm, tuile-overlay, tuile-geoid, tuile-text
+tuile-b3dm, tuile-overlay, tuile-radiometry, tuile-geoid, tuile-text
 tuile-core, tuile-extension
 tuile-atmosphere, tuile-bing, tuile-terrain, tuile-metrics,
   tuile-camera, tuile-tile-server, tuile-storage-foyer, tuile-catalogue
@@ -249,7 +249,7 @@ crates.io refuses a dependency it cannot fetch from itself, and ignores
 | `draco-core` (`[patch.crates-io]`) | fork of `Filyus/draco-rust` at `7ca2971` (branch `tuile`, on the `draco-core-v2.6.0` tag: `PointAttribute::take_packed_bytes`, `try_read_f32s`, short reads kept as `ErrorKind::Buffer`) | `tuile-pnts` and all that use it (`tuile-core`, so every crate but a few): published, it would build against upstream 2.6.0, which has no `take_packed_bytes`, and fail | the three commits released upstream (offered from the fork), then pin that release exactly and drop the patch; or publish the fork under another name |
 
 Publishable today, with no blocker: `tuile-b3dm`, `tuile-overlay`,
-`tuile-extension`. Until the rest is cleared, `cargo publish --workspace`
+`tuile-extension`, `tuile-radiometry`. Until the rest is cleared, `cargo publish --workspace`
 fails while packaging — before any upload — so turning on `CRATES_IO_PUBLISH`
 early publishes nothing.
 

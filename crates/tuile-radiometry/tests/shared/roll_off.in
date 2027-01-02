@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) lapoule.dev
+
+// The roll-off of highlights at a knee of one half, each channel cut at one:
+// linear colour in, colour shown. Generated once from the renderer's function.
+//
+// Included by both tests that hold an implementation to it —
+// `tuile_atmosphere::look::roll_off` and tuile-radiometry's film model — so
+// neither can be changed alone: a new table for one is a new table for the
+// other.
+[
+    ([0.1, 0.2, 0.05], [0.1, 0.2, 0.05]),
+    (
+        [0.6, 0.5, 0.4],
+        [0.5999956941644066, 0.49999641180367216, 0.39999712944293775],
+    ),
+    (
+        [3.0, 0.8, 0.1],
+        [1.0, 0.6219479883003514, 0.07774349853754392],
+    ),
+    (
+        [1.2, 1.0, 0.6],
+        [1.0, 0.8744796683928173, 0.5246878010356903],
+    ),
+    (
+        [9e3, 2e3, 1e2],
+        [1.0, 0.5968332017945857, 0.029841660089729286],
+    ),
+]

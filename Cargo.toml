@@ -30,6 +30,7 @@ members = [
     "crates/tuile-module",
     "crates/tuile-planetary",
     "crates/tuile-pnts",
+    "crates/tuile-radiometry",
     "crates/tuile-raster",
     "crates/tuile-raster-bake",
     "crates/tuile-storage-foyer",

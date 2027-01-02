@@ -5209,11 +5209,33 @@ dependencies = [
  "glam 0.32.1",
  "glam 0.33.2",
  "matrixmultiply",
+ "nalgebra-macros",
  "num-complex",
  "num-rational",
  "num-traits",
  "simba",
  "typenum",
+]
+
+[[package]]
+name = "nalgebra-macros"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "973e7178a678cfd059ccec50887658d482ce16b0aa9da3888ddeab5cd5eb4889"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
+
+[[package]]
+name = "nalgebra-sparse"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8935b578b6a012f3667131452add895472f37c242d2844497daf7c49f6b8059"
+dependencies = [
+ "nalgebra",
+ "num-traits",
 ]
 
 [[package]]
@@ -8583,6 +8605,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuile-radiometry"
+version = "0.22.0"
+dependencies = [
+ "nalgebra",
+ "nalgebra-sparse",
+ "petgraph",
+]
+
+[[package]]
 name = "tuile-raster"
 version = "0.22.0"
 dependencies = [
@@ -8848,6 +8879,7 @@ dependencies = [
  "tuile-overlay",
  "tuile-planetary",
  "tuile-pnts",
+ "tuile-radiometry",
  "tuile-raster",
  "tuile-raster-bake",
  "tuile-scene",

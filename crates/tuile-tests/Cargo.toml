@@ -112,6 +112,7 @@ tuile-native-fetchers = { path = "../tuile-native-fetchers" }
 tuile-overlay = { path = "../tuile-overlay" }
 tuile-planetary = { path = "../tuile-planetary" }
 tuile-pnts = { path = "../tuile-pnts" }
+tuile-radiometry = { path = "../tuile-radiometry" }
 tuile-raster = { path = "../tuile-raster", features = ["test-support"] }
 tuile-raster-bake = { path = "../tuile-raster-bake", features = ["store"] }
 tuile-scene = { path = "../tuile-scene" }

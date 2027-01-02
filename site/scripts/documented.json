@@ -35,6 +35,7 @@
       "tuile-atmosphere",
       "tuile-sea",
       "tuile-overlay",
+      "tuile-radiometry",
       "tuile-wgpu"
     ],
     "Viewers": [
