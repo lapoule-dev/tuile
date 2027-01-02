@@ -103,3 +103,65 @@ export const stateOf = (prefix: string): Milestone => {
   }
   return found;
 };
+
+/** One thing the project built that no milestone asked for. */
+export interface Built {
+  /** Its name, as the document writes it. */
+  name: string;
+  /** What it is, in the document's words, with crate names and file paths cut. */
+  what: string;
+}
+
+/**
+ * What was built outside the milestones, read from the same document.
+ *
+ * This list drifted before it was derived: the document had ten entries and
+ * the page showed eight, having quietly lost GPU-compressed imagery. Deriving
+ * the table alone was half a fix — prose drifts exactly as a table does, and
+ * nothing notices.
+ *
+ * The document writes each entry for whoever works on it, so it names crates
+ * and design files. Those are cut here: a reader of this site has no use for
+ * `core::budget`, and the entry says the same thing without it.
+ */
+const BUILT = /^## Built outside the milestones\s*$/m;
+
+const builtHeading = doc.match(BUILT);
+if (!builtHeading) {
+  throw new Error('docs/03-roadmap.md has no "## Built outside the milestones" section');
+}
+
+const builtSection = doc
+  .slice(builtHeading.index! + builtHeading[0].length)
+  .split(/^## /m)[0];
+
+export const built: Built[] = builtSection
+  .split(/^- /m)
+  .slice(1)
+  .map((entry) => {
+    // The separator must not swallow the opening bracket of the crate list
+    // that often follows the name: "**The graphics budget** (`core::budget`):".
+    // Eating the "(" leaves the closing one behind and the entry reads
+    // "core::budget): one pure…".
+    const m = entry.match(/^\*\*(.+?)\*\*\s*([\s\S]*)$/);
+    const name = (m ? m[1] : entry.split('—')[0]).replace(/[`*]/g, '').trim();
+    let what = (m ? m[2] : entry).replace(/\s+/g, ' ').trim();
+    // Drop the parenthesised crate and file lists the document carries, and
+    // anything after the first sentence that only points at design documents.
+    what = what
+      .replace(/^\([^)]*\)\s*[:,]?\s*/, '')
+      .replace(/^[:,—-]\s*/, '')
+      .replace(/\([^)]*\.(md|rs|toml)[^)]*\)/g, '')
+      .replace(/\(`[^`]*`(?:,\s*`[^`]*`)*\)/g, '')
+      .replace(/\s*(Design and invariants|Design):[^.]*\.?\s*$/i, '')
+      .replace(/[`*]/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+([,.;])/g, '$1')
+      .trim();
+    return { name, what };
+  })
+  .filter((b) => b.name.length > 0);
+
+if (built.length === 0) {
+  throw new Error('docs/03-roadmap.md: "Built outside the milestones" lists nothing');
+}

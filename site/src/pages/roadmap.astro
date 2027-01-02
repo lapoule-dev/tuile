@@ -4,7 +4,7 @@
 
 import Base from '../layouts/Base.astro';
 import { version } from '../lib/version';
-import { asOf, milestones, stateOf } from '../lib/roadmap';
+import { asOf, built, milestones, stateOf } from '../lib/roadmap';
 
 
 ---
@@ -157,15 +157,15 @@ import { asOf, milestones, stateOf } from '../lib/roadmap';
 
   <h2>Built outside the milestones</h2>
 
+  <p class="note">
+    Read from the same document. The page used to keep its own copy of this
+    list, and had already lost an entry from it.
+  </p>
+
   <ul>
-    <li><strong><a href="/scenes">The scene document</a></strong> — time, camera, sky, air, look and layers in YAML or JSON, with camera modules in sandboxed WebAssembly and host extensions.</li>
-    <li><strong>The graphics budget</strong> — one pure, deterministic decision per step for viewers and films alike.</li>
-    <li><strong>Viewers</strong> — one application on desktop, iOS, Android, the web and a terminal.</li>
-    <li><strong>Embedding</strong> — a viewer generic over its sources, a host that places the camera, a renderer that draws into a frame it does not own.</li>
-    <li><strong>Films</strong> — record or write a scene, bake once, render often, resume; stereo and spatial video; imagery harmonised to one light.</li>
-    <li><strong>Sky and sea</strong> — sun, moon, stars, a physical air, a procedural sea, a camera with a lens.</li>
-    <li><strong>Map sources</strong> — a catalogue as data, surveyed relief, geoid heights, GeoTIFF baking.</li>
-    <li><strong>Stores and instruments</strong> — source tiles kept once, a flight bench, session recording, telemetry.</li>
+    {built.map((b) => (
+      <li><strong>{b.name}</strong> — {b.what}</li>
+    ))}
   </ul>
 
   <h2>Next</h2>
