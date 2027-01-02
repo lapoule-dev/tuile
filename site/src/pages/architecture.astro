@@ -55,22 +55,24 @@ Budget::decide ── pure and deterministic: what to load, deliver, draw and
 
 const rules = `tuile-budget    → small utility crates only       (pure, deterministic, zero I/O)
 tuile-ground    → thiserror, glam (f64), libm     (pure, deterministic, zero I/O)
-tuile-b3dm      → serde_json, thiserror           (pure codec, zero I/O)
-tuile-core      → tuile-budget, tuile-b3dm, tuile-pnts, tuile-spz, tuile-overlay,
-                  serde, glam (f64), gltf, image, texcomp, async traits — and NO runtime (tokio only behind the
+tuile-b3dm      → tuile-core, serde_json, thiserror (a codec, zero I/O)
+tuile-gltf      → tuile-core, gltf, glam (f64)     (a codec, zero I/O)
+tuile-core      → tuile-budget, tuile-overlay,
+                  serde, glam (f64), image, texcomp, async traits — and NO content format (they register
+                  through the ContentCodec trait) and NO runtime (tokio only behind the
                   optional native feature "rt-tokio")
 tuile-terrain, tuile-planetary, tuile-camera, tuile-atmosphere
                 → tuile-core                      (render-agnostic, wasm-clean)
 tuile-scene     → the core's types, no renderer, no runtime, no I/O
 tuile-wgpu      → tuile-core, wgpu, texcomp
 
-forbidden in tuile-core: any renderer, any HTTP framework, an unconditional
-async runtime, std::fs on production paths (tests excepted)`;
+forbidden in tuile-core: any content format, any renderer, any HTTP framework,
+an unconditional async runtime, std::fs on production paths (tests excepted)`;
 
 // Which heading each crate belongs under. Names and descriptions come from the
 // manifests; a crate named nowhere here is listed under the last heading.
 const groups: [string, string[]][] = [
-  ['The standard and the globe', ['tuile-core', 'tuile-budget', 'tuile-ground', 'tuile-b3dm', 'tuile-pnts', 'tuile-spz', 'tuile-terrain', 'tuile-simplify', 'tuile-planetary', 'tuile-camera', 'tuile-atmosphere', 'tuile-sea', 'tuile-text', 'tuile-overlay']],
+  ['The standard and the globe', ['tuile-core', 'tuile-budget', 'tuile-ground', 'tuile-b3dm', 'tuile-gltf', 'tuile-pnts', 'tuile-spz', 'tuile-terrain', 'tuile-simplify', 'tuile-planetary', 'tuile-camera', 'tuile-atmosphere', 'tuile-sea', 'tuile-text', 'tuile-overlay']],
   ['The scene document', ['tuile-scene', 'tuile-scene-web', 'tuile-scene-python', 'tuile-module', 'tuile-extension']],
   ['Rendering and applications', ['tuile-wgpu', 'tuile-bevy']],
   ['Map sources, transport and storage', ['tuile-catalogue', 'tuile-catalogue-sources', 'tuile-datasets', 'tuile-server', 'tuile-native-fetchers', 'tuile-web', 'tuile-storage-foyer', 'tuile-tile-server', 'tuile-raster', 'tuile-raster-bake', 'tuile-geoid', 'tuile-radiometry']],

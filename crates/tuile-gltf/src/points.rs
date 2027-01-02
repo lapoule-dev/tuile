@@ -9,7 +9,7 @@
 //! Every position is composed in f64 — the tile's transform, the node's
 //! matrices, a quantized volume's offset — and only then rebased onto the
 //! tile's origin and cast to f32
-//! ([`Placement`](tuile_core::points::Placement)). Never a raw ECEF
+//! ([`tuile_core::points::Placement`]). Never a raw ECEF
 //! coordinate in an f32.
 
 use std::sync::Arc;
