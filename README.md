@@ -34,16 +34,14 @@ repository, [`lapoule-dev/tuile-viewer`](https://github.com/lapoule-dev/tuile-vi
 | **Browser** | The same application compiled to wasm: WebGPU, or WebGL2 where there is none, with the geometry server in a Web Worker. It ships as an ES module package. |
 | **Terminal** | The viewer drawn off screen and sent to the terminal as pixels or half-block cells (`tuile-terminal`). |
 | **A host's renderer** | The globe drawn on the device, queue and targets of a game engine, sharing its depth (`tuile-bevy`). A host's own geometry (`tuile-overlay`) and its own GPU pass (`tuile-extension`) are drawn in the same scene. |
-| **Film** | A camera path or a scene document is baked once into packs, rendered in parts in parallel, resumed where it stopped, and joined into an mp4, all in Rust (`tuile-film-produce`). H.264 or AV1; for a headset, two eyes as side-by-side stereo or MV-HEVC spatial video. |
+| **Film** | A camera path or a scene document is baked once into packs, rendered in parts in parallel, resumed where it stopped, and joined into an mp4, all in Rust (`tuile-film-produce`, in [`tuile-film`](https://github.com/lapoule-dev/tuile-film)). H.264 or AV1; for a headset, two eyes as side-by-side stereo or MV-HEVC spatial video. |
 | **OpenUSD** | A recorded camera path written as a `.usda` stage, and a Hydra 2.0 plugin that draws the globe in a Hydra renderer, in [tuile-openusd](https://github.com/lapoule-dev/tuile-openusd). |
-| **Serving** | A tile store of PMTiles archives on object storage (`tuile-tile-server`), and a read-only HTTP API over packs, camera tapes and tiles, cut into cacheable fixed-size blocks (`tuile-repository`, `tuile-pack-api`). |
+| **Serving** | A tile store of PMTiles archives on object storage (`tuile-tile-server`), and a read-only HTTP API over packs, camera tapes and tiles, cut into cacheable fixed-size blocks (`tuile-repository`, `tuile-pack-api`, in [`tuile-film`](https://github.com/lapoule-dev/tuile-film)). |
 
 Not there yet:
 
 - The WebSocket binding of the geometry stream (glb on the wire) is designed
   in the core's protocol but not implemented.
-- The film's bake and render build for wasm, but no page renders a film end to
-  end yet ([`film-in-a-page.md`](docs/explorations/film-in-a-page.md)).
 - A headset gets films, not live rendering.
 
 ### One scene document for every mode
@@ -59,7 +57,7 @@ model is also built for JavaScript (`crates/tuile-scene/web`) and Python
 - The viewer opens a scene with `--scene <file>`
   ([`valley.yaml`](https://github.com/lapoule-dev/tuile-viewer/blob/main/crates/tuile-viewer/scenes/valley.yaml) is an example). What
   it cannot draw yet is refused, never dropped in silence.
-- `tuile-film-produce walk.yaml` makes the film a scene describes.
+- `tuile-film-produce walk.yaml`, from `tuile-film`, makes the film a scene describes.
 - A camera can be an author's module: WebAssembly with no imports, sandboxed,
   metered and deterministic (`tuile-module`). The native viewer, the web
   viewer's `scene` option, a page's film and `tuile-film-produce` find its
@@ -129,17 +127,8 @@ In a browser, `scripts/try-viewer.sh web` in a checkout of
 `http://localhost:8091/`. It needs `wasm-bindgen-cli` at the version in that
 repository's `Cargo.lock`.
 
-To make a film from a recorded session or a scene file:
-
-```bash
-cargo run --release -p tuile-film-native --bin tuile-film-produce -- flight.mcap
-```
-
-The run store, the tile store and the sources' credentials are read from the
-environment. They are listed at the head of
-[`produce_command.rs`](crates/tuile-film-native/src/produce_command.rs).
-To run films as one-off cloud GPU jobs, see
-[`docs/22-film-jobs.md`](docs/22-film-jobs.md).
+To make a film from a recorded session or a scene file, and to run films as
+jobs, see [`tuile-film`](https://github.com/lapoule-dev/tuile-film).
 
 The viewer is a library. A program with its own tile service reuses the whole
 application by implementing one trait, `ViewerHost`; see
@@ -154,9 +143,9 @@ application by implementing one trait, `ViewerHost`; see
 | **Scene** | `tuile-scene` (the scene document) · `tuile-scene-web`, `tuile-scene-python` (its model for JavaScript and Python) · `tuile-module` (an author's WebAssembly module) · `tuile-extension` (a host's geometry and pass) · `tuile-overlay` (geometry a host hands a renderer) |
 | **Rendering** | `tuile-wgpu` (the reference backend, native and wasm) · `tuile-bevy` (inside a game engine's application) |
 | **Viewers** | `tuile-viewer` (the application, as a library) · `tuile-web` (browser transport: `fetch`, and the stream over `postMessage`) · `tuile-terminal` · `tuile-viewer-bundle` (macOS and phone packaging) · `tuile-telemetry` (performance numbers to a collector the host chooses) |
-| **Films** | `tuile-tape` (record a camera path or a session in MCAP, fly it again exactly) · `tuile-record` (a recorded session to mp4 and Parquet) · `tuile-bake` (a frame range into a pack; its core builds for wasm) · `tuile-pack` (the pack: FlatBuffers table, LZ4 payloads) · `tuile-film` (a baked film read frame by frame, no GPU, no I/O) · `tuile-film-gpu` (drawn on wgpu) · `tuile-film-render` (frames to a sink; builds for wasm) · `tuile-film-native` (the film commands, native encoders) · `tuile-film-web` (a film's artifacts in a browser's private file system, encoded by WebCodecs) · `tuile-durable`, `tuile-film-durable` (resumable production) · `tuile-farm` (object storage, parts, assembly) · `tuile-mp4` (the muxer) |
+| **Films** | `tuile-tape` (record a camera path or a session in MCAP, fly it again exactly). The film's own crates (bake, packs, renderers, engine, farm, stores) are in [`tuile-film`](https://github.com/lapoule-dev/tuile-film) |
 | **Sources** | `tuile-catalogue` · `tuile-geoid` · `tuile-raster`, `tuile-raster-bake` (GeoTIFF into the tile store) · `tuile-native-fetchers` (pooled HTTP client with a browser-style cache) · `tuile-storage-foyer` (memory-over-disk content store) · connectors `tuile-cesium-ion`, `tuile-bing` |
-| **Storage and serving** | `tuile-tile-server` (PMTiles archives per zone and per layer, compacted in stream) · `tuile-repository` (the API as a function from request to reply) · `tuile-pack-api` (that API served by a native process) · `tuile-datasets`, `tuile-server` (a dataset catalogue: its logic with no I/O, and its storage on files and buckets) · `tuile-metrics` (the core's counters on a metrics endpoint) |
+| **Storage and serving** | `tuile-tile-server` (PMTiles archives per zone and per layer, compacted in stream) · `tuile-datasets`, `tuile-server` (a dataset catalogue: its logic with no I/O, and its storage on files and buckets) · `tuile-metrics` (the core's counters on a metrics endpoint) |
 | **Benches and calibration** | `tuile-budget-sim` · the flight bench, in [tuile-bench](https://github.com/lapoule-dev/tuile-bench) |
 
 The tools that produce or validate data the engine consumes (the star table,
@@ -166,8 +155,7 @@ the air's calibration, the camera forecast's bench) are in
 `examples/` holds hosts and probes (`wgpu-viewer`, `web-viewer`,
 `bevy-viewer`, `heightfield-serve`, `catalog-proxy`, `orbit-probe`,
 `warm-cache`, and more). `packages/` holds the web package, `integrations/` the
-Hydra plugin and the images that run films and bakes, and `site/` the
-project's site.
+images the checks run in, and `site/` the project's site.
 
 ## Documentation
 
@@ -178,7 +166,7 @@ project's site.
 | [`02-3d-tiles-primer.md`](docs/02-3d-tiles-primer.md) | The standard: what is implemented and how |
 | [`03-roadmap.md`](docs/03-roadmap.md) | Milestones and acceptance criteria |
 | `10`–`17` | One per crate or façade: [core](docs/10-crate-core.md), [wgpu](docs/11-crate-wgpu.md), [server](docs/12-crate-server.md), [OpenUSD](https://github.com/lapoule-dev/tuile-openusd), [embedding the viewer](docs/16-embedding-the-viewer.md) |
-| `18`, `19`, `21`–`23` | [Colour harmonisation](docs/18-color-harmonization.md), [sky and atmosphere](docs/19-sky-atmosphere.md), [sun and Moon](docs/21-sky-sun-moon.md), [film jobs](docs/22-film-jobs.md), [flight bench](docs/23-flight-bench.md) |
+| `18`, `19`, `21`–`23` | [Colour harmonisation](docs/18-color-harmonization.md), [sky and atmosphere](docs/19-sky-atmosphere.md), [sun and Moon](docs/21-sky-sun-moon.md), [film jobs](https://github.com/lapoule-dev/tuile-film/blob/main/docs/22-film-jobs.md), [flight bench](docs/23-flight-bench.md) |
 | [`20-conventions.md`](docs/20-conventions.md) | Style, tests, CI, licences, commits |
 | [`releasing.md`](docs/releasing.md) | How a release is cut |
 | [`try-tuile.md`](docs/try-tuile.md) | Download the viewer, give it your token, fly |

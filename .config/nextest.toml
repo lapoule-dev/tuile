@@ -23,9 +23,6 @@ filter = '''
     | (binary_id(tuile-tests::integration) & test(/^tuile_planetary::integration::selection_covers_the_ground::/))
     | (binary_id(tuile-tests::integration) & test(/^tuile_budget::budget_properties::/))
     | (binary_id(tuile-tests::integration) & test(/^tuile_budget::budget_sim::/))
-    | (binary_id(tuile-tests::integration) & test(/^tuile_bake::integration::ground_memory::/))
-    | (binary_id(tuile-tests::integration) & test(/^tuile_film_gpu::integration::atmosphere::/))
-    | (binary_id(tuile-tests::integration) & test(/^tuile_film_gpu::integration::headless::/))
 '''
 priority = 100
 

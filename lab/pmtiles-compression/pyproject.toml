@@ -12,7 +12,7 @@
 #   python -I imagery.py WORK OUT.json IMAGERY/*.pmtiles  # needs jpegtran and basisu on PATH
 #   python -I summarize_imagery.py OUT.json --by-level
 #   python -I container.py OUT.json [--gzip-tiles] FILE...  # whole-file and seekable framings
-#   flatc --python -o GEN crates/tuile-pack/schema/tuile_pack.fbs
+#   flatc --python -o GEN crates/tuile-pack/schema/tuile_pack.fbs  (in lapoule-dev/tuile-film)
 #   python -I pack_blocks.py GEN OUT.json PACK.tuilepack...   # per-block pack codecs
 
 [project]

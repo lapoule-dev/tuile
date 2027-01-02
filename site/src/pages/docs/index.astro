@@ -22,7 +22,6 @@ const groups: [string, string[]][] = [
   ...Object.entries(documented.libraries).map(
     ([title, crates]) => [title, crates.map(name)] as [string, string[]],
   ),
-  ['Programs', documented.programs.map(([, bin]) => name(bin))],
 ];
 
 const known = groups.flatMap(([, crates]) => crates);
@@ -76,16 +75,16 @@ const sections = [
   ))}
 
   <p>
-    Crate names are the rustdoc form, with underscores; the last group documents programs
-    rather than libraries. Rustdoc's own crate switcher, in the sidebar of any page above,
-    lists the same crates, and its search box covers all of them at once.
+    Crate names are the rustdoc form, with underscores. Rustdoc's own crate switcher, in
+    the sidebar of any page above, lists the same crates, and its search box covers all of
+    them at once.
   </p>
 
   <p>
     This is a selection, not the whole workspace. The crates that record and replay camera
-    paths and the ones that drive a render farm, with their command-line tools, are held
-    back for a later publication; where a documented API mentions one of their types, the
-    name appears without a link.
+    paths are held back for a later publication; where a documented API mentions one of
+    their types, the name appears without a link. Films are made in
+    <a href="https://github.com/lapoule-dev/tuile-film">tuile-film</a>.
   </p>
 
   <h2>Where to start reading</h2>

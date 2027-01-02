@@ -29,9 +29,8 @@ workspace = true
 # archive name theirs that way).
 #
 # Not here, a binary of their own: a test with its own `#[global_allocator]`
-# (tuile-bake `bake_memory`, `bake_memory_sites`); tests that run the crate's executables
-# (`CARGO_BIN_EXE_*`: tuile-farm); tuile-film-native's, whose
-# binaries need the platform's video API; `required-features` targets the CI
+# tests that run the crate's executables
+# (`CARGO_BIN_EXE_*`); `required-features` targets the CI
 # builds apart (tuile-scene `types`, tuile-scene-python `stubs`).
 #
 # The dependencies are the union of the crates' own dev-dependencies and of
@@ -98,7 +97,6 @@ tower = { version = "^0.5", features = ["util"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 tuile-atmosphere = { path = "../tuile-atmosphere", features = ["wgpu"] }
-tuile-bake = { path = "../tuile-bake" }
 tuile-bevy = { path = "../tuile-bevy" }
 tuile-budget = { path = "../tuile-budget" }
 tuile-budget-sim = { path = "../tuile-budget-sim" }
@@ -106,26 +104,16 @@ tuile-camera = { path = "../tuile-camera" }
 tuile-catalogue = { path = "../tuile-catalogue" }
 tuile-cesium-ion = { path = "../tuile-cesium-ion", features = ["reqwest"] }
 tuile-core = { path = "../tuile-core", features = ["http", "rt-tokio"] }
-tuile-durable = { path = "../tuile-durable" }
 tuile-extension = { path = "../tuile-extension", features = ["check", "wgpu"] }
-tuile-farm = { path = "../tuile-farm" }
-tuile-film = { path = "../tuile-film" }
-tuile-film-gpu = { path = "../tuile-film-gpu" }
-tuile-film-native = { path = "../tuile-film-native" }
 tuile-geoid = { path = "../tuile-geoid" }
 tuile-ground = { path = "../tuile-ground" }
 tuile-module = { path = "../tuile-module" }
-tuile-mp4 = { path = "../tuile-mp4" }
 tuile-native-fetchers = { path = "../tuile-native-fetchers" }
 tuile-overlay = { path = "../tuile-overlay" }
-tuile-pack = { path = "../tuile-pack" }
 tuile-planetary = { path = "../tuile-planetary" }
 tuile-pnts = { path = "../tuile-pnts" }
-tuile-radiometry = { path = "../tuile-radiometry" }
 tuile-raster = { path = "../tuile-raster", features = ["test-support"] }
 tuile-raster-bake = { path = "../tuile-raster-bake", features = ["store"] }
-tuile-record = { path = "../tuile-record" }
-tuile-repository = { path = "../tuile-repository" }
 tuile-scene = { path = "../tuile-scene" }
 tuile-sea = { path = "../tuile-sea", features = ["wgpu"] }
 tuile-tape = { path = "../tuile-tape" }

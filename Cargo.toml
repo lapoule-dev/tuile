@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/tuile-atmosphere",
-    "crates/tuile-bake",
     "crates/tuile-b3dm",
     "crates/tuile-bevy",
     "crates/tuile-bing",
@@ -12,18 +11,7 @@ members = [
     "crates/tuile-ground",
     "crates/tuile-cesium-ion",
     "crates/tuile-extension",
-    "crates/tuile-farm",
-    "crates/tuile-durable",
-    "crates/tuile-film",
     "crates/tuile-overlay",
-    "crates/tuile-film-gpu",
-    "crates/tuile-film-native",
-    "crates/tuile-film-durable",
-    "crates/tuile-film-render",
-    "crates/tuile-film-web",
-    "crates/tuile-mp4",
-    "crates/tuile-pack-api",
-    "crates/tuile-repository",
     "crates/tuile-scene",
     "crates/tuile-scene/python",
     "crates/tuile-scene/web",
@@ -37,16 +25,13 @@ members = [
     "crates/tuile-datasets",
     "crates/tuile-geoid",
     "crates/tuile-native-fetchers",
-    "crates/tuile-pack",
     "crates/tuile-core",
     "crates/tuile-metrics",
     "crates/tuile-module",
     "crates/tuile-planetary",
     "crates/tuile-pnts",
-    "crates/tuile-radiometry",
     "crates/tuile-raster",
     "crates/tuile-raster-bake",
-    "crates/tuile-record",
     "crates/tuile-storage-foyer",
     "crates/tuile-tape",
     "crates/tuile-telemetry",
@@ -306,12 +291,6 @@ pyroscope = { git = "https://github.com/lapoule-dev/pyroscope-rs.git", rev = "19
 # on the CPU: unoptimised, a test or a debug film waits half a minute for
 # each atmosphere it makes. Its arithmetic is the same at any level.
 [profile.dev.package.tuile-atmosphere]
-opt-level = 3
-
-# A ground's heights are checked against reading every triangle of every
-# tile, tens of thousands of times: unoptimised, that test alone takes four
-# minutes, optimised a few seconds. Its arithmetic is the same at any level.
-[profile.dev.package.tuile-film]
 opt-level = 3
 
 # The budget decides every frame of every test that draws the globe, and its

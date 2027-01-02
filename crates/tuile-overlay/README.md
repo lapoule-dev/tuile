@@ -79,5 +79,5 @@ None. Wasm-clean.
 
 ## Documentation
 
-- [`docs/22-film-jobs.md`](https://github.com/lapoule-dev/tuile/blob/main/docs/22-film-jobs.md)
+- [`docs/22-film-jobs.md`](https://github.com/lapoule-dev/tuile-film/blob/main/docs/22-film-jobs.md)
 - [`docs/16-embedding-the-viewer.md`](https://github.com/lapoule-dev/tuile/blob/main/docs/16-embedding-the-viewer.md)
