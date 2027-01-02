@@ -86,3 +86,11 @@ test = false
 name = "budget_imagery"
 path = "tests/budget_imagery.rs"
 test = false
+
+# Its own binary, and one test in it: the geometry loop's metrics are one
+# instance per process, and any other session in the same binary would add to
+# them while this one is counting (the file's header says so).
+[[test]]
+name = "loop_instruments"
+path = "tests/loop_instruments.rs"
+test = false

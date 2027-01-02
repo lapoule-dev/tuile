@@ -16,9 +16,6 @@ tuile/
 │   ├── tuile-contracts/       # what a tile source is: fetch, store, imagery and terrain traits; no other tuile crate
 │   ├── tuile-budget/          # the graphics budget: pure, deterministic decide(); at the bottom of the graph
 │   ├── tuile-ground/          # the authoritative ground: pluggable frame, tiles, edits, water, batched queries
-│   ├── tuile-b3dm/            # the b3dm container: parse + encode, zero I/O
-│   ├── tuile-pnts/            # the pnts point-cloud tile: parse, decompression, zero I/O
-│   ├── tuile-spz/             # SPZ compressed gaussian splat clouds, read into plain numbers
 │   ├── tuile-terrain/         # quantized-mesh decode/encode, geographic tiling, heightfields, terrain over HTTP
 │   ├── tuile-simplify/        # a grid of heights as a triangulated irregular network, to a stated error
 │   ├── tuile-planetary/       # terrain × imagery as one TileTree + TileLoader
@@ -79,13 +76,13 @@ tuile/
 │   └── web-viewer/ web-viewer-vite/                          # pages importing the web package
 ├── packages/tuile-viewer/     # the ES module a page imports: the viewer in wasm, its geometry server in a worker
 ├── integrations/              # non-Rust: hydra/ (C++ plugin), blender/, bake/, bench/, docker/, film/ (images and job scripts)
-├── fixtures/                  # test assets shared across crates (a submodule among them)
+├── fixtures/                  # test assets shared across crates
 ├── scripts/                   # try-viewer.sh, fetch-samples.sh, CI helpers
 ├── site/                      # the project site (Astro) and the API reference
 └── references/                # local clones of the reference implementations — GITIGNORED, never committed
 ```
 
-The sources are outside the workspace, in **`tuile-sources`** (`github.com/lapoule-dev/tuile-sources`): the connectors (`tuile-cesium-ion`, `tuile-bing`), `tuile-catalogue-sources`, the raster reader and bake (`tuile-raster`, `tuile-raster-bake`), the tile store (`tuile-tile-server`) and the programs that open them (`catalog-proxy`, `globe-bulk`, `orbit-probe`, `warm-cache`). It depends on this workspace and never the reverse (`crates/tuile-tests/tests/dependency_rules.rs`). What a source depends on to be a source is `tuile-contracts`, which depends on no crate of this workspace; the engine depends on it too and re-exports it under its own paths. The sources that fetch and nothing more (`tuile-bing`, `tuile-cesium-ion`, `tuile-tile-server`) compile no engine; those that mesh or drape (`tuile-catalogue-sources`, `tuile-raster-bake`, and `tuile-relief`, the readers of elevation pictures and survey grids) build on `tuile-terrain`. Where another document names one of them, that is where it is.
+The sources are outside the workspace, in **`tuile-sources`** (`github.com/lapoule-dev/tuile-sources`): the connectors (`tuile-cesium-ion`, `tuile-bing`), `tuile-catalogue-sources`, the raster reader and bake (`tuile-raster`, `tuile-raster-bake`), the tile store (`tuile-tile-server`), the content codecs (`tuile-gltf`, `tuile-b3dm`, `tuile-pnts`, `tuile-spz`) and the programs that open them (`catalog-proxy`, `globe-bulk`, `orbit-probe`, `warm-cache`). It depends on this workspace and never the reverse (`crates/tuile-tests/tests/dependency_rules.rs`). What a source depends on to be a source is `tuile-contracts`, which depends on no crate of this workspace; the engine depends on it too and re-exports it under its own paths. The sources that fetch and nothing more (`tuile-bing`, `tuile-cesium-ion`, `tuile-tile-server`) compile no engine; those that mesh or drape (`tuile-catalogue-sources`, `tuile-raster-bake`, and `tuile-relief`, the readers of elevation pictures and survey grids) build on `tuile-terrain`. Where another document names one of them, that is where it is.
 
 A crate of our own outside the workspace: **`texcomp`** (`github.com/lapoule-dev/texcomp`, pinned by tag in `Cargo.toml`), the GPU compression kernels and the CPU encoders and transcoders behind imagery compression. Some dependencies are pinned forks under lapoule-dev (`gltf`, `draco-core`, `astro`, `pmtiles`, `pyroscope`), each with its reason in the root `Cargo.toml`; the git ones stand in the way of publication to a registry (`releasing.md`).
 
@@ -100,9 +97,6 @@ tuile-budget     → thiserror, backon, hashbrown, foldhash, smallvec (pure, det
                    no GPU, no runtime, no I/O, no other tuile crate; owns TileId)
 tuile-ground     → thiserror, glam (f64), libm (pure, deterministic: no other tuile crate, no GPU,
                    no runtime, no I/O; see docs/explorations/ground-contract.md)
-tuile-b3dm       → serde_json, thiserror (pure codec, zero I/O)
-tuile-pnts       → serde_json, thiserror, draco-core (pure codec, zero I/O)
-tuile-spz        → flate2, ruzstd, half, thiserror (pure codec, no runtime)
 tuile-simplify   → nothing
 tuile-overlay    → glam, bytemuck (data and arithmetic: no other tuile crate, no GPU, no I/O; the
                    ground a shape stands on is asked through its `DrawnGround` trait)
@@ -113,8 +107,8 @@ tuile-geoid      → egm96 (no default features), tiff, async-trait, bytes, url,
 tuile-contracts  → async-trait, bytes, url, image, libm, serde, serde_json, thiserror (no other tuile
                    crate; reqwest only behind the optional "http" feature)
 tuile-core       → tuile-contracts (re-exported), tuile-budget (re-exported as `budget`), tuile-overlay (its drawn surface is a
-                   `DrawnGround`), tuile-b3dm, tuile-pnts, tuile-spz, serde, glam (f64), half, libm,
-                   gltf, image, png, texcomp (no GPU feature), bytes, url, async-trait + futures
+                   `DrawnGround`), serde, glam (f64), half, libm,
+                   image, png, texcomp (no GPU feature), bytes, url, async-trait + futures
                    (async traits), thiserror, tracing — NO runtime; reqwest only behind the optional
                    "http" feature, tokio only behind the optional native feature "rt-tokio"
 tuile-terrain    → tuile-contracts, tuile-core, tuile-simplify (all I/O through TileFetcher)

@@ -30,7 +30,8 @@ None. Native and wasm builds use the same public API; transports live in `tuile-
 ### Offscreen snapshot of a 3D Tiles tileset
 
 ```text
-cargo run -p tuile-wgpu --example snapshot -- <tileset.json> <out.png> [size]
+# in tuile-sources, which holds the content codecs
+cargo run -p tuile-snapshot -- <tileset.json> <out.png> [size]
 ```
 
 Loads a tileset, runs the geometry server in-process until the tiles settle, renders one frame and writes a PNG. It is the way to *see* a local 3D Tiles tileset alone; the interactive viewer below draws a host's tilesets over its terrain-and-imagery globe (`--tileset`).

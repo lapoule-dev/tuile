@@ -9,29 +9,6 @@ Algorithmic inspiration from open-source Apache-2.0 implementations of the
 standard creates no attribution obligation; any literal porting, should it
 ever occur, will be recorded here.
 
-Third-party formats
--------------------
-
-crates/tuile-spz reads the SPZ compressed gaussian splat container, the
-format a glTF primitive carries under
-KHR_gaussian_splatting_compression_spz_2. The code is this project's own,
-written from the format's layout. Its quantisation constants — 16 and 10 for
-the scales, 0.15 for the direct colour term, 128 for the harmonics, 511 and
-1/sqrt(2) for a version 3 rotation, 127.5 for an earlier one — are facts
-about the format rather than expression, and were read from its reference
-implementation, which does not publish them in prose:
-
-  SPZ, Niantic Spatial, MIT licence.
-  https://github.com/nianticlabs/spz
-  Read 2026-12-31: src/cc/load-spz.cc and src/cc/splat-utils.h.
-  Read 2027-01-01: README.md, which publishes the version 4 layout — its
-  32-byte header, its table of contents and its per-attribute Zstd streams —
-  in prose, and src/cc/load-spz.cc again for the clauses the prose leaves to
-  the reader: that an empty stream is omitted, that the streams end where the
-  file does, and that a stream's uncompressed size is its attribute's width.
-
-No line of it is reproduced here.
-
 Third-party data
 ----------------
 
@@ -100,23 +77,3 @@ crates/tuile-text/fonts/Inter-Regular.ttf is Inter 4.1, Regular, unmodified:
 
 It is embedded in the binaries that draw text (the viewers' credits bar);
 the font is not sold by itself, as the licence requires.
-
-The five point-cloud tiles in crates/tuile-pnts/tests/fixtures/reference/
-are test data of the standard's reference web client, redistributed
-unchanged under the Apache License, Version 2.0 (LICENSE-APACHE):
-
-  Copyright the contributors of the project at
-  https://github.com/CesiumGS/cesium, as its LICENSE.md states.
-  Source: https://github.com/CesiumGS/cesium/tree/main/Specs/Data/Cesium3DTiles/PointCloud
-  Fetched 2026-12-20; the files and their SHA-256 are listed in that
-  directory's README.md.
-
-The glTF 2.1 test assets in fixtures/gltf-2-1 are a git submodule, pinned by
-commit, of a third-party repository. Nothing of it is redistributed here: the
-repository holds only a pointer to the upstream commit, and a checkout fetches
-it from its own origin under its own licence.
-
-  gltf-interactivity, MIT License, Copyright (c) 2026 rudybear.
-  Source: https://github.com/rudybear/gltf-interactivity
-  Pinned at commit 019cd691; the assets used are those under
-  fixtures/gltf-2.1/ and conformance/gltf21/.

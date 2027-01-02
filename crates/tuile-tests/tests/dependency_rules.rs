@@ -12,6 +12,10 @@
 //! dependency the other way round would be a cycle between the two
 //! repositories, and would put two engines in one graph.
 //!
+//! The engine **reads no content format** either. It states what a codec is
+//! (`tuile_core::content::ContentCodec`); the crates that implement it are
+//! part of the sources and live in the same repository as they do.
+//!
 //! This is the same kind of guard that has kept `tuile-core` free of wgpu and
 //! axum: a constraint a machine checks, not one a reader remembers.
 
@@ -29,6 +33,26 @@ const SOURCES: &[&str] = &[
     "tuile-raster-bake",
     "tuile-relief",
     "tuile-tile-server",
+];
+
+/// What reads one concrete encoding of tile content: the codecs of
+/// `tuile-sources`, and the third-party libraries they decode with. A host
+/// registers the codecs it wants; nothing of the engine is built with one.
+///
+/// **Adding a format is one line here.** Nothing in this repository can tell
+/// a misspelt name from an absent one: put the crate in a manifest and watch
+/// these rules fail before trusting a new line.
+const FORMATS: &[&str] = &[
+    // Binary glTF.
+    "gltf",
+    "tuile-gltf",
+    // The legacy (3D Tiles 1.0) containers.
+    "tuile-b3dm",
+    "tuile-pnts",
+    // The compressed gaussian-splat container, carried by a glTF extension.
+    "tuile-spz",
+    // The compressed-geometry decoder a glTF extension carries.
+    "draco-core",
 ];
 
 /// One manifest, parsed. What it says on failure names the file: this test
@@ -71,6 +95,17 @@ fn members(root: &Path) -> BTreeMap<String, String> {
     out
 }
 
+/// The crates a dependency table names, each by its package.
+fn names(table: &toml::Table) -> impl Iterator<Item = String> + '_ {
+    table.iter().map(|(key, value)| {
+        value
+            .get("package")
+            .and_then(toml::Value::as_str)
+            .unwrap_or(key)
+            .to_owned()
+    })
+}
+
 /// The crates a manifest depends on: normal and build dependencies, its dev
 /// dependencies too when `with_dev`, and the same under each `[target.…]`. A
 /// renamed dependency is named by its package, not by the key it is written
@@ -84,13 +119,7 @@ fn kinds(manifest: &toml::Table, with_dev: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut from_table = |value: Option<&toml::Value>| {
         if let Some(table) = value.and_then(toml::Value::as_table) {
-            out.extend(table.iter().map(|(key, value)| {
-                value
-                    .get("package")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or(key)
-                    .to_owned()
-            }));
+            out.extend(names(table));
         }
     };
     for kind in wanted {
@@ -119,31 +148,36 @@ fn declared(root: &Path, path: &str, with_dev: bool) -> Vec<String> {
     )
 }
 
-/// No crate of the engine depends on a crate that left it: not as a
-/// dependency, a build dependency or a dev-dependency. The root manifest's
-/// own table is read too, where a git dependency would be declared.
-#[test]
-fn no_crate_of_the_engine_depends_on_a_source() {
-    let root = workspace_root();
+/// Every manifest line of the engine that names one of `banned`: the root
+/// manifest's shared table, where a git dependency would be declared, and
+/// every member's dependencies, dev-dependencies and build dependencies.
+fn manifest_faults(root: &Path, banned: &[&str]) -> Vec<String> {
     let mut faults = Vec::new();
     let workspace = read_manifest(&root.join("Cargo.toml"));
     if let Some(shared) = workspace["workspace"]["dependencies"].as_table() {
         faults.extend(
-            shared
-                .keys()
-                .filter(|name| SOURCES.contains(&name.as_str()))
+            names(shared)
+                .filter(|name| banned.contains(&name.as_str()))
                 .map(|name| format!("[workspace.dependencies] → {name}")),
         );
     }
-    for (name, path) in members(&root) {
+    for (name, path) in members(root) {
         let manifest = read_manifest(&root.join(&path).join("Cargo.toml"));
         faults.extend(
             kinds(&manifest, true)
                 .iter()
-                .filter(|dependency| SOURCES.contains(&dependency.as_str()))
+                .filter(|dependency| banned.contains(&dependency.as_str()))
                 .map(|dependency| format!("{name} → {dependency}")),
         );
     }
+    faults
+}
+
+/// No crate of the engine depends on a crate that left it: not as a
+/// dependency, a build dependency or a dev-dependency.
+#[test]
+fn no_crate_of_the_engine_depends_on_a_source() {
+    let faults = manifest_faults(&workspace_root(), SOURCES);
     assert!(
         faults.is_empty(),
         "the engine depends on a source:\n  {}\n\n\
@@ -163,25 +197,57 @@ fn the_sources_are_not_members() {
     }
 }
 
-/// The content formats: a crate or a third-party library that reads one
-/// concrete encoding of tile content.
+/// **No crate of the engine depends on a content format**, its tests and
+/// examples included: an engine whose tests need a codec is one that cannot
+/// be tested without it.
 ///
-/// **Adding a format is one line here**, and the line is what keeps the core
-/// out of it. These are not connectors — they speak a published standard, not
-/// one service's protocol — but they are governed by the same rule for the
-/// same reason: a crate that names one cannot be built without it.
-const FORMATS: &[&str] = &[
-    // Binary glTF.
-    "gltf",
-    "tuile-gltf",
-    // The legacy (3D Tiles 1.0) containers.
-    "tuile-b3dm",
-    "tuile-pnts",
-    // The compressed gaussian-splat container, carried by a glTF extension.
-    "tuile-spz",
-    // The compressed-geometry decoder a glTF extension carries.
-    "draco-core",
-];
+/// What a failure means: the vocabulary a decode produces belongs in the
+/// core; reading a format belongs in the format's crate, in `tuile-sources`.
+/// A test of the engine drives a session with a fixture codec of its own.
+#[test]
+fn no_crate_of_the_engine_depends_on_a_format() {
+    let faults = manifest_faults(&workspace_root(), FORMATS);
+    assert!(
+        faults.is_empty(),
+        "the engine depends on a content format:\n  {}\n\n\
+         Do not take the format off this list to make it pass.",
+        faults.join("\n  ")
+    );
+}
+
+#[test]
+fn the_formats_are_not_members() {
+    let members = members(&workspace_root());
+    for name in FORMATS {
+        assert!(!members.contains_key(*name), "{name} is a member again");
+    }
+}
+
+/// **Nothing the engine builds holds a source or a format**, however it got
+/// there: the manifests above say what is declared, the lockfile says what
+/// arrives through another crate.
+#[test]
+fn the_resolved_graph_holds_no_source_and_no_format() {
+    let lock = read_manifest(&workspace_root().join("Cargo.lock"));
+    let packages: Vec<&str> = lock["package"]
+        .as_array()
+        .expect("the lockfile lists packages")
+        .iter()
+        .filter_map(|package| package["name"].as_str())
+        .collect();
+    assert!(
+        packages.contains(&"tuile-core"),
+        "the lockfile read is not the engine's"
+    );
+    let arrived: Vec<&str> = packages
+        .into_iter()
+        .filter(|name| SOURCES.contains(name) || FORMATS.contains(name))
+        .collect();
+    assert!(
+        arrived.is_empty(),
+        "the engine's graph holds {arrived:?}: `cargo tree -i <name>` says by which way"
+    );
+}
 
 /// The chains from `from` to any crate `forbidden` names, followed through
 /// the workspace's crates: a dependency laundered through another crate of the
@@ -219,59 +285,6 @@ fn chains_to(root: &Path, from: &str, forbidden: &[&str]) -> Vec<String> {
     }
     faults.sort();
     faults
-}
-
-/// **`tuile-core` names no content format, as a dependency or through
-/// another crate.**
-///
-/// The core hard-depended on four of them. It decoded glb, b3dm and pnts
-/// itself, which made the set of formats this engine can read a property of
-/// the engine: a host could not add one, could not leave one out, and every
-/// consumer of the core — a wasm build, a server, a host's own renderer —
-/// linked a glTF reader whether or not it would ever see a glTF.
-///
-/// It states [`tuile_core::content::ContentCodec`] now, and a host registers
-/// the formats it wants. What a failure of this test means: the abstraction
-/// is in the wrong place. The vocabulary a decode produces belongs in the
-/// core; reading a format belongs in the crate named for that format.
-///
-/// The core's **own** dev-dependencies count, as they do above: the core's
-/// tests drive a session with a fixture codec of their own, and a format
-/// crate among them would be a format crate the core cannot be tested
-/// without — which is how the tests of traversal, selection and the budget
-/// came to need a glTF reader to produce bytes they asserted nothing about.
-#[test]
-fn the_core_reaches_no_content_format() {
-    let faults = chains_to(&workspace_root(), "tuile-core", FORMATS);
-    assert!(
-        faults.is_empty(),
-        "tuile-core reaches a content format, and so cannot be built without it:\n  {}\n\n\
-         The core reads no format: it states `ContentCodec`, a host registers \
-         the codecs it wants, and the crate named for a format is where that \
-         format is read. Move the vocabulary into the core and the reading \
-         into the format's crate; do not add the format to this test to make \
-         it pass.",
-        faults.join("\n  ")
-    );
-}
-
-/// Every format named above is a crate of this workspace or a dependency
-/// some crate of it declares: a list that has outlived what it names
-/// excuses a dependency nobody meant to allow.
-#[test]
-fn the_format_list_names_crates_that_are_depended_on() {
-    let root = workspace_root();
-    let members = members(&root);
-    let mut declared_anywhere: Vec<String> = Vec::new();
-    for path in members.values() {
-        declared_anywhere.extend(declared(&root, path, true));
-    }
-    for name in FORMATS {
-        assert!(
-            members.contains_key(*name) || declared_anywhere.iter().any(|d| d == name),
-            "no crate depends on the format {name}: the list has outlived it"
-        );
-    }
 }
 
 /// **The contracts are a leaf of the workspace**: `tuile-contracts` depends on

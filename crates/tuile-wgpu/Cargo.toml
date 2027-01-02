@@ -65,12 +65,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 tuile-atmosphere = { path = "../tuile-atmosphere" }
 tuile-core = { path = "../tuile-core" }
-# The content formats this crate's own 3D Tiles examples and tests register.
-# The core ships none, so a binding that draws 3D Tiles content says here
-# which formats it reads — and `tests/codecs_decode.rs` proves it can.
-tuile-b3dm = { path = "../tuile-b3dm" }
-tuile-gltf = { path = "../tuile-gltf" }
-tuile-pnts = { path = "../tuile-pnts" }
 tuile-terrain = { path = "../tuile-terrain" }
 tuile-planetary = { path = "../tuile-planetary" }
 # The flights of `tests/sky_flicker.rs` traced to MCAP, as every tape is.

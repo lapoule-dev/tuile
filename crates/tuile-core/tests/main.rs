@@ -12,7 +12,9 @@
 //! `scripts/check-test-modules.py` fails the `static` job on a file
 //! declared nowhere.
 //!
-//! The test binaries of their own, declared in Cargo.toml: `budget_imagery`.
+//! The test binaries of their own, declared in Cargo.toml: `budget_imagery` and
+//! `loop_instruments`.
 
+mod empty_registry;
 mod points;
 mod the_frame_does_not_collapse;

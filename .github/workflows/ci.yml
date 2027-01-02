@@ -30,7 +30,6 @@ on:
       # Nor is `ci-image.yml`, which builds the image the jobs below run in,
       # nor `.github/actions/**`, which those jobs call directly.
       - .github/workflows/budget-sim.yml
-      - .github/workflows/gltf-bench.yml
       - .github/workflows/gpu-tests.yml
       - .github/workflows/release-apps.yml
       - .github/workflows/release-crates.yml
@@ -250,15 +249,6 @@ jobs:
       TUILE_REQUIRE_GPU: 1
     steps:
       - uses: actions/checkout@v4
-        with:
-          # The glTF 2.1 test assets. Here, because this is where the tests
-          # RUN: the conformance test opens those files at runtime, and
-          # compiling it does not read one. Fetching them in `build` put them
-          # on the machine that did not need them and left them off the
-          # machine that did.
-          #
-          # Shallow, by `shallow = true` in `.gitmodules`.
-          submodules: true
       - uses: ./.github/actions/test-archive
 
   # The slow tests that render (`slow: gpu:`), on every push to main, from the
@@ -297,86 +287,6 @@ jobs:
       - uses: ./.github/actions/test-archive
         with:
           archive: budget-archive
-
-  # What decoding a glTF tile costs, stage by stage, on every push to main,
-  # measured against main's own previous tip on the same runner. Never on a
-  # pull request: a branch that changes what decoding costs asks for it on
-  # demand (`gh workflow run gltf-bench.yml --ref <branch>`).
-  #
-  # The comparison is within one run because it has to be: measured across two
-  # runners, the stage that splits the container -- which no change to the
-  # decode can touch -- came out 43% faster and two other stages twice as
-  # slow. The hardware behind a hosted runner varies by more than anything
-  # worth optimising, so a figure is only ever read against a figure taken
-  # beside it.
-  gltf-bench:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # This revision and its parent are both measured in this job.
-          fetch-depth: 2
-      - uses: ./.github/actions/linux-host
-      - uses: ./.github/actions/rust-toolchain
-      - uses: Swatinem/rust-cache@v2
-      - name: main's previous tip
-        run: |
-          base="$(git rev-parse HEAD^)"
-          echo "measuring against $base"
-          git checkout --detach "$base"
-          # Both the bench and the crate that now carries it: the bench moved
-          # from `tuile-core` to `tuile-gltf` when the formats left the core,
-          # so a parent from before that has the bench under a package this
-          # command cannot name.
-          if ! cargo metadata --format-version 1 --no-deps \
-              | grep -q '"name":"gltf_decode"' \
-            || ! cargo metadata --format-version 1 --no-deps \
-              | grep -q '"name":"tuile-gltf"'; then
-            echo "the parent has no gltf_decode bench in tuile-gltf: nothing to compare against"
-            echo "NO_BASE=1" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          cargo bench -p tuile-gltf --bench gltf_decode -- \
-            --noplot --save-baseline base > /tmp/gltf-bench-base.log 2>&1
-      - name: this revision, against it
-        run: |
-          git checkout --detach '${{ github.sha }}'
-          if [ -z "${NO_BASE:-}" ]; then
-            cargo bench -p tuile-gltf --bench gltf_decode -- \
-              --noplot --baseline base > /tmp/gltf-bench.log 2>&1 || status=$?
-          else
-            cargo bench -p tuile-gltf --bench gltf_decode -- \
-              --noplot > /tmp/gltf-bench.log 2>&1 || status=$?
-          fi
-          # The log is the result whether or not the run succeeded: a bench
-          # that failed half way still says where.
-          grep -E '^(gltf|  *time:|  *thrpt:|  *change:|  *(Performance|No change))' \
-            /tmp/gltf-bench.log || true
-          exit "${status:-0}"
-      - name: the figures
-        if: always()
-        run: |
-          echo '### glTF decode, stage by stage' >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "${NO_BASE:-}" ]; then
-            echo "main's previous tip carries no \`gltf_decode\` bench: this revision alone, no comparison." \
-              >> "$GITHUB_STEP_SUMMARY"
-          fi
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^(gltf|  *time:|  *thrpt:|  *change:|  *(Performance|No change))' \
-            /tmp/gltf-bench.log >> "$GITHUB_STEP_SUMMARY" \
-            || echo 'the bench produced no figures' >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: gltf-bench
-          path: |
-            /tmp/gltf-bench.log
-            /tmp/gltf-bench-base.log
-            target/criterion
-          retention-days: 14
 
   # On macOS, the tests whose outcome can depend on the platform, and only
   # those; everything else runs on Linux only. Kept here:
@@ -446,9 +356,6 @@ jobs:
         run: >-
           cargo check --target wasm32-unknown-unknown
           -p tuile-budget
-          -p tuile-pnts
-          -p tuile-b3dm
-          -p tuile-gltf
           -p tuile-ground
           -p tuile-core
           -p tuile-catalogue
@@ -480,17 +387,10 @@ jobs:
         run: |
           version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
-      # node runs the wasm tests below and the page's bundler after them.
+      # node runs the scene package's tests and the page's bundler below.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # Compressed point clouds decoded in WebAssembly, not only compiled for
-      # it: the same tests as the native job, on the same fixtures, asserting
-      # the same decoded points, run by wasm-bindgen's runner under node.
-      - name: compressed point clouds decode in wasm
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: cargo test --target wasm32-unknown-unknown -p tuile-pnts --test compressed
       # The scene package: its document types derived again from the Rust
       # model and found equal to the committed ones, its wasm build and the
       # JavaScript and declarations wasm-bindgen writes for the browser and
