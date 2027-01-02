@@ -140,7 +140,7 @@ const excerpt = walk.slice(walk.indexOf('camera:'), walk.indexOf('atmosphere:'))
   <div class="grid">
     <div class="works">
       <span class="name">tuile-core</span>
-      <p>3D Tiles 1.0 and 1.1 parsing with external tilesets; glb, b3dm and pnts decoding; screen-space-error traversal, a deterministic graphics budget, and the geometry server. No renderer, no HTTP client by default, no async runtime unless a host asks for its optional one. Compiles to <code>wasm32-unknown-unknown</code>, checked on every pull request.</p>
+      <p>3D Tiles 1.0 and 1.1 parsing with external tilesets; screen-space-error traversal, a deterministic graphics budget, and the geometry server. Content formats are the host’s: glb, b3dm and pnts each ship as a crate of their own and register through one trait, so a build carries the formats it reads and no others. No renderer, no HTTP client by default, no async runtime unless a host asks for its optional one. Compiles to <code>wasm32-unknown-unknown</code>, checked on every pull request.</p>
     </div>
     <div class="works">
       <span class="name">GeometryStream</span>
