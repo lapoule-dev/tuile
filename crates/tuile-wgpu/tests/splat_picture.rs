@@ -17,14 +17,11 @@
 //! `gpu-tests.yml` uploads as an artifact — so a CI run's splats are looked
 //! at, not counted. It is how the Esri Boston frame was first seen.
 //!
-//! Two ways in:
-//!
-//! - **The committed fixture**, [`synthetic_field`] — four splats of known
-//!   colour at known places. A broken draw fails it, rather than a run that
-//!   did not panic passing.
-//! - **A field from a file**, when `TUILE_SPLAT_GLB` names a glb. Skipped
-//!   when unset, so no dataset is committed to carry it. This is the route
-//!   to a real Esri leaf.
+//! The field is the committed fixture, [`synthetic_field`]: four splats of
+//! known colour at known places. A broken draw fails it, rather than a run
+//! that did not panic passing. Drawing a field read from a glb is in
+//! `lapoule-dev/tuile-sources` (`examples/snapshot`), beside the codec that
+//! reads it.
 //!
 //! These are tagged `slow: gpu:`, so they run in `gpu-tests.yml` under
 //! `TUILE_REQUIRE_GPU=1` and not in a pull request's checks, where a machine
@@ -311,22 +308,6 @@ fn covered(pixels: &[u8]) -> u32 {
         .count() as u32
 }
 
-/// The brightest pixel of the picture, and where it is.
-fn brightest(pixels: &[u8]) -> ([u8; 3], u32, u32) {
-    let mut best = ([0u8; 3], 0, 0);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let p = pixel(pixels, x, y);
-            let sum = p[0] as u32 + p[1] as u32 + p[2] as u32;
-            let b = best.0[0] as u32 + best.0[1] as u32 + best.0[2] as u32;
-            if sum > b {
-                best = (p, x, y);
-            }
-        }
-    }
-    best
-}
-
 /// **The committed fixture draws, and draws the colours it was given.**
 ///
 /// This is the CI evidence: a field of four splats of known colour comes out
@@ -388,69 +369,5 @@ fn a_field_grows_on_the_screen_as_the_eye_comes_in() {
     assert!(
         near > far * 2,
         "the field covers more of the picture from nearer: {far} far, {near} near"
-    );
-}
-
-/// **A field from a file on disk, drawn and written out.**
-///
-/// `TUILE_SPLAT_GLB` names a glb carrying `KHR_gaussian_splatting`; skipped
-/// when unset, so no dataset has to be committed to carry this. The glb is
-/// read, decoded, drawn and written to `TUILE_SPLAT_PNG`.
-///
-/// What it asserts is deliberately thin — the file is whatever was handed to
-/// it, so its splat count and colours are not known here. It asserts that
-/// the field decoded, that it has splats, and that they put something on the
-/// screen. The picture is the rest of the answer, and a person reads it.
-#[test]
-#[ignore = "slow: gpu: a field read from a glb on disk, ~5 s in debug"]
-fn a_field_from_a_file_is_drawn_and_written_out() {
-    let Ok(path) = std::env::var("TUILE_SPLAT_GLB") else {
-        eprintln!("skipping: TUILE_SPLAT_GLB names no glb");
-        return;
-    };
-    let Some(gpu) = gpu() else { return };
-    let bytes = std::fs::read(&path).expect("the glb");
-    // Placed about the same origin the fixture is, so one `draw` frames
-    // both. The transform carries the file's own local coordinates to
-    // `ORIGIN` and the rebase takes them straight back off, so the means
-    // come out as the small numbers the file holds. Decoding at the
-    // identity instead would subtract an earth radius from them and spend
-    // the whole of an f32's precision doing it.
-    let hints = tuile_core::content::ContentHints {
-        world_transform: glam::DMat4::from_translation(ORIGIN),
-        origin_ecef: ORIGIN,
-        geometric_error: 0.0,
-        stored: tuile_core::texels::StoredPlan::OFF,
-    };
-    let content = tuile_gltf::decode(&bytes, &hints).expect("a decoded glb");
-    let field = content
-        .points
-        .iter()
-        .find_map(|p| p.splats.as_ref())
-        .expect("the glb carries a field of gaussian splats");
-    let splats = field.len();
-    let degree = field.sh_rest.as_ref().map_or(0, |sh| sh.degree);
-    eprintln!("{path}: {splats} splats, spherical harmonics of degree {degree}");
-    assert!(splats > 0, "the field has splats");
-
-    // Framed to the field: the eye far enough out that the whole of it is in
-    // the picture, whatever its extent.
-    let reach = field
-        .means
-        .iter()
-        .flat_map(|m| m.iter())
-        .fold(1.0f32, |a, v| a.max(v.abs()));
-    let up = (reach as f64 * 2.5).max(10.0);
-    let pixels = draw(&gpu, &content, up);
-    let path = write_png(&pixels, "from-file");
-    let covered = covered(&pixels);
-    let (bright, bx, by) = brightest(&pixels);
-    eprintln!(
-        "{covered} pixels covered, brightest {bright:?} at ({bx}, {by}), eye {up:.0} m up, {}",
-        path.display()
-    );
-    assert!(
-        covered > 0,
-        "a field of {splats} splats put something on the screen"
     );
 }

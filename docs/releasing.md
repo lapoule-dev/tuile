@@ -222,7 +222,7 @@ intentional: cargo strips it from the package.
 topological order of the dependency graph:
 
 ```text
-tuile-b3dm, tuile-overlay, tuile-radiometry, tuile-geoid, tuile-text, tuile-contracts
+tuile-overlay, tuile-radiometry, tuile-geoid, tuile-text, tuile-contracts
 tuile-core, tuile-extension
 tuile-atmosphere, tuile-terrain, tuile-metrics,
   tuile-camera, tuile-storage-foyer, tuile-catalogue
@@ -244,9 +244,8 @@ crates.io refuses a dependency it cannot fetch from itself, and ignores
 |---|---|---|---|
 | `texcomp` | `lapoule-dev/texcomp`, tag `v0.2.0` (own crate, `publish = false`, name free on crates.io) | `tuile-core`, `tuile-wgpu` — so every crate but four | publish `texcomp` itself (remove its `publish = false`), then depend on it by version |
 | `astro` | fork of `saurvs/astro-rust` at `09bf619` (one commit: the obliquity polynomial in centuries) | `tuile-atmosphere` and all that use it (`tuile-wgpu`, …) | upstream 2.0.0 is from 2016 and unmaintained: publish the fork under another name (e.g. `astro-lapoule`), or vendor the few functions used |
-| `draco-core` (`[patch.crates-io]`) | fork of `Filyus/draco-rust` at `7ca2971` (branch `tuile`, on the `draco-core-v2.6.0` tag: `PointAttribute::take_packed_bytes`, `try_read_f32s`, short reads kept as `ErrorKind::Buffer`) | `tuile-pnts` and all that use it (`tuile-core`, so every crate but a few): published, it would build against upstream 2.6.0, which has no `take_packed_bytes`, and fail | the three commits released upstream (offered from the fork), then pin that release exactly and drop the patch; or publish the fork under another name |
 
-Publishable today, with no blocker: `tuile-b3dm`, `tuile-overlay`,
+Publishable today, with no blocker: `tuile-overlay`,
 `tuile-extension`, `tuile-radiometry`. Until the rest is cleared, `cargo publish --workspace`
 fails while packaging — before any upload — so turning on `CRATES_IO_PUBLISH`
 early publishes nothing.

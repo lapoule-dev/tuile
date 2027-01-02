@@ -65,12 +65,9 @@ bytemuck = { workspace = true, features = ["derive"] }
 bytes = { workspace = true }
 criterion = { workspace = true, default-features = false, features = ["cargo_bench_support"] }
 dhat = { version = "^0.3" }
-draco-core = { workspace = true, default-features = false, features = ["decoder", "edgebreaker_valence_decode", "encoder", "legacy_bitstream_decode", "point_cloud_decode"] }
-flate2 = { workspace = true }
 futures-executor = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["alloc", "async-await", "std"] }
 glam = { workspace = true, features = ["serde"] }
-gltf = { workspace = true, features = ["KHR_materials_unlit"] }
 half = { workspace = true }
 image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
 libm = { workspace = true }
@@ -84,27 +81,23 @@ rayon = { version = "^1" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 tempfile = { workspace = true }
-texcomp = { workspace = true, default-features = false }
 toml = { version = "^1.1" }
 tower = { version = "^0.5", features = ["util"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 tuile-atmosphere = { path = "../tuile-atmosphere", features = ["wgpu"] }
 tuile-bevy = { path = "../tuile-bevy" }
-tuile-b3dm = { path = "../tuile-b3dm" }
 tuile-budget = { path = "../tuile-budget" }
 tuile-budget-sim = { path = "../tuile-budget-sim" }
 tuile-camera = { path = "../tuile-camera" }
 tuile-catalogue = { path = "../tuile-catalogue" }
 tuile-core = { path = "../tuile-core", features = ["http", "rt-tokio"] }
 tuile-extension = { path = "../tuile-extension", features = ["check", "wgpu"] }
-tuile-gltf = { path = "../tuile-gltf" }
 tuile-ground = { path = "../tuile-ground" }
 tuile-module = { path = "../tuile-module" }
 tuile-native-fetchers = { path = "../tuile-native-fetchers" }
 tuile-overlay = { path = "../tuile-overlay" }
 tuile-planetary = { path = "../tuile-planetary" }
-tuile-pnts = { path = "../tuile-pnts" }
 tuile-radiometry = { path = "../tuile-radiometry" }
 tuile-scene = { path = "../tuile-scene" }
 tuile-sea = { path = "../tuile-sea", features = ["wgpu"] }

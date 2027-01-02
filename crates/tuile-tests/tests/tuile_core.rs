@@ -10,3 +10,5 @@
 mod budget_imagery;
 #[path = "../../tuile-core/tests/main.rs"]
 mod integration;
+#[path = "../../tuile-core/tests/loop_instruments.rs"]
+mod loop_instruments;

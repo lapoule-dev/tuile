@@ -18,9 +18,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::task::Poll;
 
-use glam::{dvec2, dvec3};
+use glam::{dvec2, dvec3, Mat4};
 use tuile_core::budget::{BudgetConfig, Bytes};
-use tuile_core::content::Codecs;
+use tuile_core::content::{
+    Codecs, ContentCodec, ContentError, DecodeContext, DecodedMesh, DecodedTileContent, Decoding,
+    MaterialDesc,
+};
 use tuile_core::fetch::FsFetcher;
 use tuile_core::metrics::metrics;
 use tuile_core::{
@@ -29,60 +32,51 @@ use tuile_core::{
 };
 use url::Url;
 
-/// One triangle, as a glb: the least content that decodes.
-fn glb() -> Vec<u8> {
-    let positions: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]];
-    let mut bin = Vec::new();
-    for c in positions.iter().flatten() {
-        bin.extend_from_slice(&c.to_le_bytes());
+/// The magic of the payload [`TriangleCodec`] reads.
+const MAGIC: &[u8; 4] = b"tfix";
+
+/// One triangle, whatever the payload holds: the core reads no format, and
+/// what this test counts is arrivals, not geometry.
+#[derive(Debug)]
+struct TriangleCodec;
+
+impl ContentCodec for TriangleCodec {
+    fn name(&self) -> &'static str {
+        "tfix"
     }
-    let idx_offset = bin.len();
-    for i in [0u16, 1, 2] {
-        bin.extend_from_slice(&i.to_le_bytes());
+
+    fn recognises(&self, head: &[u8]) -> bool {
+        head.starts_with(MAGIC)
     }
-    while !bin.len().is_multiple_of(4) {
-        bin.push(0);
+
+    fn decode(&self, _bytes: &[u8], cx: &DecodeContext<'_>) -> Result<Decoding, ContentError> {
+        Ok(Decoding::done(DecodedTileContent {
+            meshes: vec![DecodedMesh {
+                positions: vec![[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]],
+                normals: None,
+                uvs: None,
+                indices: vec![0, 1, 2],
+                material: MaterialDesc::default(),
+                bound: None,
+            }],
+            points: Vec::new(),
+            textures: Vec::new(),
+            imagery: Vec::new(),
+            shed: Vec::new(),
+            apart: None,
+            water: None,
+            withheld_drape: None,
+            copyright: None,
+            local_origin_ecef: cx.hints.origin_ecef,
+            transform_local: Mat4::IDENTITY,
+        }))
     }
-    let json = serde_json::json!({
-        "asset": { "version": "2.0" },
-        "scene": 0,
-        "scenes": [{ "nodes": [0] }],
-        "nodes": [{ "mesh": 0 }],
-        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }]}],
-        "buffers": [{ "byteLength": bin.len() }],
-        "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": idx_offset, "target": 34962 },
-            { "buffer": 0, "byteOffset": idx_offset, "byteLength": 6, "target": 34963 }
-        ],
-        "accessors": [
-            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
-              "min": [0.0, 0.0, 0.0], "max": [1.0, 2.0, 3.0] },
-            { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
-        ]
-    });
-    let mut json = serde_json::to_vec(&json).expect("glb json");
-    while !json.len().is_multiple_of(4) {
-        json.push(b' ');
-    }
-    let total = 12 + 8 + json.len() + 8 + bin.len();
-    let mut out = Vec::with_capacity(total);
-    out.extend_from_slice(b"glTF");
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&(total as u32).to_le_bytes());
-    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"JSON");
-    out.extend_from_slice(&json);
-    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"BIN\0");
-    out.extend_from_slice(&bin);
-    out
 }
 
 /// Root → two mids → four leaves, all REPLACE: seven loads to converge.
 fn tileset(dir: &std::path::Path) -> Tileset {
-    let glb = glb();
     for name in ["root", "m0", "m1", "l0", "l1", "l2", "l3"] {
-        std::fs::write(dir.join(format!("{name}.glb")), &glb).expect("write glb");
+        std::fs::write(dir.join(format!("{name}.tfix")), MAGIC).expect("write payload");
     }
     let leaf = |x: f64, uri: &str| {
         format!(
@@ -101,15 +95,20 @@ fn tileset(dir: &std::path::Path) -> Tileset {
         r#"{{ "asset": {{ "version": "1.1" }}, "geometricError": 400,
              "root": {{ "boundingVolume": {{ "sphere": [0, 0, 0, 100] }},
                         "geometricError": 100, "refine": "REPLACE",
-                        "content": {{ "uri": "root.glb" }},
+                        "content": {{ "uri": "root.tfix" }},
                         "children": [{}, {}] }} }}"#,
         mid(
             -50.0,
-            "m0.glb",
-            leaf(-75.0, "l0.glb"),
-            leaf(-25.0, "l1.glb")
+            "m0.tfix",
+            leaf(-75.0, "l0.tfix"),
+            leaf(-25.0, "l1.tfix")
         ),
-        mid(50.0, "m1.glb", leaf(25.0, "l2.glb"), leaf(75.0, "l3.glb")),
+        mid(
+            50.0,
+            "m1.tfix",
+            leaf(25.0, "l2.tfix"),
+            leaf(75.0, "l3.tfix")
+        ),
     );
     let path = dir.join("tileset.json");
     std::fs::write(&path, &json).expect("write tileset");
@@ -135,7 +134,7 @@ fn every_arrival_is_waited_on_once_and_siblings_share_a_pass() {
     let (mut stream, server) = in_process(
         tileset(dir.path()),
         Arc::new(FsFetcher),
-        Codecs::new().with(tuile_gltf::GltfCodec::shared()),
+        Codecs::new().with(Arc::new(TriangleCodec)),
         Config::default(),
         budget,
     )

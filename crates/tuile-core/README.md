@@ -18,7 +18,8 @@ Module map (see `docs/10-crate-core.md`):
 - [`content`] — the content seam: [`content::ContentCodec`], the
   [`content::Codecs`] registry a host fills, and the vocabulary a decode
   produces ([`content::DecodedTileContent`]). **No format is read here**: the
-  formats live in the crates named for them (`tuile-gltf`, `tuile-b3dm`,
+  formats live in the crates named for them, in
+  [tuile-sources](https://github.com/lapoule-dev/tuile-sources) (`tuile-gltf`, `tuile-b3dm`,
   `tuile-pnts`), and a host registers the ones it wants
 - [`images`] — encoded images → textures (PNG, JPEG, WebP, KTX 2.0), for
   whatever format carried them
@@ -40,7 +41,7 @@ Module map (see `docs/10-crate-core.md`):
 ## Where it sits
 
 Near the bottom of the workspace: its only workspace dependencies are
-`tuile-budget` (re-exported as [`budget`]) and `tuile-b3dm`. Every other crate builds on it — the connectors
+`tuile-budget` (re-exported as [`budget`]). Every other crate builds on it — the connectors
 (`tuile-cesium-ion`, `tuile-bing`), the data crates (`tuile-terrain`,
 `tuile-planetary`, `tuile-pack`, `tuile-tile-server`), the renderers
 (`tuile-wgpu`, `tuile-film-gpu`) and the hosts (`tuile-viewer`, `tuile-web`).
