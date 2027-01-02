@@ -3,7 +3,6 @@
 
 #![doc = include_str!("../README.md")]
 
-pub mod archive;
 pub mod availability;
 pub mod decode;
 pub mod ellipsoid;
@@ -11,16 +10,13 @@ pub mod heightfield;
 mod heights;
 pub mod http;
 pub mod inset;
-pub mod layer;
 pub mod mesh;
-pub mod projected;
-pub mod ranged;
 pub mod relief;
-pub mod rgb;
 pub mod source;
-pub mod survey;
+// What a source states and addresses its tiles by, under the paths it has
+// always had here.
+pub use tuile_contracts::terrain::{layer, tiling};
 pub mod surveyed;
-pub mod tiling;
 pub mod tree;
 mod upsample;
 
@@ -41,9 +37,7 @@ pub use mesh::{
     to_ground_apart, to_ground_skirted, to_ground_with, Foot, SkirtOptions, Skirts,
 };
 pub use relief::heights_at;
-pub use rgb::{RgbEncoding, RgbTerrainSource};
 pub use source::{CachedTerrain, SourceGrid, TerrainSource, TerrainSourceError, TileGrid};
-pub use survey::{SurveyTerrainSource, FLOAT_GRID_FORMAT};
 pub use surveyed::{Survey, Surveyed};
 pub use tiling::{level_geometric_error, GeoRect, GeographicTilingScheme, TileCoord};
 pub use tree::TerrainTree;

@@ -8083,8 +8083,26 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "toml",
- "tuile-core",
+ "tuile-contracts",
  "tuile-geoid",
+ "url",
+]
+
+[[package]]
+name = "tuile-contracts"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-executor",
+ "futures-util",
+ "image",
+ "libm",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
  "url",
 ]
 
@@ -8103,7 +8121,6 @@ dependencies = [
  "image",
  "libm",
  "png",
- "reqwest",
  "serde",
  "serde_json",
  "tempfile",
@@ -8113,6 +8130,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tuile-budget",
+ "tuile-contracts",
  "tuile-overlay",
  "url",
 ]
@@ -8302,6 +8320,7 @@ dependencies = [
  "texcomp",
  "tracing",
  "tuile-catalogue",
+ "tuile-contracts",
  "tuile-core",
  "tuile-terrain",
  "tuile-terrain-fixtures",
@@ -8485,9 +8504,9 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
- "tiff",
  "tokio",
  "tracing",
+ "tuile-contracts",
  "tuile-core",
  "tuile-simplify",
  "tuile-terrain-fixtures",

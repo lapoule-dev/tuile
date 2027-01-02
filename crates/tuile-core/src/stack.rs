@@ -333,6 +333,7 @@ impl ImageryProvider for StackedImagery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::raster::DecodedImagery;
     use std::sync::Mutex;
     use url::Url;
 

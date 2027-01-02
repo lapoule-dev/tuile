@@ -3,24 +3,20 @@
 
 //! Where a globe's tiles come from, when a host brings its own sources.
 //!
-//! This crate crosses *a* terrain source with *an* imagery provider and never
-//! learns which. [`Sources`] is the same idea one step earlier: the host is
-//! asked for the terrain and the imagery of an asset **by number**, and answers
-//! with the two traits the crossing already takes. Whoever assembles a globe —
-//! a bake, an interactive viewer — can then be written once and handed its
-//! tiles by a connector, by a server of the host's own, or by a test.
-//!
-//! It lives here because this is the lowest crate that knows both halves:
-//! terrain is `tuile-terrain`'s, imagery is the core's, and only their crossing
-//! names the two together.
+//! [`Sources`] is the host asked for the terrain and the imagery of an asset
+//! **by number**, answering with the two source traits. Whoever assembles a
+//! globe — a bake, an interactive viewer — can then be written once and
+//! handed its tiles by a connector, by a server of the host's own, or by a
+//! test.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use tuile_core::fetch::{FetchError, Fetched, TileFetcher};
-use tuile_core::raster::ImageryProvider;
-use tuile_terrain::{LayerJson, TerrainSource};
+
+use crate::fetch::{FetchError, Fetched, TileFetcher};
+use crate::raster::ImageryProvider;
+use crate::terrain::{LayerJson, TerrainSource};
 
 /// Where a globe's tiles come from, when the host brings its own sources.
 ///
@@ -63,14 +59,14 @@ pub trait Sources: Send + Sync {
 #[derive(Clone)]
 pub struct TilesetSource {
     /// The root document. Its query, if it has one, is carried to every
-    /// request beneath (`tuile_core::tileset`).
+    /// request beneath (as 3D Tiles carries it).
     pub url: url::Url,
     /// What fetches the root, the external tilesets and the contents, with
     /// whatever credential the service wants.
     pub fetcher: Arc<dyn TileFetcher>,
     /// Who must be credited, on screen, while any of it is drawn — besides
     /// what each content names itself
-    /// (`tuile_core::content::DecodedTileContent::copyright`).
+    /// (its `asset.copyright`).
     pub credits: Vec<Credit>,
 }
 
@@ -149,24 +145,24 @@ impl TileFetcher for Held<dyn TileFetcher> {
 impl TerrainSource for Held<dyn TerrainSource> {
     async fn fetch_tile(
         &self,
-        coord: tuile_terrain::TileCoord,
-    ) -> Result<tuile_core::fetch::Fetched<Vec<u8>>, tuile_terrain::TerrainSourceError> {
+        coord: crate::terrain::TileCoord,
+    ) -> Result<crate::fetch::Fetched<Vec<u8>>, crate::terrain::TerrainSourceError> {
         self.0.fetch_tile(coord).await
     }
 
-    fn holds(&self, coord: tuile_terrain::TileCoord) -> bool {
+    fn holds(&self, coord: crate::terrain::TileCoord) -> bool {
         self.0.holds(coord)
     }
 
-    fn stored(&self, out: &mut tuile_core::budget::ByLevel) -> bool {
+    fn stored(&self, out: &mut crate::storage::ByLevel) -> bool {
         self.0.stored(out)
     }
 
-    fn vertices_per_side(&self, coord: tuile_terrain::TileCoord) -> Option<usize> {
+    fn vertices_per_side(&self, coord: crate::terrain::TileCoord) -> Option<usize> {
         self.0.vertices_per_side(coord)
     }
 
-    fn credits_for(&self, drawn: &[tuile_terrain::TileCoord]) -> Vec<Arc<str>> {
+    fn credits_for(&self, drawn: &[crate::terrain::TileCoord]) -> Vec<Arc<str>> {
         self.0.credits_for(drawn)
     }
 }
@@ -174,14 +170,11 @@ impl TerrainSource for Held<dyn TerrainSource> {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl ImageryProvider for Held<dyn ImageryProvider> {
-    fn tiling_scheme(&self) -> tuile_core::raster::TilingScheme {
+    fn tiling_scheme(&self) -> crate::raster::TilingScheme {
         self.0.tiling_scheme()
     }
 
-    async fn fetch_tile_stamp(
-        &self,
-        coord: tuile_core::raster::ImageryCoord,
-    ) -> tuile_core::storage::Stamp {
+    async fn fetch_tile_stamp(&self, coord: crate::raster::ImageryCoord) -> crate::storage::Stamp {
         self.0.fetch_tile_stamp(coord).await
     }
 
@@ -189,30 +182,30 @@ impl ImageryProvider for Held<dyn ImageryProvider> {
         self.0.generation()
     }
 
-    fn holds(&self, coord: tuile_core::raster::ImageryCoord) -> bool {
+    fn holds(&self, coord: crate::raster::ImageryCoord) -> bool {
         self.0.holds(coord)
     }
 
-    fn stored(&self, out: &mut tuile_core::budget::ByLevel) -> bool {
+    fn stored(&self, out: &mut crate::storage::ByLevel) -> bool {
         self.0.stored(out)
     }
 
-    fn terms(&self) -> tuile_core::raster::ImageryTerms {
+    fn terms(&self) -> crate::raster::ImageryTerms {
         self.0.terms()
     }
 
-    fn no_imagery(&self) -> tuile_core::empty_imagery::NoImagery {
+    fn no_imagery(&self) -> crate::empty_imagery::NoImagery {
         self.0.no_imagery()
     }
 
-    async fn attribution(&self, view: tuile_core::raster::GeoRect, level: u32) -> Option<String> {
+    async fn attribution(&self, view: crate::raster::GeoRect, level: u32) -> Option<String> {
         self.0.attribution(view, level).await
     }
 
     async fn fetch_tile_bytes(
         &self,
-        coord: tuile_core::raster::ImageryCoord,
-    ) -> Result<tuile_core::fetch::Fetched<bytes::Bytes>, tuile_core::raster::RasterError> {
+        coord: crate::raster::ImageryCoord,
+    ) -> Result<crate::fetch::Fetched<bytes::Bytes>, crate::raster::RasterError> {
         self.0.fetch_tile_bytes(coord).await
     }
 }

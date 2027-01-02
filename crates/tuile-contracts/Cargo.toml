@@ -1,0 +1,42 @@
+[package]
+name = "tuile-contracts"
+description = "What a tile source is: the fetch, store, imagery and terrain traits, and the data they mention, without the engine that draws them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lints]
+workspace = true
+
+# No crate of this workspace: a source depends on this and not on the engine,
+# and tuile-tests' dependency_rules holds it to that.
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+# The headers of a picture, and a black one (`empty_imagery`).
+image = { workspace = true }
+# The Web Mercator's own log and atan, with the same bits on every target.
+libm = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { workspace = true, optional = true }
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+futures-util = { workspace = true }
+tempfile = { workspace = true }
+
+[features]
+default = []
+# `fetch::HttpFetcher`: native only.
+http = ["dep:reqwest"]

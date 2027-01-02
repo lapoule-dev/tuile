@@ -24,7 +24,7 @@ libm = { workspace = true }
 # already log their fetches, and tracing is wasm-clean.
 tracing = { workspace = true }
 async-trait = { workspace = true }
-# The elevation tiles under a terrain tile, fetched together (`rgb`).
+# Relief tiles fetched many at a time (`relief`).
 futures-util = { workspace = true }
 bytes = { workspace = true }
 glam = { workspace = true }
@@ -33,13 +33,9 @@ serde_json = { workspace = true }
 # Tile addresses resolved against their layer.json (`LayerJson::tile_request_url`).
 url = { workspace = true }
 thiserror = { workspace = true }
-# A coverage service answers a survey's heights as a GeoTIFF (`survey`):
-# the deflate and LZW decoders only. MIT, image-rs; pure Rust, wasm32.
-tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"] }
-# A survey's files may come zipped (`archive`): deflate, its pure-Rust
-# backend, wasm32 alike. MIT OR Apache-2.0.
-flate2 = { workspace = true }
 tuile-core = { version = "0.22.0", path = "../tuile-core" }
+# What a source is (re-exported under this crate's paths).
+tuile-contracts = { version = "0.22.0", path = "../tuile-contracts" }
 tuile-simplify = { version = "0.22.0", path = "../tuile-simplify" }
 
 [dev-dependencies]

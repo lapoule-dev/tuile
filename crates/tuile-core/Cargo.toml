@@ -45,6 +45,8 @@ thiserror = { workspace = true }
 # crate was built is worse than no log line, and the flag bought nothing —
 # it was declared and never used.
 tracing = { workspace = true }
+# What a source is (re-exported under this crate's paths).
+tuile-contracts = { version = "0.22.0", path = "../tuile-contracts" }
 # The graphics budget, re-exported whole as `budget` (and its `TileId` from
 # `source`): pure, wasm-clean, at the bottom of the graph.
 tuile-budget = { version = "0.22.0", path = "../tuile-budget" }
@@ -54,7 +56,6 @@ tuile-overlay = { version = "0.22.0", path = "../tuile-overlay" }
 url = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-reqwest = { workspace = true, optional = true }
 # Native only, and only when a host asks for it (`rt-tokio`): loads spawned on
 # the host's runtime, results through a channel. The default build and the
 # wasm build have none — see `runtime::Spawn`.
@@ -69,7 +70,7 @@ tempfile = { workspace = true }
 
 [features]
 default = []
-http = ["dep:reqwest"]
+http = ["tuile-contracts/http"]
 # Loads as tokio tasks on a host-provided runtime handle (`runtime::Spawn::Tokio`).
 # Native only: on wasm32 the feature compiles to nothing.
 rt-tokio = ["dep:tokio"]

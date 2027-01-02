@@ -24,8 +24,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use tuile_core::fetch::{FetchError, TileFetcher};
-use tuile_core::template::AxisOrder;
+use tuile_contracts::fetch::{FetchError, TileFetcher};
+use tuile_contracts::template::AxisOrder;
 use url::Url;
 
 use crate::entry::{FootprintsAt, FootprintsReader};

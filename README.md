@@ -147,7 +147,7 @@ application by implementing one trait, `ViewerHost`; see
 
 | Area | Crates |
 |---|---|
-| **Core** | `tuile-core` (3D Tiles parsing, screen-space-error traversal, decoding, geometry streaming) · `tuile-budget` (what is loaded, uploaded, drawn and evicted: pure and deterministic) · `tuile-b3dm`, `tuile-pnts` (the legacy 3D Tiles 1.0 containers) |
+| **Core** | `tuile-core` (3D Tiles parsing, screen-space-error traversal, decoding, geometry streaming) · `tuile-budget` (what is loaded, uploaded, drawn and evicted: pure and deterministic) · `tuile-b3dm`, `tuile-pnts` (the legacy 3D Tiles 1.0 containers) · `tuile-contracts` (what a tile source is, without the engine) · `tuile-contracts` (what a tile source is, without the engine) |
 | **Globe** | `tuile-terrain` (quantized-mesh, geographic tiling, heightfields) · `tuile-planetary` (terrain × imagery as a tile tree and a loader) · `tuile-ground` (a deterministic terrain contract for simulations and renderers) · `tuile-camera` (globe camera and input controller) · `tuile-atmosphere` (sun, sky, aerial perspective) · `tuile-sea` (procedural sea) · `tuile-radiometry` (imagery tiles brought to one another's light) · `tuile-ui` (on-screen controls) |
 | **Scene** | `tuile-scene` (the scene document) · `tuile-scene-web`, `tuile-scene-python` (its model for JavaScript and Python) · `tuile-module` (an author's WebAssembly module) · `tuile-extension` (a host's geometry and pass) · `tuile-overlay` (geometry a host hands a renderer) |
 | **Rendering** | `tuile-wgpu` (the reference backend, native and wasm) · `tuile-bevy` (inside a game engine's application) |

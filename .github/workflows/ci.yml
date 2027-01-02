@@ -457,6 +457,7 @@ jobs:
           -p tuile-sea
           -p tuile-web
           -p tuile-wgpu
+          -p tuile-contracts
           -p tuile-planetary
           -p tuile-terrain
           -p tuile-camera
