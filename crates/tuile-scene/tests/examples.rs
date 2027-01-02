@@ -537,9 +537,16 @@ fn every_existing_tileset_still_replaces_the_ground() {
 /// repository.
 #[test]
 fn every_scene_of_the_site_reads_and_names_no_source() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/site");
+    // The detour through `..` is not redundant: this module is compiled twice,
+    // once here and once into `tuile-tests`, which includes it. `CARGO_MANIFEST_DIR`
+    // is then that crate's directory, so only a path that climbs to `crates/` and
+    // comes back down resolves in both. Shortening it to `/tests/site` builds and
+    // passes here, and fails in the archived run with `NotFound`.
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tuile-scene/tests/site");
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
+    for entry in
+        std::fs::read_dir(dir).unwrap_or_else(|why| panic!("the site's scenes, in {dir}: {why}"))
+    {
         let path = entry.unwrap().path();
         // A directory listing also yields whatever the filesystem left there.
         if path.extension().is_none_or(|kind| kind != "yaml") {
