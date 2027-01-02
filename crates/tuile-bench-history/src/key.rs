@@ -405,6 +405,8 @@ pub enum NotComparable {
     /// One of them is of a half that records no session, so there is no
     /// timeline of it to set beside anything.
     NoRecording { half: Half },
+    /// They are the same engine version, so there is no change between them.
+    SameVersion { version: String },
 }
 
 impl NotComparable {
@@ -415,6 +417,7 @@ impl NotComparable {
             Self::Relief { .. } => "relief",
             Self::Flight => "flight",
             Self::NoRecording { .. } => "no_recording",
+            Self::SameVersion { .. } => "same_version",
         }
     }
 }
@@ -441,6 +444,13 @@ impl fmt::Display for NotComparable {
                  measured it will be by aggregate figures, which are not a timeline",
                 half.name()
             ),
+            Self::SameVersion { version } => write!(
+                f,
+                "both sides are {version}: a version set against itself is not a comparison. \
+                 Two runs of one version differ by what the machine and the network did that \
+                 minute, which is the spread the repetitions already measure — it is not a \
+                 change in the engine, and differencing it would name noise as a result",
+            ),
         }
     }
 }
@@ -455,8 +465,9 @@ impl fmt::Display for NotComparable {
 /// (`crate::compare`).
 ///
 /// # Errors
-/// [`NotComparable`] when either side is of a half that records no session, or
-/// when the two differ in relief or in the flight they flew.
+/// [`NotComparable`] when either side is of a half that records no session,
+/// when the two differ in relief or in the flight they flew, or when they are
+/// the same version — which is not a comparison at all.
 pub fn comparable_versions(before: &VersionKey, next: &VersionKey) -> Result<(), NotComparable> {
     let (a, b) = (&before.flight, &next.flight);
     for flight in [a, b] {
@@ -472,6 +483,11 @@ pub fn comparable_versions(before: &VersionKey, next: &VersionKey) -> Result<(),
     }
     if a.scenario != b.scenario || a.digest != b.digest {
         return Err(NotComparable::Flight);
+    }
+    if before.version == next.version {
+        return Err(NotComparable::SameVersion {
+            version: before.version.clone(),
+        });
     }
     Ok(())
 }
@@ -499,6 +515,28 @@ mod tests {
             "20270101T120000Z-r1-abc123",
         )
         .expect("a key")
+    }
+
+    /// A version set against itself is not a comparison, and the server says
+    /// so rather than drawing the same run twice.
+    ///
+    /// Found by somebody using the page: picking one version on both sides
+    /// rendered two identical tables, headed "Before" and "New", with no word
+    /// that there was nothing between them. Two identical tables are a worse
+    /// answer than a refusal, because they look like a result.
+    #[test]
+    fn a_version_set_against_itself_is_refused_by_name() {
+        let one = key("viewer", "ground", "v0.22.0-aaaaaaaaaaaa");
+        let other = key("viewer", "ground", "v0.23.0-bbbbbbbbbbbb");
+        assert_eq!(comparable(&one, &other), Ok(()));
+
+        let refused = comparable(&one, &one).expect_err("a version against itself");
+        assert_eq!(refused.id(), "same_version");
+        let said = refused.to_string();
+        assert!(
+            said.contains("v0.22.0-aaaaaaaaaaaa"),
+            "the refusal names the version: {said}"
+        );
     }
 
     /// The key a finished run is actually stored under, as the job writes it

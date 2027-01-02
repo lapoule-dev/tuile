@@ -10914,6 +10914,7 @@ version = "0.22.0"
 dependencies = [
  "axum",
  "chrono",
+ "futures-util",
  "hex",
  "hmac",
  "mcap",
@@ -10934,6 +10935,7 @@ version = "0.22.0"
 dependencies = [
  "console_error_panic_hook",
  "gloo-net",
+ "js-sys",
  "leptos",
  "serde",
  "serde_json",
