@@ -62,7 +62,7 @@ authors = ["lapoule.dev"]
 # each crate's own README.md, found by cargo; `documentation` is docs.rs's
 # page, which crates.io links by default.
 repository = "https://github.com/lapoule-dev/tuile"
-homepage = "https://tuile.lapoule.dev"
+homepage = "https://tuile.io"
 keywords = ["3d-tiles", "geospatial", "globe", "terrain", "ogc"]
 categories = ["science::geo", "rendering", "graphics"]
 
