@@ -16,13 +16,11 @@ use foyer::{
 use http_cache::FoyerManager;
 use http_cache_reqwest::{Cache, CacheMode, HttpCache, HttpCacheOptions};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
-use tuile_cesium_ion::{HttpResponse, IonError, IonHttp};
-use tuile_core::fetch::{is_retryable_status, Credential, FetchError, Fetched, TileFetcher};
+use tuile_core::fetch::{
+    is_retryable_status, Credential, FetchError, Fetched, HttpAnswer, HttpGet, TileFetcher,
+};
 use tuile_storage_foyer::{ByteCache, CacheRuntime, KeptCache};
 use url::Url;
-
-/// Host whose responses carry short-lived ion tokens — never cache them.
-const ION_API_HOST: &str = "api.cesium.com";
 
 /// Whether a transport failure is worth trying again.
 ///
@@ -490,7 +488,7 @@ impl NativeHttp {
         if let Some(credential) = credential {
             req = req.header(credential.header(), credential.expose());
         }
-        if fresh || url.host_str() == Some(ION_API_HOST) {
+        if fresh {
             req = req.with_extension(CacheMode::NoStore);
         }
         req.send().await
@@ -499,7 +497,7 @@ impl NativeHttp {
     /// A GET, retried per the configured policy.
     ///
     /// Retrying lives here rather than in the callers so both seams —
-    /// [`IonHttp`] and [`TileFetcher`] — get it, and so the decision of what is
+    /// [`HttpGet`] and [`TileFetcher`] — get it, and so the decision of what is
     /// worth retrying is made once. Callers still see a single response and
     /// classify its status as they always did.
     async fn get(
@@ -552,30 +550,49 @@ impl NativeHttp {
 }
 
 #[async_trait]
-impl IonHttp for NativeHttp {
-    async fn get(&self, url: &Url, bearer: Option<&str>) -> Result<HttpResponse, IonError> {
-        self.ion_get(url, bearer, false).await
+impl HttpGet for NativeHttp {
+    async fn get(&self, url: &Url, bearer: Option<&str>) -> Result<HttpAnswer, FetchError> {
+        self.bearer_get(url, bearer, false).await
     }
 
-    async fn get_fresh(&self, url: &Url, bearer: Option<&str>) -> Result<HttpResponse, IonError> {
-        self.ion_get(url, bearer, true).await
+    async fn get_fresh(&self, url: &Url, bearer: Option<&str>) -> Result<HttpAnswer, FetchError> {
+        self.bearer_get(url, bearer, true).await
     }
 }
 
 impl NativeHttp {
-    async fn ion_get(
+    /// A GET carrying a bearer token, for the [`HttpGet`] seam: a service's
+    /// API, which answers a status the caller reads.
+    async fn bearer_get(
         &self,
         url: &Url,
         bearer: Option<&str>,
         fresh: bool,
-    ) -> Result<HttpResponse, IonError> {
+    ) -> Result<HttpAnswer, FetchError> {
+        let io = |e: &dyn std::fmt::Display| FetchError::Io {
+            url: url.clone(),
+            message: e.to_string(),
+        };
         let asked = Asked::now(url);
         let credential = bearer.map(Credential::bearer);
-        let response = match NativeHttp::get(self, url, credential.as_ref(), fresh).await {
+        // An answer to a service's API asked for **under a credential** is
+        // never kept. Such an answer hands out short-lived credentials of
+        // its own — an endpoint with its asset token, a root with the
+        // session its content is fetched under — and a cache that kept one
+        // would serve it long after it expired, every request made under it
+        // refused.
+        //
+        // The rule is the credential on an API call, not the host: naming
+        // the host would put a service's name in the engine, and would miss
+        // the next service that does the same. A *tile* asked under a
+        // credential is kept, as it always was: it goes out through
+        // `fetch_tile_with`, not through here.
+        let keep_nothing = fresh || credential.is_some();
+        let response = match NativeHttp::get(self, url, credential.as_ref(), keep_nothing).await {
             Ok(response) => response,
             Err(e) => {
                 asked.failed();
-                return Err(IonError::Transport(e.to_string()));
+                return Err(io(&e));
             }
         };
         let status = response.status().as_u16();
@@ -585,11 +602,11 @@ impl NativeHttp {
             Ok(body) => body,
             Err(e) => {
                 asked.failed();
-                return Err(IonError::Transport(e.to_string()));
+                return Err(io(&e));
             }
         };
         asked.answered(answer, &body);
-        Ok(HttpResponse {
+        Ok(HttpAnswer {
             status,
             body,
             max_age,
@@ -1308,7 +1325,7 @@ mod tests {
             1,
             "the second from the cache"
         );
-        let mesh = IonHttp::get(&http, &at("1/2/3.terrain"), None)
+        let mesh = HttpGet::get(&http, &at("1/2/3.terrain"), None)
             .await
             .expect("mesh");
         assert_eq!(mesh.body.as_ref(), b"a terrain tile");
@@ -1420,13 +1437,13 @@ mod tests {
         let root = base.join("layer.json").expect("url");
         let hits = || served.load(std::sync::atomic::Ordering::SeqCst);
         for _ in 0..2 {
-            let r = IonHttp::get_fresh(&http, &root, None).await.expect("fresh");
+            let r = HttpGet::get_fresh(&http, &root, None).await.expect("fresh");
             assert_eq!(r.body.as_ref(), b"{}");
         }
         assert_eq!(hits(), 2, "both from the origin");
-        IonHttp::get(&http, &root, None).await.expect("ordinary");
+        HttpGet::get(&http, &root, None).await.expect("ordinary");
         assert_eq!(hits(), 3, "the fresh ones left nothing in the cache");
-        IonHttp::get(&http, &root, None).await.expect("cached");
+        HttpGet::get(&http, &root, None).await.expect("cached");
         assert_eq!(hits(), 3, "the ordinary one was kept");
     }
 
@@ -1451,7 +1468,7 @@ mod tests {
 
         let http = host.block_on(NativeHttp::with_transport(config()));
         let http = http.expect("transport");
-        host.block_on(IonHttp::get(&http, &url, None))
+        host.block_on(HttpGet::get(&http, &url, None))
             .expect("fetched");
         assert_eq!(hits(), 1);
         drop(host);
@@ -1461,7 +1478,7 @@ mod tests {
         let next = after.block_on(NativeHttp::with_transport(config()));
         let next = next.expect("transport");
         after
-            .block_on(IonHttp::get(&next, &url, None))
+            .block_on(HttpGet::get(&next, &url, None))
             .expect("cached");
         assert_eq!(hits(), 1, "answered from the disk");
     }

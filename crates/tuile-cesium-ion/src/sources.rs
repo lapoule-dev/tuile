@@ -27,21 +27,22 @@ use url::Url;
 
 use crate::map_tiles::MapTilesImagery;
 use crate::tms::TmsImagery;
-use crate::{AssetEndpoint, IonClient, IonHttp, IonTerrainSource, IonTileFetcher};
+use crate::{AssetEndpoint, IonClient, IonTerrainSource, IonTileFetcher};
+use tuile_core::fetch::HttpGet;
 
 /// Terrain and imagery by ion asset number, resolved on demand.
 ///
 /// `H` carries the ion API, with its bearer; `F` fetches the third-party tiles
 /// an asset points at, which carry no ion token. One native client can be
 /// both.
-pub struct IonSources<H: IonHttp, F: TileFetcher> {
+pub struct IonSources<H: HttpGet, F: TileFetcher> {
     http: Arc<H>,
     fetcher: Arc<F>,
     token: String,
     api_base: Option<Url>,
 }
 
-impl<H: IonHttp, F: TileFetcher> IonSources<H, F> {
+impl<H: HttpGet, F: TileFetcher> IonSources<H, F> {
     /// Sources over the public ion API with `token`. The token is held and
     /// sent as a bearer; it is never logged.
     pub fn new(http: Arc<H>, fetcher: Arc<F>, token: impl Into<String>) -> Self {
@@ -77,7 +78,7 @@ fn asset_number(asset: i64) -> Result<u64, String> {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl<H, F> Sources for IonSources<H, F>
 where
-    H: IonHttp + 'static,
+    H: HttpGet + 'static,
     F: TileFetcher + 'static,
 {
     async fn terrain(&self, asset: i64) -> Result<(LayerJson, Arc<dyn TerrainSource>), String> {
@@ -152,10 +153,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::HttpResponse;
     use bytes::Bytes;
     use std::sync::Mutex;
     use tuile_core::fetch::FetchError;
+    use tuile_core::fetch::HttpAnswer;
 
     /// An ion API that answers every endpoint with `body`, and remembers
     /// which URLs and bearers it was asked with.
@@ -165,17 +166,17 @@ mod tests {
     }
 
     #[async_trait]
-    impl IonHttp for Api {
+    impl HttpGet for Api {
         async fn get(
             &self,
             url: &Url,
             bearer: Option<&str>,
-        ) -> Result<HttpResponse, crate::IonError> {
+        ) -> Result<HttpAnswer, tuile_core::fetch::FetchError> {
             self.asked
                 .lock()
                 .expect("asked")
                 .push((url.to_string(), bearer.map(str::to_owned)));
-            Ok(HttpResponse {
+            Ok(HttpAnswer {
                 status: 200,
                 body: Bytes::from_static(self.body.as_bytes()),
                 max_age: None,

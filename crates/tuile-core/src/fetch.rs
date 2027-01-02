@@ -132,6 +132,59 @@ impl<T> Fetched<T> {
     }
 }
 
+/// One HTTP answer: its status, its bytes, and the lifetime its origin
+/// stated.
+///
+/// Where [`Fetched`] carries a value a caller asked for, this carries the
+/// *answer*, status and all: a service that says "unauthorised" or "not that
+/// kind of asset" is answering, and the caller reads the status to know
+/// which. `max_age` is the origin's `Cache-Control: max-age`, forwarded so a
+/// caller that stores what it fetched honours the origin's own freshness
+/// instead of inventing one.
+#[derive(Debug, Clone)]
+pub struct HttpAnswer {
+    pub status: u16,
+    pub body: Bytes,
+    pub max_age: Option<std::time::Duration>,
+}
+
+/// An HTTP GET that reports the status: the seam a service's own client
+/// sits on, so the core holds the abstraction and a connector consumes it.
+///
+/// [`TileFetcher`] is not this. A tile fetcher hands back bytes or an error
+/// and has no notion of an answer a caller must read the status of; a
+/// service's API does — an endpoint that hands out a short-lived
+/// credential, a listing that says "not yours", a root that redirects. A
+/// connector that needs one of those needs this, and a host implements it
+/// once for its platform: a `reqwest` client on the desktop, the browser's
+/// own `fetch` on wasm.
+///
+/// It lives here, and not in any connector, because a host's transport must
+/// not have to name the service it is asked for. `tuile-web`'s wasm
+/// transport implemented a connector's HTTP trait, so the engine's browser
+/// layer could not be built without that connector — the inversion upside
+/// down.
+///
+/// `bearer` goes out as `Authorization: Bearer …`; an empty one is none.
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+pub trait HttpGet: Send + Sync {
+    async fn get(&self, url: &Url, bearer: Option<&str>) -> Result<HttpAnswer, FetchError>;
+
+    /// [`Self::get`], answered by the origin and never by a cache, and not
+    /// kept by one.
+    ///
+    /// For an answer that hands out a short-lived credential: a service's
+    /// endpoint with its asset token, and a tileset root that hands out the
+    /// session its content is fetched under. A cache that kept one would
+    /// answer with a credential long expired, and every request made under
+    /// it would be refused. A transport with no cache needs nothing more
+    /// than `get`.
+    async fn get_fresh(&self, url: &Url, bearer: Option<&str>) -> Result<HttpAnswer, FetchError> {
+        self.get(url, bearer).await
+    }
+}
+
 /// The credential a tile server asks for, sent as one request header:
 /// `Authorization: Bearer <token>` by default, or the token as it is under
 /// a header the server names (an API key header, say).

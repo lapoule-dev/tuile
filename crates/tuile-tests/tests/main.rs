@@ -10,7 +10,11 @@
 //! A test target added to a gathered crate is declared in its
 //! `tuile_<crate>.rs` here and given `test = false` in the crate;
 //! `scripts/check-test-modules.py` fails the `static` job otherwise.
+//!
+//! `dependency_rules` is this binary's own: a test of the workspace rather
+//! than of one crate, which reads the members' manifests.
 
+mod dependency_rules;
 mod tuile_atmosphere;
 mod tuile_bevy;
 mod tuile_budget;

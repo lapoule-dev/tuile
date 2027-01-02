@@ -990,10 +990,6 @@ async fn a_zone_the_register_cannot_index_comes_down_by_ranges_not_whole() {
     assert_eq!(got(&store, far + 1).await, got(&plain, far + 1).await);
 }
 
-/// Bing's "no imagery" picture, as it was found stored.
-const PLACEHOLDER: &[u8] =
-    include_bytes!("../../tuile-bing/tests/fixtures/no-imagery-placeholder.png");
-
 /// A bake by reference names tiles by their stamps, and reads no byte: a
 /// tile the register knows by the digest of a picture its source sends for
 /// "no imagery" is stamped as the absence it is — so the bake stands on the

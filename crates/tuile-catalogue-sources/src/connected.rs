@@ -161,3 +161,35 @@ fn a_connector_entry_is_answered_by_its_connector() {
         .expect("refused");
     assert!(refused.contains("not yet drawable"), "{refused}");
 }
+
+/// **A source no implementation answers for is refused at wiring, by
+/// name.** Not a globe that finds nothing and not a silent fall back to
+/// another layer: a globe with no source is not degraded, it is a black
+/// screen, and what a refusal says has to be enough to act on — which
+/// source, which connector, and which connectors this application has.
+#[test]
+fn a_source_with_no_implementation_is_refused_by_name() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let sources = CatalogueSources {
+        simplify: tuile_terrain::Simplification::default(),
+        inner: Err("no host".to_owned()),
+        catalogue: catalogue(),
+        base: None,
+        fetchers: Arc::new(Connected { asked }),
+    };
+    let refused = futures_executor::block_on(sources.imagery(asset_of("t.elsewhere")))
+        .err()
+        .expect("a source with no implementation is refused");
+    for said in ["t.elsewhere", "another-service", CONNECTOR] {
+        assert!(refused.contains(said), "{said} is not in {refused:?}");
+    }
+
+    // The same when the implementation is there and the credential it
+    // reads an entry with is not named.
+    let refused = futures_executor::block_on(sources.imagery(asset_of("t.unnamed")))
+        .err()
+        .expect("an entry naming no credential is refused");
+    for said in ["t.unnamed", CONNECTOR, "credential"] {
+        assert!(refused.contains(said), "{said} is not in {refused:?}");
+    }
+}

@@ -33,7 +33,7 @@
 //! the upstream put in it.
 //!
 //! [`Catalog`] is the logic, with no web framework in it, over the same
-//! [`IonHttp`] transport the connector uses; [`router`] puts it on `axum`,
+//! [`HttpGet`] transport the connector uses; [`router`] puts it on `axum`,
 //! with the cache and CORS headers.
 
 use std::collections::{BTreeSet, HashMap};
@@ -44,7 +44,8 @@ use bytes::Bytes;
 use serde_json::Value;
 use url::Url;
 
-use crate::{IonHttp, ION_API_BASE};
+use crate::ION_API_BASE;
+use tuile_core::fetch::HttpGet;
 
 /// How long an asset's endpoint — and with it its short-lived token — is
 /// used before it is asked for again. ion's asset tokens last an hour; a
@@ -267,13 +268,13 @@ struct Upstream {
 }
 
 /// The proxy's logic: routes in, replies out, the credentials kept here.
-pub struct Catalog<H: IonHttp> {
+pub struct Catalog<H: HttpGet> {
     http: Arc<H>,
     config: ProxyConfig,
     endpoints: Mutex<HashMap<u64, Upstream>>,
 }
 
-impl<H: IonHttp> Catalog<H> {
+impl<H: HttpGet> Catalog<H> {
     pub fn new(http: Arc<H>, config: ProxyConfig) -> Self {
         Self {
             http,
@@ -696,7 +697,7 @@ mod server {
     use url::Url;
 
     use super::{Catalog, Refusal, Reply, Route};
-    use crate::IonHttp;
+    use tuile_core::fetch::HttpGet;
 
     /// Which pages may read the proxy's replies.
     #[derive(Debug, Clone)]
@@ -707,7 +708,7 @@ mod server {
         Only(Vec<HeaderValue>),
     }
 
-    struct Shared<H: IonHttp> {
+    struct Shared<H: HttpGet> {
         catalog: Catalog<H>,
         /// The proxy's public address, when it is not the one a request
         /// came in on — behind a load balancer, say.
@@ -717,7 +718,7 @@ mod server {
     /// The proxy, to be nested where it is served (`/catalog`, say). Its
     /// replies point back at `public` when given, and otherwise at the
     /// address each request came in on, under `mount`.
-    pub fn router<H: IonHttp + 'static>(
+    pub fn router<H: HttpGet + 'static>(
         catalog: Catalog<H>,
         public: Option<Url>,
         mount: &str,
@@ -738,7 +739,7 @@ mod server {
             .layer(cors)
     }
 
-    async fn answer<H: IonHttp + 'static>(
+    async fn answer<H: HttpGet + 'static>(
         State(shared): State<Arc<(Shared<H>, String)>>,
         Path(path): Path<String>,
         RawQuery(query): RawQuery,

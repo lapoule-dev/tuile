@@ -95,6 +95,7 @@ mod tests {
             expiry: None,
             content_type: "application/octet-stream".into(),
             index: false,
+            no_imagery: Default::default(),
         }
     }
 

@@ -11,8 +11,7 @@ use url::Url;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
-use tuile_cesium_ion::{HttpResponse, IonError, IonHttp};
-use tuile_core::fetch::{Credential, FetchError, Fetched, TileFetcher};
+use tuile_core::fetch::{Credential, FetchError, Fetched, HttpAnswer, HttpGet, TileFetcher};
 
 use crate::host::{after, clear_timeout, set_timeout};
 use crate::patience;
@@ -375,24 +374,30 @@ async fn fetch_tile(
     }
 }
 
-/// The same transport, wearing the ion API's hat.
+/// The same transport, as the core's [`HttpGet`]: a GET that carries a
+/// bearer token and reports the status for the caller to read.
 ///
-/// ion needs a bearer token and reports its own status codes, so it has its own
-/// seam; both land on the same [`get`].
+/// A service's API needs both, so the core states that seam and this
+/// implements it. It used to implement a *connector's* trait, which meant
+/// the engine's browser layer could not be built without that connector —
+/// the inversion upside down. Both seams land on the same [`get`].
 #[derive(Debug, Default, Clone, Copy)]
-pub struct WebIonHttp;
+pub struct WebHttpGet;
 
 #[async_trait(?Send)]
-impl IonHttp for WebIonHttp {
-    async fn get(&self, url: &Url, bearer: Option<&str>) -> Result<HttpResponse, IonError> {
+impl HttpGet for WebHttpGet {
+    async fn get(&self, url: &Url, bearer: Option<&str>) -> Result<HttpAnswer, FetchError> {
         // An empty bearer is no bearer: a catalog behind a proxy is asked
         // with none, and an `Authorization` header would only cost a
         // preflight.
         let credential = bearer.filter(|t| !t.is_empty()).map(Credential::bearer);
         let (status, body, max_age) = get(url, credential.as_ref(), patience::Asker::Session)
             .await
-            .map_err(|e| IonError::Transport(format!("{url}: {e}")))?;
-        Ok(HttpResponse {
+            .map_err(|message| FetchError::Io {
+                url: url.clone(),
+                message,
+            })?;
+        Ok(HttpAnswer {
             status,
             body,
             max_age: max_age.map(std::time::Duration::from_secs),

@@ -8,7 +8,7 @@ use bytes::Bytes;
 use futures_util::lock::Mutex;
 use serde::Deserialize;
 use std::sync::Arc;
-use tuile_core::fetch::{FetchError, TileFetcher};
+use tuile_core::fetch::{FetchError, HttpGet, TileFetcher};
 use url::Url;
 
 pub mod listing;
@@ -49,34 +49,13 @@ pub enum IonError {
     InvalidUrl(#[from] url::ParseError),
 }
 
-/// Minimal HTTP transport seam (lets tests run without network and hosts
-/// pick their client). `bearer` goes out as `Authorization: Bearer …`.
-#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-pub trait IonHttp: Send + Sync {
-    async fn get(&self, url: &Url, bearer: Option<&str>) -> Result<HttpResponse, IonError>;
-
-    /// [`IonHttp::get`], answered by the origin and never by a cache, and
-    /// not kept by one.
-    ///
-    /// For an answer that hands out a short-lived credential: ion's endpoint
-    /// with its asset token, and a tileset root that hands out the session
-    /// its content is fetched under. A cache that kept one would answer with
-    /// a credential long expired, and every request made under it would be
-    /// refused. A transport with no cache needs nothing more than `get`.
-    async fn get_fresh(&self, url: &Url, bearer: Option<&str>) -> Result<HttpResponse, IonError> {
-        self.get(url, bearer).await
+/// A transport's failure, as this connector reports it. The message already
+/// withholds every query value ([`tuile_core::fetch::redact`]), so a service
+/// key on the URL never reaches a log through here.
+impl From<tuile_core::fetch::FetchError> for IonError {
+    fn from(e: tuile_core::fetch::FetchError) -> Self {
+        IonError::Transport(e.to_string())
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub body: Bytes,
-    /// `Cache-Control: max-age`, when the origin stated one. Carried so callers
-    /// that store what they fetch can honour the origin's own freshness rather
-    /// than inventing a lifetime for it.
-    pub max_age: Option<std::time::Duration>,
 }
 
 /// An attribution that consumers must display (ion terms of use).
@@ -314,13 +293,13 @@ pub enum AssetEndpoint {
 }
 
 /// Talks to the ion REST API with an account token.
-pub struct IonClient<H: IonHttp> {
+pub struct IonClient<H: HttpGet> {
     http: Arc<H>,
     api_base: Url,
     account_token: String,
 }
 
-impl<H: IonHttp> IonClient<H> {
+impl<H: HttpGet> IonClient<H> {
     pub fn new(http: Arc<H>, account_token: impl Into<String>) -> Self {
         Self {
             http,
@@ -341,7 +320,7 @@ impl<H: IonHttp> IonClient<H> {
     }
 
     /// [`IonClient::asset_endpoint`], answered by the origin and never by a
-    /// cache ([`IonHttp::get_fresh`]): for a caller that asks again because
+    /// cache ([`HttpGet::get_fresh`]): for a caller that asks again because
     /// the credential in the last answer is about to lapse.
     pub async fn asset_endpoint_fresh(&self, asset_id: u64) -> Result<AssetEndpoint, IonError> {
         self.resolve(asset_id, true).await
@@ -426,13 +405,13 @@ impl<H: IonHttp> IonClient<H> {
 /// A [`TileFetcher`] for one ion-hosted 3D Tiles asset: resolves the
 /// endpoint lazily, attaches the asset-scoped bearer to every fetch, and
 /// re-resolves once on 401/403 (token expiry).
-pub struct IonTileFetcher<H: IonHttp> {
+pub struct IonTileFetcher<H: HttpGet> {
     client: IonClient<H>,
     asset_id: u64,
     endpoint: Mutex<Option<Tiles3dEndpoint>>,
 }
 
-impl<H: IonHttp> IonTileFetcher<H> {
+impl<H: HttpGet> IonTileFetcher<H> {
     pub fn new(client: IonClient<H>, asset_id: u64) -> Self {
         Self {
             client,
@@ -494,7 +473,7 @@ fn ion_to_fetch_error(e: IonError, url: &Url) -> FetchError {
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl<H: IonHttp> TileFetcher for IonTileFetcher<H> {
+impl<H: HttpGet> TileFetcher for IonTileFetcher<H> {
     async fn fetch(&self, url: &Url) -> Result<Bytes, FetchError> {
         let endpoint = self
             .resolved()
@@ -510,8 +489,7 @@ impl<H: IonHttp> TileFetcher for IonTileFetcher<H> {
                 http.get_fresh(url, endpoint.bearer()).await
             } else {
                 http.get(url, endpoint.bearer()).await
-            }
-            .map_err(|e| ion_to_fetch_error(e, url))?;
+            }?;
             match response.status {
                 200 => return Ok(response.body),
                 404 => return Err(FetchError::NotFound(url.clone())),
@@ -537,7 +515,7 @@ impl<H: IonHttp> TileFetcher for IonTileFetcher<H> {
     }
 }
 
-/// reqwest-backed [`IonHttp`] (native targets, feature `reqwest`).
+/// reqwest-backed [`HttpGet`] (native targets, feature `reqwest`).
 #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Default)]
 pub struct ReqwestHttp {
@@ -547,27 +525,29 @@ pub struct ReqwestHttp {
 #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl IonHttp for ReqwestHttp {
-    async fn get(&self, url: &Url, bearer: Option<&str>) -> Result<HttpResponse, IonError> {
+impl HttpGet for ReqwestHttp {
+    async fn get(
+        &self,
+        url: &Url,
+        bearer: Option<&str>,
+    ) -> Result<tuile_core::fetch::HttpAnswer, FetchError> {
+        let io = |e: reqwest::Error| FetchError::Io {
+            url: url.clone(),
+            message: e.to_string(),
+        };
         let mut req = self.client.get(url.clone());
         if let Some(token) = bearer {
             req = req.bearer_auth(token);
         }
-        let response = req
-            .send()
-            .await
-            .map_err(|e| IonError::Transport(e.to_string()))?;
+        let response = req.send().await.map_err(io)?;
         let status = response.status().as_u16();
         let max_age = response
             .headers()
             .get(reqwest::header::CACHE_CONTROL)
             .and_then(|v| v.to_str().ok())
             .and_then(max_age);
-        let body = response
-            .bytes()
-            .await
-            .map_err(|e| IonError::Transport(e.to_string()))?;
-        Ok(HttpResponse {
+        let body = response.bytes().await.map_err(io)?;
+        Ok(tuile_core::fetch::HttpAnswer {
             status,
             body,
             max_age,

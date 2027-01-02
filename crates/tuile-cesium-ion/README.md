@@ -16,7 +16,8 @@ crate's business.
 A 3D Tiles asset ion does not host itself — its endpoint has an
 `externalType` and names the tileset in `options.url`, with the other
 service's key on it — resolves the same way: no ion bearer is sent there,
-the root document is asked fresh every time ([`IonHttp::get_fresh`]) since
+the root document is asked fresh every time
+([`HttpGet::get_fresh`](tuile_core::fetch::HttpGet::get_fresh)) since
 it hands out the session the content is fetched under, and the core carries
 the key and the session to every request beneath. [`IonSources`] answers
 `Sources::tileset` with the root, the fetcher and the credits
@@ -38,9 +39,10 @@ displayed by consumers ([`Attribution`]).
 ## Where it sits
 
 Depends on `tuile-core`, `tuile-bing`, `tuile-terrain` and `tuile-planetary`.
-Used by `tuile-native-fetchers` (which implements its `IonHttp`), by the hosts
-(`tuile-viewer`, `tuile-web`, `tuile-bake`) and by the examples that open an
-ion asset.
+Asked through the core's own HTTP seam
+([`HttpGet`](tuile_core::fetch::HttpGet)), which every host implements for its
+platform: no host names this service to fetch for it. Used by the hosts and by
+the examples that open an ion asset.
 
 ## Example
 
@@ -61,7 +63,7 @@ println!("{tileset_url}");
 
 ## Features
 
-- `reqwest` — `ReqwestHttp`, an `IonHttp` over `reqwest`.
+- `reqwest` — `ReqwestHttp`, the core's `HttpGet` over `reqwest`.
 - `proxy` — the catalog proxy on axum (see the `proxy` module and the
   `catalog-proxy` example). Implies `reqwest`.
 

@@ -9,14 +9,15 @@
 //! This is transport + auth only. Decoding the quantized-mesh bytes is the
 //! caller's job (`tuile_terrain::decode`, which also gunzips).
 
-use crate::{Attribution, IonClient, IonError, IonHttp};
+use crate::{Attribution, IonClient, IonError};
 use bytes::Bytes;
 use futures_util::lock::Mutex;
 use tuile_core::fetch::Fetched;
+use tuile_core::fetch::HttpGet;
 use tuile_terrain::{LayerJson, TileCoord, TileUrlError};
 
 /// A terrain asset served by ion (e.g. Cesium World Terrain = asset 1).
-pub struct IonTerrainSource<H: IonHttp> {
+pub struct IonTerrainSource<H: HttpGet> {
     client: IonClient<H>,
     asset_id: u64,
     state: Mutex<Option<State>>,
@@ -29,7 +30,7 @@ struct State {
     attributions: Vec<Attribution>,
 }
 
-impl<H: IonHttp> IonTerrainSource<H> {
+impl<H: HttpGet> IonTerrainSource<H> {
     pub fn new(client: IonClient<H>, asset_id: u64) -> Self {
         Self {
             client,
@@ -149,7 +150,7 @@ impl<H: IonHttp> IonTerrainSource<H> {
 /// without knowing about ion.
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
-impl<H: IonHttp> tuile_terrain::TerrainSource for IonTerrainSource<H> {
+impl<H: HttpGet> tuile_terrain::TerrainSource for IonTerrainSource<H> {
     async fn fetch_tile(
         &self,
         coord: TileCoord,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-//! Imagery that stands for "no imagery" — a provider's placeholder picture, a
+//! Imagery that stands for "no imagery" — a picture the source declared, a
 //! uniform black tile — is an absence: never written as a tile, and read as an
 //! absence where an older writer stored it, so the ground stands on the
 //! coarser tile above.
@@ -22,12 +22,6 @@ use tuile_tile_server::{
     Fresh, Layer, ServiceConfig, StoreContent, TileService, TileStore, TileType, Upstream,
     UpstreamError,
 };
-
-/// Bing's "no imagery" picture as it was found stored in a JPEG layer.
-const PLACEHOLDER: &[u8] =
-    include_bytes!("../../tuile-bing/tests/fixtures/no-imagery-placeholder.png");
-/// Bing's black tile as it was found stored, and is still being answered.
-const BLACK: &[u8] = include_bytes!("../../tuile-bing/tests/fixtures/black-tile.jpg");
 
 fn jpeg(picture: image::RgbImage) -> Bytes {
     let mut out = std::io::Cursor::new(Vec::new());
@@ -51,7 +45,8 @@ fn dark() -> Bytes {
     }))
 }
 
-/// A black tile of other bytes than Bing's: recognised by its pixels.
+/// A black tile of other bytes than the declared one: recognised by its
+/// pixels, whatever the source says.
 fn other_black() -> Bytes {
     jpeg(image::RgbImage::from_pixel(256, 256, image::Rgb([0, 0, 0])))
 }

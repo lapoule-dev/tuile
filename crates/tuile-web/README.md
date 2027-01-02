@@ -14,7 +14,7 @@ desktop does.
 `web-sys` is as much a transport dependency as `reqwest` is. This crate is
 the browser's counterpart to `tuile-native-fetchers`: it implements the same
 two seams ([`TileFetcher`](tuile_core::fetch::TileFetcher) and
-[`IonHttp`](tuile_cesium_ion::IonHttp)) against `window.fetch`, and adds
+[`HttpGet`](tuile_core::fetch::HttpGet)) against `window.fetch`, and adds
 nothing else to the engine's vocabulary.
 
 # Where it runs
@@ -36,7 +36,7 @@ from running several workers, not from a scheduler inside one.
 
 # Four pieces
 
-- `WebFetcher` and `WebIonHttp`: the engine's two fetch seams over the
+- `WebFetcher` and `WebHttpGet`: the engine's two fetch seams over the
   global `fetch`, the counterpart of `tuile-native-fetchers` — each
   request bounded in time, retried as [`patience`] says, and aborted when
   the load that awaits it is dropped.
@@ -54,9 +54,8 @@ None of it knows what draws the tiles, or why.
 
 ## Where it sits
 
-Depends on `tuile-core` and `tuile-cesium-ion` (for the `IonHttp` seam). Used
-by `tuile-viewer`'s web shell, built into the `@lapoule-dev/tuile-viewer`
-package.
+Depends on `tuile-core` alone: it names no connector. Used by the viewer's
+web shell, built into the `@lapoule-dev/tuile-viewer` package.
 
 ## Example
 

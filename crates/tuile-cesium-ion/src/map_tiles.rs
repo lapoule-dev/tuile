@@ -68,7 +68,8 @@ use tuile_core::raster::{
 };
 use url::Url;
 
-use crate::{Attribution, ImageryEndpoint, ImageryOptions, IonClient, IonError, IonHttp};
+use crate::{Attribution, ImageryEndpoint, ImageryOptions, IonClient, IonError};
+use tuile_core::fetch::{HttpAnswer, HttpGet};
 
 /// The `externalType` of an ion imagery asset served as external 2D map tiles.
 pub const EXTERNAL_TYPE: &str = "GOOGLE_2D_MAPS";
@@ -272,7 +273,7 @@ struct State {
 }
 
 /// 2D map tiles an ion asset points at: see the module.
-pub struct MapTilesImagery<H: IonHttp> {
+pub struct MapTilesImagery<H: HttpGet> {
     client: IonClient<H>,
     asset_id: u64,
     clock: Arc<dyn Clock>,
@@ -285,7 +286,7 @@ pub struct MapTilesImagery<H: IonHttp> {
     renewing: AsyncMutex<()>,
 }
 
-impl<H: IonHttp> MapTilesImagery<H> {
+impl<H: HttpGet> MapTilesImagery<H> {
     /// The tiles of an endpoint already resolved, read against `clock`.
     pub fn from_endpoint(
         client: IonClient<H>,
@@ -376,7 +377,7 @@ impl<H: IonHttp> MapTilesImagery<H> {
         Ok(())
     }
 
-    async fn ask(&self, url: &Url) -> Result<crate::HttpResponse, RasterError> {
+    async fn ask(&self, url: &Url) -> Result<HttpAnswer, RasterError> {
         // The service's own address: no ion bearer goes there.
         self.client
             .http()
@@ -412,7 +413,7 @@ impl<H: IonHttp> MapTilesImagery<H> {
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl<H: IonHttp> ImageryProvider for MapTilesImagery<H> {
+impl<H: HttpGet> ImageryProvider for MapTilesImagery<H> {
     fn tiling_scheme(&self) -> TilingScheme {
         self.scheme
     }
