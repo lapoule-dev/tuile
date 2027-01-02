@@ -23,6 +23,7 @@ members = [
     "crates/tuile-geoid",
     "crates/tuile-gltf",
     "crates/tuile-native-fetchers",
+    "crates/tuile-contracts",
     "crates/tuile-core",
     "crates/tuile-metrics",
     "crates/tuile-module",

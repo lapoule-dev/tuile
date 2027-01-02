@@ -130,7 +130,7 @@ pub fn level_geometric_error(level: u32, ellipsoid_max_radius: f64, root_tiles_x
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tuile_core::geo::WGS84_A;
+    use crate::geo::WGS84_A;
 
     #[test]
     fn root_covers_two_hemispheres() {

@@ -8,15 +8,15 @@ pub mod jobs;
 mod provenance;
 pub mod reach;
 pub mod renew;
-mod sources;
 mod store_log;
 mod switch;
 
 pub use dated::{Acquisition, Dated, DatedImagery};
 pub use provenance::{digest, ImagerySet, Provenance, TerrainOrigin};
 pub use reach::{DeferredImagery, DeferredTerrain, Memory, Patience};
-pub use sources::{credit_line, Credit, Held, Sources, TilesetSource};
+// Where a globe's tiles come from is a source's contract, not the globe's.
 pub use switch::SwitchableImagery;
+pub use tuile_contracts::sources::{credit_line, Credit, Held, Sources, TilesetSource};
 
 use async_trait::async_trait;
 use std::collections::{HashMap, VecDeque};

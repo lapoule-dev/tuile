@@ -462,7 +462,7 @@ pub struct HeightfieldSource<H> {
 /// of 77 is laid as the 77 it is.
 ///
 /// One function, so that a reader asking a remote service for a box
-/// ([`crate::survey`]) and the mesh built from the answer agree on the
+/// (a survey's sampler, in `tuile-relief` of tuile-sources) and the mesh built from the answer agree on the
 /// samples to the pixel.
 pub fn sampled_vertices_per_side(
     tile_steps: &TileSteps,

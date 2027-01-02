@@ -31,8 +31,9 @@ toml = "1.1"
 # A terrain given above a geoid or a national datum: the vertical model
 # its entry designates, its grid fetched through the host's fetcher.
 tuile-geoid = { version = "0.22.0", path = "../tuile-geoid" }
-# The tile template, the grid, the fetch trait and the address key.
-tuile-core = { version = "0.22.0", path = "../tuile-core" }
+# The tile template, the grid, the fetch trait and the address key: what a
+# source is, and no engine.
+tuile-contracts = { version = "0.22.0", path = "../tuile-contracts" }
 url = { workspace = true }
 
 [dev-dependencies]

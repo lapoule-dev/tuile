@@ -10,7 +10,7 @@
 //!
 //! - **The finest that holds the tile.** A survey is asked for a tile its
 //!   `layer.json` says it has; one that answers it has none there — a hole
-//!   in its samples, ground outside its coverage ([`crate::survey`]) — hands
+//!   in its samples, ground outside its coverage (a survey reader does) — hands
 //!   the tile to the next survey, then to the world's relief.
 //! - **Never a hole, never black.** A survey that *fails* (its service down)
 //!   fails the tile rather than handing it to the world: the client keeps

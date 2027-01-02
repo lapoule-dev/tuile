@@ -4,13 +4,16 @@
 #![doc = include_str!("../README.md")]
 
 pub use tuile_budget as budget;
+// What a source is lives in `tuile-contracts`, so that a source depends on
+// that and not on this engine; the paths stay the engine's.
+pub use tuile_contracts::{empty_imagery, fetch, storage, template, tilejson, wcs, wms};
+// A store counts by the budget's levels.
+const _: () = assert!(tuile_contracts::storage::LEVELS == budget::LEVELS);
 pub mod content;
 pub mod cover;
 pub mod determinism;
 pub mod drive;
-pub mod empty_imagery;
 pub mod fade;
-pub mod fetch;
 pub mod geo;
 pub mod ground;
 pub mod images;
@@ -32,21 +35,16 @@ pub mod splat_order;
 pub mod splats;
 pub mod stack;
 pub mod stitch;
-pub mod storage;
 pub mod stored;
 pub mod sun_map;
 pub mod surface;
-pub mod template;
 pub mod texels;
 pub mod tile_steps;
-pub mod tilejson;
 pub mod tiles3d;
 pub mod tileset;
 pub mod tone;
 pub mod traversal;
 pub mod unchosen;
-pub mod wcs;
-pub mod wms;
 
 pub use content::{
     Codecs, ContentCodec, ContentFormat, DecodeContext, DecodedTileContent, Decoding, DrapeContent,

@@ -30,7 +30,9 @@ Module map (see `docs/10-crate-core.md`):
 - [`runtime`] — the geometry server driving it all
 - [`tiles3d`] — the 3D Tiles binding of the source seam (tree + loader)
 - [`drive`] — render-agnostic consumer driving (progressive + bulk)
-- [`fetch`] — abstract byte source ([`fetch::FsFetcher`], `HttpFetcher`)
+- [`fetch`] — abstract byte source ([`fetch::FsFetcher`], `HttpFetcher`);
+  like the store, imagery and template contracts, it is `tuile-contracts`,
+  re-exported, so a source depends on that and not on this crate
 - [`budget`] — the graphics budget: pure, deterministic GPU residency decisions
   (the `tuile-budget` crate, re-exported)
 - [`texels`] — the imagery format seam: GPU capabilities → plan, texels

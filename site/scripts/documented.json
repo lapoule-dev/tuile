@@ -6,6 +6,7 @@
       "tuile-extension"
     ],
     "Core and formats": [
+      "tuile-contracts",
       "tuile-core",
       "tuile-budget",
       "tuile-ground",

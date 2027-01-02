@@ -3,11 +3,13 @@
 
 //! What the workspace's crates may depend on, read from their manifests.
 //!
-//! The engine **depends on no concrete source**. It states what a source is
-//! (`tuile_core::fetch::TileFetcher`, `ImageryProvider`), a catalogue lists
-//! sources as data, and the implementations live in a repository of their
-//! own, <https://github.com/lapoule-dev/tuile-sources>, which depends on the
-//! engine. A dependency the other way round would be a cycle between the two
+//! The engine **depends on no concrete source**. What a source is
+//! (`TileFetcher`, `ImageryProvider`, `TerrainSource`, `Sources`) is stated by
+//! `tuile-contracts`, which depends on no crate of this workspace, and the
+//! implementations live in a repository of their own,
+//! <https://github.com/lapoule-dev/tuile-sources>, which depends on the
+//! contracts and, for the sources that mesh or drape, on the engine. A
+//! dependency the other way round would be a cycle between the two
 //! repositories, and would put two engines in one graph.
 //!
 //! This is the same kind of guard that has kept `tuile-core` free of wgpu and
@@ -25,6 +27,7 @@ const SOURCES: &[&str] = &[
     "tuile-cesium-ion",
     "tuile-raster",
     "tuile-raster-bake",
+    "tuile-relief",
     "tuile-tile-server",
 ];
 
@@ -144,7 +147,7 @@ fn no_crate_of_the_engine_depends_on_a_source() {
     assert!(
         faults.is_empty(),
         "the engine depends on a source:\n  {}\n\n\
-         State the trait the engine needs in tuile-core and implement it in \
+         State the trait the engine needs in tuile-contracts and implement it in \
          tuile-sources, which depends on the engine and never the reverse.",
         faults.join("\n  ")
     );
@@ -180,6 +183,44 @@ const FORMATS: &[&str] = &[
     "draco-core",
 ];
 
+/// The chains from `from` to any crate `forbidden` names, followed through
+/// the workspace's crates: a dependency laundered through another crate of the
+/// graph is as unbuildable without it, and reads just as innocent in the
+/// first manifest. `from`'s own dev-dependencies count, no other crate's.
+fn chains_to(root: &Path, from: &str, forbidden: &[&str]) -> Vec<String> {
+    let members = members(root);
+    assert!(members.contains_key(from), "{from} is a member");
+    let mut seen: Vec<String> = vec![from.to_owned()];
+    let mut queue: Vec<Vec<String>> = vec![vec![from.to_owned()]];
+    let mut faults: Vec<String> = Vec::new();
+    while let Some(chain) = queue.pop() {
+        let at = chain.last().expect("a chain has an end").clone();
+        let at_path = match members.get(&at) {
+            Some(p) => p.clone(),
+            // Not a workspace member: a third-party library, already
+            // checked as a dependency name below.
+            None => continue,
+        };
+        for dependency in declared(root, &at_path, at == from) {
+            if forbidden.contains(&dependency.as_str()) {
+                let mut chain = chain.clone();
+                chain.push(dependency);
+                faults.push(chain.join(" → "));
+                continue;
+            }
+            if !members.contains_key(&dependency) || seen.contains(&dependency) {
+                continue;
+            }
+            seen.push(dependency.clone());
+            let mut next = chain.clone();
+            next.push(dependency);
+            queue.push(next);
+        }
+    }
+    faults.sort();
+    faults
+}
+
 /// **`tuile-core` names no content format, as a dependency or through
 /// another crate.**
 ///
@@ -201,41 +242,7 @@ const FORMATS: &[&str] = &[
 /// came to need a glTF reader to produce bytes they asserted nothing about.
 #[test]
 fn the_core_reaches_no_content_format() {
-    let root = workspace_root();
-    let members = members(&root);
-    assert!(members.contains_key("tuile-core"), "tuile-core is a member");
-
-    // Follows the graph, not one manifest: a format laundered through
-    // another crate of the core's graph would be just as unbuildable
-    // without it, and reads just as innocent in the core's own manifest.
-    let mut seen: Vec<String> = vec!["tuile-core".to_owned()];
-    let mut queue: Vec<Vec<String>> = vec![vec!["tuile-core".to_owned()]];
-    let mut faults: Vec<String> = Vec::new();
-    while let Some(chain) = queue.pop() {
-        let at = chain.last().expect("a chain has an end").clone();
-        let at_path = match members.get(&at) {
-            Some(p) => p.clone(),
-            // Not a workspace member: a third-party library, already
-            // checked as a dependency name below.
-            None => continue,
-        };
-        for dependency in declared(&root, &at_path, at == "tuile-core") {
-            if FORMATS.contains(&dependency.as_str()) {
-                let mut chain = chain.clone();
-                chain.push(dependency);
-                faults.push(chain.join(" → "));
-                continue;
-            }
-            if !members.contains_key(&dependency) || seen.contains(&dependency) {
-                continue;
-            }
-            seen.push(dependency.clone());
-            let mut next = chain.clone();
-            next.push(dependency);
-            queue.push(next);
-        }
-    }
-    faults.sort();
+    let faults = chains_to(&workspace_root(), "tuile-core", FORMATS);
     assert!(
         faults.is_empty(),
         "tuile-core reaches a content format, and so cannot be built without it:\n  {}\n\n\
@@ -265,4 +272,176 @@ fn the_format_list_names_crates_that_are_depended_on() {
             "no crate depends on the format {name}: the list has outlived it"
         );
     }
+}
+
+/// **The contracts are a leaf of the workspace**: `tuile-contracts` depends on
+/// no other crate of it, normal, build or dev, on any target.
+///
+/// A host or a source that depends on it compiles it and nothing else, and
+/// that is what lets it live in the engine's repository at no cost: the unit
+/// of compilation is the crate, not the repository. One engine crate named
+/// for one convenient type, and every one of them compiles the engine again,
+/// with everything still building.
+///
+/// A `tuile-` name that is not a member counts too: it is a crate of the
+/// project that depends on these contracts, or will.
+#[test]
+fn the_contracts_are_a_leaf() {
+    let root = workspace_root();
+    let members = members(&root);
+    let path = members
+        .get("tuile-contracts")
+        .expect("tuile-contracts is a member");
+    let workspace = read_manifest(&root.join("Cargo.toml"));
+    // A dependency inherited with `workspace = true` may be renamed in the
+    // root's table, where its package is said.
+    let package = |name: &str| {
+        workspace["workspace"]["dependencies"]
+            .get(name)
+            .and_then(|shared| shared.get("package"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(name)
+            .to_owned()
+    };
+    let faults: Vec<String> = declared(&root, path, true)
+        .iter()
+        .map(|dependency| package(dependency))
+        .filter(|dependency| members.contains_key(dependency) || dependency.starts_with("tuile-"))
+        .collect();
+    assert!(
+        faults.is_empty(),
+        "tuile-contracts is not a leaf, it depends on {faults:?}\n\n\
+         Move what the contract mentions into it, or keep what needs that \
+         crate where that crate is.",
+    );
+}
+
+/// What the sources that neither mesh nor drape build on reaches no engine:
+/// the catalogue is read by a connector, and a connector compiles the
+/// contracts and the catalogue, not the traversal.
+#[test]
+fn the_catalogue_reaches_no_engine() {
+    let faults = chains_to(
+        &workspace_root(),
+        "tuile-catalogue",
+        &["tuile-core", "tuile-terrain", "tuile-planetary"],
+    );
+    assert!(
+        faults.is_empty(),
+        "tuile-catalogue reaches the engine:\n  {}",
+        faults.join("\n  ")
+    );
+}
+
+/// The libraries that read the files a relief survey publishes. The readers
+/// are `tuile-relief`, a source: the ground the engine meshes is handed to it
+/// through `TerrainSource`, already a quantized mesh.
+///
+/// `tuile-geoid` reads datum grids with one of them and is not among the
+/// crates held to this.
+const SURVEY_FORMATS: &[&str] = &["tiff"];
+
+#[test]
+fn the_ground_reads_no_survey_file() {
+    let root = workspace_root();
+    let mut faults = Vec::new();
+    for from in ["tuile-contracts", "tuile-core", "tuile-terrain"] {
+        faults.extend(chains_to(&root, from, SURVEY_FORMATS));
+    }
+    assert!(
+        faults.is_empty(),
+        "a survey's file is read inside the engine:\n  {}",
+        faults.join("\n  ")
+    );
+}
+
+/// The leading crate name of `text`.
+fn crate_name(text: &str) -> &str {
+    let end = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
+/// The crates of this project a script or a workflow selects by name:
+/// `-p x`, `--package x` and nextest's `package(x)`.
+fn selected(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '=' | '['))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let after_flag = words
+        .windows(2)
+        .filter(|pair| matches!(pair[0], "-p" | "--package"))
+        .map(|pair| pair[1]);
+    let in_filter = text.split("package(").skip(1);
+    after_flag
+        .chain(in_filter)
+        .map(crate_name)
+        .filter(|name| name.starts_with("tuile"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every file under `directory`.
+fn files(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).expect("a directory is listed") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            files(&path, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+/// **Every crate a workflow, a script or the site names is a member.**
+///
+/// These lists are written by hand, and cargo only reads one when its job
+/// runs: a crate that moves away stays named until a job, possibly one no
+/// pull request runs, says `did not match any packages`.
+#[test]
+fn every_crate_named_by_hand_is_a_member() {
+    let root = workspace_root();
+    let members = members(&root);
+    let mut paths = Vec::new();
+    for directory in [".github", ".config", "scripts"] {
+        files(&root.join(directory), &mut paths);
+    }
+    let mut named: Vec<(PathBuf, String)> = Vec::new();
+    for path in paths {
+        // A compiled script beside its source is not text.
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        named.extend(selected(&text).into_iter().map(|n| (path.clone(), n)));
+    }
+    // The site's rustdoc selection: each quoted name.
+    let documented = root.join("site/scripts/documented.json");
+    let text = std::fs::read_to_string(&documented).expect("the site's list is read");
+    named.extend(
+        text.split('"')
+            .filter(|s| s.starts_with("tuile") && crate_name(s) == *s)
+            .map(|s| (documented.clone(), s.to_owned())),
+    );
+    assert!(
+        !named.is_empty(),
+        "no crate name was found: nothing checked"
+    );
+
+    let mut faults: Vec<String> = named
+        .into_iter()
+        .filter(|(_, name)| !members.contains_key(name))
+        .map(|(path, name)| {
+            let path = path.strip_prefix(&root).unwrap_or(&path);
+            format!("{} → {name}", path.display())
+        })
+        .collect();
+    faults.sort();
+    faults.dedup();
+    assert!(
+        faults.is_empty(),
+        "a crate that is not a member of the workspace is named:\n  {}",
+        faults.join("\n  ")
+    );
 }

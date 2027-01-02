@@ -35,8 +35,7 @@ pub fn rebased_model(origin_ecef: DVec3, transform_local: Mat4, render_origin: D
     Mat4::from_translation((origin_ecef - render_origin).as_vec3()) * transform_local
 }
 
-/// WGS84 semi-major axis (meters).
-pub const WGS84_A: f64 = 6_378_137.0;
+pub use tuile_contracts::geo::{Geodetic, WGS84_A};
 /// WGS84 flattening.
 pub const WGS84_F: f64 = 1.0 / 298.257_223_563;
 /// WGS84 semi-minor axis (meters).
@@ -400,15 +399,6 @@ impl Body {
             max_z,
         )
     }
-}
-
-/// Geodetic coordinates: longitude/latitude in radians, height in meters
-/// above the ellipsoid.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Geodetic {
-    pub lon: f64,
-    pub lat: f64,
-    pub height: f64,
 }
 
 /// Geodetic → ECEF (EPSG:4978), on the Earth: [`Body::geodetic_to_ecef`] of

@@ -21,7 +21,7 @@
 //! | `template`, `axis_order`, `url`, `date_property`, `resolution_property` | a `footprints` source's: a `feature-service` request with one `{bbox}` (`axis_order`: `east-north`, default, or `north-east`), or a `geojson` document's `url`; the feature properties holding the capture date and the ground sample distance in metres |
 //! | `reader` | how it is read, by level (see the crate): `tile-template`, `tilejson`, `wms`, `quantized-mesh`, `3d-tiles`; `asset-service`; `connector` |
 //! | `body` | the body it lies on: `earth` (the default), `moon`, `mars` |
-//! | `template`, `level_format`, `subdomains`, `params`, `crs`, `tile_size` | a tile template's, see [`tuile_core::template`]; `level_format` is `decimal` or `zero-padded-N`; `crs` 3857 or 4326, never assumed; `tile_size` 256 unless said |
+//! | `template`, `level_format`, `subdomains`, `params`, `crs`, `tile_size` | a tile template's, see [`tuile_contracts::template`]; `level_format` is `decimal` or `zero-padded-N`; `crs` 3857 or 4326, never assumed; `tile_size` 256 unless said |
 //! | `url`, `layers`, `styles`, `format`, `service_version`, `transparent` | a map service's (`wms`): its address, the layers and styles asked for, the image format, `1.1.1` or `1.3.0`, a transparent background (an overlay's); with `crs` (3857 or 4326) and `tile_size` |
 //! | `url` | the document a `tilejson`, `quantized-mesh` (`layer.json`) or `3d-tiles` (`tileset.json`) reader starts from; a `tilejson` entry may give `tile_size` for a document that does not |
 //! | `asset` | the asset service's number for the asset |
@@ -32,7 +32,7 @@
 //! | `url`, `asset_suffix`, `crs` | a STAC collection's (`stac`, a terrain's heights as files on a projected grid): its `items` endpoint, how the key of the GeoTIFF read ends, the grid's EPSG code (2056, 3035 and 25828 to 25838 read); with `elevation_encoding = "geotiff"` |
 //! | `elevation_no_data` | a `float32` terrain's: the value it draws where it has no height, a hole the relief under it fills |
 //! | `elevation_scale` | a survey's (`float32`, `geotiff`): the metres one unit of its samples is, `0.01` for a survey answering centimetres (1 unless said); its no-data value is the sample's own |
-//! | `tile_steps` | a terrain made from height grids (read from image tiles, or a survey's map service, coverage service or files): the steps along a tile's side, a number for every level or `{ steps, levels = [{ from, to, steps }], sample_spacing_m }` — by level range, and no vertex finer than the survey's sample spacing ([`tuile_core::tile_steps`]); 76 where unstated. A quantized-mesh terrain's tiles have their own vertices and are never resampled: refused there |
+//! | `tile_steps` | a terrain made from height grids (read from image tiles, or a survey's map service, coverage service or files): the steps along a tile's side, a number for every level or `{ steps, levels = [{ from, to, steps }], sample_spacing_m }` — by level range, and no vertex finer than the survey's sample spacing ([`tuile_contracts::tile_steps`]); 76 where unstated. A quantized-mesh terrain's tiles have their own vertices and are never resampled: refused there |
 //! | `vertical_datum` | a terrain's: `ellipsoid` (WGS 84 ellipsoidal heights) or `EPSG:<code>` of a vertical reference; required, never guessed |
 //! | `vertical_grid` | a terrain above `EPSG:<code>` other than EGM96's 5773: where its datum's grid of offsets is and how it is laid out — `url`, `columns`, `rows`, `bbox` (the first and last samples' edges, degrees), `no_data`; little-endian `f32`, row 0 to the north ([`tuile_geoid::OffsetGridSource`]); fetched by the host at run time ([`Source::vertical_model`]) |
 //! | `zoom`, `bbox` | the levels served, `[min, max]`; the area covered, `[west, south, east, north]` in degrees (west past east crosses the antimeridian) |
@@ -53,12 +53,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::date::{read_date, Asked, DateDimension};
-use tuile_core::fetch::TileFetcher;
-use tuile_core::raster::{template_tiling, LevelFormat, TileTemplate, TilingScheme};
-use tuile_core::template::AxisOrder;
-use tuile_core::tile_steps::TileSteps;
-use tuile_core::wcs::{AxisLabels, GetCoverage, WcsVersion};
-use tuile_core::wms::{GetMap, WmsVersion, FLOAT_GRID_FORMAT};
+use tuile_contracts::fetch::TileFetcher;
+use tuile_contracts::raster::{template_tiling, LevelFormat, TileTemplate, TilingScheme};
+use tuile_contracts::template::AxisOrder;
+use tuile_contracts::tile_steps::TileSteps;
+use tuile_contracts::wcs::{AxisLabels, GetCoverage, WcsVersion};
+use tuile_contracts::wms::{GetMap, WmsVersion, FLOAT_GRID_FORMAT};
 use url::Url;
 
 use crate::raw::{RawAccuracy, RawCapture, RawMeasure, RawPermissions, RawSource, RawVerticalGrid};
@@ -195,13 +195,13 @@ pub enum Reader {
     /// A tile URL template.
     TileTemplate(TemplateReader),
     /// Tiles described by a TileJSON document
-    /// ([`tuile_core::tilejson`]): the template, levels and bounds are the
+    /// ([`tuile_contracts::tilejson`]): the template, levels and bounds are the
     /// document's; `tile_size` stands where it gives none.
     TileJson { url: Url, tile_size: u32 },
-    /// A map service's `GetMap`, asked tile by tile ([`tuile_core::wms`]).
+    /// A map service's `GetMap`, asked tile by tile ([`tuile_contracts::wms`]).
     Wms(GetMap),
     /// A coverage service's `GetCoverage`, asked box by box for a survey's
-    /// heights ([`tuile_core::wcs`]).
+    /// heights ([`tuile_contracts::wcs`]).
     Wcs(GetCoverage),
     /// Files of heights on a projected grid, one a square, listed by a STAC
     /// collection: its `items` endpoint, how the key of the asset read ends
@@ -1232,7 +1232,7 @@ fn read_footprints(raw: &RawSource, service: bool) -> Result<FootprintsReader, F
 }
 
 /// The projected grids a STAC collection's files are read on: those the
-/// terrain crate projects onto (`tuile_terrain::projected::Projection`).
+/// terrain crate projects onto (`tuile_relief::projected::Projection`, in tuile-sources).
 pub const PROJECTED_GRIDS_READ: [u32; 14] = [
     2056, 3035, 25828, 25829, 25830, 25831, 25832, 25833, 25834, 25835, 25836, 25837, 25838,
     // Not a projection: a coverage asked on the geographic grid.

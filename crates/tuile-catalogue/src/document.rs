@@ -329,7 +329,7 @@ mod tests {
         let Reader::TileTemplate(reader) = &topo.reader else {
             panic!("a template")
         };
-        let at = tuile_core::raster::ImageryCoord {
+        let at = tuile_contracts::raster::ImageryCoord {
             level: 5,
             x: 16,
             y: 11,
@@ -382,7 +382,7 @@ mod tests {
         let Reader::Wms(get) = &regional.reader else {
             panic!("a map service")
         };
-        let at = tuile_core::raster::ImageryCoord {
+        let at = tuile_contracts::raster::ImageryCoord {
             level: 1,
             x: 2,
             y: 1,
@@ -638,16 +638,16 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl tuile_core::fetch::TileFetcher for GridServer {
+    impl tuile_contracts::fetch::TileFetcher for GridServer {
         async fn fetch(
             &self,
             url: &url::Url,
-        ) -> Result<bytes::Bytes, tuile_core::fetch::FetchError> {
+        ) -> Result<bytes::Bytes, tuile_contracts::fetch::FetchError> {
             self.asked.lock().unwrap().push(url.to_string());
             if url.as_str() == "https://grids.example.org/datum.f32" {
                 Ok(bytes::Bytes::from(50f32.to_le_bytes().repeat(4)))
             } else {
-                Err(tuile_core::fetch::FetchError::NotFound(url.clone()))
+                Err(tuile_contracts::fetch::FetchError::NotFound(url.clone()))
             }
         }
     }
@@ -1160,7 +1160,7 @@ mod tests {
         let Reader::TileTemplate(t) = archive.reader_for(choice.index) else {
             panic!("a template")
         };
-        let at = tuile_core::raster::ImageryCoord {
+        let at = tuile_contracts::raster::ImageryCoord {
             level: 7,
             x: 64,
             y: 44,

@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use tuile_core::fetch::{FetchError, TileFetcher};
+use tuile_contracts::fetch::{FetchError, TileFetcher};
 use url::Url;
 
 use crate::document::{Catalogue, Changes, DocumentError, Refusal};

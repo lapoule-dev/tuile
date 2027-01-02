@@ -31,6 +31,8 @@ tracing = { workspace = true }
 # The CPU encode's clock, in a browser's decode worker as natively.
 web-time = { workspace = true }
 tuile-core = { version = "0.22.0", path = "../tuile-core" }
+# What a source is (re-exported under this crate's paths).
+tuile-contracts = { version = "0.22.0", path = "../tuile-contracts" }
 # A dated source's vintages and pick rule (`dated`).
 tuile-catalogue = { version = "0.22.0", path = "../tuile-catalogue" }
 tuile-terrain = { version = "0.22.0", path = "../tuile-terrain" }

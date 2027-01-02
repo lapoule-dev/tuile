@@ -4,7 +4,7 @@
 //! The content-store seam: a byte-oriented cache a loader can consult before
 //! doing expensive work, and populate after.
 //!
-//! This is a **trait only**. The core neither opens files nor allocates a cache
+//! This is a **trait only**. This crate neither opens files nor allocates a cache
 //! — it states the contract and leaves the tiers to the host, exactly as it
 //! does for [`TileFetcher`](crate::fetch::TileFetcher). Native hosts back it
 //! with memory + disk (`tuile-storage-foyer`); a browser host can back the same
@@ -21,11 +21,18 @@
 //! costs microseconds and keeps both properties.
 //!
 //! So the store stays dumb: opaque bytes under caller-chosen keys. That is what
-//! makes it pluggable — see `tuile_core::raster::CachedImagery` and
-//! `tuile_terrain::CachedTerrain` for the two callers that use it.
+//! makes it pluggable — see the engine's `CachedImagery` and `CachedTerrain`
+//! for the two callers that use it.
 
 use bytes::Bytes;
 use std::time::Duration;
+
+/// The levels a store's ledger counts by. The graphics budget's own number of
+/// levels, which the engine asserts equal to this one at compile time.
+pub const LEVELS: usize = 25;
+
+/// `[tiles, bytes]` by level: see [`ContentStore::stored`].
+pub type ByLevel = [[u64; 2]; LEVELS];
 
 /// A byte cache keyed by opaque strings.
 ///
@@ -97,7 +104,7 @@ pub trait ContentStore: Send + Sync {
     /// the budget window and of `tuile_tier_*`. An absence remembered is
     /// not a tile. `false` (the default) for a store that keeps no such
     /// ledger: its tier is not known.
-    fn stored(&self, group: &str, out: &mut crate::budget::ByLevel) -> bool {
+    fn stored(&self, group: &str, out: &mut ByLevel) -> bool {
         let _ = (group, out);
         false
     }
@@ -115,7 +122,7 @@ pub fn tile_key_level(key: &str) -> Option<(&str, usize)> {
     y.parse::<u64>().ok()?;
     x.parse::<u64>().ok()?;
     let level = level.parse::<usize>().ok()?;
-    (level < crate::budget::LEVELS && !group.is_empty()).then_some((group, level))
+    (level < LEVELS && !group.is_empty()).then_some((group, level))
 }
 
 /// What a store knows of a value it was not asked to read: see
