@@ -274,25 +274,45 @@ fn the_format_list_names_crates_that_are_depended_on() {
     }
 }
 
-/// **`tuile-contracts` depends on no crate of this workspace**, not even to
-/// be tested. It is what a source depends on to be a source: anything of the
-/// engine it named, every source would carry.
+/// **The contracts are a leaf of the workspace**: `tuile-contracts` depends on
+/// no other crate of it, normal, build or dev, on any target.
+///
+/// A host or a source that depends on it compiles it and nothing else, and
+/// that is what lets it live in the engine's repository at no cost: the unit
+/// of compilation is the crate, not the repository. One engine crate named
+/// for one convenient type, and every one of them compiles the engine again,
+/// with everything still building.
+///
+/// A `tuile-` name that is not a member counts too: it is a crate of the
+/// project that depends on these contracts, or will.
 #[test]
-fn the_contracts_stand_alone() {
+fn the_contracts_are_a_leaf() {
     let root = workspace_root();
     let members = members(&root);
     let path = members
         .get("tuile-contracts")
         .expect("tuile-contracts is a member");
+    let workspace = read_manifest(&root.join("Cargo.toml"));
+    // A dependency inherited with `workspace = true` may be renamed in the
+    // root's table, where its package is said.
+    let package = |name: &str| {
+        workspace["workspace"]["dependencies"]
+            .get(name)
+            .and_then(|shared| shared.get("package"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(name)
+            .to_owned()
+    };
     let faults: Vec<String> = declared(&root, path, true)
-        .into_iter()
-        .filter(|dependency| members.contains_key(dependency))
+        .iter()
+        .map(|dependency| package(dependency))
+        .filter(|dependency| members.contains_key(dependency) || dependency.starts_with("tuile-"))
         .collect();
     assert!(
         faults.is_empty(),
-        "tuile-contracts depends on the workspace: {faults:?}\n\n\
-         Move what the contract mentions into it, or keep what needs the \
-         engine in the engine.",
+        "tuile-contracts is not a leaf, it depends on {faults:?}\n\n\
+         Move what the contract mentions into it, or keep what needs that \
+         crate where that crate is.",
     );
 }
 
