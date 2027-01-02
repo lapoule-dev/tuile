@@ -140,7 +140,7 @@ engine in it: the coarse globe fetched first, the fallbacks, the reveal once
 the first view is whole. The front page gives it a view; a scene example
 (`components/SceneExample.astro`, opened by `components/ScenePlayer.astro`)
 gives it the scene's text. A scene of `/examples` is a file of
-`crates/tuile-scene/tests/examples/site/`, which a test opens as a page does.
+`crates/tuile-scene/tests/site/`, which a test opens as a page does.
 
 ## Layout
 

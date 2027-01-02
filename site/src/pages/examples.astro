@@ -8,7 +8,7 @@ import SceneExample from '../components/SceneExample.astro';
 import ScenePlayer from '../components/ScenePlayer.astro';
 
 // Files of the repository: a test opens each of them as a page does.
-const files = import.meta.glob<string>('../../../crates/tuile-scene/tests/examples/site/*.yaml', {
+const files = import.meta.glob<string>('../../../crates/tuile-scene/tests/site/*.yaml', {
   query: '?raw',
   import: 'default',
   eager: true,

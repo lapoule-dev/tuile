@@ -21,7 +21,7 @@ on:
       - docs/25-scene-support.md
       - docs/03-roadmap.md
       - crates/tuile-scene/tests/examples/walk.yaml
-      - crates/tuile-scene/tests/examples/site/**
+      - crates/tuile-scene/tests/site/**
       - .github/workflows/site.yml
   pull_request:
     paths:
@@ -32,7 +32,7 @@ on:
       - docs/25-scene-support.md
       - docs/03-roadmap.md
       - crates/tuile-scene/tests/examples/walk.yaml
-      - crates/tuile-scene/tests/examples/site/**
+      - crates/tuile-scene/tests/site/**
       - .github/workflows/site.yml
 
 concurrency:
