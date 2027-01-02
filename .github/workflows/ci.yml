@@ -396,6 +396,13 @@ jobs:
   # page imports. One job: the same target and the same toolchain.
   wasm:
     runs-on: tuile-linux
+    # The backstop, now that no step of this job holds a wall clock of its
+    # own: the browser driver ends a page that has gone quiet, which is what
+    # a hang looks like, but a page that keeps saying something is waited for.
+    # Forty minutes against the nineteen this job takes. GitHub's own default
+    # is six hours, which on a cluster of few machines paid by the hour is no
+    # bound at all.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host

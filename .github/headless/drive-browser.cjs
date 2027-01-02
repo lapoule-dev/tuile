@@ -13,9 +13,14 @@
 // read by a test of its own (drive-browser.test.cjs), which drives it with a
 // page of its own making and has no browser to install.
 
-// How long the page is given to reach its verdict, start to finish.
+// How long the page may say NOTHING before it is called stuck. It is not a
+// budget for the suite: a suite that keeps saying something keeps going,
+// however long it takes. What it bounds is silence — a page whose harness
+// died, whose worker never started, whose device never came — and the
+// longest a single one of these tests is silent for, start to finish, is
+// about forty-five seconds on the slowest runner seen.
 const QUIET_MS = 120000;
-// How often the page's text is read while it has not.
+// How often the page's text is read while it says nothing.
 const POLL_MS = 500;
 
 // What the runner writes when every test of the module has run.
@@ -24,23 +29,35 @@ const VERDICT = /test result: (ok|FAILED)/;
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Waits for `page` to reach its verdict, and says what it found: the page's
-// text, and how long the wait had been given when it gave up (0 when a
-// verdict arrived).
+// text, and how long the page had been silent when the wait gave up (0 when
+// a verdict arrived).
 //
-// `heard.at` is when the page last said anything, which the caller stirs on
-// every console message.
+// `heard.at` is when the page last said anything — the caller stirs it on
+// every console message, this stirs it whenever the page's text grows — so
+// the wait ends on a page that has STOPPED, never on one that is merely
+// slow. A fixed wall on the whole suite, which is what this used to be,
+// reads a loaded machine as a failed test: three software-rendered films
+// take about 90 s on an idle runner and about 125 s on a busy one, so the
+// wall struck mid-suite, with two tests green and the third a few seconds
+// from its end, and the driver reported a bare exit 1 that no log told
+// apart from an assertion.
 async function verdict(page, heard, options = {}) {
   const { quiet = QUIET_MS, poll = POLL_MS, now = Date.now, sleep = pause } = options;
-  const until = now() + quiet;
+  let said = null;
   for (;;) {
     const text = await page.evaluate(() => document.body.textContent);
     if (VERDICT.test(text)) {
       return { text, silent: 0 };
     }
-    if (now() >= until) {
-      return { text, silent: quiet };
+    if (text !== said) {
+      said = text;
+      heard.at = now();
     }
-    await sleep(poll);
+    const silent = now() - heard.at;
+    if (silent >= quiet) {
+      return { text, silent };
+    }
+    await sleep(Math.min(poll, quiet - silent));
   }
 }
 
@@ -110,7 +127,13 @@ async function drive() {
   // The runner's output element may be hidden: read its text, not what shows.
   const { text, silent } = await verdict(page, heard);
   console.log(text);
-  const ok = /test result: ok/.test(text);
+  if (silent) {
+    console.error(
+      `the page said nothing for ${Math.round(silent / 1000)}s and never reached a verdict: ` +
+        "it is stuck, not slow — the text above is as far as it got",
+    );
+  }
+  const ok = VERDICT.test(text) && /test result: ok/.test(text);
   if (!ok && extra.length) {
     // What the browser says of its GPU, for a page that found none.
     const gpu = await browser.newPage();
