@@ -21,6 +21,8 @@ export const pairs = [
   ['link', 'link-soft'],
   ['ok', 'ok-soft'],
   ['accent', 'accent-soft'],
+  // A link in a card tinted as owed.
+  ['link', 'accent-soft'],
   // The primary button.
   ['bg', 'accent'],
   ['bg', 'accent-hover'],
@@ -29,7 +31,7 @@ export const pairs = [
 ];
 
 /** Colour tokens that carry no text and that nothing is written on. */
-export const decorative = ['border', 'border-strong'];
+export const decorative = ['border', 'border-strong', 'art-air', 'art-ocean', 'art-leaf', 'art-earth', 'art-sand'];
 
 /** `{ name: { light, dark } }` for every colour token of the stylesheet. */
 export function colours(css) {

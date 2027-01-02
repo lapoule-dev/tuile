@@ -11,9 +11,11 @@ interface Props {
   kicker?: string;
   heading?: string;
   lede?: string;
+  /** The page lays out its own full-width bands, opening included. */
+  bare?: boolean;
 }
 
-const { title, description, kicker, heading, lede } = Astro.props;
+const { title, description, kicker, heading, lede, bare } = Astro.props;
 
 const nav = [
   { href: '/', label: 'overview' },
@@ -66,13 +68,25 @@ const current = (href: string) => (here === href ? 'page' : undefined);
       </div>
     </header>
 
-    <main>
-      <div class="shell">
-        {kicker && <p class="page-kicker">{kicker}</p>}
-        {heading && <h1>{heading}</h1>}
-        {lede && <p class="lede">{lede}</p>}
+    <main class={bare ? 'bare' : undefined}>
+      {bare ? (
         <slot />
-      </div>
+      ) : (
+        <>
+          {heading && (
+            <div class="page-head">
+              <div class="shell">
+                {kicker && <p class="page-kicker">{kicker}</p>}
+                <h1>{heading}</h1>
+                {lede && <p class="lede">{lede}</p>}
+              </div>
+            </div>
+          )}
+          <div class="shell">
+            <slot />
+          </div>
+        </>
+      )}
     </main>
 
     <footer class="site">

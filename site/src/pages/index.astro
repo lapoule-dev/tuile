@@ -2,33 +2,108 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
+import { Code } from 'astro:components';
 import Base from '../layouts/Base.astro';
+import { HEIGHT, WIDTH, limb, tiles } from '../lib/globe';
+// The file the tests give to every player; the homepage shows its camera.
+import walk from '../../../crates/tuile-scene/tests/examples/walk.yaml?raw';
 import { version } from '../lib/version';
+
+const excerpt = walk.slice(walk.indexOf('camera:'), walk.indexOf('atmosphere:')).replace(/ +#(?= ).*$/gm, '').trimEnd();
 ---
 
 <Base
   title="Tuile — an OGC 3D Tiles and globe engine in Rust"
   description="Tuile is an open-source Rust workspace built on the OGC 3D Tiles Community Standard: a render-agnostic core that compiles to WebAssembly, a terrain-and-imagery globe, a wgpu renderer, viewers on desktop, phone and browser, films, and OpenUSD rendering."
-  kicker={`OGC 3D Tiles · Rust · ${version} · MIT OR Apache-2.0`}
-  heading="One foundation for every way a globe is drawn."
-  lede="Tuile is a Cargo workspace built on the OGC 3D Tiles Community Standard. Its core holds the engine — parsing, screen-space-error traversal, a graphics budget, decoding — and knows nothing about renderers, HTTP frameworks or async runtimes. A window, a phone, a browser tab, a terminal, a game engine, a film and an offline renderer are all bindings of the same core, and one scene document tells them what to show."
+  bare
 >
-  <div class="cta">
-    <a class="solid" href="/scenes">Write a scene</a>
-    <a href="/getting-started">Getting started</a>
-    <a href="/architecture">Architecture</a>
-    <a href="/docs">API reference</a>
-    <a href="https://github.com/lapoule-dev/tuile" rel="noopener">Source</a>
-  </div>
+  <section class="hero">
+    <div class="shell">
+      <p class="page-kicker">OGC 3D Tiles · Rust · {version} · MIT OR Apache-2.0</p>
+      <h1>One foundation for every way a <em>globe</em> is drawn.</h1>
+      <p class="hero-lede">
+        Terrain, imagery, sky and sea from one Rust core: in a browser, on a phone, in a
+        terminal, in a film, inside someone else’s renderer.
+      </p>
+      <div class="cta">
+        <a class="solid" href="/scenes">Write a scene</a>
+        <a href="/getting-started">Getting started</a>
+        <a href="/architecture">Architecture</a>
+        <a href="/docs">API reference</a>
+        <a href="https://github.com/lapoule-dev/tuile" rel="noopener">Source</a>
+      </div>
+    </div>
+    <svg class="planet" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+      <path class="air wide" d={limb} />
+      <g class="tiles">
+        {tiles.map((t) => <path d={t.d} fill={t.fill} fill-opacity={t.opacity} />)}
+      </g>
+      <path class="air" d={limb} />
+    </svg>
+  </section>
 
-  <p class="note">
-    <strong>Status: pre-1.0, at {version}.</strong> See the
-    <a href="/releases">releases</a>. The interfaces move. Version numbers are cut when a
-    consumer needs one, not when an API is declared stable. The crates are used from the
-    Git repository; none is published to a package registry yet.
-  </p>
+  <section class="doors shell" aria-label="Where to start">
+    <a class="door do" href="/scenes">
+      <span class="door-verb">Do</span>
+      <strong>Write a scene</strong>
+      <span>One YAML or JSON file says when, where the camera is, and what is on the globe.</span>
+    </a>
+    <a class="door go" href="/architecture">
+      <span class="door-verb">Go</span>
+      <strong>Read how it is built</strong>
+      <span>The crates, the traits between them, and the rules that hold them apart.</span>
+    </a>
+    <a class="door works" href="/roadmap">
+      <span class="door-verb">Works</span>
+      <strong>See what is shipped</strong>
+      <span>Each milestone, what it delivered as of {version}, and what has not started.</span>
+    </a>
+  </section>
 
-  <h2>Why it exists</h2>
+  <section class="shell">
+    <p class="note">
+      <strong>Status: pre-1.0, at {version}.</strong> See the
+      <a href="/releases">releases</a>. The interfaces move. Version numbers are cut when a
+      consumer needs one, not when an API is declared stable. The crates are used from the
+      Git repository; none is published to a package registry yet.
+    </p>
+  </section>
+
+  <section class="shell split">
+    <div>
+      <h2>Start with a scene</h2>
+      <p>
+        The part you write is a <a href="/scenes">scene document</a>: a YAML or JSON file that
+        says when it is, where the camera is, what is on the globe and what the sky does. The
+        viewer window, the terminal, a web page and a film read the same file. None of them
+        takes the whole language yet; each refuses what it cannot do, with few exceptions,
+        and the <a href="/scene-support">support matrix</a> says which.
+      </p>
+      <p>
+        Beside it, the camera and layers of a walk up a slope: a fixed eye, then a follow,
+        with the route drawn behind and the summit named.
+      </p>
+    </div>
+    <div class="sample">
+      <Code code={excerpt} lang="yaml" theme="css-variables" />
+    </div>
+  </section>
+
+  <section class="band sunk">
+    <div class="shell split">
+      <div>
+        <h2>Why it exists</h2>
+        <p class="pull">The engine without the ecosystem attached.</p>
+      </div>
+      <div>
+        <p>
+          Tuile is a Cargo workspace built on the OGC 3D Tiles Community Standard. Its core
+          holds the engine — parsing, screen-space-error traversal, a graphics budget,
+          decoding — and knows nothing about renderers, HTTP frameworks or async runtimes. A
+          window, a phone, a browser tab, a terminal, a game engine, a film and an offline
+          renderer are all bindings of the same core, and one scene document tells them what
+          to show.
+        </p>
 
   <p>
     3D Tiles is the dominant format for streaming large geospatial 3D scenes, and its
@@ -55,63 +130,65 @@ import { version } from '../lib/version';
     where it stands.
   </p>
 
-  <h2>Start with a scene</h2>
+      </div>
+    </div>
+  </section>
 
-  <p>
-    The part you write is a <a href="/scenes">scene document</a>: a YAML or JSON file that
-    says when it is, where the camera is, what is on the globe and what the sky does. The
-    viewer window, the terminal, a web page and a film read the same file. None of them
-    takes the whole language yet; each refuses what it cannot do, with few exceptions,
-    and the <a href="/scene-support">support matrix</a> says which.
-  </p>
-
-  <h2>What is in the box</h2>
+  <section class="shell">
+    <h2>What is in the box</h2>
 
   <div class="grid">
-    <div>
+    <div class="works">
       <span class="name">tuile-core</span>
       <p>3D Tiles 1.0 and 1.1 parsing with external tilesets; glb, b3dm and pnts decoding; screen-space-error traversal, a deterministic graphics budget, and the geometry server. No renderer, no HTTP client by default, no async runtime unless a host asks for its optional one. Compiles to <code>wasm32-unknown-unknown</code>, checked on every pull request.</p>
     </div>
-    <div>
+    <div class="works">
       <span class="name">GeometryStream</span>
       <p>The streaming protocol as a core trait, not a network API. The geometry server runs in-process, or in a browser worker behind <code>postMessage</code>; the renderer is written against the trait.</p>
     </div>
-    <div>
+    <div class="works">
       <span class="name">The globe</span>
       <p>Quantized-mesh terrain draped with raster imagery, walked by the same traversal as 3D Tiles. Sources from connectors, from any <code>layer.json</code> and XYZ template, from a catalogue of map sources, or from a heightfield of your own served over plain HTTP, with no token.</p>
     </div>
-    <div>
+    <div class="works">
       <span class="name">tuile-wgpu</span>
       <p>The reference renderer: Metal, Vulkan, OpenGL ES, WebGPU and WebGL2. It executes the budget’s plan, is built so that ground is never left black, and can draw into a frame a host engine owns. A physical sky with sun, moon and stars, and an optional procedural sea.</p>
     </div>
-    <div>
+    <div class="works">
       <span class="name">Viewers</span>
       <p>One application: desktop (with a macOS bundle), iOS, Android, the browser as an ES module (WebGPU, or WebGL2 where there is none, its geometry server in a Web Worker), and a terminal. <code>tuile-bevy</code> puts the same globe inside a Rust game engine, native and web.</p>
     </div>
-    <div>
+    <div class="works">
       <span class="name">Films</span>
       <p>From a recorded flight or a scene file: bake the tiles once, render frame-exact, in parts that resume. H.264, AV1, stereo and spatial video.</p>
     </div>
-    <div>
+    <div class="works">
       <span class="name">OpenUSD</span>
       <p>A recorded camera path written as a USD stage in pure Rust, and a Hydra plugin over a C ABI that streams terrain and imagery into whichever Hydra renderer draws it.</p>
     </div>
-    <div>
+    <div class="works">
       <span class="name">Compressed imagery</span>
       <p>Imagery held on the GPU as BC7 or ASTC blocks, a quarter of the memory. The client’s choice, off by default; anything that cannot be encoded stays RGBA8.</p>
     </div>
+    <div class="owed">
+      <span class="name">The server <span class="tag review">not built yet</span></span>
+      <p>A lightweight dynamic 3D Tiles server. It is designed and its seams are kept open, but no binary serves tilesets or streams geometry over a network. The <a href="/roadmap">roadmap</a> says where it stands.</p>
+    </div>
   </div>
 
-  <p>
-    The full list of crates is on the <a href="/architecture">architecture</a> page.
-  </p>
+    <p>
+      The full list of crates is on the <a href="/architecture">architecture</a> page.
+    </p>
+  </section>
 
-  <h2>The rules it is built under</h2>
+  <section class="band sunk">
+    <div class="shell">
+      <h2>The rules it is built under</h2>
 
-  <p>
-    These are not style preferences. Each one is load-bearing, and each one has cost
-    something to learn.
-  </p>
+      <p>
+        These are not style preferences. Each one is load-bearing, and each one has cost
+        something to learn.
+      </p>
 
   <ol class="rule-list">
     <li>
@@ -150,10 +227,13 @@ import { version } from '../lib/version';
       <a href="https://docs.ogc.org/cs/22-025r4/22-025r4.html" rel="noopener">OGC 3D Tiles 1.1</a>.
     </li>
   </ol>
+    </div>
+  </section>
 
-  <h2>Who it is for</h2>
-
-  <ul>
+  <section class="band field">
+    <div class="shell">
+      <h2>Who it is for</h2>
+  <ul class="who">
     <li>
       A Rust developer who wants a terrain globe, or a 3D Tiles scene, drawn inside their
       own wgpu application or game engine without embedding a C++ engine.
@@ -167,6 +247,132 @@ import { version } from '../lib/version';
       renderer, frame-exact and reproducible.
     </li>
   </ul>
-
-  <p class="next">Next → <a href="/scenes">The scene document</a></p>
+      <p class="next">Next → <a href="/scenes">The scene document</a></p>
+    </div>
+  </section>
 </Base>
+
+<style>
+  .hero {
+    background: var(--gradient-horizon);
+    color: var(--on-field);
+    padding-top: var(--space-8);
+    overflow: hidden;
+  }
+  .hero .shell { text-align: center; }
+  .hero .page-kicker { margin-inline: auto; }
+  .hero .page-kicker,
+  .hero-lede { color: var(--on-field-muted); }
+  .hero h1 {
+    font-size: var(--text-display);
+    line-height: 1.04;
+    letter-spacing: -0.025em;
+    max-width: 20ch;
+    margin: 0 auto var(--space-5);
+    text-wrap: balance;
+  }
+  .hero h1 em { font-style: italic; font-weight: 700; }
+  .hero-lede {
+    font-size: 1.25rem;
+    max-width: 34rem;
+    margin: 0 auto;
+    text-wrap: balance;
+  }
+  .hero .cta { justify-content: center; margin-top: var(--space-6); }
+  .hero .cta a { color: var(--on-field); border-color: var(--on-field-muted); }
+  .hero .cta a.solid {
+    background: var(--on-field);
+    border-color: var(--on-field);
+    color: var(--earth-field);
+    font-weight: 700;
+  }
+  .hero .cta a:hover { text-decoration: underline; }
+  .hero .cta a:focus-visible { outline-color: var(--on-field); }
+
+  .planet {
+    display: block;
+    width: 100%;
+    height: clamp(15rem, 36vw, 34rem);
+    margin-top: var(--space-5);
+  }
+  .planet .tiles path { stroke: var(--night-field); stroke-width: 1; }
+  .planet .air { fill: none; stroke: var(--art-air); stroke-width: 3; }
+  .planet .air.wide { stroke-width: 34; opacity: 0.35; filter: blur(14px); }
+
+  .doors {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: var(--space-4);
+    padding-block: var(--space-6);
+  }
+  .door {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-5);
+    border: 0;
+    border-radius: var(--radius-xl);
+    color: var(--on-field);
+    transition: transform var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
+  }
+  .door:hover { transform: translateY(-3px); box-shadow: var(--shadow-lifted); }
+  .door.do { background: var(--earth-field); }
+  .door.go { background: var(--ocean-field); }
+  .door.works { background: var(--leaf-field); }
+  .door span { color: var(--on-field-muted); font-size: var(--text-md); }
+  .door .door-verb {
+    font: 600 var(--text-2xs) var(--font-mono);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+  .door strong { font-family: var(--font-display); font-size: 1.5rem; line-height: var(--leading-tight); }
+
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-7);
+    align-items: start;
+  }
+  .split h2 { margin-top: var(--space-6); }
+  .sample :global(pre) {
+    margin-top: var(--space-6);
+    border-top: 4px solid var(--accent);
+    box-shadow: var(--shadow-lifted);
+  }
+  .band { padding-block: var(--space-2) var(--space-7); margin-top: var(--space-7); }
+  .band.sunk { background: var(--bg-sunk); }
+  .pull {
+    font-family: var(--font-display);
+    font-size: var(--text-title);
+    line-height: var(--leading-tight);
+    color: var(--ok);
+  }
+  .band.field {
+    background: var(--leaf-field);
+    color: var(--on-field);
+    margin-top: 0;
+  }
+  .who {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: var(--space-5);
+    max-width: none;
+    padding: 0;
+    list-style: none;
+  }
+  .who li {
+    border-top: 2px solid var(--on-field-muted);
+    padding-top: var(--space-3);
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+    line-height: 1.45;
+  }
+  .field .next { color: var(--on-field-muted); border-color: var(--on-field-muted); }
+  .field .next a { color: var(--on-field); border-color: var(--on-field-muted); }
+
+  @media (max-width: 48rem) {
+    .hero { padding-top: var(--space-6); }
+    .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .sample :global(pre) { margin-top: var(--space-2); }
+  }
+</style>

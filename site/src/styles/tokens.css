@@ -62,6 +62,13 @@
   --on-field:       light-dark(#fbf8f2, #f1eee8);
   --on-field-muted: light-dark(#d6dde0, #c3ccd2);
 
+  /* ---------------------------------- the planet, drawn: no text on these -- */
+  --art-air:       light-dark(#a9d6f5, #7fbfee);
+  --art-ocean:     light-dark(#2a78ad, #2c6f9e);
+  --art-leaf:      light-dark(#4d9a6a, #3f8a5f);
+  --art-earth:     light-dark(#c8663a, #b5592f);
+  --art-sand:      light-dark(#dca56a, #bd8752);
+
   /* --------------------------------------------------------------- roles -- */
   --link:          var(--ocean);
   --link-soft:     var(--ocean-soft);
@@ -91,6 +98,9 @@
   /* ---------------------------------------------------------------- type -- */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
+  /* The display voice: headings. Prose stays in the sans. */
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Charter,
+    "Book Antiqua", Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
 
@@ -99,9 +109,9 @@
   --text-sm:      0.8125rem;  /* navigation, code blocks, buttons */
   --text-md:      0.875rem;   /* tables, cards */
   --text-lg:      0.9375rem;  /* h3, notes */
-  --text-base:    1rem;       /* prose */
+  --text-base:    1.0625rem;  /* prose */
   --text-lede:    1.075rem;
-  --text-h2:      1.1875rem;
+  --text-h2:      1.65rem;
   --text-h1:      1.9rem;
   --text-title:   clamp(1.75rem, 1.2rem + 2.2vw, 2.75rem);  /* a landing section */
   --text-display: clamp(2.5rem, 1.4rem + 4.6vw, 4.75rem);   /* a landing opening */
