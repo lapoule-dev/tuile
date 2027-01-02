@@ -8,13 +8,48 @@
 // CHROME_PATH names a browser the runner has instead: a GitHub-hosted
 // runner's Chrome, whose headless mode has WebGPU, which the npm build's
 // headless shell has not. It is launched with the page's flags alone.
-const puppeteer = require("puppeteer-core");
-const installed = process.env.CHROME_PATH;
-const chromium = installed
-  ? { args: [], executablePath: async () => installed }
-  : require("@sparticuz/chromium");
+//
+// The browser is required where it is used, not here: `verdict` below is
+// read by a test of its own (drive-browser.test.cjs), which drives it with a
+// page of its own making and has no browser to install.
 
-(async () => {
+// How long the page is given to reach its verdict, start to finish.
+const QUIET_MS = 120000;
+// How often the page's text is read while it has not.
+const POLL_MS = 500;
+
+// What the runner writes when every test of the module has run.
+const VERDICT = /test result: (ok|FAILED)/;
+
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Waits for `page` to reach its verdict, and says what it found: the page's
+// text, and how long the wait had been given when it gave up (0 when a
+// verdict arrived).
+//
+// `heard.at` is when the page last said anything, which the caller stirs on
+// every console message.
+async function verdict(page, heard, options = {}) {
+  const { quiet = QUIET_MS, poll = POLL_MS, now = Date.now, sleep = pause } = options;
+  const until = now() + quiet;
+  for (;;) {
+    const text = await page.evaluate(() => document.body.textContent);
+    if (VERDICT.test(text)) {
+      return { text, silent: 0 };
+    }
+    if (now() >= until) {
+      return { text, silent: quiet };
+    }
+    await sleep(poll);
+  }
+}
+
+async function drive() {
+  const puppeteer = require("puppeteer-core");
+  const installed = process.env.CHROME_PATH;
+  const chromium = installed
+    ? { args: [], executablePath: async () => installed }
+    : require("@sparticuz/chromium");
   // The page's own flags beside Chromium's, space-separated: a GPU drawn in
   // software, for a page that asks WebGPU for an adapter. A flag given here
   // replaces Chromium's of the same name — Chromium reads one value of a
@@ -59,27 +94,40 @@ const chromium = installed
     dumpio: process.env.TUILE_BROWSER_LOG === "1",
   });
   const page = await browser.newPage();
-  page.on("console", (message) => console.log(`console: ${message.text()}`));
-  page.on("pageerror", (error) => console.log(`page error: ${error}`));
+  // When the page last said anything, console and text alike.
+  const heard = { at: Date.now() };
+  page.on("console", (message) => {
+    heard.at = Date.now();
+    console.log(`console: ${message.text()}`);
+  });
+  page.on("pageerror", (error) => {
+    heard.at = Date.now();
+    console.log(`page error: ${error}`);
+  });
   await page.goto(process.argv[2]);
   console.log(`user agent: ${await browser.userAgent()}`);
+  heard.at = Date.now();
   // The runner's output element may be hidden: read its text, not what shows.
-  const verdict = () => /test result: (ok|FAILED)/.test(document.body.textContent);
-  await page.waitForFunction(verdict, { timeout: 120000 }).catch(() => {});
-  const text = await page.evaluate(() => document.body.textContent);
+  const { text, silent } = await verdict(page, heard);
   console.log(text);
   const ok = /test result: ok/.test(text);
   if (!ok && extra.length) {
     // What the browser says of its GPU, for a page that found none.
     const gpu = await browser.newPage();
     await gpu.goto("chrome://gpu").catch(() => {});
-    await new Promise((done) => setTimeout(done, 3000));
+    await pause(3000);
     const said = await gpu.evaluate(() => document.body.innerText).catch((e) => `${e}`);
     console.log(`chrome://gpu:\n${said}`);
   }
   await browser.close();
   process.exit(ok ? 0 : 1);
-})().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+}
+
+module.exports = { verdict, QUIET_MS, POLL_MS };
+
+if (require.main === module) {
+  drive().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

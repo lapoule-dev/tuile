@@ -467,6 +467,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # What the driver of the browser steps below waits for, on pages of its
+      # own making: a suite that keeps saying something is waited for however
+      # long it takes, and one that has gone quiet is called stuck. No
+      # browser and no render, so it costs a second — and it is the only
+      # thing that stands between a loaded runner and a red pull request.
+      - name: the browser driver waits on progress, not on the clock
+        run: node --test .github/headless/
       # Compressed point clouds decoded in WebAssembly, not only compiled for
       # it: the same tests as the native job, on the same fixtures, asserting
       # the same decoded points, run by wasm-bindgen's runner under node.
