@@ -18,16 +18,12 @@
     ],
     "Sources and storage": [
       "tuile-catalogue",
-      "tuile-catalogue-sources",
       "tuile-datasets",
       "tuile-server",
       "tuile-geoid",
       "tuile-native-fetchers",
       "tuile-web",
-      "tuile-storage-foyer",
-      "tuile-tile-server",
-      "tuile-bing",
-      "tuile-cesium-ion"
+      "tuile-storage-foyer"
     ],
     "Globe and rendering": [
       "tuile-planetary",

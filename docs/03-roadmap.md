@@ -34,7 +34,7 @@ Acceptance criteria:
 - [ ] The snapshot renders a real globe patch without jitter at any scale — met in the shipped viewers by eye; no automated jitter check.
 - [ ] The same patch draped with imagery displays textured; attributions present — met in the viewer (the layer's attribution is shown while it is on screen); manual.
 - [x] The traversal refines the terrain by SSE via the source abstraction, with no terrain-specific selection code (`core::source`, `core::traversal`).
-- [x] The token is read from the environment (`CESIUM_ION_TOKEN`), never present in the repo; the web page and the APK hold none (`examples/catalog-proxy`); a build without a token works against a free source (`heightfield-serve`).
+- [x] The token is read from the environment (`CESIUM_ION_TOKEN`), never present in the repo; the web page and the APK hold none (`examples/catalog-proxy`, in `tuile-sources`); a build without a token works against a free source (`heightfield-serve`).
 
 ## M1 — Core + wgpu viewer — built, not closed
 

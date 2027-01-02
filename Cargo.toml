@@ -4,12 +4,10 @@ members = [
     "crates/tuile-atmosphere",
     "crates/tuile-b3dm",
     "crates/tuile-bevy",
-    "crates/tuile-bing",
     "crates/tuile-budget",
     "crates/tuile-budget-sim",
     "crates/tuile-budget-fixtures",
     "crates/tuile-ground",
-    "crates/tuile-cesium-ion",
     "crates/tuile-extension",
     "crates/tuile-overlay",
     "crates/tuile-scene",
@@ -21,7 +19,6 @@ members = [
     "crates/tuile-simplify",
     "crates/tuile-camera",
     "crates/tuile-catalogue",
-    "crates/tuile-catalogue-sources",
     "crates/tuile-datasets",
     "crates/tuile-geoid",
     "crates/tuile-gltf",
@@ -32,25 +29,18 @@ members = [
     "crates/tuile-planetary",
     "crates/tuile-pnts",
     "crates/tuile-radiometry",
-    "crates/tuile-raster",
-    "crates/tuile-raster-bake",
     "crates/tuile-storage-foyer",
     "crates/tuile-tape",
     "crates/tuile-telemetry",
     "crates/tuile-terrain",
     "crates/tuile-terrain-fixtures",
     "crates/tuile-tests",
-    "crates/tuile-tile-server",
     "crates/tuile-web",
     "crates/tuile-text",
     "crates/tuile-wgpu",
     "examples/bevy-viewer",
-    "examples/catalog-proxy",
     "examples/decode-bench",
-    "examples/globe-bulk",
     "examples/heightfield-serve",
-    "examples/orbit-probe",
-    "examples/warm-cache",
 ]
 
 [workspace.package]
@@ -97,7 +87,6 @@ serde_json = "1.0.150"
 # Parquet, the columnar file every notebook reads. The file writer alone: no
 # Arrow, no codecs.
 parquet = { version = "58.4.0", default-features = false }
-roxmltree = "0.20"
 thiserror = "2.0.18"
 # The standard's compressed geometry (3DTILES_draco_point_compression,
 # KHR_draco_mesh_compression): decoder only, every bitstream version in the
@@ -182,7 +171,6 @@ winit = "0.30.13"
 # on native and `performance.now()` in a browser. Already in the graph through
 # winit, which uses it for the same reason.
 web-time = "1.1"
-dotenvy = "0.15"
 tempfile = "3"
 # Property tests (dev only): the de facto standard for Rust, shrinking
 # included. No default features: no fork, no timeout, no regex strategies.
@@ -268,11 +256,6 @@ debug-assertions = false
 [profile.ci-budget.package.tuile-budget-sim]
 debug-assertions = false
 
-# `pmtiles` with public accessors for directory entries and header sections
-# (lapoule-dev fork, branch `tuile-accessors`, one commit on top of v0.24.0).
-# The tile store's projections read an archive's directories and fetch tile
-# bytes by coalesced ranges, which needs to know where each tile lies. To be
-# dropped once the same change is released upstream.
 [patch.crates-io]
 # `draco-core` 2.6.0 with three commits (lapoule-dev fork, branch `tuile`,
 # on top of the draco-core-v2.6.0 tag): an attribute's decoded values taken
@@ -281,7 +264,6 @@ debug-assertions = false
 # `ErrorKind::Buffer`. Each is to be offered upstream; a release of tuile
 # needs them released first (docs/releasing.md).
 draco-core = { git = "https://github.com/lapoule-dev/draco-rust.git", rev = "7ca2971869a8edbce221a819c76517c38983c3a2" }
-pmtiles = { git = "https://github.com/lapoule-dev/pmtiles-rs.git", branch = "tuile-accessors" }
 # `pyroscope` 2.1.5 with a SIGPROF handler that does not call `pthread_self()`
 # on Apple arm64 (lapoule-dev fork, one commit on top of lib-2.1.5). The
 # profiling timer can land on a GCD workqueue thread whose pthread signature is

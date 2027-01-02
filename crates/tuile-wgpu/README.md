@@ -42,7 +42,8 @@ loop and the render pass.
 
 Depends on `tuile-core`, `tuile-terrain`, `tuile-planetary`,
 `tuile-atmosphere` and `tuile-overlay`. Used by `tuile-viewer` and the
-`globe-bulk` and `orbit-probe` examples.
+`globe-bulk` and `orbit-probe` examples of
+[`tuile-sources`](https://github.com/lapoule-dev/tuile-sources).
 
 ## Example
 

@@ -382,8 +382,8 @@ jobs:
   # those; everything else runs on Linux only. Kept here:
   #   - the GPU backends and what draws through them — every crate that links
   #     wgpu or a GPU backend crate directly: tuile-wgpu, tuile-atmosphere,
-  #     tuile-bevy and its viewer, globe-bulk, orbit-probe (Metal here,
-  #     lavapipe on Linux; naga writes MSL here, SPIR-V there);
+  #     tuile-bevy and its viewer (Metal here, lavapipe on Linux; naga
+  #     writes MSL here, SPIR-V there);
   #   - what reads the OS underneath: tuile-storage-foyer (foyer's disk
   #     engine), tuile-native-fetchers (disk cache, TLS through aws-lc).
   # The whole workspace is still *built* here, every test target included,
@@ -399,7 +399,6 @@ jobs:
   #     MACOS_TESTS: >-
   #       package(tuile-wgpu) | package(tuile-atmosphere) | package(tuile-bevy)
   #       | package(tuile-bevy-viewer)
-  #       | package(tuile-globe-bulk) | package(tuile-orbit-probe)
   #       | package(tuile-storage-foyer) | package(tuile-native-fetchers)
   #   steps:
   #     - uses: actions/checkout@v4

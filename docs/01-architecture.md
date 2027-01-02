@@ -34,12 +34,9 @@ tuile/
 │   ├── tuile-module/          # runs a scene's author module: WebAssembly, sandboxed, metered, deterministic
 │   │   — sources, datasets and transports
 │   ├── tuile-catalogue/       # map sources as data: the schema, its validation, a revalidating loader (no I/O)
-│   ├── tuile-catalogue-sources/ # a catalogue's entries as a globe's sources
 │   ├── tuile-geoid/           # heights above a geoid or a national datum made ellipsoidal: EGM96, offset grids fetched through the host
 │   ├── tuile-datasets/        # the dataset server's logic, no I/O: the catalogue read whole and conditionally, administered
 │   ├── tuile-server/          # the dataset server's storage on files and buckets (no network code)
-│   ├── tuile-cesium-ion/      # connector: asset endpoints, tokens, 3D Tiles, terrain, imagery
-│   ├── tuile-bing/            # connector: imagery metadata, quadkeys, tiles
 │   ├── tuile-native-fetchers/ # pooled HTTP client + browser-style disk/memory cache (native)
 │   ├── tuile-storage-foyer/   # memory-over-disk ContentStore (native)
 │   ├── tuile-web/             # browser transport: fetch, and the protocol over postMessage
@@ -62,11 +59,7 @@ tuile/
 │   ├── tuile-film-durable/    # the native film producer on that engine
 │   ├── tuile-radiometry/      # radiometric harmonisation of imagery tiles
 │   ├── tuile-mp4/             # encoded video samples into an mp4, in memory
-│   │   — georeferenced rasters
-│   ├── tuile-raster/          # georeferenced rasters read from GeoTIFF files, and the coordinate systems that place them (native)
-│   ├── tuile-raster-bake/     # those rasters baked into quantized-mesh terrain and JPEG imagery PMTiles archives, memory bounded (native)
 │   │   — storage and serving
-│   ├── tuile-tile-server/     # the source-tile store: PMTiles archives per zone and layer on object storage
 │   ├── tuile-repository/      # repositories over the buckets; the read API as request → reply
 │   ├── tuile-pack-api/        # a native, read-only HTTP host of that API
 │   ├── tuile-farm/            # a render farm's object storage: ranged reads, multipart writes, film assembly
@@ -81,8 +74,7 @@ tuile/
 │   ├── wgpu-viewer/           # `tuile-wgpu-viewer` (window) and `tuile` (terminal), over the public connectors (see 16-embedding-the-viewer.md)
 │   ├── bevy-viewer/           # a Bevy application over tuile-bevy (native, WebGPU, WebGL2)
 │   ├── heightfield-serve/     # a synthetic relief served as quantized-mesh + XYZ imagery: the token-free source
-│   ├── catalog-proxy/         # holds the connector token server-side for the web page and the APK
-│   ├── globe-bulk/ warm-cache/ orbit-probe/ decode-bench/   # headless harnesses
+│   ├── decode-bench/                 # headless harnesses
 │   └── web-viewer/ web-viewer-vite/                          # pages importing the web package
 ├── packages/tuile-viewer/     # the ES module a page imports: the viewer in wasm, its geometry server in a worker
 ├── integrations/              # non-Rust: hydra/ (C++ plugin), blender/, bake/, bench/, docker/, film/ (images and job scripts)
@@ -91,6 +83,8 @@ tuile/
 ├── site/                      # the project site (Astro) and the API reference
 └── references/                # local clones of the reference implementations — GITIGNORED, never committed
 ```
+
+The sources are outside the workspace, in **`tuile-sources`** (`github.com/lapoule-dev/tuile-sources`): the connectors (`tuile-cesium-ion`, `tuile-bing`), `tuile-catalogue-sources`, the raster reader and bake (`tuile-raster`, `tuile-raster-bake`), the tile store (`tuile-tile-server`) and the programs that open them (`catalog-proxy`, `globe-bulk`, `orbit-probe`, `warm-cache`). It depends on this workspace and never the reverse (`crates/tuile-tests/tests/dependency_rules.rs`). Where another document names one of them, that is where it is.
 
 A crate of our own outside the workspace: **`texcomp`** (`github.com/lapoule-dev/texcomp`, pinned by tag in `Cargo.toml`), the GPU compression kernels and the CPU encoders and transcoders behind imagery compression. Some dependencies are pinned forks under lapoule-dev (`gltf`, `draco-core`, `astro`, `pmtiles`, `pyroscope`), each with its reason in the root `Cargo.toml`; the git ones stand in the way of publication to a registry (`releasing.md`).
 
@@ -111,9 +105,6 @@ tuile-spz        → flate2, ruzstd, half, thiserror (pure codec, no runtime)
 tuile-simplify   → nothing
 tuile-overlay    → glam, bytemuck (data and arithmetic: no other tuile crate, no GPU, no I/O; the
                    ground a shape stands on is asked through its `DrawnGround` trait)
-tuile-raster     → tiff, tuile-geoid; flate2, weezl and image behind `test-support` (native only)
-tuile-raster-bake → tuile-raster, tuile-terrain, tuile-geoid, pmtiles, image (native only);
-                   tuile-tile-server, object_store and tokio only behind the optional feature `store`
 tuile-extension  → tuile-overlay, glam, bytemuck, serde, schemars, sha2; naga behind `check`, wgpu
                    behind `wgpu` (off by default: the renderers' side of a pass), specta behind `types`
 tuile-geoid      → egm96 (no default features), tiff, async-trait, bytes, url, thiserror (no other
@@ -127,11 +118,10 @@ tuile-terrain    → tuile-core, tuile-simplify      (all I/O through TileFetche
 tuile-catalogue  → tuile-core, tuile-geoid
 tuile-datasets   → tuile-catalogue                 (no I/O)
 tuile-server     → tuile-datasets, tuile-catalogue, object_store, tokio
-tuile-planetary  → tuile-core, tuile-terrain, tuile-catalogue, tuile-bing
+tuile-planetary  → tuile-core, tuile-terrain, tuile-catalogue
                                                    (generic over TerrainSource × ImageryProvider)
 tuile-camera, tuile-ui, tuile-atmosphere, tuile-sea → tuile-core (renderer-agnostic; atmosphere and sea
                    carry their wgpu side behind an optional `wgpu` feature)
-tuile-cesium-ion, tuile-bing → tuile-core (+ terrain, planetary); the core does not know they exist
 tuile-scene      → tuile-atmosphere (its defaults, ranges and parameters), tuile-camera and
                    tuile-overlay (a view's camera, a route's and a name's shapes), tuile-extension (the
                    value types and the digest they share), tuile-core, tuile-geoid; serde, schemars,
