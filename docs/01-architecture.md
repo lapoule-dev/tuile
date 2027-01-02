@@ -147,6 +147,47 @@ Forbidden in the core: wgpu or any renderer, axum or any HTTP framework, reqwest
 - **Threads in the core.** `offload::ThreadPool` is a `std::thread` pool the core provides. It is not an async runtime, and a host may supply another `Offload`.
 - **Lints.** The workspace denies `unsafe` code and warns on `unwrap` and `panic` (errors in CI). Modules that need it (FFI among them) allow `unsafe` locally; `tuile-bake` and `tuile-pack` declare their own lint tables that allow it; `tuile-atmosphere` and `tuile-tape` declare no lint table, so the workspace lints do not apply to them.
 
+## Taking a slice: a host carries only what it uses
+
+Four steps make a part of the engine one a host can leave out. Apply them to a part a
+measurement of a build shows to weigh, and a host to not call.
+
+1. **A leaf contract.** The trait and the data it names live in a crate that depends on no
+   other crate of the workspace, held by a rule (`tuile-contracts`,
+   `the_contracts_are_a_leaf`).
+2. **One crate per implementation**, never a feature of a larger one: features are unified
+   across a graph, so one dependant switches it on for all.
+3. **The host wires it**, by name, with no default; a registry left empty is refused
+   (`Codecs`, `SessionError::NoCodecs`).
+4. **A minimal build, asserted.** A small host names one implementation, and a check of its
+   resolved graph refuses every other one; see it fail before trusting it
+   (`examples/minimal-host` in [tuile-sources](https://github.com/lapoule-dev/tuile-sources)).
+
+The formats do steps 2 to 4. Step 1 is not done for them: `ContentCodec` and the decoded
+content types are `tuile-core`'s, so a format compiles the core.
+
+### What a minimal host still compiles
+
+A host that reads imagery from one source and decodes one format, on
+`wasm32-unknown-unknown` (`cargo tree`: names in the graph, not bytes):
+
+| Still compiled | Brought by | Reducible this way? |
+|---|---|---|
+| `tuile-contracts` | every source | no: it is the leaf |
+| `tuile-core` | every format | in part, once the codec contract and its types are a leaf |
+| `tuile-budget` | `tuile-core` | no: the geometry server is built on it |
+| `tuile-overlay` | `tuile-core`, for the drawn surface | likely: the core needs its trait, not its shapes |
+| image decoders, `texcomp`, `ruzstd` | `tuile-core` | likely: a host names the pictures it reads |
+| `url`, with `idna` and the `icu` tables | `tuile-contracts` | not by this method; worth measuring |
+
+A host that draws a globe adds:
+
+| Added | Brought by | Reducible this way? |
+|---|---|---|
+| `tuile-terrain`, `tuile-simplify` | `tuile-planetary` | the ground's mesher, needed to draw; `HttpTerrainSource` could be a contract |
+| `tuile-catalogue`, `tuile-geoid`, `egm96`, `tiff`, `toml` | `tuile-planetary` (`dated`) | likely: dating imagery is a choice |
+| `tuile-atmosphere`, `tuile-sea`, `tuile-extension` | `tuile-wgpu`, unconditionally | likely: a renderer pass a host registers |
+
 ## The foundational traits (shipped)
 
 The signatures below are abridged; rustdoc is the authority.
