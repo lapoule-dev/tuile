@@ -35,6 +35,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::message::Decoder;
 use crate::{
     write_encoded, Frame, Tape, TapeError, IMAGE_JSON_SCHEMA, IMAGE_SCHEMA, IMAGE_TOPIC,
     NANOS_PER_FRAME,
@@ -217,6 +218,8 @@ pub struct SkyState {
 /// a few words (`key P pressed`, `wheel -1.0`, …).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct InputEvents {
+    // Empty is absent in a stored session.
+    #[serde(default)]
     pub events: Vec<String>,
 }
 
@@ -368,10 +371,12 @@ pub fn for_each_picture_in(
     mut each: impl FnMut(Picture) -> Result<(), TapeError>,
 ) -> Result<u64, TapeError> {
     let mut stamps = Vec::new();
+    let mut decoder = Decoder::default();
     for message in mcap::MessageStream::new(bytes)? {
         let message = message?;
         if message.channel.topic == IMAGE_TOPIC {
-            stamps.push((message.log_time, message.data.into_owned()));
+            let text = decoder.text(&message.channel, &message.data)?;
+            stamps.push((message.log_time, text.into_owned()));
         }
     }
     // Written as they were read back, a few frames late and not always in
@@ -379,7 +384,7 @@ pub fn for_each_picture_in(
     stamps.sort_by_key(|(stamp, _)| *stamp);
     let count = stamps.len() as u64;
     for (stamp, data) in stamps {
-        let image: CompressedImage = serde_json::from_slice(&data)
+        let image: CompressedImage = serde_json::from_str(&data)
             .map_err(|e| TapeError::NotAPath(format!("a picture that does not read: {e}")))?;
         each(Picture {
             index: stamp / NANOS_PER_FRAME,
@@ -475,6 +480,7 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Vec<Recorded>, TapeError> {
             notes: Vec::new(),
         });
     }
+    let mut decoder = Decoder::default();
     for message in mcap::MessageStream::new(bytes)? {
         let message = message?;
         let topic = message.channel.topic.as_str();
@@ -496,14 +502,16 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Vec<Recorded>, TapeError> {
                 frames.len()
             )));
         };
+        let text = decoder.text(&message.channel, &message.data)?;
+        let data = text.as_bytes();
         match topic {
-            FRAME_TOPIC => frame.context = Some(parse(topic, &message.data)?),
-            SKY_TOPIC => frame.sky = Some(parse(topic, &message.data)?),
-            UPLOAD_TOPIC => frame.uploads = Some(parse(topic, &message.data)?),
-            NOTES_TOPIC => frame.notes.push(parse::<Note>(topic, &message.data)?),
+            FRAME_TOPIC => frame.context = Some(parse(topic, data)?),
+            SKY_TOPIC => frame.sky = Some(parse(topic, data)?),
+            UPLOAD_TOPIC => frame.uploads = Some(parse(topic, data)?),
+            NOTES_TOPIC => frame.notes.push(parse::<Note>(topic, data)?),
             _ => frame
                 .input
-                .extend(parse::<InputEvents>(topic, &message.data)?.events),
+                .extend(parse::<InputEvents>(topic, data)?.events),
         }
     }
     Ok(frames)

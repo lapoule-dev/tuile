@@ -35,10 +35,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut worst: Vec<(f64, u64, f64)> = Vec::new();
     let mut frames = 0usize;
 
+    let mut decoder = tuile_tape::message::Decoder::default();
     for message in mcap::MessageStream::new(&bytes)? {
         let message = message?;
-        let text = std::str::from_utf8(&message.data)?;
-        match message.channel.topic.as_str() {
+        let topic = message.channel.topic.as_str();
+        if !["/camera", "/frame"].contains(&topic) {
+            continue;
+        }
+        let text = decoder.text(&message.channel, &message.data)?;
+        let text = text.as_ref();
+        match topic {
             "/camera" => cameras.push((
                 message.log_time,
                 tuile_tape::Frame {

@@ -17,6 +17,13 @@ pub enum TapeError {
     Mcap(#[from] mcap::McapError),
     #[error("not a camera path: {0}")]
     NotAPath(String),
+    /// A channel this reader cannot decode.
+    #[error("{topic} is encoded as {encoding}: {why}")]
+    Undecodable {
+        topic: String,
+        encoding: String,
+        why: String,
+    },
     /// A time was asked of a tape that states no frame period, and none was
     /// given.
     #[error("this tape states no frame period, and none was given: it cannot be played on the wall clock")]
@@ -26,6 +33,7 @@ pub enum TapeError {
     NotReplaying,
 }
 pub mod follow;
+pub mod message;
 pub mod pace;
 pub use pace::{Pace, Pose};
 pub mod film;
@@ -132,9 +140,8 @@ impl Clock {
         for message in mcap::MessageStream::new(bytes)? {
             let message = message?;
             if message.channel.topic == CLOCK_TOPIC {
-                let text = std::str::from_utf8(&message.data)
-                    .map_err(|e| TapeError::NotAPath(format!("clock message is not utf-8: {e}")))?;
-                return Self::from_json(text).map(Some);
+                let text = message::Decoder::default().text(&message.channel, &message.data)?;
+                return Self::from_json(&text).map(Some);
             }
         }
         Ok(None)
@@ -576,18 +583,18 @@ impl Tape {
     pub fn replaying_bytes(bytes: &[u8]) -> Result<Self, TapeError> {
         let mut frames = Vec::new();
         let mut carried = Vec::new();
+        let mut decoder = message::Decoder::default();
         for message in mcap::MessageStream::new(bytes)? {
             let message = message?;
             if message.channel.topic.starts_with(CARRIED_PREFIX) {
-                carried.push(carried_of(&message)?);
+                carried.push(carried_of(&mut decoder, &message)?);
                 continue;
             }
             if message.channel.topic != CAMERA_TOPIC {
                 continue;
             }
-            let text = std::str::from_utf8(&message.data)
-                .map_err(|e| TapeError::NotAPath(format!("camera message is not utf-8: {e}")))?;
-            let (frame, hold) = parse_camera(text)?;
+            let text = decoder.text(&message.channel, &message.data)?;
+            let (frame, hold) = parse_camera(&text)?;
             // `hold` is a count of frames, never a duration: nothing is
             // resampled and nothing is interpolated, so a replay is
             // frame-for-frame what was flown.
@@ -976,15 +983,23 @@ impl Tape {
 }
 
 /// A message of a tape as [`Carried`]: its topic, its schema's name and
-/// JSON schema, and its JSON.
-fn carried_of(message: &mcap::Message<'_>) -> Result<Carried, TapeError> {
+/// JSON schema, and its JSON. A stored session's channel carries a protobuf
+/// schema, which a JSON tape cannot take: what is carried then says only
+/// that the message is an object.
+fn carried_of(
+    decoder: &mut message::Decoder,
+    message: &mcap::Message<'_>,
+) -> Result<Carried, TapeError> {
     let topic = &message.channel.topic;
-    let utf8 = |bytes: &[u8], what: &str| {
-        String::from_utf8(bytes.to_vec())
-            .map_err(|e| TapeError::NotAPath(format!("{topic}: its {what} is not utf-8: {e}")))
-    };
+    let json = decoder.text(&message.channel, &message.data)?.into_owned();
     let (schema, json_schema) = match &message.channel.schema {
-        Some(s) => (s.name.clone(), utf8(&s.data[..], "schema")?),
+        Some(s) if s.encoding == "jsonschema" => (
+            s.name.clone(),
+            String::from_utf8(s.data.to_vec()).map_err(|e| {
+                TapeError::NotAPath(format!("{topic}: its schema is not utf-8: {e}"))
+            })?,
+        ),
+        Some(s) => (s.name.clone(), r#"{"type":"object"}"#.to_owned()),
         None => {
             return Err(TapeError::NotAPath(format!("{topic} has no schema")));
         }
@@ -993,7 +1008,7 @@ fn carried_of(message: &mcap::Message<'_>) -> Result<Carried, TapeError> {
         topic: topic.clone(),
         schema,
         json_schema,
-        json: utf8(&message.data[..], "message")?,
+        json,
     })
 }
 
