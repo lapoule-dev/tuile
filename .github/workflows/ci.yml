@@ -479,8 +479,13 @@ jobs:
       # long it takes, and one that has gone quiet is called stuck. No
       # browser and no render, so it costs a second — and it is the only
       # thing that stands between a loaded runner and a red pull request.
+      #
+      # The file is named, not a directory to search: node 22, which this job
+      # installs, takes the argument of `--test` as a module to run and
+      # resolves a directory as one (`Cannot find module …/.github/headless`).
+      # Searching a directory for what looks like a test is a later node's.
       - name: the browser driver waits on progress, not on the clock
-        run: node --test .github/headless/
+        run: node --test .github/headless/drive-browser.test.cjs
       # Compressed point clouds decoded in WebAssembly, not only compiled for
       # it: the same tests as the native job, on the same fixtures, asserting
       # the same decoded points, run by wasm-bindgen's runner under node.

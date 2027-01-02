@@ -7,7 +7,7 @@
 // minutes of the real thing; the page is a stand-in, so no browser is
 // installed and nothing is rendered.
 //
-//   node --test .github/headless/
+//   node --test .github/headless/drive-browser.test.cjs
 const test = require("node:test");
 const assert = require("node:assert");
 const { verdict } = require("./drive-browser.cjs");
