@@ -8495,6 +8495,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "texcomp",
  "tracing",
  "tuile-b3dm",
  "tuile-core",

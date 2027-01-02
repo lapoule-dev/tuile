@@ -7,9 +7,24 @@
 //! reference encoder, from tuile-pnts' fixtures (source and licence there).
 
 use glam::{dvec3, DMat4, DVec3};
+use tuile_core::content::{Codecs, DecodeContext, DecodedTileContent};
 use tuile_core::content::{ContentError, ContentHints};
 use tuile_core::points::{DecodedPoints, Values};
-use tuile_gltf::decode;
+
+/// Decodes through a registry that reads a glb and the legacy point tile.
+///
+/// This file covers both: a pnts tile's points, and a glTF primitive drawn as
+/// POINTS. Neither codec reads the other's bytes, so the registry is what
+/// lets one file test both — and it is how a consumer reads them anyway.
+fn decode(
+    bytes: &[u8],
+    hints: &ContentHints,
+) -> Result<DecodedTileContent, tuile_core::content::ContentError> {
+    Codecs::new()
+        .with(tuile_gltf::GltfCodec::shared())
+        .with(tuile_pnts::codec::PntsCodec::shared())
+        .decode_content(bytes, &DecodeContext::new(*hints))
+}
 
 fn hints(world: DMat4, origin: DVec3, geometric_error: f64) -> ContentHints {
     ContentHints {

@@ -332,16 +332,16 @@ jobs:
             echo "NO_BASE=1" >> "$GITHUB_ENV"
             exit 0
           fi
-          cargo bench -p tuile-core --bench gltf_decode -- \
+          cargo bench -p tuile-gltf --bench gltf_decode -- \
             --noplot --save-baseline base > /tmp/gltf-bench-base.log 2>&1
       - name: this revision, against it
         run: |
           git checkout --detach '${{ github.sha }}'
           if [ -z "${NO_BASE:-}" ]; then
-            cargo bench -p tuile-core --bench gltf_decode -- \
+            cargo bench -p tuile-gltf --bench gltf_decode -- \
               --noplot --baseline base > /tmp/gltf-bench.log 2>&1 || status=$?
           else
-            cargo bench -p tuile-core --bench gltf_decode -- \
+            cargo bench -p tuile-gltf --bench gltf_decode -- \
               --noplot > /tmp/gltf-bench.log 2>&1 || status=$?
           fi
           # The log is the result whether or not the run succeeded: a bench
@@ -442,6 +442,8 @@ jobs:
           cargo check --target wasm32-unknown-unknown
           -p tuile-budget
           -p tuile-pnts
+          -p tuile-b3dm
+          -p tuile-gltf
           -p tuile-ground
           -p tuile-core
           -p tuile-catalogue

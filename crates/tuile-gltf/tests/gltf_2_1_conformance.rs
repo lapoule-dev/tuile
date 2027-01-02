@@ -34,9 +34,22 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glam::{DMat4, DVec3};
-use tuile_core::content::{ContentError, ContentHints};
+use tuile_core::content::{Codecs, ContentError, ContentHints, DecodeContext, DecodedTileContent};
 use tuile_core::texels::StoredPlan;
-use tuile_gltf::decode;
+
+/// Decodes through a registry holding the glb codec, as a consumer does.
+///
+/// Through the registry and not straight into the decoder, because what this
+/// test must tell apart is "refused for the reason the manifest names" from
+/// "not a container this engine opens at all" — and the second is the
+/// registry's answer ([`ContentError::NoCodec`]), not the decoder's. The
+/// glTF 2.1 set is written as `.gltf` (JSON beside its buffers), and no
+/// codec registered here reads that.
+fn decode(bytes: &[u8], hints: &ContentHints) -> Result<DecodedTileContent, ContentError> {
+    Codecs::new()
+        .with(tuile_gltf::GltfCodec::shared())
+        .decode_content(bytes, &DecodeContext::new(*hints))
+}
 
 /// The files tuile cannot read yet, each with what it would take.
 ///
@@ -255,10 +268,10 @@ fn outcome_of(dir: &Path, entry: &serde_json::Value) -> Outcome {
         }
         (Ok(_), false) => Outcome::Wrong("accepted a file the manifest calls invalid".into()),
         // A container tuile does not open says nothing about the file inside
-        // it: the reason the manifest names cannot be reached yet.
-        (Err(ContentError::Unsupported(why)), false) if why == "unknown magic" => {
-            Outcome::NotYetRead
-        }
+        // it: the reason the manifest names cannot be reached yet. The glTF
+        // 2.1 set is written as `.gltf` (JSON beside its buffers), and no
+        // codec registered here reads that.
+        (Err(ContentError::NoCodec { .. }), false) => Outcome::NotYetRead,
         (Err(e), false) => {
             let said = e.to_string();
             match expect.get("errorSubstring").and_then(|s| s.as_str()) {

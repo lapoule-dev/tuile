@@ -12,6 +12,7 @@
 //! `scripts/check-test-modules.py` fails the `static` job on a file declared
 //! nowhere.
 
+mod decode;
 mod gltf_2_1;
 mod gltf_2_1_conformance;
 mod gltf_textures;

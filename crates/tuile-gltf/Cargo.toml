@@ -51,6 +51,9 @@ draco-core = { workspace = true, features = ["encoder"] }
 flate2 = { workspace = true }
 image = { workspace = true }
 tempfile = { workspace = true }
+# The block-compressed texture fixtures of `tests/gltf_textures.rs`, made by
+# transcoding the fixture set's own KTX 2.0 files.
+texcomp = { workspace = true }
 tuile-b3dm = { version = "0.22.0", path = "../tuile-b3dm" }
 
 [[bench]]
