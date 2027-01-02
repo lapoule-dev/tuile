@@ -311,11 +311,16 @@ mod tests {
         }
     }
 
+    /// The ground a tile states, read off the foot of its header's range.
+    /// Not the top of it: a cut tile's facets are laid as supporting planes
+    /// and the top carries their bulge over the body, which is a figure
+    /// about the globe's curvature and not about which source answered
+    /// (`tests/cut_on_the_globe.rs`).
     fn height_of(tile: &Fetched<Vec<u8>>) -> f32 {
         crate::decode(&tile.value)
             .expect("a mesh")
             .header
-            .max_height
+            .min_height
     }
 
     fn block<T>(f: impl std::future::Future<Output = T>) -> T {

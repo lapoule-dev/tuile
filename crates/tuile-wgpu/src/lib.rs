@@ -64,8 +64,10 @@ pub use renderer::{
     TileRenderer, ViewUniform, SHADOW_TEXEL_BYTES,
 };
 pub use scene_light::{
-    ground_params, ground_view, haze_strength, sky_still, Lighting, SceneLight, GROUND_AMBIENT,
-    HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS, VIEW_REAL, VIEW_UNLIT,
+    departure_colour, departure_legend, ground_params, ground_view, haze_strength, sky_still,
+    Lighting, SceneLight, DEPARTURE_DECADES, DEPARTURE_FLOOR_M, DEPARTURE_ON_IT, DEPARTURE_OVER,
+    DEPARTURE_UNDER, GROUND_AMBIENT, HAZE_STRENGTH, SKY_RADIANS_PER_SECOND, SKY_STILL_RADIANS,
+    VIEW_DEPARTURE, VIEW_REAL, VIEW_UNLIT,
 };
 pub use sky::{ecef_of, Atmosphere, AtmosphereConfig, Bodies, Lights, SkyFrame, SkyView};
 pub use splats::{splats_wgsl, PreparedSplats, SplatInstance, SplatsFrame};
