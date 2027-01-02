@@ -10,7 +10,7 @@
 //! CDS catalogue V/50): every star of the sky to about magnitude 6.5, the
 //! naked eye's limit — 9 096 with a position and a magnitude: their J2000
 //! places, visual magnitudes V and colour indices B−V. It is kept as typed
-//! Parquet by the `tuile-star-catalogue` tool, which also bins it into the
+//! Parquet by the [`tuile-star-catalogue`](https://github.com/lapoule-dev/tuile-tools) tool, which also bins it into the
 //! table this crate embeds (`stars.table`): Parquet never reaches a
 //! renderer or a wasm build. The provenance and terms are in `NOTICE`.
 //! Proper motion is left out of the table: over the decades either side of
@@ -311,6 +311,11 @@ impl StarTable {
 
     /// The catalogue's table, as `tuile-star-catalogue` made it from the
     /// Bright Star Catalogue: read once.
+    ///
+    /// The tool lives in https://github.com/lapoule-dev/tuile-tools. Nothing in this repository holds the table
+    /// against the catalogue: after any change to the binning or the layout
+    /// here, make it again with that tool's `table` program, as its README
+    /// says, and commit it with the change.
     pub fn catalogue() -> &'static Self {
         static TABLE: OnceLock<StarTable> = OnceLock::new();
         TABLE.get_or_init(|| {

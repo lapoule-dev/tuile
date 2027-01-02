@@ -23,6 +23,9 @@
 # evaluations), taken as the mean of the two days. See [provenance] for
 # what fed each value and which rest on a weak source, and
 # docs/explorations/atmosphere-calibration.md section 13 for the verdict.
+#
+# The program lives in https://github.com/lapoule-dev/tuile-tools,
+# whose README says how to run it against this file.
 
 schema = "tuile-air-defaults/1"
 

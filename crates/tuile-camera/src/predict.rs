@@ -376,7 +376,8 @@ impl Default for PredictConfig {
             laplace_s: 1.9,
             rate_decay_s: f64::INFINITY,
             interrupt_s: 6.0,
-            // Fit on the forecast bench (`tuile-forecast-bench --calibrate`,
+            // Fit on the forecast bench (`tuile-forecast-bench --calibrate`, in
+            // https://github.com/lapoule-dev/tuile-tools;
             // 28 Nov. 2026): a tenth of #282's noise and of the first
             // gestures' widths, and a middle bin of 95 %, gave the real
             // poses' best log-likelihood over the scripted gestures and the

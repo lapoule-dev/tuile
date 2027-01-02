@@ -57,8 +57,8 @@ WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 Third-party data
 ----------------
 
-The star catalogue (crates/tuile-star-catalogue/data/bright_stars.parquet,
-and the table made from it, crates/tuile-atmosphere/src/stars.table) is
+The star table (crates/tuile-atmosphere/src/stars.table), made by the
+tuile-star-catalogue tool of https://github.com/lapoule-dev/tuile-tools, is
 derived from:
 
   The Bright Star Catalogue, 5th Revised Ed. (Preliminary Version),

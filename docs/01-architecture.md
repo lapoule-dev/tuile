@@ -77,8 +77,7 @@ tuile/
 │   │   — tools, benches and test support (not for publication)
 │   ├── tuile-bench/ tuile-bench-run/                 # the flight bench: a scripted flight, every frame captured
 │   ├── tuile-budget-sim/ tuile-budget-fixtures/      # the budget's simulator, and its tests' shared builders
-│   ├── tuile-forecast-bench/ tuile-air-calibration/  # validation of the camera forecast; calibration of the air
-│   └── tuile-star-catalogue/ tuile-terrain-fixtures/ tuile-tests/
+│   └── tuile-terrain-fixtures/ tuile-tests/
 ├── examples/
 │   ├── wgpu-viewer/           # `tuile-wgpu-viewer` (window) and `tuile` (terminal), over the public connectors (see 16-embedding-the-viewer.md)
 │   ├── bevy-viewer/           # a Bevy application over tuile-bevy (native, WebGPU, WebGL2)

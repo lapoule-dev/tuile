@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/tuile-air-calibration",
     "crates/tuile-atmosphere",
     "crates/tuile-bake",
     "crates/tuile-bench",
@@ -26,7 +25,6 @@ members = [
     "crates/tuile-film-durable",
     "crates/tuile-film-render",
     "crates/tuile-film-web",
-    "crates/tuile-forecast-bench",
     "crates/tuile-mp4",
     "crates/tuile-pack-api",
     "crates/tuile-repository",
@@ -53,7 +51,6 @@ members = [
     "crates/tuile-raster",
     "crates/tuile-raster-bake",
     "crates/tuile-record",
-    "crates/tuile-star-catalogue",
     "crates/tuile-storage-foyer",
     "crates/tuile-tape",
     "crates/tuile-telemetry",
