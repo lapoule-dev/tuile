@@ -75,20 +75,18 @@ const groups: [string, string[]][] = [
   ['The standard and the globe', ['tuile-core', 'tuile-budget', 'tuile-ground', 'tuile-b3dm', 'tuile-gltf', 'tuile-pnts', 'tuile-spz', 'tuile-terrain', 'tuile-simplify', 'tuile-planetary', 'tuile-camera', 'tuile-atmosphere', 'tuile-sea', 'tuile-text', 'tuile-overlay']],
   ['The scene document', ['tuile-scene', 'tuile-scene-web', 'tuile-scene-python', 'tuile-module', 'tuile-extension']],
   ['Rendering and applications', ['tuile-wgpu', 'tuile-bevy']],
-  ['Map sources, transport and storage', ['tuile-catalogue', 'tuile-catalogue-sources', 'tuile-datasets', 'tuile-server', 'tuile-native-fetchers', 'tuile-web', 'tuile-storage-foyer', 'tuile-tile-server', 'tuile-raster', 'tuile-raster-bake', 'tuile-geoid', 'tuile-radiometry']],
+  ['Map sources, transport and storage', ['tuile-catalogue', 'tuile-datasets', 'tuile-server', 'tuile-native-fetchers', 'tuile-web', 'tuile-storage-foyer', 'tuile-geoid', 'tuile-radiometry']],
   ['The camera tape', ['tuile-tape']],
   ['Instruments', ['tuile-telemetry', 'tuile-metrics', 'tuile-budget-sim', 'tuile-tests', 'tuile-budget-fixtures', 'tuile-terrain-fixtures']],
 ];
 
-// The connectors have their own paragraph; one description is reworded so that
-// it names no outside product.
-const connectors = ['tuile-bing', 'tuile-cesium-ion'];
+// One description is reworded so that it names no outside product.
 const reworded: Record<string, string> = {
   'tuile-metrics': 'Publishes the core’s counters on a metrics endpoint.',
   'tuile-bevy': 'The globe inside a Rust game engine, drawn by tuile-wgpu on the engine’s own device and targets.',
 };
 
-const named = new Set([...groups.flatMap(([, names]) => names), ...connectors]);
+const named = new Set(groups.flatMap(([, names]) => names));
 const listed = [
   ...groups.map(([group, names]) => ({
     group,
@@ -127,15 +125,13 @@ const listed = [
     </>
   ))}
 
-  <h3>Connectors</h3>
+  <h3>Sources</h3>
   <p>
-    Two further crates connect to specific commercial terrain and imagery services. They are
-    named after the service they talk to, which is the single deliberate exception to the
-    naming rule; they are ordinary <code>TileFetcher</code> and source implementations, and
-    the core has no idea they exist. That is the purity test for the seam: adding a whole
-    data provider changes nothing inside <code>tuile-core</code>. A token-free path exists
-    beside them: any quantized-mesh <code>layer.json</code>, any XYZ imagery template, and
-    a heightfield of your own served over plain HTTP.
+    The workspace fetches from no service by itself. The connectors, the tile store, the
+    raster bake and the programs that open them are in
+    <a href="https://github.com/lapoule-dev/tuile-sources">their own repository</a>, the
+    second half of the foundation: add it to anything that draws. It depends on the
+    engine, never the reverse.
   </p>
 
   <h3>Outside the crates</h3>
@@ -143,9 +139,7 @@ const listed = [
     The viewer, its terminal shell and the ES module a web page imports (the viewer in
     WebAssembly, its geometry server in a Web Worker) live in
     <a href="https://github.com/lapoule-dev/tuile-viewer">their own repository</a>. <code>examples/</code> holds
-    a game-engine viewer, the heightfield server, a catalog proxy that keeps a connector's
-    token off the client, and headless harnesses for bulk frames, cache warming and probing
-    what a traversal selects. <code>integrations/</code> holds the C++ Hydra plugin and the
+    a game-engine viewer and the heightfield server. <code>integrations/</code> holds the C++ Hydra plugin and the
     images and job scripts around it. GPU texture compression lives in a sibling repository,
     <a href="https://github.com/lapoule-dev/texcomp" rel="noopener">texcomp</a>.
   </p>
@@ -285,8 +279,7 @@ const listed = [
     stream over a network. <code>tuile-server</code> exists and is something narrower: a
     server of a catalogue of map sources, its storage on files and buckets, with no
     network code. What does speak HTTP today is the read API of the film stores
-    (<code>tuile-pack-api</code>), a render service for films, the heightfield example, and
-    a proxy that keeps a connector’s token off the client. The
+    (<code>tuile-pack-api</code>), a render service for films and the heightfield example. The
     <a href="/roadmap">roadmap</a> says where it sits.
   </p>
 
