@@ -6,7 +6,7 @@
 //!
 //! Until this existed there was no non-interactive way to see a splat field
 //! at all: `tuile-film-produce` draws 3D Tiles mesh and has no splat path,
-//! `tuile-bench-run` takes no content, and the only renderer that draws
+//! the flight bench takes no content, and the only renderer that draws
 //! ellipses was reached through the viewer's window. A field could therefore
 //! be shipped, acknowledged and counted without one frame of it ever being
 //! looked at — which is how a degree-0-only fallback went out described as a

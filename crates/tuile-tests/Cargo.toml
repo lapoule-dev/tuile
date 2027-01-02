@@ -30,7 +30,7 @@ workspace = true
 #
 # Not here, a binary of their own: a test with its own `#[global_allocator]`
 # (tuile-bake `bake_memory`, `bake_memory_sites`); tests that run the crate's executables
-# (`CARGO_BIN_EXE_*`: tuile-bench, tuile-farm); tuile-film-native's, whose
+# (`CARGO_BIN_EXE_*`: tuile-farm); tuile-film-native's, whose
 # binaries need the platform's video API; `required-features` targets the CI
 # builds apart (tuile-scene `types`, tuile-scene-python `stubs`).
 #
@@ -86,7 +86,6 @@ parquet = { workspace = true, default-features = false, features = ["arrow", "sn
 pmtiles = { version = "^0.24", default-features = false, features = ["iter-async", "mmap-async-tokio", "object-store", "write"] }
 pollster = { workspace = true }
 proptest = { workspace = true, default-features = false, features = ["std"] }
-prost-reflect = { version = "^0.16", features = ["serde"] }
 rand = { version = "^0.9" }
 rayon = { version = "^1" }
 serde = { workspace = true, features = ["derive"] }
@@ -100,8 +99,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 tuile-atmosphere = { path = "../tuile-atmosphere", features = ["wgpu"] }
 tuile-bake = { path = "../tuile-bake" }
-tuile-bench = { path = "../tuile-bench" }
-tuile-bench-run = { path = "../tuile-bench-run" }
 tuile-bevy = { path = "../tuile-bevy" }
 tuile-budget = { path = "../tuile-budget" }
 tuile-budget-sim = { path = "../tuile-budget-sim" }
@@ -134,8 +131,6 @@ tuile-sea = { path = "../tuile-sea", features = ["wgpu"] }
 tuile-tape = { path = "../tuile-tape" }
 tuile-terrain = { path = "../tuile-terrain" }
 tuile-tile-server = { path = "../tuile-tile-server" }
-# What tuile-bench-run's tests drive: the viewer, from its own repository.
-tuile-viewer = { workspace = true, features = ["control", "offscreen"] }
 tuile-wgpu = { path = "../tuile-wgpu", features = ["test-support"] }
 url = { workspace = true }
 wat = { version = "^1" }

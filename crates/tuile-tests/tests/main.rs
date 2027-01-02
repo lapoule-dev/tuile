@@ -13,7 +13,6 @@
 
 mod tuile_atmosphere;
 mod tuile_bake;
-mod tuile_bench_run;
 mod tuile_bevy;
 mod tuile_budget;
 mod tuile_budget_sim;

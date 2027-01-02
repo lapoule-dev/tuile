@@ -124,7 +124,7 @@ The milestones above never planned these; they shipped because a consumer needed
 - **The scene document** (`tuile-scene`): a YAML or JSON description of time, camera, sky, air, look and layers, validated and digested, with a JSON Schema and JS/TS and Python models; camera modules in sandboxed WebAssembly (`tuile-module`) and host extensions (`tuile-extension`). The viewers and the film producer each play part of the language and refuse the rest by name.
 - **Map sources and relief**: a source catalogue as data (`tuile-catalogue`), geoid heights (`tuile-geoid`), elevation surveys read as terrain, GeoTIFF baking (`tuile-raster`, `tuile-raster-bake`), and a dataset server's logic (`tuile-datasets`, `tuile-server`).
 - **The scene's content**: the procedural sea, the stars and the Moon, the camera's lens.
-- **Instruments**: the flight bench (`23-flight-bench.md`), session recording (MCAP, `tuile-record`), telemetry and metrics.
+- **Instruments**: the flight bench ([its own repository](https://github.com/lapoule-dev/tuile-bench)), session recording (MCAP, `tuile-record`), telemetry and metrics.
 
 ## Next
 

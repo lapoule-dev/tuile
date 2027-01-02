@@ -75,7 +75,6 @@ tuile/
 │   ├── tuile-telemetry/       # a viewer's numbers to a configured collector (OTLP, Pyroscope)
 │   ├── tuile-record/          # a recorded viewer session made readable: video and per-frame measures
 │   │   — tools, benches and test support (not for publication)
-│   ├── tuile-bench/ tuile-bench-run/                 # the flight bench: a scripted flight, every frame captured
 │   ├── tuile-budget-sim/ tuile-budget-fixtures/      # the budget's simulator, and its tests' shared builders
 │   └── tuile-terrain-fixtures/ tuile-tests/
 ├── examples/
