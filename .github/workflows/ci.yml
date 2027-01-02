@@ -133,16 +133,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The whole history only where the commit messages are read.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # The whole history only where the commit messages are read. The
+          # branches of this expression are strings on purpose: Actions reads
+          # the number 0 as false, so `… && 0 || 1` is always 1 and the
+          # checkout came out shallow, which left the range below unreadable
+          # and the check silently passing on no commits at all.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       # No assistant attribution in the history: every commit of a pull
       # request goes through the same check as the local hook
       # (`.githooks/commit-msg`).
       - name: Refuse commits that carry an assistant attribution
         if: github.event_name == 'pull_request'
         run: |
+          base='${{ github.event.pull_request.base.sha }}'
+          head='${{ github.event.pull_request.head.sha }}'
+          # A range this step cannot read is a check that examined nothing:
+          # say so and fail, rather than pass on an empty list.
+          if ! commits=$(git rev-list "$base..$head" 2>&1); then
+            echo "::error::cannot read $base..$head, so no commit was checked: $commits"
+            exit 1
+          fi
+          if [ -z "$commits" ]; then
+            echo "::error::no commit found in $base..$head: the check examined nothing"
+            exit 1
+          fi
+          echo "checking $(echo "$commits" | wc -l) commit(s)"
           status=0
-          for c in $(git rev-list ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}); do
+          for c in $commits; do
             git log -1 --format=%B "$c" > "$RUNNER_TEMP/msg"
             if ! sh .githooks/commit-msg "$RUNNER_TEMP/msg"; then
               echo "::error::commit $c carries an assistant attribution"
