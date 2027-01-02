@@ -8,7 +8,7 @@
  *
  * TO CHANGE A COLOUR, edit its one line: `light-dark(<light>, <dark>)`, as
  * six-digit hex. Then run `npm run check:contrast`, which reads this file and
- * fails on any text pair under 4.5:1. The page /design shows the result.
+ * fails on any text pair under 4.5:1.
  *
  * The three colours are the planet seen from above, and each has one job.
  *
