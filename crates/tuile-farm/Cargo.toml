@@ -32,7 +32,8 @@ name = "tuile-migrate-packs"
 path = "src/bin/tuile-migrate-packs.rs"
 
 # The flight bench's job side: it stages a scenario and a corridor, runs
-# `tuile-bench-run` and stores the session it made (docs/23-flight-bench.md).
+# `tuile-bench-run` (a binary of lapoule-dev/tuile-bench, found by name at
+# run time) and stores the session it made (docs/23-flight-bench.md).
 # Its unit tests run, so no `test = false`.
 [[bin]]
 name = "tuile-bench-job"

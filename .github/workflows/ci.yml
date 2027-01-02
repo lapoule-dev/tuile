@@ -176,7 +176,7 @@ jobs:
       # The card's encoder is behind a feature the workspace leaves off, and
       # only the card images build it: type-checked here, with nothing to
       # link.
-      - run: cargo check -p tuile-bench-run -p tuile-film-native --features tuile-bench-run/nvenc-check --all-targets
+      - run: cargo check -p tuile-film-native --features nvenc-check --all-targets
       # After clippy: rustdoc reads the dependencies' metadata clippy has
       # just checked, so they are not checked twice.
       - run: cargo doc --workspace --no-deps
@@ -450,15 +450,11 @@ jobs:
           -p tuile-durable
           -p tuile-film-web
           -p tuile-mp4
-          -p tuile-bench-page
       # The bake's core, without the binary and the shell a machine has.
       - run: cargo check --target wasm32-unknown-unknown --lib -p tuile-bake
       # The web transport and the renderers, as the browser builds them: no
       # native build ever compiles that code.
       - run: cargo clippy --target wasm32-unknown-unknown -p tuile-web -p tuile-wgpu -p tuile-bevy -p tuile-scene-web -- -D warnings
-      # The bench's comparison page, as the browser builds it: the crate is
-      # entirely gated on wasm32, so no native build ever compiles it.
-      - run: cargo clippy --target wasm32-unknown-unknown -p tuile-bench-page -- -D warnings
       # The Bevy viewer's page, in each of its two builds: Bevy compiles for
       # WebGPU or for WebGL2, never both.
       - run: cargo clippy --target wasm32-unknown-unknown -p tuile-bevy-viewer --features webgpu -- -D warnings
@@ -755,20 +751,3 @@ jobs:
       - if: always()
         uses: ./.github/actions/sccache-stats
 
-  # The bench's comparison page: plain ES modules, no build; the node tests
-  # cover alignment, the store reader, the address bar and the mp4 sample table.
-  bench-web:
-    runs-on: tuile-linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      # The comparison page: types (astro check), the tests (vitest, no
-      # browser, no network) and the static build the worker serves.
-      - working-directory: integrations/bench/web
-        run: |
-          npm ci --no-audit --no-fund
-          npx astro check
-          npm test
-          npx astro build
