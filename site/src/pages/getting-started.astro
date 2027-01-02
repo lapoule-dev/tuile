@@ -42,8 +42,8 @@ scripts/try-viewer.sh android   # an Android emulator, or the phone on the cable
 const tileset = `CESIUM_ION_TOKEN=... cargo run --release --bin tuile-wgpu-viewer -- \\
   --tileset-url <address or path of a tileset.json>
 
-# Or one alone, offscreen, to a picture
-cargo run -p tuile-wgpu --example snapshot -- <tileset.json> <out.png> [size]`;
+# Or one alone, offscreen, to a picture (in tuile-sources, which holds the codecs)
+cargo run -p tuile-snapshot -- <tileset.json> <out.png> [size]`;
 
 const terminal = `CESIUM_ION_TOKEN=... cargo run --release --bin tuile`;
 
