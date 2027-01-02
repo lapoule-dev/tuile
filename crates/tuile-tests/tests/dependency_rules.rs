@@ -354,3 +354,94 @@ fn the_ground_reads_no_survey_file() {
         faults.join("\n  ")
     );
 }
+
+/// The leading crate name of `text`.
+fn crate_name(text: &str) -> &str {
+    let end = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
+/// The crates of this project a script or a workflow selects by name:
+/// `-p x`, `--package x` and nextest's `package(x)`.
+fn selected(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '=' | '['))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let after_flag = words
+        .windows(2)
+        .filter(|pair| matches!(pair[0], "-p" | "--package"))
+        .map(|pair| pair[1]);
+    let in_filter = text.split("package(").skip(1);
+    after_flag
+        .chain(in_filter)
+        .map(crate_name)
+        .filter(|name| name.starts_with("tuile"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every file under `directory`.
+fn files(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).expect("a directory is listed") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            files(&path, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+/// **Every crate a workflow, a script or the site names is a member.**
+///
+/// These lists are written by hand, and cargo only reads one when its job
+/// runs: a crate that moves away stays named until a job, possibly one no
+/// pull request runs, says `did not match any packages`.
+#[test]
+fn every_crate_named_by_hand_is_a_member() {
+    let root = workspace_root();
+    let members = members(&root);
+    let mut paths = Vec::new();
+    for directory in [".github", ".config", "scripts"] {
+        files(&root.join(directory), &mut paths);
+    }
+    let mut named: Vec<(PathBuf, String)> = Vec::new();
+    for path in paths {
+        // A compiled script beside its source is not text.
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        named.extend(selected(&text).into_iter().map(|n| (path.clone(), n)));
+    }
+    // The site's rustdoc selection: each quoted name.
+    let documented = root.join("site/scripts/documented.json");
+    let text = std::fs::read_to_string(&documented).expect("the site's list is read");
+    named.extend(
+        text.split('"')
+            .filter(|s| s.starts_with("tuile") && crate_name(s) == *s)
+            .map(|s| (documented.clone(), s.to_owned())),
+    );
+    assert!(
+        !named.is_empty(),
+        "no crate name was found: nothing checked"
+    );
+
+    let mut faults: Vec<String> = named
+        .into_iter()
+        .filter(|(_, name)| !members.contains_key(name))
+        .map(|(path, name)| {
+            let path = path.strip_prefix(&root).unwrap_or(&path);
+            format!("{} → {name}", path.display())
+        })
+        .collect();
+    faults.sort();
+    faults.dedup();
+    assert!(
+        faults.is_empty(),
+        "a crate that is not a member of the workspace is named:\n  {}",
+        faults.join("\n  ")
+    );
+}
