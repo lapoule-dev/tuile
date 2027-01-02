@@ -12,27 +12,19 @@
 //! `scripts/check-test-modules.py` fails the `static` job otherwise.
 
 mod tuile_atmosphere;
-mod tuile_bake;
 mod tuile_bevy;
 mod tuile_budget;
 mod tuile_budget_sim;
 mod tuile_cesium_ion;
 mod tuile_core;
-mod tuile_durable;
 mod tuile_extension;
-mod tuile_film;
-mod tuile_film_gpu;
 mod tuile_ground;
 mod tuile_module;
 mod tuile_overlay;
-mod tuile_pack;
 mod tuile_planetary;
 mod tuile_pnts;
-mod tuile_radiometry;
 mod tuile_raster;
 mod tuile_raster_bake;
-mod tuile_record;
-mod tuile_repository;
 mod tuile_scene;
 mod tuile_tape;
 mod tuile_terrain;

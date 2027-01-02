@@ -13,8 +13,7 @@
       "tuile-pnts",
       "tuile-spz",
       "tuile-terrain",
-      "tuile-simplify",
-      "tuile-pack"
+      "tuile-simplify"
     ],
     "Sources and storage": [
       "tuile-catalogue",
@@ -26,7 +25,6 @@
       "tuile-web",
       "tuile-storage-foyer",
       "tuile-tile-server",
-      "tuile-repository",
       "tuile-bing",
       "tuile-cesium-ion"
     ],
@@ -37,32 +35,15 @@
       "tuile-atmosphere",
       "tuile-sea",
       "tuile-overlay",
-      "tuile-radiometry",
       "tuile-wgpu"
     ],
     "Viewers": [
       "tuile-bevy"
-    ],
-    "Film": [
-      "tuile-bake",
-      "tuile-film",
-      "tuile-film-gpu",
-      "tuile-film-native",
-      "tuile-mp4"
     ],
     "Integrations": [
       "tuile-metrics",
       "tuile-telemetry"
     ]
   },
-  "programs": [
-    [
-      "tuile-film-native",
-      "tuile-film-render"
-    ],
-    [
-      "tuile-pack-api",
-      "tuile-pack-api"
-    ]
-  ]
+  "programs": []
 }

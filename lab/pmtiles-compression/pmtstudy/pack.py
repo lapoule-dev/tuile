@@ -4,7 +4,8 @@
 of its blob region classified by what it carries.
 
 The FlatBuffers accessors are generated from the schema at run time
-(`flatc --python -o GEN crates/tuile-pack/schema/tuile_pack.fbs`) into a
+(`flatc --python -o GEN crates/tuile-pack/schema/tuile_pack.fbs`, in a
+checkout of lapoule-dev/tuile-film) into a
 scratch directory, never committed: pass that directory as `gen`.
 """
 

@@ -158,8 +158,8 @@ def write(path: Path) -> str:
 
 
 def render(scene: Path, film: Path, work: Path) -> None:
-    """The film of the scene at `scene`, made by `tuile-film-produce` and
-    brought to `film`."""
+    """The film of the scene at `scene`, made by `tuile-film-produce` (built
+    from lapoule-dev/tuile-film, and on the path) and brought to `film`."""
     runs = work / "runs"
     tiles = work / "tiles"
     for directory in (runs, tiles):

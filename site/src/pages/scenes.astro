@@ -34,11 +34,11 @@ cargo run --release --bin tuile-wgpu-viewer -- --scene ../tuile/crates/tuile-sce
 # The same viewer, drawn in the terminal
 cargo run --release --bin tuile -- --scene ../tuile/crates/tuile-scene/tests/examples/walk.yaml
 
-# A film of it. It needs a run store, a tile store and the bake's sources, named in the
+# A film of it, from a checkout of lapoule-dev/tuile-film. It needs a run store, a tile store and the bake's sources, named in the
 # environment (the command's documentation lists them), and for H.264 a hardware
 # encoder: the feature is videotoolbox on a Mac (shown), nvenc on a Linux graphics card
 cargo run --release -p tuile-film-native --features videotoolbox --bin tuile-film-produce -- \\
-  crates/tuile-scene/tests/examples/walk.yaml --resolution 1920x1080 --fps 30`;
+  ../tuile/crates/tuile-scene/tests/examples/walk.yaml --resolution 1920x1080 --fps 30`;
 
 const page = `const viewer = await createViewer(element, { sources, scene });  // scene: text or object`;
 

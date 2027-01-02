@@ -203,8 +203,7 @@ Every crate whose manifest does not say `publish = false`. Not published:
 
 | Crate | Why |
 |---|---|
-| `tuile-viewer`, `tuile-viewer-bundle`, `tuile-record` | the applications, their packager and their tools |
-| `tuile-pack-api` | a deployed service, one binary |
+| `tuile-viewer`, `tuile-viewer-bundle` | the applications and their packager |
 | `tuile-scene-web`, `tuile-scene-python` | the scene model's bindings, sub-crates of `tuile-scene`, shipped inside the npm and Python packages beside them, not as crates |
 | everything under `examples/` | examples and benches |
 
@@ -223,17 +222,15 @@ intentional: cargo strips it from the package.
 topological order of the dependency graph:
 
 ```text
-tuile-b3dm, tuile-overlay, tuile-radiometry, tuile-mp4, tuile-geoid,
-  tuile-text
+tuile-b3dm, tuile-overlay, tuile-geoid, tuile-text
 tuile-core, tuile-extension
-tuile-atmosphere, tuile-bing, tuile-terrain, tuile-pack, tuile-metrics,
+tuile-atmosphere, tuile-bing, tuile-terrain, tuile-metrics,
   tuile-camera, tuile-tile-server, tuile-storage-foyer, tuile-catalogue
 tuile-datasets, tuile-server
-tuile-planetary, tuile-tape, tuile-farm, tuile-wgpu, tuile-telemetry
+tuile-planetary, tuile-tape, tuile-wgpu, tuile-telemetry
 tuile-cesium-ion
-tuile-native-fetchers, tuile-web, tuile-film, tuile-repository
-tuile-bake, tuile-film-gpu, tuile-bevy
-tuile-film-native
+tuile-native-fetchers, tuile-web
+tuile-bevy
 ```
 
 Each line depends only on the lines above it. Every `tuile-*` name was free
@@ -247,14 +244,12 @@ crates.io refuses a dependency it cannot fetch from itself, and ignores
 | Dependency | Source | Crates it blocks | What publishing needs |
 |---|---|---|---|
 | `texcomp` | `lapoule-dev/texcomp`, tag `v0.2.0` (own crate, `publish = false`, name free on crates.io) | `tuile-core`, `tuile-wgpu` — so every crate but four | publish `texcomp` itself (remove its `publish = false`), then depend on it by version |
-| `astro` | fork of `saurvs/astro-rust` at `09bf619` (one commit: the obliquity polynomial in centuries) | `tuile-atmosphere` and all that use it (`tuile-wgpu`, `tuile-film`, …) | upstream 2.0.0 is from 2016 and unmaintained: publish the fork under another name (e.g. `astro-lapoule`), or vendor the few functions used |
-| `mp4-atom` | fork of `kixelated/mp4-atom` at `b491c22` (one commit: Apple's stereo video boxes) | `tuile-mp4`, `tuile-farm`, `tuile-repository`, `tuile-film-native` | upstream is active (0.17.0, 2026-10-30): get the boxes released upstream, or publish the fork under another name |
-| `nvidia-video-codec-sdk` (optional) | fork of `ViliamVadocz/nvidia-video-codec-sdk` at `ee2e29f` | `tuile-film-native` (optional dependencies count too) | upstream release of NVENC 13 support, or the fork under another name |
-| `pmtiles` (`[patch.crates-io]`) | fork of `stadiamaps/pmtiles-rs`, branch `tuile-accessors` | `tuile-tile-server`, `tuile-repository`: published, they would build against upstream 0.24 without the accessors and fail | the accessors released upstream (0.26 is out; check whether it has them), then drop the patch |
+| `astro` | fork of `saurvs/astro-rust` at `09bf619` (one commit: the obliquity polynomial in centuries) | `tuile-atmosphere` and all that use it (`tuile-wgpu`, …) | upstream 2.0.0 is from 2016 and unmaintained: publish the fork under another name (e.g. `astro-lapoule`), or vendor the few functions used |
+| `pmtiles` (`[patch.crates-io]`) | fork of `stadiamaps/pmtiles-rs`, branch `tuile-accessors` | `tuile-tile-server`: published, they would build against upstream 0.24 without the accessors and fail | the accessors released upstream (0.26 is out; check whether it has them), then drop the patch |
 | `draco-core` (`[patch.crates-io]`) | fork of `Filyus/draco-rust` at `7ca2971` (branch `tuile`, on the `draco-core-v2.6.0` tag: `PointAttribute::take_packed_bytes`, `try_read_f32s`, short reads kept as `ErrorKind::Buffer`) | `tuile-pnts` and all that use it (`tuile-core`, so every crate but a few): published, it would build against upstream 2.6.0, which has no `take_packed_bytes`, and fail | the three commits released upstream (offered from the fork), then pin that release exactly and drop the patch; or publish the fork under another name |
 
 Publishable today, with no blocker: `tuile-b3dm`, `tuile-overlay`,
-`tuile-extension`, `tuile-radiometry`. Until the rest is cleared, `cargo publish --workspace`
+`tuile-extension`. Until the rest is cleared, `cargo publish --workspace`
 fails while packaging — before any upload — so turning on `CRATES_IO_PUBLISH`
 early publishes nothing.
 

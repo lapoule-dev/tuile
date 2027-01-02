@@ -173,10 +173,6 @@ jobs:
       - name: Every test file is in a test binary
         run: python3 scripts/check-test-modules.py
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # The card's encoder is behind a feature the workspace leaves off, and
-      # only the card images build it: type-checked here, with nothing to
-      # link.
-      - run: cargo check -p tuile-film-native --features nvenc-check --all-targets
       # After clippy: rustdoc reads the dependencies' metadata clippy has
       # just checked, so they are not checked twice.
       - run: cargo doc --workspace --no-deps
@@ -211,7 +207,7 @@ jobs:
   # workflows, docs/20-conventions.md).
   # The runner image is pinned (ubuntu-24.04's Mesa), because it is also the
   # Vulkan driver the GPU tests render through: on 2026-10-25 ubuntu-26.04's
-  # lavapipe died with SIGSEGV in `tuile-film-gpu`'s headless and atmosphere
+  # lavapipe died with SIGSEGV in the film's headless and atmosphere
   # tests. Moving the image is a deliberate change, made with the driver it
   # brings.
   test:
@@ -347,15 +343,11 @@ jobs:
   # On macOS, the tests whose outcome can depend on the platform, and only
   # those; everything else runs on Linux only. Kept here:
   #   - the GPU backends and what draws through them — every crate that links
-  #     wgpu or a GPU backend crate directly: tuile-wgpu, tuile-film-gpu,
-  #     tuile-film-native, tuile-atmosphere, tuile-bevy and its viewer,
-  #     tuile-record, globe-bulk, orbit-probe (Metal here,
+  #     wgpu or a GPU backend crate directly: tuile-wgpu, tuile-atmosphere,
+  #     tuile-bevy and its viewer, globe-bulk, orbit-probe (Metal here,
   #     lavapipe on Linux; naga writes MSL here, SPIR-V there);
-  #   - what has macOS code: tuile-record (cfg(target_os = "macos") paths);
   #   - what reads the OS underneath: tuile-storage-foyer (foyer's disk
-  #     engine), tuile-native-fetchers (disk cache, TLS through aws-lc),
-  #     tuile-farm (processes, unix permissions), tuile-bake (memory read
-  #     from cgroup and /proc on Linux, from neither here; thread counts).
+  #     engine), tuile-native-fetchers (disk cache, TLS through aws-lc).
   # The whole workspace is still *built* here, every test target included,
   # as `cargo test` built it, so code that only compiles on macOS is checked.
   # PAUSED: the macOS job is commented out until it can run again (the hosted
@@ -367,12 +359,10 @@ jobs:
   #     TUILE_REQUIRE_GPU: 1
   #     CARGO_PROFILE_DEV_DEBUG: line-tables-only
   #     MACOS_TESTS: >-
-  #       package(tuile-wgpu) | package(tuile-film-gpu) | package(tuile-film-native)
-  #       | package(tuile-atmosphere) | package(tuile-bevy) | package(tuile-bevy-viewer)
-  #       | package(tuile-record)
+  #       package(tuile-wgpu) | package(tuile-atmosphere) | package(tuile-bevy)
+  #       | package(tuile-bevy-viewer)
   #       | package(tuile-globe-bulk) | package(tuile-orbit-probe)
-  #       | package(tuile-storage-foyer) | package(tuile-native-fetchers) | package(tuile-farm)
-  #       | package(tuile-bake)
+  #       | package(tuile-storage-foyer) | package(tuile-native-fetchers)
   #   steps:
   #     - uses: actions/checkout@v4
   #     - uses: ./.github/actions/rust-toolchain
@@ -386,21 +376,15 @@ jobs:
   #     - run: cargo nextest run --profile ci --workspace -E "$MACOS_TESTS"
   #     - run: >-
   #         cargo test --doc
-  #         -p tuile-wgpu -p tuile-film-gpu -p tuile-film-native -p tuile-atmosphere
-  #         -p tuile-bevy -p tuile-record
-  #         -p tuile-storage-foyer -p tuile-native-fetchers -p tuile-farm
-  #         -p tuile-bake
+  #         -p tuile-wgpu -p tuile-atmosphere -p tuile-bevy
+  #         -p tuile-storage-foyer -p tuile-native-fetchers
 
   # Every crate that claims wasm, as the browser builds it, then the package a
   # page imports. One job: the same target and the same toolchain.
   wasm:
     runs-on: tuile-linux
-    # The backstop, now that no step of this job holds a wall clock of its
-    # own: the browser driver ends a page that has gone quiet, which is what
-    # a hang looks like, but a page that keeps saying something is waited for.
-    # Forty minutes against the nineteen this job takes. GitHub's own default
-    # is six hours, which on a cluster of few machines paid by the hour is no
-    # bound at all.
+    # The backstop: GitHub's own default is six hours, which on a cluster of
+    # few machines paid by the hour is no bound at all.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -441,17 +425,8 @@ jobs:
           -p tuile-extension
           -p tuile-scene
           -p tuile-scene-web
-          -p tuile-film-gpu
-          -p tuile-film-render
           -p tuile-text
-          -p tuile-film
-          -p tuile-pack
           -p tuile-bevy
-          -p tuile-durable
-          -p tuile-film-web
-          -p tuile-mp4
-      # The bake's core, without the binary and the shell a machine has.
-      - run: cargo check --target wasm32-unknown-unknown --lib -p tuile-bake
       # The web transport and the renderers, as the browser builds them: no
       # native build ever compiles that code.
       - run: cargo clippy --target wasm32-unknown-unknown -p tuile-web -p tuile-wgpu -p tuile-bevy -p tuile-scene-web -- -D warnings
@@ -469,18 +444,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # What the driver of the browser steps below waits for, on pages of its
-      # own making: a suite that keeps saying something is waited for however
-      # long it takes, and one that has gone quiet is called stuck. No
-      # browser and no render, so it costs a second — and it is the only
-      # thing that stands between a loaded runner and a red pull request.
-      #
-      # The file is named, not a directory to search: node 22, which this job
-      # installs, takes the argument of `--test` as a module to run and
-      # resolves a directory as one (`Cannot find module …/.github/headless`).
-      # Searching a directory for what looks like a test is a later node's.
-      - name: the browser driver waits on progress, not on the clock
-        run: node --test .github/headless/drive-browser.test.cjs
       # Compressed point clouds decoded in WebAssembly, not only compiled for
       # it: the same tests as the native job, on the same fixtures, asserting
       # the same decoded points, run by wasm-bindgen's runner under node.
@@ -488,105 +451,6 @@ jobs:
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
         run: cargo test --target wasm32-unknown-unknown -p tuile-pnts --test compressed
-      # A film baked in WebAssembly: the pack is the one the native job makes
-      # of it, byte for byte (the same file, the same recorded digest).
-      - name: a pack baked in wasm is the native one
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: cargo test --target wasm32-unknown-unknown -p tuile-bake --test hosted_identity
-      # The film's engine in a browser, its history in the page's IndexedDB:
-      # a film made to its end, and one resumed from the database. The image
-      # has no browser, nor GTK or GBM for one, and the runner reaches the npm
-      # registry but no browser download site: a self-contained headless
-      # Chromium from npm, driven by puppeteer, opens the page the test runner
-      # serves.
-      - name: headless Chromium, in the job
-        run: |
-          dir="$RUNNER_TEMP/headless"
-          mkdir -p "$dir"
-          cp .github/headless/drive-browser.cjs "$dir/"
-          cd "$dir"
-          npm init -y > /dev/null
-          npm install --no-audit --no-fund @sparticuz/chromium@131 puppeteer-core@23
-      - name: the film's engine runs in a browser, its history in IndexedDB
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-durable --test browser
-      - name: a film's artifacts are kept in the private file system
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test browser
-      - name: the render's chunks are kept in the private file system
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test chunks
-      - name: the private file system is read as a bucket
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test objects
-      - name: a film's parts are encoded by WebCodecs and joined in memory
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test encode
-      # WebGPU in the headless browser, drawn in software: what a render
-      # worker of the page draws on. The npm build's headless shell finds no
-      # Vulkan adapter (no loader in the image); Dawn's OpenGL ES backend,
-      # over ANGLE on SwiftShader, gives one, which says it is SwiftShader.
-      - name: the headless browser gives a WebGPU device
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-          CHROMIUM_FLAGS: >-
-            --enable-unsafe-webgpu --enable-unsafe-swiftshader --ignore-gpu-blocklist
-            --use-webgpu-adapter=opengles --use-angle=swiftshader
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test webgpu
-      # A part of a film rendered in the headless browser by the renderer
-      # every host makes a film with, on its WebGPU device drawn in software,
-      # and encoded by WebCodecs: an MP4 of every frame, none of them black.
-      - name: a part of a film is rendered and encoded in the browser
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-          CHROMIUM_FLAGS: >-
-            --enable-unsafe-webgpu --enable-unsafe-swiftshader --ignore-gpu-blocklist
-            --use-webgpu-adapter=opengles --use-angle=swiftshader
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test part
-      - name: a film started from a scene document in the browser
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test start
-      - name: a page's film finds its camera module by its digest
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test modules
-      # A film made on workers in the headless browser: its packs baked and
-      # its parts rendered, two at once, each worker running the test's own
-      # module on its WebGPU device drawn in software; the parts joined.
-      - name: a page's film is made on workers
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-          CHROMIUM_FLAGS: >-
-            --enable-unsafe-webgpu --enable-unsafe-swiftshader --ignore-gpu-blocklist
-            --use-webgpu-adapter=opengles --use-angle=swiftshader
-        run: >-
-          .github/headless/run.sh "$RUNNER_TEMP/headless"
-          -p tuile-film-web --test workers
       # The scene package: its document types derived again from the Rust
       # model and found equal to the committed ones, its wasm build and the
       # JavaScript and declarations wasm-bindgen writes for the browser and
@@ -601,75 +465,6 @@ jobs:
           npm test
       - if: always()
         uses: ./.github/actions/sccache-stats
-
-  # The film's engine (`tuile-durable`, `tuile-film`) type-checked for the
-  # iPhone (aarch64-apple-ios), from Linux: every line of Rust, the engine's
-  # and its dependencies'. What it does not cover: the C some dependencies
-  # build (SQLite, ring's primitives, aws-lc) needs Apple's SDK, which Linux has
-  # not. A stand-in compiler writes an empty object for each C file, so that the
-  # Rust around it is checked; nothing is linked. The C itself is built by
-  # Apple's toolchain in the app's own build.
-  ios-film-check:
-    runs-on: tuile-linux
-    env:
-      LANG: C.UTF-8
-      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    steps:
-      - uses: actions/checkout@v4
-      # The image's toolchain cannot add a target: one of the job's own.
-      - name: a toolchain with the iPhone target
-        run: |
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup" CARGO_HOME="$RUNNER_TEMP/cargo"
-          curl -sSf https://sh.rustup.rs | RUSTUP_INIT_SKIP_PATH_CHECK=yes sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable --target aarch64-apple-ios
-          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
-          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-      - name: a stand-in C compiler for the target
-        run: |
-          cc_stub="$RUNNER_TEMP/ios-cc"
-          cat > "$cc_stub" <<'EOF'
-          #!/bin/sh
-          # Writes an empty object where one is asked for; says nothing else.
-          echo "$*" >> "${0}.log"
-          out=""
-          while [ $# -gt 0 ]; do
-            case "$1" in
-              # The build scripts ask the compiler what it is by what it
-              # preprocesses: it says it is clang, as Apple's is.
-              -E) echo '#pragma message "clang"'; exit 0 ;;
-              # Nor does it take the other family's flags.
-              -\?) exit 1 ;;
-              -o) out="$2"; shift ;;
-              -o*) out="${1#-o}" ;;
-            esac
-            shift
-          done
-          if [ -n "$out" ]; then mkdir -p "$(dirname "$out")"; : > "$out"; fi
-          exit 0
-          EOF
-          chmod +x "$cc_stub"
-          # And an `xcrun` that names an empty SDK: the build scripts that ask
-          # it where the SDK is get an answer, and the stand-in compiler
-          # reads nothing there.
-          mkdir -p "$RUNNER_TEMP/ios-bin" "$RUNNER_TEMP/ios-sdk"
-          cat > "$RUNNER_TEMP/ios-bin/xcrun" <<EOF
-          #!/bin/sh
-          case "\$*" in
-            *--show-sdk-version*) echo 17.0 ;;
-            *) echo "$RUNNER_TEMP/ios-sdk" ;;
-          esac
-          EOF
-          chmod +x "$RUNNER_TEMP/ios-bin/xcrun"
-          echo "$RUNNER_TEMP/ios-bin" >> "$GITHUB_PATH"
-          echo "CC_aarch64_apple_ios=$cc_stub" >> "$GITHUB_ENV"
-          echo "CXX_aarch64_apple_ios=$cc_stub" >> "$GITHUB_ENV"
-          echo "AR_aarch64_apple_ios=ar" >> "$GITHUB_ENV"
-      - name: the durable engine, for the iPhone
-        run: cargo check --target aarch64-apple-ios -p tuile-durable -p tuile-film
-      - if: failure()
-        name: what the stand-in compiler was asked
-        run: sort -u "$RUNNER_TEMP/ios-cc.log" | cut -c1-400 | head -20
 
   # The scene package for Python, proven as a package: the wheel built by
   # maturin, its contents listed (the extension, `py.typed`, the document's
