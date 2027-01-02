@@ -29,7 +29,8 @@ with bounded turns — are in [`path`].
 ## Where it sits
 
 Depends on `tuile-core`. Used by `tuile-ui`, `tuile-viewer`, `tuile-tape` and
-the `orbit-probe` example.
+the `orbit-probe` example of
+[`tuile-sources`](https://github.com/lapoule-dev/tuile-sources).
 
 ## Example
 

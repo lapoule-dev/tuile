@@ -28,8 +28,8 @@ deliberately outside the render-agnostic, wasm-able core.
 ## Where it sits
 
 Depends on `tuile-core` alone: it names no service and no connector. Used by
-the native hosts and the examples (`globe-bulk`, `orbit-probe`,
-`warm-cache`).
+the native hosts and the examples of
+[`tuile-sources`](https://github.com/lapoule-dev/tuile-sources) (`globe-bulk`, `orbit-probe`, `warm-cache`).
 
 ## Example
 

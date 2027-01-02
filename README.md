@@ -22,6 +22,14 @@ plugs into it through traits.
 > one, not when an API is declared stable. Release notes are on the
 > [releases page](https://github.com/lapoule-dev/tuile/releases).
 
+## Add its sources
+
+**This repository fetches from no service by itself.** The engine states what
+a source is; the connectors, the tile store and the raster bake are in
+[`tuile-sources`](https://github.com/lapoule-dev/tuile-sources), the second
+half of the foundation. Add it to anything that draws: an engine alone runs
+and shows an empty globe.
+
 ## What you can do with it
 
 The interactive viewer (desktop, phone, browser, terminal) lives in its own
@@ -36,7 +44,7 @@ repository, [`lapoule-dev/tuile-viewer`](https://github.com/lapoule-dev/tuile-vi
 | **A host's renderer** | The globe drawn on the device, queue and targets of a game engine, sharing its depth (`tuile-bevy`). A host's own geometry (`tuile-overlay`) and its own GPU pass (`tuile-extension`) are drawn in the same scene. |
 | **Film** | A camera path or a scene document is baked once into packs, rendered in parts in parallel, resumed where it stopped, and joined into an mp4, all in Rust (`tuile-film-produce`, in [`tuile-film`](https://github.com/lapoule-dev/tuile-film)). H.264 or AV1; for a headset, two eyes as side-by-side stereo or MV-HEVC spatial video. |
 | **OpenUSD** | A recorded camera path written as a `.usda` stage, and a Hydra 2.0 plugin that draws the globe in a Hydra renderer, in [tuile-openusd](https://github.com/lapoule-dev/tuile-openusd). |
-| **Serving** | A tile store of PMTiles archives on object storage (`tuile-tile-server`), and a read-only HTTP API over packs, camera tapes and tiles, cut into cacheable fixed-size blocks (`tuile-repository`, `tuile-pack-api`, in [`tuile-film`](https://github.com/lapoule-dev/tuile-film)). |
+| **Serving** | A tile store of PMTiles archives on object storage (`tuile-tile-server`, in [`tuile-sources`](https://github.com/lapoule-dev/tuile-sources)), and a read-only HTTP API over packs, camera tapes and tiles, cut into cacheable fixed-size blocks (`tuile-repository`, `tuile-pack-api`, in [`tuile-film`](https://github.com/lapoule-dev/tuile-film)). |
 
 Not there yet:
 
@@ -77,10 +85,11 @@ The language and its reasons are in
 - **Imagery** is any raster tile template.
 - **Map sources** are described as data in a catalogue (`tuile-catalogue`).
 - **Commercial services** come through connector crates (`tuile-cesium-ion`,
-  `tuile-bing`), with credentials given at run time and never committed.
+  `tuile-bing`, in [`tuile-sources`](https://github.com/lapoule-dev/tuile-sources)),
+  with credentials given at run time and never committed.
 - **GeoTIFF rasters** are baked into terrain and imagery layers of the tile
-  store (`tuile-raster-bake`), with heights above a geoid or a national
-  vertical datum made ellipsoidal (`tuile-geoid`).
+  store (`tuile-raster-bake`, in `tuile-sources`), with heights above a geoid
+  or a national vertical datum made ellipsoidal (`tuile-geoid`).
 
 ## Quick start
 
@@ -98,7 +107,7 @@ cargo check --target wasm32-unknown-unknown -p tuile-core   # the core stays was
 ```
 
 Fly the globe in a window over the public connectors. You need your own token
-for the service behind `tuile-cesium-ion`:
+for the service behind the `tuile-cesium-ion` connector:
 
 ```bash
 CESIUM_ION_TOKEN=... cargo run --release -p tuile-wgpu-viewer --bin tuile-wgpu-viewer
@@ -144,8 +153,8 @@ application by implementing one trait, `ViewerHost`; see
 | **Rendering** | `tuile-wgpu` (the reference backend, native and wasm) · `tuile-bevy` (inside a game engine's application) |
 | **Viewers** | `tuile-viewer` (the application, as a library) · `tuile-web` (browser transport: `fetch`, and the stream over `postMessage`) · `tuile-terminal` · `tuile-viewer-bundle` (macOS and phone packaging) · `tuile-telemetry` (performance numbers to a collector the host chooses) |
 | **Films** | `tuile-tape` (record a camera path or a session in MCAP, fly it again exactly). The film's own crates (bake, packs, renderers, engine, farm, stores) are in [`tuile-film`](https://github.com/lapoule-dev/tuile-film) |
-| **Sources** | `tuile-catalogue` · `tuile-geoid` · `tuile-raster`, `tuile-raster-bake` (GeoTIFF into the tile store) · `tuile-native-fetchers` (pooled HTTP client with a browser-style cache) · `tuile-storage-foyer` (memory-over-disk content store) · connectors `tuile-cesium-ion`, `tuile-bing` |
-| **Storage and serving** | `tuile-tile-server` (PMTiles archives per zone and per layer, compacted in stream) · `tuile-datasets`, `tuile-server` (a dataset catalogue: its logic with no I/O, and its storage on files and buckets) · `tuile-metrics` (the core's counters on a metrics endpoint) |
+| **Sources' ground** | `tuile-catalogue` · `tuile-geoid` · `tuile-native-fetchers` (pooled HTTP client with a browser-style cache) · `tuile-storage-foyer` (memory-over-disk content store). The sources themselves (connectors, GeoTIFF bake) are in [`tuile-sources`](https://github.com/lapoule-dev/tuile-sources) |
+| **Storage and serving** | `tuile-datasets`, `tuile-server` (a dataset catalogue: its logic with no I/O, and its storage on files and buckets) · `tuile-metrics` (the core's counters on a metrics endpoint) |
 | **Benches and calibration** | `tuile-budget-sim` · the flight bench, in [tuile-bench](https://github.com/lapoule-dev/tuile-bench) |
 
 The tools that produce or validate data the engine consumes (the star table,
@@ -153,8 +162,7 @@ the air's calibration, the camera forecast's bench) are in
 [`tuile-tools`](https://github.com/lapoule-dev/tuile-tools).
 
 `examples/` holds hosts and probes (`wgpu-viewer`, `web-viewer`,
-`bevy-viewer`, `heightfield-serve`, `catalog-proxy`, `orbit-probe`,
-`warm-cache`, and more). `packages/` holds the web package, `integrations/` the
+`bevy-viewer`, `heightfield-serve`, and more). `packages/` holds the web package, `integrations/` the
 images the checks run in, and `site/` the project's site.
 
 ## Documentation

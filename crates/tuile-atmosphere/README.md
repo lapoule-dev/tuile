@@ -88,7 +88,8 @@ scene.
 
 Depends on `tuile-core` (geodesy). Used by every renderer that lights a
 globe — `tuile-wgpu`, `tuile-film`, `tuile-film-gpu`, `tuile-film-native` —
-by `tuile-viewer`, and by the `globe-bulk` example.
+by `tuile-viewer`, and by the `globe-bulk` example of
+[`tuile-sources`](https://github.com/lapoule-dev/tuile-sources).
 
 ## Example
 

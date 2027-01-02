@@ -507,28 +507,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-stream"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5a71a6f37880a80d1d7f19efd781e4b5de42c88f0722cc13bcb6cc2cfe8476"
-dependencies = [
- "async-stream-impl",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
-name = "async-stream-impl"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c24de15d275a1ecfd47a380fb4d5ec9bfe0933f309ed5e705b775596a3574d"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "async-task"
 version = "4.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -683,12 +661,6 @@ name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bevy"
@@ -2405,7 +2377,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -2732,12 +2703,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "countio"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9702aee5d1d744c01d82f6915644f950f898e014903385464c773b96fefdecb"
-
-[[package]]
 name = "cpal"
 version = "0.17.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2774,16 +2739,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "crc-fast"
-version = "1.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e75b2483e97a5a7da73ac68a05b629f9c53cff58d8ed1c77866079e18b00dba5"
-dependencies = [
- "digest 0.10.7",
- "spin 0.10.1",
 ]
 
 [[package]]
@@ -2880,16 +2835,6 @@ name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
-
-[[package]]
-name = "crypto-common"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
-dependencies = [
- "generic-array",
- "typenum",
-]
 
 [[package]]
 name = "crypto-common"
@@ -3013,22 +2958,13 @@ dependencies = [
 
 [[package]]
 name = "digest"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
-dependencies = [
- "crypto-common 0.1.7",
-]
-
-[[package]]
-name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
  "const-oid",
- "crypto-common 0.2.2",
+ "crypto-common",
 ]
 
 [[package]]
@@ -3083,12 +3019,6 @@ checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
 ]
-
-[[package]]
-name = "dotenvy"
-version = "0.15.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "downcast-rs"
@@ -3279,12 +3209,6 @@ name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
-
-[[package]]
-name = "fast_hilbert"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f551b382f601850b4f57052d064d1c60dca971aeee4ccb40ac103b87f766640"
 
 [[package]]
 name = "fastant"
@@ -3678,16 +3602,6 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "generic-array"
-version = "0.14.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
-dependencies = [
- "typenum",
- "version_check",
 ]
 
 [[package]]
@@ -4112,12 +4026,6 @@ dependencies = [
  "serde",
  "time",
 ]
-
-[[package]]
-name = "http-range-header"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
 
 [[package]]
 name = "http-serde"
@@ -4785,16 +4693,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libwebp-sys"
-version = "0.9.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54cd30df7c7165ce74a456e4ca9732c603e8dc5e60784558c1c6dc047f876733"
-dependencies = [
- "cc",
- "glob",
-]
-
-[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4968,16 +4866,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "md-5"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
-dependencies = [
- "cfg-if",
- "digest 0.11.3",
-]
-
-[[package]]
 name = "mea"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5066,16 +4954,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
 
 [[package]]
-name = "mime_guess"
-version = "2.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
-dependencies = [
- "mime",
- "unicase",
-]
-
-[[package]]
 name = "minicov"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5120,26 +4998,6 @@ checksum = "462766689e15fe49600280c5abd37ff5bdb4b2d91b42b5b218a6c5147d4e2d48"
 dependencies = [
  "itertools 0.14.0",
  "parking_lot",
-]
-
-[[package]]
-name = "moka"
-version = "0.12.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4293f18e7567a1caf3c584855554377025c65e0aa445344d04171f5ad63d19b9"
-dependencies = [
- "async-lock",
- "crossbeam-channel",
- "crossbeam-epoch",
- "crossbeam-utils",
- "equivalent",
- "event-listener",
- "futures-util",
- "parking_lot",
- "portable-atomic",
- "smallvec",
- "tagptr",
- "uuid",
 ]
 
 [[package]]
@@ -5755,39 +5613,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1796bc93603f78c5760a69f2d58badc9618d22adade0a95385bb2adbae4eb94"
 dependencies = [
  "async-trait",
- "aws-lc-rs",
- "base64 0.23.1",
  "bytes",
  "chrono",
- "crc-fast",
- "form_urlencoded",
  "futures-channel",
  "futures-core",
  "futures-util",
  "http",
- "http-body-util",
  "humantime",
- "hyper",
  "itertools 0.15.0",
- "md-5",
- "nix",
  "parking_lot",
  "percent-encoding",
- "quick-xml",
- "rand 0.10.3",
- "reqwest",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "serde_urlencoded",
  "thiserror 2.0.18",
- "tokio",
- "tracing",
  "url",
- "walkdir",
  "wasm-bindgen-futures",
  "web-time",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6081,26 +5920,6 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
-
-[[package]]
-name = "pmtiles"
-version = "0.24.0"
-source = "git+https://github.com/lapoule-dev/pmtiles-rs.git?branch=tuile-accessors#a378dff4110673aad7c79355b4e1f9230c34d9f4"
-dependencies = [
- "async-compression",
- "async-stream",
- "bytes",
- "countio",
- "fast_hilbert",
- "flate2",
- "futures-util",
- "memmap2",
- "object_store",
- "thiserror 2.0.18",
- "tokio",
- "twox-hash",
- "varint-rs",
-]
 
 [[package]]
 name = "png"
@@ -6455,16 +6274,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
-name = "quick-xml"
-version = "0.41.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
-dependencies = [
- "memchr",
- "serde",
-]
-
-[[package]]
 name = "quinn"
 version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6580,7 +6389,6 @@ version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
 dependencies = [
- "chacha20",
  "getrandom 0.4.2",
  "rand_core 0.10.1",
 ]
@@ -6922,12 +6730,6 @@ dependencies = [
  "typeid",
  "unicode-ident",
 ]
-
-[[package]]
-name = "roxmltree"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rustc-demangle"
@@ -7347,7 +7149,7 @@ checksum = "446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4"
 dependencies = [
  "cfg-if",
  "cpufeatures",
- "digest 0.11.3",
+ "digest",
 ]
 
 [[package]]
@@ -7530,12 +7332,6 @@ checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 
 [[package]]
 name = "spin"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
-
-[[package]]
-name = "spin"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
@@ -7693,12 +7489,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tagptr"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
-
-[[package]]
 name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7820,7 +7610,6 @@ dependencies = [
  "half",
  "quick-error",
  "weezl",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -8029,11 +7818,6 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
- "http-range-header",
- "httpdate",
- "mime",
- "mime_guess",
- "percent-encoding",
  "pin-project-lite",
  "tokio",
  "tokio-util",
@@ -8238,20 +8022,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tuile-bing"
-version = "0.22.0"
-dependencies = [
- "async-trait",
- "bytes",
- "futures-executor",
- "image",
- "serde",
- "serde_json",
- "tuile-core",
- "url",
-]
-
-[[package]]
 name = "tuile-budget"
 version = "0.22.0"
 dependencies = [
@@ -8298,23 +8068,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tuile-catalog-proxy"
-version = "0.22.0"
-dependencies = [
- "anyhow",
- "axum",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "tuile-cesium-ion",
- "url",
-]
-
-[[package]]
 name = "tuile-catalogue"
 version = "0.22.0"
 dependencies = [
@@ -8328,53 +8081,6 @@ dependencies = [
  "tuile-core",
  "tuile-geoid",
  "url",
-]
-
-[[package]]
-name = "tuile-catalogue-sources"
-version = "0.22.0"
-dependencies = [
- "async-trait",
- "futures-executor",
- "image",
- "serde_json",
- "tempfile",
- "tokio",
- "tuile-catalogue",
- "tuile-cesium-ion",
- "tuile-core",
- "tuile-planetary",
- "tuile-terrain",
- "url",
-]
-
-[[package]]
-name = "tuile-cesium-ion"
-version = "0.22.0"
-dependencies = [
- "async-trait",
- "axum",
- "bytes",
- "flate2",
- "futures-executor",
- "futures-util",
- "image",
- "reqwest",
- "roxmltree",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tower",
- "tower-http",
- "tracing",
- "tuile-bing",
- "tuile-catalogue",
- "tuile-core",
- "tuile-planetary",
- "tuile-terrain",
- "url",
- "web-time",
 ]
 
 [[package]]
@@ -8456,28 +8162,6 @@ dependencies = [
  "thiserror 2.0.18",
  "tiff",
  "url",
-]
-
-[[package]]
-name = "tuile-globe-bulk"
-version = "0.22.0"
-dependencies = [
- "anyhow",
- "dotenvy",
- "glam 0.33.2",
- "image",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "tuile-atmosphere",
- "tuile-bing",
- "tuile-cesium-ion",
- "tuile-core",
- "tuile-native-fetchers",
- "tuile-planetary",
- "tuile-terrain",
- "tuile-wgpu",
- "wgpu",
 ]
 
 [[package]]
@@ -8589,30 +8273,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tuile-orbit-probe"
-version = "0.22.0"
-dependencies = [
- "anyhow",
- "dotenvy",
- "glam 0.33.2",
- "image",
- "pollster",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "tuile-bing",
- "tuile-camera",
- "tuile-cesium-ion",
- "tuile-core",
- "tuile-native-fetchers",
- "tuile-planetary",
- "tuile-storage-foyer",
- "tuile-terrain",
- "tuile-wgpu",
- "wgpu",
-]
-
-[[package]]
 name = "tuile-overlay"
 version = "0.22.0"
 dependencies = [
@@ -8664,44 +8324,6 @@ dependencies = [
  "nalgebra",
  "nalgebra-sparse",
  "petgraph",
-]
-
-[[package]]
-name = "tuile-raster"
-version = "0.22.0"
-dependencies = [
- "flate2",
- "image",
- "tempfile",
- "tiff",
- "tuile-geoid",
- "tuile-raster",
- "weezl",
-]
-
-[[package]]
-name = "tuile-raster-bake"
-version = "0.22.0"
-dependencies = [
- "async-trait",
- "bytes",
- "image",
- "libm",
- "object_store",
- "pmtiles",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "toml",
- "tuile-core",
- "tuile-geoid",
- "tuile-raster",
- "tuile-raster-bake",
- "tuile-terrain",
- "tuile-terrain-fixtures",
- "tuile-tile-server",
 ]
 
 [[package]]
@@ -8898,21 +8520,15 @@ dependencies = [
  "libm",
  "mcap",
  "metrics",
- "metrics-util",
  "naga",
- "object_store",
  "parquet",
- "pmtiles",
  "pollster",
  "proptest",
- "rand 0.9.4",
  "rayon",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "texcomp",
- "tokio",
  "toml",
  "tower",
  "tracing",
@@ -8925,10 +8541,8 @@ dependencies = [
  "tuile-budget-sim",
  "tuile-camera",
  "tuile-catalogue",
- "tuile-cesium-ion",
  "tuile-core",
  "tuile-extension",
- "tuile-geoid",
  "tuile-gltf",
  "tuile-ground",
  "tuile-module",
@@ -8937,14 +8551,11 @@ dependencies = [
  "tuile-planetary",
  "tuile-pnts",
  "tuile-radiometry",
- "tuile-raster",
- "tuile-raster-bake",
  "tuile-scene",
  "tuile-sea",
  "tuile-tape",
  "tuile-terrain",
  "tuile-terrain-fixtures",
- "tuile-tile-server",
  "tuile-wgpu",
  "url",
  "wat",
@@ -8957,54 +8568,6 @@ name = "tuile-text"
 version = "0.22.0"
 dependencies = [
  "ab_glyph",
-]
-
-[[package]]
-name = "tuile-tile-server"
-version = "0.22.0"
-dependencies = [
- "async-trait",
- "bytes",
- "chrono",
- "flate2",
- "futures-util",
- "image",
- "metrics",
- "metrics-util",
- "moka",
- "object_store",
- "pmtiles",
- "rand 0.9.4",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
- "tuile-core",
- "url",
- "webp",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
-name = "tuile-warm-cache"
-version = "0.22.0"
-dependencies = [
- "anyhow",
- "dotenvy",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "tuile-bing",
- "tuile-cesium-ion",
- "tuile-core",
- "tuile-native-fetchers",
- "tuile-planetary",
- "tuile-storage-foyer",
- "tuile-terrain",
 ]
 
 [[package]]
@@ -9148,12 +8711,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "unicase"
-version = "2.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
-
-[[package]]
 name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9274,12 +8831,6 @@ dependencies = [
  "quote",
  "unsynn",
 ]
-
-[[package]]
-name = "varint-rs"
-version = "2.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfa6c38708f6257f1ec2ca7e5a11f9bbf58a27d7060078b6b333624968183d96"
 
 [[package]]
 name = "version_check"
@@ -9617,15 +9168,6 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "webp"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c071456adef4aca59bf6a583c46b90ff5eb0b4f758fc347cea81290288f37ce1"
-dependencies = [
- "libwebp-sys",
 ]
 
 [[package]]

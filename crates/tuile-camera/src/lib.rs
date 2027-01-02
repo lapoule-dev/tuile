@@ -90,7 +90,7 @@ fn wrap_angle(radians: f64) -> f64 {
 ///
 /// Not free: the imagery detail target goes as `tan(fovy / 2)`, so narrowing the
 /// lens asks for **sharper** imagery over a smaller area. Anything that changes
-/// this should re-measure with `examples/orbit-probe` rather than assume.
+/// this should re-measure with `tuile-sources`' `orbit-probe` rather than assume.
 pub const DEFAULT_GLOBE_FOVY: f64 = 35.0 * std::f64::consts::PI / 180.0;
 
 /// The highest a person's gestures take the eye by default, metres above the

@@ -286,7 +286,7 @@ async fn main() -> Result<()> {
 }
 
 /// HTTPS on the server's own listener, for the devices of a local network.
-/// The catalog proxy's (`examples/catalog-proxy`), for the same reason.
+/// The catalog proxy's (`examples/catalog-proxy`, in `tuile-sources`), for the same reason.
 mod tls {
     use std::path::Path;
     use std::sync::Arc;

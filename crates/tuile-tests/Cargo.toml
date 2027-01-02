@@ -51,11 +51,9 @@ path = "tests/main.rs"
 # that compiles it: here, these, on by default, as the tested crates' own
 # features are below.
 [features]
-default = ["wgpu", "reqwest"]
+default = ["wgpu"]
 # tuile-atmosphere's GPU tests.
 wgpu = []
-# tuile-cesium-ion's live test.
-reqwest = []
 
 [dev-dependencies]
 tuile-budget-fixtures = { path = "../tuile-budget-fixtures" }
@@ -78,21 +76,15 @@ image = { workspace = true, default-features = false, features = ["jpeg", "png",
 libm = { workspace = true }
 mcap = { version = "^0.25", default-features = false }
 metrics = { version = "^0.24" }
-metrics-util = { version = "^0.20", default-features = false, features = ["debugging"] }
 naga = { version = "^30.0.1", features = ["glsl-out", "wgsl-in"] }
-object_store = { version = "^0.14.2", default-features = false, features = ["aws", "fs", "gcp"] }
 parquet = { workspace = true, default-features = false, features = ["arrow", "snap"] }
-pmtiles = { version = "^0.24", default-features = false, features = ["iter-async", "mmap-async-tokio", "object-store", "write"] }
 pollster = { workspace = true }
 proptest = { workspace = true, default-features = false, features = ["std"] }
-rand = { version = "^0.9" }
 rayon = { version = "^1" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
-sha2 = { version = "^0.11" }
 tempfile = { workspace = true }
 texcomp = { workspace = true, default-features = false }
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 toml = { version = "^1.1" }
 tower = { version = "^0.5", features = ["util"] }
 tracing = { workspace = true }
@@ -104,10 +96,8 @@ tuile-budget = { path = "../tuile-budget" }
 tuile-budget-sim = { path = "../tuile-budget-sim" }
 tuile-camera = { path = "../tuile-camera" }
 tuile-catalogue = { path = "../tuile-catalogue" }
-tuile-cesium-ion = { path = "../tuile-cesium-ion", features = ["reqwest"] }
 tuile-core = { path = "../tuile-core", features = ["http", "rt-tokio"] }
 tuile-extension = { path = "../tuile-extension", features = ["check", "wgpu"] }
-tuile-geoid = { path = "../tuile-geoid" }
 tuile-gltf = { path = "../tuile-gltf" }
 tuile-ground = { path = "../tuile-ground" }
 tuile-module = { path = "../tuile-module" }
@@ -116,13 +106,10 @@ tuile-overlay = { path = "../tuile-overlay" }
 tuile-planetary = { path = "../tuile-planetary" }
 tuile-pnts = { path = "../tuile-pnts" }
 tuile-radiometry = { path = "../tuile-radiometry" }
-tuile-raster = { path = "../tuile-raster", features = ["test-support"] }
-tuile-raster-bake = { path = "../tuile-raster-bake", features = ["store"] }
 tuile-scene = { path = "../tuile-scene" }
 tuile-sea = { path = "../tuile-sea", features = ["wgpu"] }
 tuile-tape = { path = "../tuile-tape" }
 tuile-terrain = { path = "../tuile-terrain" }
-tuile-tile-server = { path = "../tuile-tile-server" }
 tuile-wgpu = { path = "../tuile-wgpu", features = ["test-support"] }
 url = { workspace = true }
 wat = { version = "^1" }
