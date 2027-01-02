@@ -206,6 +206,7 @@ pub struct MoonTable {
 
 impl MoonTable {
     /// The embedded surface's first `levels` levels, in f32.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn of_surface(levels: u32) -> Self {
         Self {
             levels: crate::moon_surface::moon_surface().texture_levels(levels),
@@ -311,10 +312,12 @@ impl Reflector {
             .unwrap_or_else(|| towards_eye.any_orthonormal_vector());
         let distance = crate::moon::MOON_RADIUS / angular_radius.sin().max(1e-9);
         let disc = crate::moon_light::MoonDisc::at(alpha, distance);
-        let (mean, surface) = match surface {
-            Some((body, table)) => {
-                let near = crate::moon_surface::MoonSurface::embedded_near_side_mean();
-                let laid = crate::moon_surface::moon_surface()
+        let data = crate::data::SkyData::default();
+        let (mean, surface) = match surface.zip(data.moon()) {
+            Some(((body, table), held)) => {
+                let near = held.near_side_mean;
+                let laid = held
+                    .surface
                     .disc(alpha, towards, axis, body, disc.mean, near);
                 (
                     laid.lit_mean,

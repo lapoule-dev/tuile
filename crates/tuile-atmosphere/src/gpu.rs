@@ -24,6 +24,7 @@
 //! set against each point's own level light, and the sky-view seen from
 //! the eye.
 
+use crate::data::{HeldMoon, SkyData, MOON_SIZE, STARS_SIZE};
 use crate::hillaire::{IRRADIANCE_SIZE, MULTI_SCATTERING_SIZE, SKY_VIEW_SIZE, TRANSMITTANCE_SIZE};
 use crate::{AtmosphereParams, LutAtmosphere, SkyLight, SkyLook};
 use glam::DVec3;
@@ -250,6 +251,9 @@ impl AtmosphereUniform {
     /// stars turned by `stars`, from the planet's axes to the catalogue's
     /// (J2000): the transpose of [`crate::stars::j2000_to_ecef`]. Stars are
     /// always drawn; whether they show is the air's and the camera's.
+    ///
+    /// The Moon's surface is laid on its disc where the target embeds it;
+    /// [`Self::new_with`] takes the one a host holds.
     pub fn new(
         params: &AtmosphereParams,
         light: &SkyLight,
@@ -257,6 +261,21 @@ impl AtmosphereUniform {
         exposure: f32,
         stars: glam::DMat3,
         look: &SkyLook,
+    ) -> Self {
+        let data = SkyData::default();
+        Self::new_with(params, light, frame_eye, exposure, stars, look, data.moon())
+    }
+
+    /// [`Self::new`] with the Moon's surface `surface` laid on its disc, or
+    /// none: a uniform, smooth Moon, its light its law's all the same.
+    pub fn new_with(
+        params: &AtmosphereParams,
+        light: &SkyLight,
+        frame_eye: DVec3,
+        exposure: f32,
+        stars: glam::DMat3,
+        look: &SkyLook,
+        surface: Option<&HeldMoon>,
     ) -> Self {
         let i = &light.illumination;
         let sun = i.to_sun_ecef.as_vec3();
@@ -290,11 +309,10 @@ impl AtmosphereUniform {
                 // is the albedo's own over the near side's, as a full Moon's
                 // light is: its share against the sunlit mean is the
                 // smooth, uniform disc's.
-                let (mean, moon_body) = match m.ecef_to_moon {
-                    Some(body) => {
-                        let near = crate::moon_surface::MoonSurface::embedded_near_side_mean();
-                        let laid = crate::moon_surface::moon_surface()
-                            .disc(a, to_moon, side, body, disc.mean, near);
+                let (mean, moon_body) = match m.ecef_to_moon.zip(surface) {
+                    Some((body, held)) => {
+                        let near = held.near_side_mean;
+                        let laid = held.surface.disc(a, to_moon, side, body, disc.mean, near);
                         let row = |k: usize, w: f64| {
                             let r = body.row(k).as_vec3();
                             [r.x, r.y, r.z, w as f32]
@@ -601,6 +619,8 @@ pub struct AtmosphereGpu {
     moon_surface_held: bool,
     maker: TableMaker,
     aerial_maker: TableMaker,
+    /// Where the sky's data is held: what is not there yet is not drawn.
+    data: SkyData,
 }
 
 /// How a table made every frame is made: its pipeline, in compute or
@@ -754,18 +774,18 @@ impl AtmosphereGpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | made,
             view_formats: &[],
         });
-        let star_table = crate::stars::StarTable::catalogue();
+        // Sized from the build, ahead of the data: a texture of noughts
+        // until it arrives, which is a sky without a star.
         let stars = texture(
             "atmosphere stars",
-            [star_table.width as usize, star_table.height as usize],
+            STARS_SIZE.map(|n| n as usize),
             U::COPY_DST,
         );
-        let surface = crate::moon_surface::moon_surface();
         let moon_surface = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("atmosphere moon surface"),
             size: wgpu::Extent3d {
-                width: surface.width,
-                height: surface.height,
+                width: MOON_SIZE[0],
+                height: MOON_SIZE[1],
                 depth_or_array_layers: 1,
             },
             mip_level_count: MOON_SURFACE_LEVELS,
@@ -944,7 +964,28 @@ impl AtmosphereGpu {
             moon_surface_held: false,
             maker,
             aerial_maker,
+            data: SkyData::default(),
         }
+    }
+
+    /// Where the sky's data is held ([`crate::data`]).
+    pub fn data(&self) -> &SkyData {
+        &self.data
+    }
+
+    /// Reads the sky's data from `data` from the next [`Self::hold_with`]
+    /// on: the store a host keeps, to fill it once for every renderer.
+    pub fn set_data(&mut self, data: SkyData) {
+        self.data = data;
+        self.stars_held = false;
+        self.moon_surface_held = false;
+    }
+
+    /// The Moon's surface, once its texture is uploaded: what a uniform may
+    /// lay on the disc. Until then the disc is smooth — never one laid from
+    /// a texture still empty, which would be a black Moon.
+    pub fn moon_laid(&self) -> Option<&HeldMoon> {
+        self.data.moon().filter(|_| self.moon_surface_held)
     }
 
     /// The tables and the uniform bound against `layout` ([`layout`] with
@@ -968,8 +1009,7 @@ impl AtmosphereGpu {
         params: AtmosphereParams,
         make: impl Fn(AtmosphereParams) -> LutAtmosphere,
     ) {
-        if !self.stars_held {
-            let table = crate::stars::StarTable::catalogue();
+        if let Some(table) = self.data.stars().filter(|_| !self.stars_held) {
             queue.write_texture(
                 self.stars.as_image_copy(),
                 bytemuck::cast_slice(&table.texels),
@@ -982,8 +1022,8 @@ impl AtmosphereGpu {
             );
             self.stars_held = true;
         }
-        if !self.moon_surface_held {
-            let levels = crate::moon_surface::moon_surface().texture_levels(MOON_SURFACE_LEVELS);
+        if let Some(held) = self.data.moon().filter(|_| !self.moon_surface_held) {
+            let levels = held.surface.texture_levels(MOON_SURFACE_LEVELS);
             for (level, (w, h, texels)) in levels.iter().enumerate() {
                 let halves: Vec<u16> = texels
                     .iter()

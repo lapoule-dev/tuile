@@ -6,7 +6,8 @@
 //!
 //! # The table
 //!
-//! `moon.surface`, embedded, made by `scripts/moon-surface.py` from the
+//! `moon.surface`, embedded on native targets and retrieved on wasm
+//! ([`crate::data`]), made by `scripts/moon-surface.py` from the
 //! public archive, every input named by its product id and SHA-256 there and
 //! credited in `NOTICE`:
 //!
@@ -44,8 +45,6 @@
 //! brighter, one away darker, the terminator ragged where the ground
 //! rises and falls. It casts no shadows.
 
-use std::sync::OnceLock;
-
 use glam::{DMat3, DVec3};
 
 use crate::moon::MOON_RADIUS;
@@ -71,12 +70,11 @@ pub struct MoonSurface {
     pub heights: Vec<f32>,
 }
 
-/// The embedded table, read once.
+/// The embedded table, read once. Native targets only: on wasm the table is
+/// retrieved, and read from what arrived ([`crate::data::SkyData::moon`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn moon_surface() -> &'static MoonSurface {
-    static SURFACE: OnceLock<MoonSurface> = OnceLock::new();
-    SURFACE.get_or_init(|| {
-        MoonSurface::from_bytes(include_bytes!("moon.surface")).expect("moon.surface, as committed")
-    })
+    &crate::data::embedded::moon().surface
 }
 
 /// The disc's means with the surface laid on it ([`MoonSurface::disc`]).
@@ -220,9 +218,9 @@ impl MoonSurface {
     }
 
     /// [`Self::near_side_mean`], worked out once for the embedded table.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn embedded_near_side_mean() -> f64 {
-        static MEAN: OnceLock<f64> = OnceLock::new();
-        *MEAN.get_or_init(|| moon_surface().near_side_mean())
+        crate::data::embedded::moon().near_side_mean
     }
 
     /// The disc's light at the point of its surface whose normal, before

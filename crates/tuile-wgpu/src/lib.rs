@@ -80,6 +80,8 @@ pub use surface::{
 };
 pub use targets::FrameTargets;
 pub use tone::{is_scene_format, scene_features, scene_format, TonePath};
+/// The sky's data and how it is retrieved ([`TileRenderer::sky_data`]).
+pub use tuile_atmosphere::data as sky_data;
 pub use tuile_core::raster::Pictures;
 pub use tuile_core::sun_map::{needed_side, shadow_reach, side_within, SunView};
 pub use tuile_extension::gpu::{PassFrame, Waiting};

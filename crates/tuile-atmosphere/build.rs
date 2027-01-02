@@ -92,7 +92,47 @@ const PRESET_KEYS: [&str; 1] = ["medium.aerosol.turbidity"];
 /// The only limb-darkening law the engine draws.
 const LIMB_LAW: &str = "power";
 
+/// The sky's data a host retrieves (`src/data.rs`): the constant each is
+/// named by there, and its file.
+const SKY_FILES: [(&str, &str); 3] = [
+    ("AIR_TABLES", "src/today.tables"),
+    ("STARS", "src/stars.table"),
+    ("MOON", "src/moon.surface"),
+];
+
+/// Writes `OUT_DIR/data_pins.rs`: each file's length and content hash
+/// (FNV-1a, 64 bits), which its served name carries and its bytes are held
+/// to on arrival, and the grid of the two that state one — so that their
+/// textures are the right size before they arrive. The files themselves are
+/// read here, at build time, whether or not the target embeds them.
+fn data_pins() {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    let mut out = String::new();
+    for (name, file) in SKY_FILES {
+        println!("cargo:rerun-if-changed={file}");
+        let bytes = std::fs::read(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        let _ = writeln!(out, "pub const {name}_LEN: usize = {};", bytes.len());
+        let _ = writeln!(out, "pub const {name}_HASH: u64 = {hash:#018x};");
+        if name != "AIR_TABLES" {
+            // Both state their width and height after an 8-byte magic.
+            let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("word"));
+            let _ = writeln!(
+                out,
+                "pub const {name}_SIZE: [u32; 2] = [{}, {}];",
+                word(8),
+                word(12)
+            );
+        }
+    }
+    let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("out dir"));
+    std::fs::write(dir.join("data_pins.rs"), out).expect("data_pins.rs");
+}
+
 fn main() {
+    data_pins();
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let path = dir.join("air-defaults.toml");
     println!("cargo:rerun-if-changed={}", path.display());

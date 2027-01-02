@@ -1344,6 +1344,19 @@ impl TileRenderer {
         self.sky.set_air(params, look);
     }
 
+    /// The store the sky's data is read from ([`tuile_atmosphere::data`]),
+    /// for a host to fill: holding the embedded files already on native
+    /// targets, empty on wasm.
+    pub fn sky_data(&self) -> tuile_atmosphere::data::SkyData {
+        self.sky.atmosphere.data().clone()
+    }
+
+    /// Reads the sky's data from `data` from the next frame on: a store a
+    /// host keeps from one renderer to the next, or an empty one.
+    pub fn set_sky_data(&mut self, data: tuile_atmosphere::data::SkyData) {
+        self.sky.set_data(data);
+    }
+
     /// What the imagery draped over the ground is, from the next
     /// [`Self::set_sky`] on: photographs until a host says.
     pub fn set_ground_pictures(&mut self, pictures: Pictures) {

@@ -31,7 +31,11 @@
 //!   all, however small, works everything out again: there is no threshold
 //!   to cross;
 //! - the tables of the air itself are a clear day's, read rather than
-//!   computed ([`tuile_atmosphere::LutAtmosphere::of`]).
+//!   computed;
+//! - those tables, the stars and the Moon's surface are the sky's data
+//!   ([`tuile_atmosphere::data`]): embedded on native targets, retrieved on
+//!   wasm. Nothing waits for them: without the tables there is no air, and
+//!   the ground is drawn as without an atmosphere.
 //!
 //! The CPU writes the frame's geometry — the air's sphere placed from its
 //! eye, the sun, the Moon, the stars turned to its instant — and the GPU
@@ -39,6 +43,7 @@
 
 use glam::DMat3;
 use glam::{DMat4, DVec3, Mat4};
+use tuile_atmosphere::data::SkyAsset;
 use tuile_atmosphere::frame_light::{FrameLightInputs, FrameLightPass};
 use tuile_atmosphere::gpu::{AtmosphereGpu, AtmosphereUniform, SkyViewPass};
 use tuile_atmosphere::hillaire::{metering, Moment};
@@ -415,7 +420,7 @@ pub(crate) struct Sky {
     /// What the light and the sky-view on the GPU were last made for: the
     /// lights, the view, the air and the look. A frame asking for the same
     /// again finds them made.
-    made_for: Option<(Bodies, SkyView, AtmosphereParams, SkyLook)>,
+    made_for: Option<(Bodies, SkyView, AtmosphereParams, SkyLook, [bool; 3])>,
     /// How many times the light was worked out, and the sky-view made:
     /// once a frame each, unless nothing they are made of changed.
     pub(crate) lights: u64,
@@ -483,6 +488,12 @@ impl Sky {
         self.baked = stated;
     }
 
+    pub(crate) fn set_data(&mut self, data: tuile_atmosphere::data::SkyData) {
+        self.atmosphere.set_data(data);
+        self.made_for = None;
+        self.made_from = None;
+    }
+
     pub(crate) fn off(&mut self, queue: &wgpu::Queue) {
         self.made_from = None;
         self.made_for = None;
@@ -509,7 +520,13 @@ impl Sky {
         // uniform, the light and the sky-view on the GPU are already this
         // frame's, bit for bit. A function of its inputs, made again only
         // when one of them moves.
-        let made_for = Some((bodies, *frame, self.params, self.look));
+        // And the same of the sky's data held: what arrives is drawn from
+        // the next frame, under a still camera too.
+        // A handle on the store, not a copy of it: the tables are borrowed
+        // from it while the atmosphere uploads, and copied only when they are.
+        let data = self.atmosphere.data().clone();
+        let held = SkyAsset::ALL.map(|asset| data.holds(asset));
+        let made_for = Some((bodies, *frame, self.params, self.look, held));
         if self.on && self.made_for == made_for {
             return;
         }
@@ -518,8 +535,19 @@ impl Sky {
             self.off(queue);
             return;
         }
-        self.atmosphere
-            .hold_with(queue, self.params, LutAtmosphere::of);
+        // No air before its tables have arrived, and no frame held for
+        // them: the ground as without an atmosphere.
+        let Some(clear_day) = data.air() else {
+            self.off(queue);
+            return;
+        };
+        self.atmosphere.hold_with(queue, self.params, |params| {
+            if params == AtmosphereParams::default() {
+                clear_day.clone()
+            } else {
+                LutAtmosphere::of(params)
+            }
+        });
         let at_eye = ecef_to_geodetic(frame.eye);
         let ground = Geodetic {
             height: frame.ground_height.clamp(0.0, at_eye.height.max(0.0)),
@@ -569,7 +597,13 @@ impl Sky {
             self.look
         };
         let placed = inputs
-            .uniform(&self.params, frame.eye, stars, &look)
+            .uniform_with(
+                &self.params,
+                frame.eye,
+                stars,
+                &look,
+                self.atmosphere.moon_laid(),
+            )
             .with_planets(&bodies.planets)
             .with_baked(&self.baked)
             .with_eye_from_origin((frame.eye - frame.render_origin).as_vec3());

@@ -23,6 +23,14 @@ bytemuck.workspace = true
 tuile-core = { version = "0.22.0", path = "../tuile-core" }
 solar-positioning.workspace = true
 astro.workspace = true
+# The sky's data is retrieved through a trait shaped as the core's
+# `TileFetcher` (`src/data.rs`): its bytes, its URLs, its errors. All are in
+# the core's own graph already; none is a backend.
+async-trait.workspace = true
+bytes.workspace = true
+url.workspace = true
+thiserror.workspace = true
+futures-util.workspace = true
 # The tables, the sky-view and the uniform on a GPU, shared by every wgpu
 # renderer that draws this air — the film's and the viewer's — so that they
 # hold one implementation and not two. Optional: the physics needs no GPU.
