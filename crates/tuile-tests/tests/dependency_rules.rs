@@ -68,11 +68,16 @@ fn members(root: &Path) -> BTreeMap<String, String> {
     out
 }
 
-/// The crates a manifest depends on: normal, dev and build dependencies,
-/// and the same three under each `[target.…]`. A renamed dependency is
-/// named by its package.
-fn declared(manifest: &toml::Table) -> Vec<String> {
-    let wanted = ["dependencies", "dev-dependencies", "build-dependencies"];
+/// The crates a manifest depends on: normal and build dependencies, its dev
+/// dependencies too when `with_dev`, and the same under each `[target.…]`. A
+/// renamed dependency is named by its package, not by the key it is written
+/// under, so a rename cannot smuggle a crate past these rules.
+fn kinds(manifest: &toml::Table, with_dev: bool) -> Vec<String> {
+    let wanted: &[&str] = if with_dev {
+        &["dependencies", "dev-dependencies", "build-dependencies"]
+    } else {
+        &["dependencies", "build-dependencies"]
+    };
     let mut out = Vec::new();
     let mut from_table = |value: Option<&toml::Value>| {
         if let Some(table) = value.and_then(toml::Value::as_table) {
@@ -86,16 +91,29 @@ fn declared(manifest: &toml::Table) -> Vec<String> {
         }
     };
     for kind in wanted {
-        from_table(manifest.get(kind));
+        from_table(manifest.get(*kind));
     }
     if let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) {
         for per_target in targets.values() {
             for kind in wanted {
-                from_table(per_target.get(kind));
+                from_table(per_target.get(*kind));
             }
         }
     }
     out
+}
+
+/// Every workspace crate `path` declares, with `with_dev` deciding whether its
+/// dev-dependencies count.
+///
+/// A crate's **own** dev-dependencies count: a crate whose *tests* need
+/// something cannot be built and tested without it either. A dependency's
+/// dev-dependencies do not: nothing builds them to build it.
+fn declared(root: &Path, path: &str, with_dev: bool) -> Vec<String> {
+    kinds(
+        &read_manifest(&root.join(path).join("Cargo.toml")),
+        with_dev,
+    )
 }
 
 /// No crate of the engine depends on a crate that left it: not as a
@@ -117,7 +135,7 @@ fn no_crate_of_the_engine_depends_on_a_source() {
     for (name, path) in members(&root) {
         let manifest = read_manifest(&root.join(&path).join("Cargo.toml"));
         faults.extend(
-            declared(&manifest)
+            kinds(&manifest, true)
                 .iter()
                 .filter(|dependency| SOURCES.contains(&dependency.as_str()))
                 .map(|dependency| format!("{name} → {dependency}")),
