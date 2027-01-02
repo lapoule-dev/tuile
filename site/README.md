@@ -30,7 +30,7 @@ floor; `engines` in `package.json` says so).
 | `npm run docs:api` | `cargo doc --no-deps` for the published crates, then stage the result under `public/docs/api/`. |
 | `npm run build` | Static build into `dist/`. |
 | `npm run preview` | Serve `dist/` locally on <http://localhost:4321>. |
-| `npm run engine` | Build the web viewer to WebAssembly and stage it under `public/engine/`, with the globe's ground and coarse imagery. |
+| `npm run engine` | Fetch the web viewer at the revision `package.json` pins (`tuileViewer`), build it to WebAssembly and stage it under `public/engine/`, with the globe's ground and coarse imagery. |
 | `npm run build:all` | `engine`, `docs:api` then `build`, in that order. |
 | `npm run check:links` | Every internal link and anchor of the built pages, and every documented crate, resolves in `dist/`. Needs `build:all` first. |
 | `npm run deploy` | Publish `dist/` (see *Publishing* below). |

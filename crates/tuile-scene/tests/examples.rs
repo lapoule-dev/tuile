@@ -530,3 +530,27 @@ fn every_existing_tileset_still_replaces_the_ground() {
         "the fixtures' tilesets were read: {tilesets}"
     );
 }
+
+/// The scenes the documentation site runs in a page: each reads, compiles and
+/// names no source of its own, since a page draws its own and refuses a scene
+/// that names one. What else a page refuses is the viewer's to say, in its own
+/// repository.
+#[test]
+fn every_scene_of_the_site_reads_and_names_no_source() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tuile-scene/tests/site");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let document = from_yaml(&text).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        assert!(document.ground.is_none(), "{}", path.display());
+        assert!(document.compile().tilesets.is_empty(), "{}", path.display());
+        assert!(
+            !document.to_canonical_json().contains(r#""kind":"imagery""#),
+            "{}",
+            path.display()
+        );
+        seen += 1;
+    }
+    assert!(seen > 0, "no scene was read");
+}

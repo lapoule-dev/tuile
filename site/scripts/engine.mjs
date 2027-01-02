@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copyright (c) lapoule.dev
 
-// What the front page runs, put under `public/engine/`: the web viewer built
-// from this workspace, as its package ships it, the ground under it and the
-// coarse picture of the Earth it starts from.
+// What the front page runs, put under `public/engine/`: the web viewer, built
+// from its own repository at the revision `package.json` pins, the ground under
+// it and the coarse picture of the Earth it starts from.
 //
-//   npm run engine                 build the viewer, then stage
+//   npm run engine                 fetch, build the viewer, then stage
+//   npm run engine -- --fetch      fetch the viewer's sources only
 //   npm run engine -- --staged     stage a viewer already built
 
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeImagery } from './coarse-imagery.mjs';
@@ -17,8 +19,19 @@ import { writeTerrain } from './globe-terrain.mjs';
 import { writePoster } from './poster.mjs';
 
 const siteDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const viewer = join(siteDir, '..', 'packages', 'tuile-viewer');
+const checkout = join(siteDir, 'node_modules', '.cache', 'tuile-viewer');
+const viewer = join(checkout, 'packages', 'tuile-viewer');
 const out = join(siteDir, 'public', 'engine');
+
+const { tuileViewer: pin } = JSON.parse(await readFile(join(siteDir, 'package.json'), 'utf8'));
+const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { stdio: 'inherit' });
+if (!process.argv.includes('--staged')) {
+  await mkdir(checkout, { recursive: true });
+  if (!existsSync(join(checkout, '.git'))) git('init', '--quiet');
+  git('fetch', '--quiet', '--depth', '1', pin.repository, pin.revision);
+  git('checkout', '--quiet', '--force', pin.revision);
+}
+if (process.argv.includes('--fetch')) process.exit(0);
 
 if (!process.argv.includes('--staged')) {
   // Built for size: a visitor downloads this, and the static host refuses a
