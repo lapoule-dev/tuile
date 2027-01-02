@@ -1689,6 +1689,7 @@ impl State {
             need = need.with_mesh_bytes(cost.gpu);
         }
         let center = props.bounding_volume.center();
+        let radius = props.bounding_volume.bounding_sphere().1;
         let mut distance = f64::INFINITY;
         let mut sse = 0.0f64;
         let mut centrality = 0.0f64;
@@ -1706,12 +1707,8 @@ impl State {
             sse = sse.max(v.screen_space_error(props.geometric_error, deep));
             let to = center - v.position();
             let len = to.length();
-            let cos_off = if len > 1e-9 {
-                (to / len).dot(v.direction()).clamp(-1.0, 1.0)
-            } else {
-                1.0
-            };
-            centrality = centrality.max((1.0 + cos_off) / 2.0);
+            // On the screen, the centre first (Laurent, 2026-11-24).
+            centrality = centrality.max(v.screen_centrality(center, radius));
             // What only casts into the view is drawn in the sun's map, which
             // has no picture: it asks for none past the coarsest. So does
             // ground a casting view brought in, of the camera beside it.
