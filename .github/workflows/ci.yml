@@ -395,6 +395,13 @@ jobs:
   # page imports. One job: the same target and the same toolchain.
   wasm:
     runs-on: tuile-linux
+    # The backstop, now that no step of this job holds a wall clock of its
+    # own: the browser driver ends a page that has gone quiet, which is what
+    # a hang looks like, but a page that keeps saying something is waited for.
+    # Forty minutes against the nineteen this job takes. GitHub's own default
+    # is six hours, which on a cluster of few machines paid by the hour is no
+    # bound at all.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-host
@@ -466,6 +473,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # What the driver of the browser steps below waits for, on pages of its
+      # own making: a suite that keeps saying something is waited for however
+      # long it takes, and one that has gone quiet is called stuck. No
+      # browser and no render, so it costs a second — and it is the only
+      # thing that stands between a loaded runner and a red pull request.
+      #
+      # The file is named, not a directory to search: node 22, which this job
+      # installs, takes the argument of `--test` as a module to run and
+      # resolves a directory as one (`Cannot find module …/.github/headless`).
+      # Searching a directory for what looks like a test is a later node's.
+      - name: the browser driver waits on progress, not on the clock
+        run: node --test .github/headless/drive-browser.test.cjs
       # Compressed point clouds decoded in WebAssembly, not only compiled for
       # it: the same tests as the native job, on the same fixtures, asserting
       # the same decoded points, run by wasm-bindgen's runner under node.
