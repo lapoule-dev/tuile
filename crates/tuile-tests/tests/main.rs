@@ -23,6 +23,7 @@ mod tuile_module;
 mod tuile_overlay;
 mod tuile_planetary;
 mod tuile_pnts;
+mod tuile_radiometry;
 mod tuile_raster;
 mod tuile_raster_bake;
 mod tuile_scene;
