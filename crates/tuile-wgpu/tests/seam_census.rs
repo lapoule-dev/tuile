@@ -451,12 +451,13 @@ fn renderer(gpu: &GpuContext) -> TileRenderer {
 
 /// One frame drawn as the viewer draws it — the tiles that own their ground,
 /// then the ancestors standing in — with nothing behind them, in the
-/// geometry view: `WIDTH × HEIGHT` RGBA8, row by row.
+/// diagnostic view `mode`: `WIDTH × HEIGHT` RGBA8, row by row.
 fn picture(
     gpu: &GpuContext,
     renderer: &TileRenderer,
     pump: &mut ContentPump,
     cam: &Camera,
+    mode: f32,
 ) -> Vec<u8> {
     let make = |label, format, usage| {
         gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -500,7 +501,7 @@ fn picture(
         &gpu.queue,
         &ViewUniform {
             view_proj: (proj * view_m).to_cols_array(),
-            params: [1.0, DIAGNOSTIC_GEOMETRY, 0.0, 0.0],
+            params: [1.0, mode, 0.0, 0.0],
             ..Default::default()
         },
     );
@@ -711,7 +712,7 @@ fn frame(
         cam,
         Micros(u64::from(k) * 1_000_000 / u64::from(HZ)),
     );
-    let pixels = picture(gpu, renderer, &mut s.pump, look);
+    let pixels = picture(gpu, renderer, &mut s.pump, look, DIAGNOSTIC_GEOMETRY);
     let (open, where_open) = open_pixels(&pixels, look);
     let pump = &s.pump;
     let drawn = pump.drawn_tiles();
@@ -1072,4 +1073,90 @@ fn census_of_a_glide_over_relief() {
             "stitching is off, yet tiles are pinned or bands morph"
         );
     }
+}
+
+/// **The departure view paints the cut's departure from the body, and
+/// paints ground that does not depart grey** — the instrument the person
+/// is handed (`examples/departure`), drawn over the very ground the census
+/// above counts its open pixels on.
+///
+/// It writes the frame, because a ramp is read and not counted: the
+/// figures here say that both signs are on screen and that the grey is
+/// grey, and the picture says whether it can be read at all.
+#[test]
+#[ignore = "slow: gpu: a picture of the departure view, minutes under lavapipe"]
+fn the_departure_view_paints_the_cut_against_the_body() {
+    let Some(gpu) = gpu() else { return };
+    let renderer = renderer(&gpu);
+    let mut s = session_of(Some(0.5));
+    let elapsed = std::cell::Cell::new(std::time::Duration::ZERO);
+    let cam = camera(FROM);
+    // Let the ground land and settle, as the census does.
+    for k in 0..FRAMES {
+        let n = frame(
+            &gpu,
+            &renderer,
+            &mut s,
+            k,
+            (&cam, &cam),
+            "departure",
+            &elapsed,
+        );
+        if k > HOLD as u32 + 8 && at_rest(&n) {
+            break;
+        }
+    }
+    let pixels = picture(
+        &gpu,
+        &renderer,
+        &mut s.pump,
+        &cam,
+        tuile_wgpu::VIEW_DEPARTURE as f32,
+    );
+    save(&pixels, "departure-view");
+    // What the ramp puts on screen, counted by hue rather than by value:
+    // under the ground is blue (blue the largest channel), over it is red,
+    // and on it is grey (the three within a few counts of each other).
+    let (mut under, mut over, mut on_it, mut ground) = (0u64, 0u64, 0u64, 0u64);
+    for p in pixels.as_chunks::<4>().0 {
+        let (r, g, b, a) = (p[0], p[1], p[2], p[3]);
+        if a == 0 || (r == 0 && g == 0 && b == 0) {
+            continue;
+        }
+        ground += 1;
+        let span = r.max(g).max(b) - r.min(g).min(b);
+        if span <= 12 {
+            on_it += 1;
+        } else if b > r {
+            under += 1;
+        } else if r > b {
+            over += 1;
+        }
+    }
+    println!(
+        "departure view: {ground} px of ground — {on_it} on the body, \
+         {under} under it, {over} over it"
+    );
+    assert!(ground > 0, "the departure view drew no ground at all");
+    // A flat facet passes under the curve through its own corners, so what
+    // this view shows is the sag, and the sag is one-signed: far ground,
+    // drawn by coarse facets, reads under. It must be a real share of the
+    // picture or the view is not measuring the cut at all.
+    assert!(
+        under * 4 > ground,
+        "the cut's sag is all but absent: {under} of {ground} px under the mesh's ground"
+    );
+    // And near ground, at a level where a facet is a cell of the grid,
+    // must read as on it — otherwise the floor is under what f32 resolves
+    // at the body's radius and the view is shading its own noise.
+    assert!(
+        on_it * 10 > ground,
+        "no ground reads as on the mesh's own: {on_it} of {ground} px"
+    );
+    // Over is the stitch and the saddles, never the bulk: a view that
+    // reads mostly over would mean the sign is upside down.
+    assert!(
+        over * 4 < ground,
+        "most of the picture reads over the mesh's ground: {over} of {ground} px"
+    );
 }

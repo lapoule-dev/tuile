@@ -814,10 +814,16 @@ mod tests {
             let want = relief(lon, lat);
             // The quantization's step over the tile's range, and the float
             // the service answers in.
-            assert!(
-                (h - want).abs() < (hi - lo) / 32_767.0 + 1e-3,
-                "{h} vs {want}"
-            );
+            let step = (hi - lo) / 32_767.0 + 1e-3;
+            // A kept vertex is its service's sample, laid at that height or
+            // a little over it — the facets it carries are laid as
+            // supporting planes, which raises it by at most how far a chord
+            // across the whole tile falls under the globe
+            // (`tests/cut_on_the_globe.rs`). Never under it.
+            let across = tuile_core::geo::WGS84_A * rect.width().max(rect.height());
+            let bulge = across * across / (8.0 * tuile_core::geo::WGS84_A);
+            assert!(h > want - step, "{h} vs {want}");
+            assert!(h < want + step + bulge, "{h} vs {want}, {bulge} of bulge");
         }
     }
 
