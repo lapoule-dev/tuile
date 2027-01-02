@@ -544,6 +544,12 @@ impl ImageryProvider for DeferredImagery {
         self.held().map(|p| p.terms()).unwrap_or_default()
     }
 
+    /// What the provider once open declares; nothing before, when no tile
+    /// has been asked for.
+    fn no_imagery(&self) -> tuile_core::empty_imagery::NoImagery {
+        self.held().map(|p| p.no_imagery()).unwrap_or_default()
+    }
+
     async fn attribution(&self, view: tuile_core::raster::GeoRect, level: u32) -> Option<String> {
         self.held()?.attribution(view, level).await
     }

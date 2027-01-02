@@ -97,6 +97,7 @@ mod tests {
             expiry,
             content_type: "image/jpeg".into(),
             index: false,
+            no_imagery: Default::default(),
         }
     }
 

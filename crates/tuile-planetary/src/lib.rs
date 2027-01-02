@@ -1380,13 +1380,18 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
             return Ok((c, tex));
         }
         let scheme = provider.tiling_scheme();
+        // What this source says it answers with where it has no imagery,
+        // read once: a declaration, not a question put to a named provider.
+        let no_imagery = provider.no_imagery();
         if self.opts.imagery_by_stamp {
             match provider.fetch_tile_stamp(c).await {
-                // The digest of a picture the provider sends for "no
-                // imagery": the absence it stands for, as below.
+                // The digest of a picture the source **declared** it sends
+                // for "no imagery": the absence it stands for, as below.
+                // Nothing here knows whose picture it is — the source said
+                // so, and a digest is all a store's index has to go on.
                 tuile_core::storage::Stamp::Present(stamp)
                     if c.level > scheme.minimum_level
-                        && tuile_bing::is_empty_digest(stamp.digest) =>
+                        && no_imagery.is_empty_digest(stamp.digest) =>
                 {
                     return stand_on_parent().await;
                 }
@@ -1430,14 +1435,21 @@ impl<T: TerrainSource + 'static, I: ImageryProvider + 'static> PlanetaryLoader<T
         // never draped, never a hole — the ancestor's picture of the same
         // ground. At the coarsest level there is nothing above to stand on,
         // and a black tile is still better than none.
+        //
+        // Which bytes stand for no imagery is the **source's** word, not a
+        // question asked of it here: a source that answers with a picture in
+        // place of imagery declares those pictures, and what it fetches
+        // through — `tuile_core::raster::CachedImagery` — answers the
+        // absence they stand for. So this reads an absence, and never a
+        // provider's name.
         let stands_over = c.level > scheme.minimum_level;
         match fetched {
-            Ok(fetched) if stands_over && tuile_bing::is_placeholder(&fetched.value) => {
+            Ok(fetched) if stands_over && no_imagery.is_declared_picture(&fetched.value) => {
                 tracing::debug!(
                     z = c.level,
                     x = c.x,
                     y = c.y,
-                    "the provider's no-imagery picture, standing on parent"
+                    "a picture the source declared for no imagery, standing on parent"
                 );
                 stand_on_parent().await
             }
@@ -4149,11 +4161,30 @@ mod tests {
         assert_eq!(loader.store_events(), seen, "its floor is held");
     }
 
-    /// Bing's "no imagery" picture, as it was found stored in a JPEG layer.
+    /// A picture a source sends in place of imagery, as one was found
+    /// stored in a JPEG layer: a pale square with an icon on it, which
+    /// nothing after the source can tell from a photograph of pale ground.
     const PLACEHOLDER: &[u8] =
-        include_bytes!("../../tuile-bing/tests/fixtures/no-imagery-placeholder.png");
-    /// Bing's black tile, as it was found stored.
-    const BLACK: &[u8] = include_bytes!("../../tuile-bing/tests/fixtures/black-tile.jpg");
+        include_bytes!("../../tuile-core/tests/fixtures/no-imagery/placeholder.png");
+    /// A black tile, as one was found stored.
+    const BLACK: &[u8] = include_bytes!("../../tuile-core/tests/fixtures/no-imagery/black.jpg");
+
+    /// What the `Bay` below declares it answers where it has no imagery:
+    /// the two pictures above, by their exact bytes. A source states this of
+    /// itself; the engine is told.
+    fn bay_declares() -> tuile_core::empty_imagery::NoImagery {
+        tuile_core::empty_imagery::NoImagery {
+            pictures: std::borrow::Cow::Owned(
+                [PLACEHOLDER, BLACK]
+                    .iter()
+                    .map(|body| tuile_core::empty_imagery::KnownEmpty {
+                        len: body.len(),
+                        digest: tuile_core::empty_imagery::digest(body),
+                    })
+                    .collect(),
+            ),
+        }
+    }
 
     fn jpeg(picture: image::RgbImage) -> bytes::Bytes {
         let mut out = std::io::Cursor::new(Vec::new());
@@ -4186,6 +4217,10 @@ mod tests {
     impl raster::ImageryProvider for Bay {
         fn tiling_scheme(&self) -> raster::TilingScheme {
             raster::TilingScheme::geographic()
+        }
+
+        fn no_imagery(&self) -> tuile_core::empty_imagery::NoImagery {
+            bay_declares()
         }
 
         async fn fetch_tile_bytes(

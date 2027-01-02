@@ -33,8 +33,6 @@ web-time = { workspace = true }
 tuile-core = { version = "0.22.0", path = "../tuile-core" }
 # A dated source's vintages and pick rule (`dated`).
 tuile-catalogue = { version = "0.22.0", path = "../tuile-catalogue" }
-# What an imagery source sends for "no imagery": stood over, never draped.
-tuile-bing = { version = "0.22.0", path = "../tuile-bing" }
 tuile-terrain = { version = "0.22.0", path = "../tuile-terrain" }
 # A tileset's root, in `TilesetSource`.
 url = { workspace = true }

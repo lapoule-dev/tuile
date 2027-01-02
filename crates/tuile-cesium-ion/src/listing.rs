@@ -24,8 +24,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use url::Url;
 
-use crate::{IonClient, IonError, IonHttp};
+use crate::{IonClient, IonError};
 pub use crate::{CONNECTOR, TOKEN_VARIABLE};
+use tuile_core::fetch::HttpGet;
 
 /// What an asset gives, as ion types it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +126,7 @@ struct QuickAddJson {
     subscribed: bool,
 }
 
-impl<H: IonHttp> IonClient<H> {
+impl<H: HttpGet> IonClient<H> {
     /// The account's assets, then the ready-made ones it has not added: see
     /// the module. A page that cannot be read ends the listing with its
     /// error; nothing is listed from half an answer.

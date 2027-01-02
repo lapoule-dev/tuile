@@ -145,7 +145,7 @@ pub fn listing(source: &Source, provided: &Provided<'_>) -> Listing {
         return Listing::NotYetDrawable(why.join(", "));
     }
     if let Some(why) = unread_connector(source) {
-        return Listing::NotYetDrawable(why.to_owned());
+        return Listing::NotYetDrawable(why);
     }
     if let (Level::AssetService, HostToken::Missing(name)) = (source.level(), &provided.host) {
         return Listing::NeedsCredential(name.clone());
@@ -160,17 +160,32 @@ pub fn listing(source: &Source, provided: &Provided<'_>) -> Listing {
 
 /// Why an entry read by a connector cannot be: the application lacks the
 /// connector, or the entry names no credential to read it with.
-fn unread_connector(source: &Source) -> Option<&'static str> {
+///
+/// **Names what is missing.** A scene that asks for a source no
+/// implementation answers for is refused here, at wiring, and refused by
+/// name: a globe that quietly found nothing, or fell back to another
+/// layer, is a black screen with no one to ask. Which connector is missing
+/// and which ones this application has are both said, because the answer is
+/// either to build with that connector or to correct the entry.
+fn unread_connector(source: &Source) -> Option<String> {
     let Reader::Connector { name, .. } = &source.reader else {
         return None;
     };
     if !CONNECTORS.contains(&name.as_str()) {
-        return Some("a connector of its own, which this application lacks");
+        return Some(format!(
+            "read by the connector {name:?}, which this application does not have (it has: {})",
+            if CONNECTORS.is_empty() {
+                "none".to_owned()
+            } else {
+                CONNECTORS.join(", ")
+            }
+        ));
     }
-    source
-        .credential
-        .is_none()
-        .then_some("a connector's entry names the credential it is read with")
+    source.credential.is_none().then(|| {
+        format!(
+            "the connector {name:?} reads an entry with a credential, and this entry names none"
+        )
+    })
 }
 
 /// Whether an entry is a survey: a region's relief drawn by a map service

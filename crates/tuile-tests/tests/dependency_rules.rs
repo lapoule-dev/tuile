@@ -46,32 +46,23 @@ const COMPOSITION_ROOTS: &[(&str, &str)] = &[
          sources, and naming the implementations is its whole job",
     ),
     (
-        "tuile-bake",
-        "a bake's root: it opens the stores and builds the providers a pack \
-         is baked from",
-    ),
-    (
-        "tuile-bench",
-        "a tool that mirrors a service's own tiles, by name",
-    ),
-    (
-        "tuile-viewer",
-        "an application: it wires the sources its windows and its page draw",
-    ),
-    (
-        "tuile-film-render",
-        "an application: it wires the sources a film is rendered from",
-    ),
-    (
-        "tuile-film-native",
-        "an application: the desktop film's wiring",
-    ),
-    (
         "tuile-tests",
         "the workspace's one test binary: it links every crate, connectors \
          included, to compile their tests",
     ),
 ];
+
+/// One manifest, parsed. What it says on failure names the file: this test
+/// walks a list of paths, and "no such file" without one says nothing.
+fn read_manifest(path: &Path) -> toml::Table {
+    let said = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| said(&e))
+        .expect("a manifest is read");
+    toml::from_str(&text)
+        .map_err(|e| said(&e))
+        .expect("a manifest parses")
+}
 
 /// The workspace root, from this crate's place in it.
 fn workspace_root() -> PathBuf {
@@ -84,20 +75,14 @@ fn workspace_root() -> PathBuf {
 
 /// Every workspace member: its name, and the path it is a member under.
 fn members(root: &Path) -> BTreeMap<String, String> {
-    let text = std::fs::read_to_string(root.join("Cargo.toml")).expect("the workspace manifest");
-    let manifest: toml::Value = text.parse().expect("the workspace manifest parses");
+    let manifest = read_manifest(&root.join("Cargo.toml"));
     let listed = manifest["workspace"]["members"]
         .as_array()
         .expect("workspace.members is a list");
     let mut out = BTreeMap::new();
     for member in listed {
         let path = member.as_str().expect("a member is a path").to_owned();
-        let crate_manifest = root.join(&path).join("Cargo.toml");
-        let text = std::fs::read_to_string(&crate_manifest)
-            .unwrap_or_else(|e| panic!("{}: {e}", crate_manifest.display()));
-        let parsed: toml::Value = text
-            .parse()
-            .unwrap_or_else(|e| panic!("{}: {e}", crate_manifest.display()));
+        let parsed = read_manifest(&root.join(&path).join("Cargo.toml"));
         let name = parsed["package"]["name"]
             .as_str()
             .expect("a crate has a name")
@@ -107,62 +92,124 @@ fn members(root: &Path) -> BTreeMap<String, String> {
     out
 }
 
-/// Every crate `path`'s manifest declares as a dependency, of any kind:
-/// normal, dev, build, and those under a `[target.…]` table. A dev
-/// dependency counts — a trunk crate whose *tests* need a connector cannot
-/// be built on its own either, and that is how a connector's test fixtures
-/// came to be read from two trunk crates.
-fn declared(root: &Path, path: &str) -> Vec<String> {
-    let text = std::fs::read_to_string(root.join(path).join("Cargo.toml")).expect("a manifest");
-    let manifest: toml::Value = text.parse().expect("a manifest parses");
+/// The dependency kinds under a table: normal, dev, build, and the same
+/// three under each `[target.…]`.
+fn kinds(manifest: &toml::Table, with_dev: bool) -> Vec<String> {
+    let wanted: &[&str] = if with_dev {
+        &["dependencies", "dev-dependencies", "build-dependencies"]
+    } else {
+        &["dependencies", "build-dependencies"]
+    };
     let mut out = Vec::new();
     let mut from_table = |value: Option<&toml::Value>| {
         if let Some(table) = value.and_then(toml::Value::as_table) {
             out.extend(table.keys().cloned());
         }
     };
-    for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        from_table(manifest.get(kind));
+    for kind in wanted {
+        from_table(manifest.get(*kind));
     }
     if let Some(targets) = manifest.get("target").and_then(toml::Value::as_table) {
-        for (_, per_target) in targets {
-            for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
-                from_table(per_target.get(kind));
+        for per_target in targets.values() {
+            for kind in wanted {
+                from_table(per_target.get(*kind));
             }
         }
     }
     out
 }
 
-/// No crate of the trunk names a connector: not as a dependency, not as a
-/// dev-dependency.
+/// Every workspace crate `path` declares, with `with_dev` deciding whether
+/// its dev-dependencies count.
+///
+/// A crate's **own** dev-dependencies count: a trunk crate whose *tests*
+/// need a connector cannot be built and tested on its own either, and that
+/// is how a connector's test fixtures came to be read from two trunk
+/// crates. A dependency's dev-dependencies do not: nothing builds them to
+/// build it.
+fn declared(root: &Path, path: &str, with_dev: bool) -> Vec<String> {
+    kinds(
+        &read_manifest(&root.join(path).join("Cargo.toml")),
+        with_dev,
+    )
+}
+
+/// Whether `name` is allowed to reach a connector, and why.
+fn is_root(name: &str, path: &str) -> bool {
+    // A connector may know another connector; an example is a program,
+    // which is a root of its own.
+    CONNECTORS.contains(&name)
+        || path.starts_with("examples/")
+        || COMPOSITION_ROOTS.iter().any(|(root, _)| *root == name)
+}
+
+/// The chain by which `from` reaches a connector, if it does: the crates
+/// it goes through, the connector last. `None` when it reaches none.
+///
+/// Follows the graph, not one manifest: a trunk crate that picked up a
+/// connector through another **trunk** crate would be just as unbuildable
+/// without it, and reads just as innocent in its own manifest.
+///
+/// The walk stops at a composition root. A root is where implementations
+/// are chosen, and a program built on another program reaches through it by
+/// design — the terminal viewer is the windowed one with another face, and
+/// what the windowed one wires is not the engine's business. What the walk
+/// does catch is a connector laundered through a crate that is *not* a
+/// root, which is the leak a manifest read on its own misses.
+fn reaches_a_connector(
+    root: &Path,
+    members: &BTreeMap<String, String>,
+    from: &str,
+) -> Option<Vec<String>> {
+    let mut seen: Vec<String> = vec![from.to_owned()];
+    // Breadth first, each crate remembering how it was reached, so what a
+    // failure prints is the chain to fix and not a name in isolation.
+    let mut queue: Vec<Vec<String>> = vec![vec![from.to_owned()]];
+    while let Some(chain) = queue.pop() {
+        let at = chain.last().expect("a chain has an end").clone();
+        let Some(path) = members.get(&at) else {
+            continue;
+        };
+        // A root chooses implementations: what it reaches is its own.
+        if at != from && is_root(&at, path) {
+            continue;
+        }
+        for dependency in declared(root, path, at == from) {
+            if !members.contains_key(&dependency) || seen.contains(&dependency) {
+                continue;
+            }
+            let mut next = chain.clone();
+            next.push(dependency.clone());
+            if CONNECTORS.contains(&dependency.as_str()) {
+                return Some(next);
+            }
+            seen.push(dependency);
+            queue.push(next);
+        }
+    }
+    None
+}
+
+/// No crate of the trunk reaches a connector: not as a dependency, not as a
+/// dev-dependency, and not through another crate.
 ///
 /// What a failure says is what to do about it: the abstraction the trunk
 /// crate wants belongs in the core, and the implementation belongs behind a
 /// composition root.
 #[test]
-fn no_trunk_crate_names_a_connector() {
+fn no_trunk_crate_reaches_a_connector() {
     let root = workspace_root();
     let members = members(&root);
-    let mut faults = Vec::new();
-    for (name, path) in &members {
-        // A connector may know another connector; an example is a program,
-        // which is a root of its own.
-        if CONNECTORS.contains(&name.as_str()) || path.starts_with("examples/") {
-            continue;
-        }
-        if COMPOSITION_ROOTS.iter().any(|(root, _)| root == name) {
-            continue;
-        }
-        for dependency in declared(&root, path) {
-            if CONNECTORS.contains(&dependency.as_str()) {
-                faults.push(format!("{name} names {dependency}"));
-            }
-        }
-    }
+    let faults: Vec<String> = members
+        .iter()
+        .filter(|(name, path)| !is_root(name, path))
+        .filter_map(|(name, _)| {
+            reaches_a_connector(&root, &members, name).map(|chain| chain.join(" → "))
+        })
+        .collect();
     assert!(
         faults.is_empty(),
-        "a trunk crate names a connector, and so cannot be built without it:\n  {}\n\n\
+        "a trunk crate reaches a connector, and so cannot be built without it:\n  {}\n\n\
          The core depends on no concrete source: it states the traits, a \
          catalogue lists sources as data, and a composition root chooses the \
          implementations. Move the abstraction down into tuile-core and the \

@@ -1773,6 +1773,20 @@ pub trait ImageryProvider: Send + Sync {
         ImageryTerms::default()
     }
 
+    /// What this source answers with where it has **no imagery**, as the
+    /// source declares it: see
+    /// [`NoImagery`](crate::empty_imagery::NoImagery).
+    ///
+    /// Declared rather than asked. A source that sends a picture in place of
+    /// imagery — a pale square, a black square — is the only one that knows
+    /// which picture; everything downstream is *told*, and learns only that
+    /// there is nothing to draw. The default declares nothing, which is the
+    /// truth for most sources: they answer 404, and the generic half (an
+    /// empty body, a uniform black image) still applies.
+    fn no_imagery(&self) -> crate::empty_imagery::NoImagery {
+        crate::empty_imagery::NoImagery::default()
+    }
+
     /// The credit the provider requires for what `view` shows at `level`,
     /// when it depends on the view. `None` when there is none to state.
     async fn attribution(&self, view: GeoRect, level: u32) -> Option<String> {
@@ -1951,6 +1965,19 @@ impl<P: ImageryProvider> CachedImagery<P> {
         let ImageryCoord { level, x, y } = c;
         format!("img/{}/{level}/{x}/{y}", self.namespace)
     }
+
+    /// Whether there is a coarser tile for this one to stand on.
+    ///
+    /// Below the coarsest level, a tile that stands for no imagery is an
+    /// absence: the ancestor's picture of the same ground is drawn instead,
+    /// never a hole. **At** the coarsest level there is nothing above to
+    /// stand on, and the source's own picture — even a black square — is
+    /// better than none. That exception is the rule about black ground read
+    /// the other way round, and it is kept here so that a cold store and a
+    /// warm one drape the same.
+    fn stands_over(&self, c: ImageryCoord) -> bool {
+        c.level > self.tiling_scheme().minimum_level
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -1962,8 +1989,27 @@ impl<P: ImageryProvider> ImageryProvider for CachedImagery<P> {
 
     /// The store's word, when it has one; the provider behind it is never
     /// asked — it would have to fetch the bytes to say anything.
+    ///
+    /// A stored tile whose digest is one the source declared for "no
+    /// imagery" is the absence it stands for: the same answer
+    /// [`Self::fetch_tile_bytes`] gives for those bytes, so a consumer that
+    /// names tiles without reading them is told what a reader would be. This
+    /// is where the verdict survives a cache written before anything was
+    /// refused: the bytes are long gone, the digest is all there is, and the
+    /// source declared which digests are nothing.
     async fn fetch_tile_stamp(&self, coord: ImageryCoord) -> crate::storage::Stamp {
-        self.store.stamp(&self.key(coord)).await
+        match self.store.stamp(&self.key(coord)).await {
+            crate::storage::Stamp::Present(stamp)
+                if self.no_imagery().is_empty_digest(stamp.digest) && self.stands_over(coord) =>
+            {
+                crate::storage::Stamp::Absent
+            }
+            other => other,
+        }
+    }
+
+    fn no_imagery(&self) -> crate::empty_imagery::NoImagery {
+        self.inner.no_imagery()
     }
 
     fn holds(&self, coord: ImageryCoord) -> bool {
@@ -1985,15 +2031,25 @@ impl<P: ImageryProvider> ImageryProvider for CachedImagery<P> {
     async fn fetch_tile_bytes(&self, coord: ImageryCoord) -> Result<Fetched<Bytes>, RasterError> {
         let key = self.key(coord);
         let m = crate::metrics::metrics();
+        let nothing = || {
+            RasterError::Fetch(FetchError::NotFound(
+                Url::parse(&format!("tuile:absent/{key}")).expect("a well-formed sentinel url"),
+            ))
+        };
         if let Some(bytes) = self.store.get(&key).await {
             m.store_hits.inc();
             // An absence remembered is still a hit: it answered without the
             // network, which is the whole point of having stored it.
             if crate::storage::is_absent(&bytes) {
-                return Err(RasterError::Fetch(FetchError::NotFound(
-                    Url::parse(&format!("tuile:absent/{}", self.key(coord)))
-                        .expect("a well-formed sentinel url"),
-                )));
+                return Err(nothing());
+            }
+            // A picture the source declared for "no imagery", stored as a
+            // tile before anything was refused: read as the absence it is,
+            // exactly as the store's index reads it by its digest. The
+            // bytes stay where they are — nothing is purged.
+            if self.stands_over(coord) && self.no_imagery().is_declared_picture(&bytes) {
+                m.imagery_absent.inc();
+                return Err(nothing());
             }
             m.store_bytes_served.add(bytes.len() as u64);
             // The store already applied the lifetime this was written with;
@@ -2002,6 +2058,28 @@ impl<P: ImageryProvider> ImageryProvider for CachedImagery<P> {
         }
         m.store_misses.inc();
         match self.inner.fetch_tile_bytes(coord).await {
+            // The source sent one of the pictures it declared for "no
+            // imagery" rather than saying so. The absence is what is
+            // written, never the picture: a store asked again tomorrow must
+            // answer what the source meant, not what it sent. This is where
+            // the verdict becomes something the cache keeps.
+            Ok(fetched) if self.no_imagery().is_declared_picture(&fetched.value) => {
+                m.imagery_absent.inc();
+                if self.inner.terms().storage == Storage::Unrestricted {
+                    self.store
+                        .put(
+                            &key,
+                            crate::storage::ABSENT,
+                            Some(crate::storage::ABSENCE_TTL),
+                        )
+                        .await;
+                }
+                if self.stands_over(coord) {
+                    return Err(nothing());
+                }
+                // Nothing above to stand on: the picture is drawn.
+                Ok(fetched)
+            }
             Ok(fetched) => {
                 m.store_bytes_fetched.add(fetched.value.len() as u64);
                 // Read after the fetch: a provider that opens on its first

@@ -49,6 +49,21 @@ pub struct Layer {
     /// reader naming tiles without reading them asks (see [`crate::index`]).
     /// Its absence sibling follows it.
     pub index: bool,
+    /// What this layer's **source** answers with where it has no imagery,
+    /// as the source declares it: see
+    /// [`NoImagery`](tuile_core::empty_imagery::NoImagery).
+    ///
+    /// Declared, never guessed and never asked of a named provider. A store
+    /// refuses to write such a picture as a tile and reads one it already
+    /// holds as the absence it stands for, so the ground stands on the
+    /// coarser tile above. Silent by default — the truth for a source that
+    /// answers 404 — and a store is given its sources' declaration when it
+    /// is opened ([`StoreConfig::no_imagery`](crate::StoreConfig)).
+    ///
+    /// The generic half needs no declaration and applies to every layer: an
+    /// empty body, a uniform black image, a PNG where the layer's pictures
+    /// are JPEG.
+    pub no_imagery: tuile_core::empty_imagery::NoImagery,
 }
 
 /// Where a tile lives within its layer.
@@ -197,6 +212,7 @@ mod tests {
             expiry: None,
             content_type: "image/png".into(),
             index: true,
+            no_imagery: Default::default(),
         }
     }
 

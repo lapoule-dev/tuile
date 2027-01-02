@@ -48,6 +48,32 @@ pub const fn days(n: u64) -> Duration {
 /// The imagery layer's lifetime.
 pub const IMAGERY_EXPIRY: Duration = days(90);
 
+/// A picture a source answers with where it has no imagery, as two were
+/// found stored in real archives: a pale square with an icon on it, and a
+/// uniform black square. Their exact bytes, because that is all a store's
+/// index has of a tile it has not read.
+pub const PLACEHOLDER: &[u8] =
+    include_bytes!("../../../tuile-core/tests/fixtures/no-imagery/placeholder.png");
+pub const BLACK: &[u8] = include_bytes!("../../../tuile-core/tests/fixtures/no-imagery/black.jpg");
+
+/// What the tests' source declares it answers where it has no imagery.
+///
+/// A host declares this of its sources when it opens a store; these tests
+/// are such a host. Nothing in the store knows whose pictures they are.
+pub fn declared_no_imagery() -> tuile_core::empty_imagery::NoImagery {
+    tuile_core::empty_imagery::NoImagery {
+        pictures: std::borrow::Cow::Owned(
+            [PLACEHOLDER, BLACK]
+                .iter()
+                .map(|body| tuile_core::empty_imagery::KnownEmpty {
+                    len: body.len(),
+                    digest: tuile_core::empty_imagery::digest(body),
+                })
+                .collect(),
+        ),
+    }
+}
+
 /// An expiring Web Mercator layer, zones at z10.
 pub fn imagery() -> Layer {
     Layer {
@@ -59,6 +85,7 @@ pub fn imagery() -> Layer {
         expiry: Some(IMAGERY_EXPIRY),
         content_type: "image/jpeg".into(),
         index: false,
+        no_imagery: declared_no_imagery(),
     }
 }
 
@@ -73,6 +100,7 @@ pub fn terrain() -> Layer {
         expiry: None,
         content_type: "application/vnd.quantized-mesh".into(),
         index: false,
+        no_imagery: declared_no_imagery(),
     }
 }
 
@@ -130,6 +158,7 @@ pub fn eager() -> StoreConfig {
         manifest_max_stale: Duration::ZERO,
         // Many writers on one zone in the tests: let them all get through.
         publish_attempts: 1000,
+        no_imagery: declared_no_imagery(),
         ..StoreConfig::default()
     }
 }

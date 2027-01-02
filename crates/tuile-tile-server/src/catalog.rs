@@ -120,6 +120,10 @@ impl LayerDef {
                 .map(|d| Duration::from_secs(d * SECONDS_PER_DAY)),
             content_type: self.content_type.clone(),
             index: self.index,
+            // Silent: a bucket's catalog describes the tiles, not the
+            // source's habits. The declaration is the host's, given to the
+            // store when it is opened.
+            no_imagery: tuile_core::empty_imagery::NoImagery::default(),
         })
     }
 }

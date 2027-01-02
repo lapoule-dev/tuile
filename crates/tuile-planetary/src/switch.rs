@@ -91,6 +91,12 @@ impl ImageryProvider for SwitchableImagery {
         self.now().1.terms()
     }
 
+    /// What the source now serving declares it answers where it has no
+    /// imagery: a switch is its sources' voice, never one of its own.
+    fn no_imagery(&self) -> tuile_core::empty_imagery::NoImagery {
+        self.now().1.no_imagery()
+    }
+
     async fn attribution(&self, view: tuile_core::raster::GeoRect, level: u32) -> Option<String> {
         let (_, provider) = self.now();
         provider.attribution(view, level).await

@@ -158,14 +158,14 @@ impl ContentStore for StoreContent {
                 .increment(1);
         };
         match self.store.indexed(layer, z, x, y) {
-            // The digest of a picture its source sends for "no imagery": the
-            // absence `get` would read it as, with no byte downloaded.
+            // The digest of a picture its source **declared** it sends for
+            // "no imagery": the absence `get` would read it as, with no byte
+            // downloaded, and the only question an index can answer — the
+            // bytes are not here to look at.
             Ok(Lookup::Held(stamp))
-                if tuile_bing::is_empty_digest(stamp.digest)
-                    && self
-                        .store
-                        .layer(layer)
-                        .is_ok_and(crate::index::holds_images) =>
+                if self.store.layer(layer).is_ok_and(|l| {
+                    crate::index::holds_images(l) && l.no_imagery.is_empty_digest(stamp.digest)
+                }) =>
             {
                 outcome("empty_imagery");
                 return Stamp::Absent;

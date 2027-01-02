@@ -96,29 +96,38 @@ pub fn holds_images(layer: &Layer) -> bool {
 }
 
 /// Whether `bytes`, a tile of `layer`, stand for **no imagery** — a source's
-/// "nothing here" sent as a picture: one of its known placeholders, a uniform
-/// black image, a PNG in a JPEG layer ([`tuile_bing::is_empty_tile`]).
+/// "nothing here" sent as a picture: one of the pictures its source
+/// *declared* ([`Layer::no_imagery`]), a uniform black image, or a PNG in a
+/// JPEG layer.
 ///
 /// Such a tile is an absence: the store records it as one, never as content,
 /// and reads one it already holds as one, so the ground stands on the
 /// coarser tile above. Only an image layer's tiles are looked at.
+///
+/// Nothing here knows which source the layer has. A source states which
+/// pictures it sends in place of imagery and the store is told; that is what
+/// lets the store be built without the connector that fetches the tiles.
 ///
 /// Decodes a small tile to look at its pixels: for what is about to be
 /// written. What is read back from the store is looked at by
 /// [`is_known_empty_tile`].
 pub fn is_empty_tile(layer: &Layer, bytes: &[u8]) -> bool {
     holds_images(layer)
-        && tuile_bing::is_empty_tile(bytes, layer.tile_type == pmtiles::TileType::Jpeg)
+        && layer
+            .no_imagery
+            .is_empty_tile(bytes, layer.tile_type == pmtiles::TileType::Jpeg)
 }
 
-/// [`is_empty_tile`] with nothing decoded ([`tuile_bing::is_known_empty_tile`]):
-/// for what the store already holds — read, served, indexed — where a decode
-/// per small tile would cost every read. What it holds from before anything
-/// was refused is the known pictures; what it holds since was refused by
-/// [`is_empty_tile`] on its way in.
+/// [`is_empty_tile`] with nothing decoded: for what the store already holds
+/// — read, served, indexed — where a decode per small tile would cost every
+/// read. What it holds from before anything was refused is the declared
+/// pictures; what it holds since was refused by [`is_empty_tile`] on its way
+/// in.
 pub fn is_known_empty_tile(layer: &Layer, bytes: &[u8]) -> bool {
     holds_images(layer)
-        && tuile_bing::is_known_empty_tile(bytes, layer.tile_type == pmtiles::TileType::Jpeg)
+        && layer
+            .no_imagery
+            .is_known_empty_tile(bytes, layer.tile_type == pmtiles::TileType::Jpeg)
 }
 
 /// One archive's index, read.

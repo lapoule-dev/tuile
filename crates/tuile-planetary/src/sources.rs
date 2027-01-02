@@ -201,6 +201,10 @@ impl ImageryProvider for Held<dyn ImageryProvider> {
         self.0.terms()
     }
 
+    fn no_imagery(&self) -> tuile_core::empty_imagery::NoImagery {
+        self.0.no_imagery()
+    }
+
     async fn attribution(&self, view: tuile_core::raster::GeoRect, level: u32) -> Option<String> {
         self.0.attribution(view, level).await
     }

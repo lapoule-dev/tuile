@@ -40,7 +40,7 @@
 //!
 //! Because an ion tile needs `Authorization: Bearer <asset token>` and
 //! [`tuile_core::fetch::TileFetcher::fetch`] takes a URL and nothing else. The
-//! seam that carries a bearer is [`IonHttp`], which the same transport also
+//! seam that carries a bearer is [`HttpGet`], which the same transport also
 //! implements — this is
 //! not a second HTTP client, it is the other trait on the same object. Terrain
 //! already goes this way (`terrain.rs`), including re-resolving the endpoint
@@ -56,7 +56,8 @@ use tuile_core::fetch::Fetched;
 use tuile_core::raster::{ImageryCoord, ImageryProvider, Projection, RasterError, TilingScheme};
 use url::Url;
 
-use crate::{Attribution, IonClient, IonError, IonHttp};
+use crate::{Attribution, IonClient, IonError};
+use tuile_core::fetch::HttpGet;
 
 /// What `tilemapresource.xml` states, and nothing this file decided.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,13 +176,13 @@ struct State {
 }
 
 /// Imagery served by ion itself, through a TileMapService.
-pub struct TmsImagery<H: IonHttp> {
+pub struct TmsImagery<H: HttpGet> {
     client: IonClient<H>,
     asset_id: u64,
     state: Mutex<Option<State>>,
 }
 
-impl<H: IonHttp> TmsImagery<H> {
+impl<H: HttpGet> TmsImagery<H> {
     /// Resolves the endpoint and its descriptor. Both are needed before a
     /// single tile can be addressed — the descriptor is what says how.
     pub async fn open(client: IonClient<H>, asset_id: u64) -> Result<Self, IonError> {
@@ -299,7 +300,7 @@ impl<H: IonHttp> TmsImagery<H> {
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl<H: IonHttp> ImageryProvider for TmsImagery<H> {
+impl<H: HttpGet> ImageryProvider for TmsImagery<H> {
     fn tiling_scheme(&self) -> TilingScheme {
         self.state
             .lock()

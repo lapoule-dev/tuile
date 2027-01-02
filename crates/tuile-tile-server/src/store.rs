@@ -151,6 +151,22 @@ pub struct StoreConfig {
     pub reader_cache: usize,
     /// Attempts at publishing a manifest before giving up.
     pub publish_attempts: usize,
+    /// What this store's **sources** answer with where they have no imagery,
+    /// as they declare it: every image layer of the store is opened with it
+    /// (see [`Layer::no_imagery`]).
+    ///
+    /// This is where a source is configured by inversion, at launch: the
+    /// store knows the traits and the data, the host that opens it knows
+    /// which connectors it has. Silent by default, which is the truth for a
+    /// source that says "nothing here" by answering 404 — a store given no
+    /// declaration still refuses the generic absences (an empty body, a
+    /// uniform black image, a PNG in a JPEG layer).
+    ///
+    /// A host whose archives were written before anything was refused
+    /// **must** declare its sources' pictures here: those bytes are in the
+    /// archives, the digest is all an index has of them, and nothing else
+    /// can tell them from a photograph of pale ground.
+    pub no_imagery: tuile_core::empty_imagery::NoImagery,
 }
 
 impl Default for StoreConfig {
@@ -170,6 +186,7 @@ impl Default for StoreConfig {
             orphan_grace: DEFAULT_ORPHAN_GRACE,
             reader_cache: DEFAULT_READER_CACHE,
             publish_attempts: DEFAULT_PUBLISH_ATTEMPTS,
+            no_imagery: tuile_core::empty_imagery::NoImagery::default(),
         }
     }
 }
@@ -413,9 +430,19 @@ impl TileStore {
         clock: Clock,
     ) -> Self {
         let reader_cache = cfg.reader_cache as u64;
+        // Every layer is opened knowing what its source answers where it has
+        // no imagery: the host declared it once, here it reaches the one
+        // place that reads tiles.
+        let declared = cfg.no_imagery.clone();
         Self {
             store,
-            layers: layers.into_iter().map(|l| (l.name.clone(), l)).collect(),
+            layers: layers
+                .into_iter()
+                .map(|mut l| {
+                    l.no_imagery = declared.clone();
+                    (l.name.clone(), l)
+                })
+                .collect(),
             cfg,
             clock,
             buffers: Mutex::default(),
