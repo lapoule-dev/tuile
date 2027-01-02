@@ -229,22 +229,33 @@ const REFERENCE_ROWS: usize = 33;
 /// air made once per process, read between its rows: continuous in the
 /// height.
 pub fn reference_physical(height: f64) -> [f64; 3] {
-    static TABLE: OnceLock<(f64, Vec<[f64; 3]>)> = OnceLock::new();
-    let (thickness, rows) = TABLE.get_or_init(|| {
-        let reference = LutAtmosphere::today();
-        let thickness = reference.params().thickness;
-        let rows = (0..REFERENCE_ROWS)
-            .map(|i| {
-                let u = i as f64 / (REFERENCE_ROWS - 1) as f64;
-                reference_physical_exact(&reference, u * u * thickness)
-            })
-            .collect();
-        (thickness, rows)
-    });
+    // Where the tables are neither embedded nor installed, computed: right,
+    // and seconds long. A renderer draws no air before they are installed.
+    let (thickness, rows) =
+        REFERENCE.get_or_init(|| reference_rows(&LutAtmosphere::of(AtmosphereParams::default())));
     let u = (height.max(0.0) / thickness).min(1.0).sqrt() * (REFERENCE_ROWS - 1) as f64;
     let i = (u.floor() as usize).min(REFERENCE_ROWS - 2);
     let f = u - i as f64;
     [0, 1, 2].map(|c| rows[i][c] * (1.0 - f) + rows[i + 1][c] * f)
+}
+
+static REFERENCE: OnceLock<(f64, Vec<[f64; 3]>)> = OnceLock::new();
+
+fn reference_rows(reference: &LutAtmosphere) -> (f64, Vec<[f64; 3]>) {
+    let thickness = reference.params().thickness;
+    let rows = (0..REFERENCE_ROWS)
+        .map(|i| {
+            let u = i as f64 / (REFERENCE_ROWS - 1) as f64;
+            reference_physical_exact(reference, u * u * thickness)
+        })
+        .collect();
+    (thickness, rows)
+}
+
+/// Makes [`reference_physical`]'s table from a clear day's tables as they
+/// arrive, where they are not embedded.
+pub(crate) fn prime_reference(reference: &LutAtmosphere) {
+    REFERENCE.get_or_init(|| reference_rows(reference));
 }
 
 /// [`reference_physical`] summed at `height`, as
@@ -425,6 +436,20 @@ impl FrameLightInputs {
         look: &crate::SkyLook,
     ) -> AtmosphereUniform {
         AtmosphereUniform::new(params, &self.light, eye, 1.0, stars, look)
+            .seen_from(&self.light, eye)
+    }
+
+    /// [`Self::uniform`] with the Moon's surface `surface` laid on its disc,
+    /// or none ([`AtmosphereUniform::new_with`]).
+    pub fn uniform_with(
+        &self,
+        params: &AtmosphereParams,
+        eye: DVec3,
+        stars: DMat3,
+        look: &crate::SkyLook,
+        surface: Option<&crate::data::HeldMoon>,
+    ) -> AtmosphereUniform {
+        AtmosphereUniform::new_with(params, &self.light, eye, 1.0, stars, look, surface)
             .seen_from(&self.light, eye)
     }
 }

@@ -51,8 +51,6 @@
 //! every star whose image reaches it. One `Rgba32Float` texture holds the
 //! cells' lists and the stars, read by `stars_seen` in `hillaire.wgsl`.
 
-use std::sync::OnceLock;
-
 use glam::{DMat3, DVec3};
 
 /// The sun's apparent visual magnitude (Willmer 2018).
@@ -316,11 +314,12 @@ impl StarTable {
     /// against the catalogue: after any change to the binning or the layout
     /// here, make it again with that tool's `table` program, as its README
     /// says, and commit it with the change.
+    ///
+    /// Native targets only: on wasm the table is retrieved, and read from
+    /// what arrived ([`crate::data::SkyData::stars`]).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn catalogue() -> &'static Self {
-        static TABLE: OnceLock<StarTable> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            Self::from_bytes(include_bytes!("stars.table")).expect("stars.table, as committed")
-        })
+        crate::data::embedded::stars()
     }
 
     /// The table as bytes: `STARS1\0\0`, its width and height (u32), then

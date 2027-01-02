@@ -22,7 +22,7 @@ use tuile_core::content::DecodedTileContent;
 use tuile_core::geo::{ecef_to_geodetic, enu_frame, geodetic_to_ecef, Geodetic};
 use tuile_terrain::{fill_content, GeographicTilingScheme, TileCoord};
 use tuile_wgpu::{
-    draw_to_texture, prepare, view_proj_from_world, DayNight, FrameOnTexture, FrameTargets,
+    draw_to_texture, prepare, view_proj_from_world, Bodies, DayNight, FrameOnTexture, FrameTargets,
     GpuContext, PreparedTile, Readback, SkyView, TileRenderer, ViewUniform, NOTHING_AFTER,
 };
 
@@ -1304,4 +1304,161 @@ fn the_ground_the_meter_reads_over_is_a_value_a_host_states() {
         (summit - under).abs() > 0.01,
         "metered over 2 800 m the frame is exposed as over the sea: {summit} against {under}"
     );
+}
+
+/// One still frame drawn by `renderer` as it stands, kept as it is from one
+/// call to the next.
+fn still(
+    gpu: &GpuContext,
+    renderer: &mut TileRenderer,
+    tiles: &[PreparedTile],
+    origin: DVec3,
+    eye: Eye,
+    instant: f64,
+    name: &str,
+) -> image::RgbaImage {
+    let frame = view_of(&eye, origin).at(instant, 0.0);
+    let view = view_for(&eye, origin, &frame);
+    draw(gpu, renderer, tiles, &view, Some(&frame), name)
+}
+
+/// The stops the close Moon is taken down by.
+const MOON_STOPS: f32 = -9.0;
+
+/// The sky's data arriving under a still camera: nothing waits for it. With
+/// none of it the ground is drawn as without an atmosphere; with the air
+/// alone, a sky without stars and a smooth Moon; with all of it, the very
+/// picture a renderer that embeds it draws — and never a black ground.
+#[test]
+fn the_sky_draws_before_its_data_and_takes_it_as_it_arrives() {
+    use tuile_wgpu::sky_data::{load, Embedded, SkyAsset, SkyData};
+    let Some(gpu) = gpu() else { return };
+
+    // A lit ground by day, the Pyrenees' night sky, and the Moon near its
+    // fifth day, close up: the three the data changes.
+    let (day_tiles, day_origin, day_eye) = pic_du_midi(&gpu);
+    let day = utc(2026, 6, 21, 12, 0);
+    let night = utc(2026, 1, 25, 20, 0);
+    let mut sky_eye = eye_at(PIC_LON, PIC_LAT, 2_877.0, 0.0, 30.0);
+    sky_eye.fov_y = FOV_Y;
+    let towards = Bodies::ephemeris(night, sky_eye.at)
+        .moon
+        .expect("a moon")
+        .to_moon_ecef;
+    let moon_eye = Eye {
+        forward: towards,
+        up: (sky_eye.at.normalize() - towards * sky_eye.at.normalize().dot(towards)).normalize(),
+        fov_y: 1.0_f64.to_radians(),
+        ..sky_eye
+    };
+    let scenes: [(&str, &[PreparedTile], DVec3, Eye, f64); 3] = [
+        ("day", &day_tiles, day_origin, day_eye, day),
+        ("stars", &day_tiles, day_origin, sky_eye, night),
+        ("moon", &day_tiles, day_origin, moon_eye, night),
+    ];
+
+    for (scene, tiles, origin, eye, instant) in scenes {
+        let name = |state: &str| format!("data-{scene}-{state}");
+        // The Moon stopped down until its face is not burnt out.
+        let renderer = || {
+            let mut renderer = TileRenderer::new(&gpu, FORMAT);
+            let mut look = tuile_atmosphere::SkyLook::default();
+            if scene == "moon" {
+                look.exposure_ev += MOON_STOPS;
+            }
+            renderer.set_air(tuile_atmosphere::AtmosphereParams::default(), look);
+            renderer
+        };
+        let mut embedding = renderer();
+        let whole = still(
+            &gpu,
+            &mut embedding,
+            tiles,
+            origin,
+            eye,
+            instant,
+            &name("embedded"),
+        );
+
+        let data = SkyData::empty();
+        let mut renderer = renderer();
+        renderer.set_sky_data(data.clone());
+
+        let none = still(
+            &gpu,
+            &mut renderer,
+            tiles,
+            origin,
+            eye,
+            instant,
+            &name("none"),
+        );
+        assert!(
+            renderer.sky_uniform().is_none(),
+            "{scene}: an atmosphere drawn before its tables arrived"
+        );
+        let frame = view_of(&eye, origin).at(instant, 0.0);
+        let view = view_for(&eye, origin, &frame);
+        let without = draw(&gpu, &mut renderer, tiles, &view, None, &name("without"));
+        assert!(none == without, "{scene}: not the picture of no atmosphere");
+
+        pollster::block_on(load(&Embedded, &data, SkyAsset::AirTables)).expect("air");
+        let air = still(
+            &gpu,
+            &mut renderer,
+            tiles,
+            origin,
+            eye,
+            instant,
+            &name("air-only"),
+        );
+        let uniform = renderer.sky_uniform().expect("the air has arrived");
+        assert_eq!(
+            uniform.moon_body, [[0.0; 4]; 3],
+            "{scene}: a surface laid on the Moon before it arrived"
+        );
+
+        pollster::block_on(load(&Embedded, &data, SkyAsset::Stars)).expect("stars");
+        pollster::block_on(load(&Embedded, &data, SkyAsset::Moon)).expect("moon");
+        let arrived = still(
+            &gpu,
+            &mut renderer,
+            tiles,
+            origin,
+            eye,
+            instant,
+            &name("arrived"),
+        );
+        assert!(
+            arrived == whole,
+            "{scene}: what arrived is not drawn as what is embedded"
+        );
+
+        let black = |rgba: &image::RgbaImage, rows: std::ops::Range<u32>| {
+            rows.flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+                .filter(|&(x, y)| rgba.get_pixel(x, y).0[..3].iter().all(|&c| c < 2))
+                .count()
+        };
+        match scene {
+            "day" => {
+                for (state, rgba) in [("none", &none), ("air only", &air), ("arrived", &arrived)] {
+                    // Under the horizon: past it, without an air, is the
+                    // host's clear colour, black here.
+                    assert_eq!(
+                        black(rgba, HEIGHT * 5 / 8..HEIGHT),
+                        0,
+                        "{state}: black ground"
+                    );
+                }
+            }
+            "stars" => assert!(air != arrived, "no star came with the table"),
+            _ => {
+                let middle = air.get_pixel(WIDTH / 2, HEIGHT / 2).0;
+                assert!(
+                    air != arrived && middle[..3].iter().any(|&c| c > 8),
+                    "the smooth Moon: {middle:?}"
+                );
+            }
+        }
+    }
 }

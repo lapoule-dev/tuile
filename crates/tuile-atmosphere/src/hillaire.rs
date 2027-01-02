@@ -88,7 +88,9 @@ pub const SKY_STEPS: usize = 30;
 const IRRADIANCE_DIRECTIONS: usize = 1024;
 
 /// A clear day's tables ([`LutAtmosphere::today`]), as
-/// [`LutAtmosphere::table_bytes`] writes them.
+/// [`LutAtmosphere::table_bytes`] writes them. Native targets only: on wasm
+/// they are retrieved ([`crate::data`]) rather than compiled in.
+#[cfg(not(target_arch = "wasm32"))]
 pub const TODAY_TABLES: &[u8] = include_bytes!("today.tables");
 
 /// The physical atmosphere of one [`AtmosphereParams`], its two constant
@@ -247,8 +249,24 @@ impl LutAtmosphere {
     /// interactive viewer cannot put before its first frame, least of all
     /// in a browser, where it would hold the page's only thread. Stored as
     /// 32-bit floats, which is what a GPU is handed anyway.
+    ///
+    /// Native targets only: on wasm the tables are retrieved, and read from
+    /// what arrived ([`crate::data::SkyData::air`]).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn today() -> Self {
-        let mut texels = TODAY_TABLES
+        Self::from_table_bytes(TODAY_TABLES).expect("TODAY_TABLES holds the three tables")
+    }
+
+    /// A clear day's atmosphere from its tables as [`Self::table_bytes`]
+    /// writes them.
+    pub fn from_table_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let count = |[w, h]: [usize; 2]| w * h;
+        let held =
+            count(TRANSMITTANCE_SIZE) + count(MULTI_SCATTERING_SIZE) + count(IRRADIANCE_SIZE);
+        if bytes.len() != 12 * held {
+            return Err(format!("air tables of {} bytes", bytes.len()));
+        }
+        let mut texels = bytes
             .as_chunks::<12>()
             .0
             .iter()
@@ -258,30 +276,26 @@ impl LutAtmosphere {
                 [c(0), c(4), c(8)]
             })
             .collect::<Vec<_>>();
-        let count = |[w, h]: [usize; 2]| w * h;
-        assert_eq!(
-            texels.len(),
-            count(TRANSMITTANCE_SIZE) + count(MULTI_SCATTERING_SIZE) + count(IRRADIANCE_SIZE),
-            "TODAY_TABLES holds the three tables"
-        );
         let irradiance = texels.split_off(texels.len() - count(IRRADIANCE_SIZE));
         let multi_scattering = texels.split_off(texels.len() - count(MULTI_SCATTERING_SIZE));
-        Self {
+        Ok(Self {
             params: AtmosphereParams::default(),
             transmittance: texels,
             multi_scattering,
             irradiance,
-        }
+        })
     }
 
-    /// `params`' atmosphere: a clear day's read ([`Self::today`]), any
-    /// other computed ([`Self::new`]).
+    /// `params`' atmosphere: a clear day's read where the target embeds it
+    /// ([`Self::today`]), any other computed ([`Self::new`]). On wasm every
+    /// one is computed: a host that holds a clear day's tables reads them
+    /// from [`crate::data::SkyData::air`].
     pub fn of(params: AtmosphereParams) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
         if params == AtmosphereParams::default() {
-            Self::today()
-        } else {
-            Self::new(params)
+            return Self::today();
         }
+        Self::new(params)
     }
 
     /// The three tables as [`TODAY_TABLES`] stores them: transmittance,
